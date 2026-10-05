@@ -298,6 +298,79 @@ describe('Authentication authorization management module end to end test', () =>
     app = expressHttp.getNativeServer();
   });
 
+  describe('PRD — FEAT-001 organization creation', () => {
+    const payload = { email: 'master@example.com', password: 'Password123', role: 'master', cnpj: '12345678000190' };
+
+    it('AC-FR-016-01/02/05: creates active master without profile or session', async () => {
+      const response = await supertest(app).post('/registerTenant').send(payload);
+      expect(response.status).toBe(201);
+      expect(response.body).toEqual({ email: payload.email, masterId: expect.any(String) });
+      const tenant = await tenantRepository.find(response.body.masterId);
+      expect(tenant?.tenantUserRolesMap.get(payload.email)?.[0].isActive).toBe(true);
+      expect(await masterRepository.find(response.body.masterId, payload.email)).toBeNull();
+      expect(await userRepository.find(payload.email)).toBeNull();
+      const login = await supertest(app).post('/login').send({ ...payload, masterId: response.body.masterId });
+      expect(login.status).toBe(200);
+      expect(login.body.token).toEqual(expect.any(String));
+    });
+
+    it('AC-FR-016-03/04: reuses a verified credential and refuses a wrong password without mutation', async () => {
+      const first = await supertest(app).post('/registerTenant').send(payload);
+      const passwordBefore = (await authUserRepository.find(payload.email))!.password;
+      const wrong = await supertest(app).post('/registerTenant').send({ ...payload, password: 'Different123', cnpj: '98765432000110' });
+      expect(wrong.status).toBe(409);
+      expect(wrong.body.message).toBe('E-mail in use');
+      expect(await tenantRepository.findByEmail(payload.email)).toHaveLength(1);
+      const second = await supertest(app).post('/registerTenant').send({ ...payload, cnpj: '98765432000110' });
+      expect(first.status).toBe(201);
+      expect(second.status).toBe(201);
+      expect(first.body.masterId).not.toBe(second.body.masterId);
+      expect((await authUserRepository.find(payload.email))!.password).toBe(passwordBefore);
+      expect(await tenantRepository.findByEmail(payload.email)).toHaveLength(2);
+    });
+
+    it('AC-FR-015-02/03 and AC-FR-016-09: canonical repetition and another email return conflict', async () => {
+      const first = await supertest(app).post('/registerTenant').send(payload);
+      expect(first.status).toBe(201);
+      for (const email of [payload.email, 'other@example.com']) {
+        const response = await supertest(app).post('/registerTenant').send({ ...payload, email, cnpj: '12.345.678/0001-90' });
+        expect(response.status).toBe(409);
+        expect(response.body.message).toBe('CNPJ already in use');
+      }
+      expect(await tenantRepository.findByEmail(payload.email)).toHaveLength(1);
+      expect(await tenantRepository.findByEmail('other@example.com')).toEqual([]);
+      expect((await tenantRepository.find(first.body.masterId))?.cnpj).toBe(payload.cnpj);
+    });
+
+    it('ART-003:AC-FR-001-03: no master authority in another organization', async () => {
+      const first = await supertest(app).post('/registerTenant').send(payload);
+      const second = await supertest(app).post('/registerTenant').send({ ...payload, email: 'other@example.com', cnpj: '98765432000110' });
+      expect(second.status).toBe(201);
+      const login = await supertest(app).post('/login').send({ ...payload, masterId: second.body.masterId });
+      expect(login.status).not.toBe(200);
+      expect(login.body.token).toBeUndefined();
+      expect((await tenantRepository.find(first.body.masterId))?.tenantUserRolesMap.has('other@example.com')).toBe(false);
+    });
+  });
+
+  describe('EDGE CASES — FEAT-001 public contract', () => {
+    it('AC-FR-016-08: rejects short/repeated CNPJ and empty password', async () => {
+      for (const change of [{ cnpj: '123' }, { cnpj: '11111111111111' }, { password: '' }]) {
+        const response = await supertest(app).post('/registerTenant').send({ email: 'master@example.com', password: 'Password123', role: 'master', cnpj: '12345678000190', ...change });
+        expect(response.status).toBe(422);
+        expect(response.body.masterId).toBeUndefined();
+        expect(await tenantRepository.findByEmail('master@example.com')).toEqual([]);
+      }
+    });
+
+    it('ART-003:BR-001: public creation grants no other role', async () => {
+      const response = await supertest(app).post('/registerTenant').send({ email: 'teacher@example.com', password: 'Password123', role: 'teacher', cnpj: '12345678000190' });
+      expect(response.status).not.toBe(201);
+      expect(await tenantRepository.findByEmail('teacher@example.com')).toEqual([]);
+      expect(await authUserRepository.find('teacher@example.com')).toBeNull();
+    });
+  });
+
   describe('AuthUser', () => {
     describe('On error', () => {
       describe('POST /register', () => {
