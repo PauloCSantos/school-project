@@ -1,50 +1,62 @@
-import {
-  HttpContextToken,
-  HttpErrorResponse,
-  HttpInterceptorFn,
-  HttpRequest,
-} from '@angular/common/http';
+import { HttpContextToken, HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { Router } from '@angular/router';
+import { Observable, catchError, of, switchMap, takeUntil, throwError } from 'rxjs';
 import { AuthService } from '../services/auth.service';
-import { catchError } from 'rxjs/operators';
-import { throwError } from 'rxjs';
-
-/** Use este contexto para pular o header Authorization e o tratamento 401 quando necessário */
+import { API_BASE_URL } from '../tokens/api-base-url.token';
 export const SKIP_AUTH = new HttpContextToken<boolean>(() => false);
 
-function withAuthHeader(req: HttpRequest<any>, token: string) {
-  return req.clone({ setHeaders: { Authorization: `Bearer ${token}` } });
-}
-
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
-  const auth = inject(AuthService);
-  const router = inject(Router);
-
-  // 1) Anexa Authorization se houver token e se não estiver marcado para pular
-  if (!req.context.get(SKIP_AUTH)) {
-    const token = auth.getToken();
-    if (token) {
-      req = withAuthHeader(req, token);
-    }
-  }
-
-  // 2) Tratamento global de 401
-  return next(req).pipe(
-    catchError((err: unknown) => {
-      if (
-        !req.context.get(SKIP_AUTH) && // não trate 401 em chamadas públicas
-        err instanceof HttpErrorResponse &&
-        err.status === 401
-      ) {
-        auth.logout(); // limpa token + dados
-        // evite loop: só navegue se não estiver já na tela de login
-        if (!router.url.startsWith('/login')) {
-          router.navigate(['/login'], { replaceUrl: true });
-        }
-      }
-      // repropaga para que outros interceptors (ex.: apiError) façam o trabalho deles
-      return throwError(() => err);
-    })
+  const auth = inject(AuthService),
+    router = inject(Router),
+    base = inject(API_BASE_URL);
+  const api = new URL(base, location.origin),
+    target = new URL(req.url, location.origin);
+  const allowed =
+    target.origin === api.origin &&
+    (target.pathname === api.pathname.replace(/\/$/, '') ||
+      target.pathname.startsWith(api.pathname.replace(/\/$/, '') + '/'));
+  if (!allowed || req.context.get(SKIP_AUTH)) return next(req);
+  const generation = auth.generation;
+  const entry: Observable<unknown> = auth.needsRefresh() ? auth.refresh() : of(null);
+  const expire = (error: unknown) => {
+    if (generation === auth.generation) auth.expire();
+    router.navigate(['/login'], { replaceUrl: true });
+    return throwError(() => error);
+  };
+  return entry.pipe(
+    switchMap(() => {
+      if (generation !== auth.generation) return throwError(() => new Error('Contexto encerrado.'));
+      const token = auth.getToken();
+      return next(
+        token ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req,
+      ).pipe(
+        catchError((error) => {
+          if (!(error instanceof HttpErrorResponse) || error.status !== 401)
+            return throwError(() => error);
+          return auth.refresh().pipe(
+            switchMap(() => {
+              // Only read requests can be replayed. Mutations require explicit retry by the user.
+              if (!['GET', 'HEAD'].includes(req.method)) return throwError(() => error);
+              return next(
+                req.clone({ setHeaders: { Authorization: `Bearer ${auth.getToken()}` } }),
+              );
+            }),
+            catchError((second) => {
+              if (second instanceof HttpErrorResponse && second.status !== 401)
+                return throwError(() => second);
+              if (auth.isAuthenticated() && !['GET', 'HEAD'].includes(req.method))
+                return throwError(() => error);
+              return expire(second);
+            }),
+          );
+        }),
+      );
+    }),
+    catchError((error) => {
+      if (!auth.isAuthenticated() && generation === auth.generation) return expire(error);
+      return throwError(() => error);
+    }),
+    takeUntil(auth.contextChanged),
   );
 };

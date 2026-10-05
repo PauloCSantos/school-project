@@ -1,12 +1,5 @@
 import { Role } from '../../../domain/users/role.type';
-
-export type TenantOption = Readonly<{
-  id: string;
-  roles: Role[];
-}>;
-
+import { SessionResponse } from '../../../core/services/auth.service';
+export type TenantOption = Readonly<{ organizationId: string; roles: Role[] }>;
 export type LoginDiscoverResponse = Readonly<{ data: ReadonlyArray<TenantOption> }>;
-
-export type LoginSessionResponse = Readonly<{
-  token: string;
-}>;
+export type LoginSessionResponse = SessionResponse;

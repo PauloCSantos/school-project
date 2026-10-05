@@ -5,6 +5,9 @@
   </div>
 
   <div class="header__right">
+    @if (authService.context(); as context) {
+      <span class="context-badge">{{ context.organizationId }} · {{ context.role }}</span>
+    }
     <!-- User menu (ícone) -->
     <div class="user-menu" (click)="$event.stopPropagation()">
       <button
@@ -23,14 +26,15 @@
       </button>
 
       @if (menuOpen()) {
-      <ul class="user-menu__dropdown" role="menu">
-        <li role="none">
-          <button role="menuitem" type="button" (click)="goProfile()">Perfil</button>
-        </li>
-        <li role="none">
-          <button role="menuitem" type="button" (click)="logout()">Sair</button>
-        </li>
-      </ul>
+        <ul class="user-menu__dropdown" role="menu">
+          <li role="none">
+            <button role="menuitem" type="button" (click)="goProfile()">Perfil</button>
+          </li>
+          <li role="none">
+            <button role="menuitem" type="button" (click)="changeContext()">Trocar contexto</button>
+            <button role="menuitem" type="button" (click)="logout()">Sair</button>
+          </li>
+        </ul>
       }
     </div>
   </div>

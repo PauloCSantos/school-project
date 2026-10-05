@@ -1,0 +1,89 @@
+import { TestBed } from '@angular/core/testing';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { AuthService, SessionResponse } from './auth.service';
+import { API_BASE_URL } from '../tokens/api-base-url.token';
+const base = 'http://localhost:3003';
+const session: SessionResponse = {
+  accessToken: 'access-a',
+  expiresIn: 900,
+  context: { organizationId: 'organization-a', role: 'master' },
+};
+describe('FEAT-002 AuthService', () => {
+  let auth: AuthService, http: HttpTestingController;
+  beforeEach(() => {
+    localStorage.setItem('auth.token', 'old-token');
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: API_BASE_URL, useValue: base },
+      ],
+    });
+    auth = TestBed.inject(AuthService);
+    http = TestBed.inject(HttpTestingController);
+  });
+  afterEach(() => http.verify());
+  describe('PRD', () => {
+    it('AC-FR-020-06: access remains in memory and removes the legacy token', () => {
+      auth.setSession(session);
+      expect(auth.getToken()).toBe('access-a');
+      expect(localStorage.getItem('auth.token')).toBeNull();
+      expect(sessionStorage.getItem('auth.token')).toBeNull();
+    });
+    it('AC-FR-020-07: concurrent refresh uses one request', () => {
+      let completed = 0;
+      auth.refresh().subscribe(() => completed++);
+      auth.refresh().subscribe(() => completed++);
+      const req = http.expectOne(base + '/api/v1/auth/sessions/refresh');
+      expect(req.request.withCredentials).toBeTrue();
+      req.flush(session);
+      expect(completed).toBe(2);
+      expect(auth.getToken()).toBe('access-a');
+    });
+    it('AC-FR-020-03: logout clears local state immediately and revokes remotely', () => {
+      auth.setSession(session);
+      let result = false;
+      auth.logout().subscribe((ok) => (result = ok));
+      expect(auth.getToken()).toBeNull();
+      expect(auth.context()).toBeNull();
+      const req = http.expectOne(base + '/api/v1/auth/sessions/current');
+      expect(req.request.headers.get('Authorization')).toBe('Bearer access-a');
+      req.flush(null, { status: 204, statusText: 'No Content' });
+      expect(result).toBeTrue();
+    });
+  });
+  describe('EDGE CASES', () => {
+    it('AC-FR-020-09: failed server logout reports missing confirmation', () => {
+      auth.setSession(session);
+      let ok = true;
+      auth.logout().subscribe((value) => (ok = value));
+      http.expectOne(base + '/api/v1/auth/sessions/current').error(new ProgressEvent('error'));
+      expect(ok).toBeFalse();
+      expect(auth.getToken()).toBeNull();
+      expect(auth.message()).toContain('Não foi possível confirmar');
+    });
+    it('AC-FR-020-02: invalid refresh requires new entry', () => {
+      auth.refresh().subscribe({ error: () => {} });
+      http
+        .expectOne(base + '/api/v1/auth/sessions/refresh')
+        .flush({}, { status: 401, statusText: 'Unauthorized' });
+      expect(auth.isAuthenticated()).toBeFalse();
+      expect(auth.message()).toContain('Entre novamente');
+    });
+  });
+  describe('REGRESSION', () => {
+    it('AC-FR-020-01: late refresh cannot replace a new context', () => {
+      auth.refresh().subscribe({ error: () => {} });
+      const old = http.expectOne(base + '/api/v1/auth/sessions/refresh');
+      auth.setSession({
+        ...session,
+        accessToken: 'access-b',
+        context: { organizationId: 'organization-b', role: 'teacher' },
+      });
+      old.flush(session);
+      expect(auth.getToken()).toBe('access-b');
+      expect(auth.context()?.organizationId).toBe('organization-b');
+    });
+  });
+});
