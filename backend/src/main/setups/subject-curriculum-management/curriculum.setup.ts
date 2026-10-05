@@ -22,6 +22,7 @@ export default function initializeCurriculum(
   isProd: boolean
 ): void {
   const curriculumRepository = new MemoryCurriculumRepository();
+  policiesService.registerResource('curriculum', curriculumRepository);
 
   const createCurriculumUsecase = new CreateCurriculum(
     curriculumRepository,

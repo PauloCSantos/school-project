@@ -90,7 +90,7 @@ export class TenantService implements TenantServiceInterface {
       );
     }
 
-    if (userRole.isActive === false) {
+    if (userRole.isActive === false || userRole.isPending) {
       throw new InactiveTenantError(
         `The role "${role}" of the user "${email}" is inactive`
       );
@@ -105,10 +105,10 @@ export class TenantService implements TenantServiceInterface {
       id: t.id,
       roles: t.tenantUserRolesMap
         .get(userEmail)!
-        .filter(r => r.isActive)
+        .filter(r => r.isActive && !r.isPending)
         .map(r => r.role),
     }));
-    return options;
+    return options.filter(option => option.roles.length > 0);
   }
 
   private async getOrCreateTenant(

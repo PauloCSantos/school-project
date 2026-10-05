@@ -32,6 +32,12 @@ export default class AddLessons
       FunctionCalledEnum.ADD,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.SCHEDULE,
+      FunctionCalledEnum.ADD,
+      { id, newLessonsList },
+      token
+    );
 
     const schedule = await this._scheduleRepository.find(token.masterId, id);
     if (!schedule) throw new ScheduleNotFoundError(id);

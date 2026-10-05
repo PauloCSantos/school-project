@@ -48,6 +48,12 @@ export default class DeleteEvaluation
       FunctionCalledEnum.DELETE,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.EVALUATION,
+      FunctionCalledEnum.DELETE,
+      { id },
+      token
+    );
     const evaluation = await this._evaluationRepository.find(token.masterId, id);
 
     if (!evaluation) {

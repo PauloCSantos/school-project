@@ -20,6 +20,7 @@ export default function initializeEvaluation(
   isProd: boolean
 ): void {
   const evaluationRepository = new MemoryEvaluationRepository();
+  policiesService.registerResource('evaluation', evaluationRepository);
 
   const createEvaluationUsecase = new CreateEvaluation(
     evaluationRepository,

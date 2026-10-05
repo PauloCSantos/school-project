@@ -47,7 +47,13 @@ export default class UpdateEvaluation
   ): Promise<UpdateEvaluationOutputDto> {
     await this.policiesService.verifyPolicies(
       ModulesNameEnum.EVALUATION,
-      FunctionCalledEnum.CREATE,
+      FunctionCalledEnum.UPDATE,
+      token
+    );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.EVALUATION,
+      FunctionCalledEnum.UPDATE,
+      { id, lesson, teacher, type, value },
       token
     );
     const evaluation = await this._evaluationRepository.find(token.masterId, id);

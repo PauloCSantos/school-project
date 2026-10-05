@@ -35,6 +35,12 @@ export default class RemoveLessons
       FunctionCalledEnum.ADD,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.SCHEDULE,
+      FunctionCalledEnum.ADD,
+      { id, lessonsListToRemove },
+      token
+    );
 
     const schedule = await this._scheduleRepository.find(token.masterId, id);
     if (!schedule) throw new ScheduleNotFoundError(id);

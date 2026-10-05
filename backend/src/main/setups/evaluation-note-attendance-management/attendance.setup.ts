@@ -22,6 +22,7 @@ export default function initializeAttendance(
   isProd: boolean
 ): void {
   const attendanceRepository = new MemoryAttendanceRepository();
+  policiesService.registerResource('attendance', attendanceRepository);
 
   const createAttendanceUsecase = new CreateAttendance(
     attendanceRepository,

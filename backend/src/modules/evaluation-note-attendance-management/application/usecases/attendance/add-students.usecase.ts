@@ -49,6 +49,12 @@ export default class AddStudents
       FunctionCalledEnum.ADD,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.ATTENDANCE,
+      FunctionCalledEnum.ADD,
+      { id, newStudentsList },
+      token
+    );
 
     const attendance = await this._attendanceRepository.find(token.masterId, id);
 

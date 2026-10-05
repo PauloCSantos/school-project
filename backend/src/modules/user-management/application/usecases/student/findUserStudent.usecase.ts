@@ -31,6 +31,12 @@ export default class FindUserStudent
       FunctionCalledEnum.FIND,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.STUDENT,
+      FunctionCalledEnum.FIND,
+      { id },
+      token
+    );
 
     const response = await this._userStudentRepository.find(token.masterId, id);
     if (response) {

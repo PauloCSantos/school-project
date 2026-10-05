@@ -33,9 +33,21 @@ export default class FindLesson
       FunctionCalledEnum.FIND,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.LESSON,
+      FunctionCalledEnum.FIND,
+      { id },
+      token
+    );
     const response = await this._lessonRepository.find(token.masterId, id);
     if (response) {
-      return LessonMapper.toObj(response);
+      return this.policiesService.scopeOutput
+        ? this.policiesService.scopeOutput(
+            ModulesNameEnum.LESSON,
+            LessonMapper.toObj(response),
+            token
+          )
+        : LessonMapper.toObj(response);
     }
     return null;
   }

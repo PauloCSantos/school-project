@@ -29,6 +29,12 @@ export default class AddSubjects
       FunctionCalledEnum.ADD,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.CURRICULUM,
+      FunctionCalledEnum.ADD,
+      { id, newSubjectsList },
+      token
+    );
 
     const curriculum = await this._curriculumRepository.find(token.masterId, id);
     if (!curriculum) throw new CurriculumNotFoundError(id);

@@ -7,10 +7,7 @@ import {
 import LessonGateway from '@/modules/schedule-lesson-management/application/gateway/lesson.gateway';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import {
-  FunctionCalledEnum,
-  ModulesNameEnum,
-} from '@/modules/@shared/enums/enums';
+import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
 
 /**
  * Use case responsible for creating a new lesson.
@@ -58,6 +55,12 @@ export default class CreateLesson
     await this.policiesService.verifyPolicies(
       ModulesNameEnum.LESSON,
       FunctionCalledEnum.CREATE,
+      token
+    );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.LESSON,
+      FunctionCalledEnum.CREATE,
+      { days, duration, name, semester, studentsList, subject, teacher, times },
       token
     );
 

@@ -35,6 +35,12 @@ export default class FindUserAdministrator
       FunctionCalledEnum.FIND,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.ADMINISTRATOR,
+      FunctionCalledEnum.FIND,
+      { id },
+      token
+    );
 
     const response = await this._userAdministratorRepository.find(token.masterId, id);
 

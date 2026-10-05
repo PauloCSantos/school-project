@@ -11,6 +11,16 @@ export default class TokenService implements TokenServiceInterface {
    * Secret key used to sign and verify JWT tokens.
    */
   private readonly secretKey: string;
+  private contextual?: {
+    validate: (token: string) => Promise<TokenData | null>;
+    issue: (user: AuthUser, id: string, role: RoleUsers) => Promise<string>;
+  };
+  configureSessions(service: NonNullable<TokenService['contextual']>): void {
+    this.contextual = service;
+  }
+  get signingSecret(): string {
+    return this.secretKey;
+  }
 
   /**
    * Creates an instance of TokenService.
@@ -34,6 +44,7 @@ export default class TokenService implements TokenServiceInterface {
     role: RoleUsers,
     timeToExpire?: number | string
   ): Promise<string> {
+    if (this.contextual) return this.contextual.issue(authUser, id, role);
     const payload = {
       masterId: id,
       email: authUser.email,
@@ -54,6 +65,7 @@ export default class TokenService implements TokenServiceInterface {
    * @returns A Promise that resolves to the decoded token payload if valid, or `null` if invalid or expired.
    */
   async validateToken(token: string): Promise<TokenData | null> {
+    if (this.contextual) return this.contextual.validate(token);
     try {
       const decoded = jwt.verify(token, this.secretKey) as TokenData;
       return {
@@ -73,6 +85,7 @@ export default class TokenService implements TokenServiceInterface {
    * @returns A Promise that resolves to a new JWT token with updated expiration time.
    */
   async refreshExpiresToken(token: string): Promise<string> {
+    if (this.contextual) throw new Error('Use the contextual refresh endpoint.');
     const decoded = jwt.verify(token, this.secretKey) as TokenData;
 
     const payload = {

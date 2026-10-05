@@ -50,6 +50,12 @@ export default class UpdateAttendance
       FunctionCalledEnum.UPDATE,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.ATTENDANCE,
+      FunctionCalledEnum.UPDATE,
+      { id, date, day, hour, lesson },
+      token
+    );
 
     const attendance = await this._attendanceRepository.find(token.masterId, id);
 

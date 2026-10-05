@@ -6,10 +6,7 @@ import {
 import AttendanceGateway from '@/modules/evaluation-note-attendance-management/application/gateway/attendance.gateway';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import {
-  FunctionCalledEnum,
-  ModulesNameEnum,
-} from '@/modules/@shared/enums/enums';
+import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
 import { AttendanceMapper } from '@/modules/evaluation-note-attendance-management/infrastructure/mapper/attendance.mapper';
 
 /**
@@ -18,8 +15,7 @@ import { AttendanceMapper } from '@/modules/evaluation-note-attendance-managemen
  * Retrieves attendance records from the repository and maps them to the appropriate output format.
  */
 export default class FindAllAttendance
-  implements
-    UseCaseInterface<FindAllAttendanceInputDto, FindAllAttendanceOutputDto>
+  implements UseCaseInterface<FindAllAttendanceInputDto, FindAllAttendanceOutputDto>
 {
   /** Repository for persisting and retrieving attendance records */
   private readonly _attendanceRepository: AttendanceGateway;
@@ -51,13 +47,36 @@ export default class FindAllAttendance
       FunctionCalledEnum.FIND_ALL,
       token
     );
-
-    const results = await this._attendanceRepository.findAll(
-      token.masterId,
-      quantity,
-      offset
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.ATTENDANCE,
+      FunctionCalledEnum.FIND_ALL,
+      { offset, quantity },
+      token
     );
 
-    return AttendanceMapper.toObjList(results)
+    const needsScope =
+      !!this.policiesService.hasResourceAuthorization &&
+      ['teacher', 'student'].includes(token.role);
+    let results = await this._attendanceRepository.findAll(
+      token.masterId,
+      needsScope ? Number.MAX_SAFE_INTEGER : quantity,
+      needsScope ? 0 : offset
+    );
+
+    if (needsScope) {
+      results = await this.policiesService.scopeResources!(
+        ModulesNameEnum.ATTENDANCE,
+        results,
+        token
+      );
+      results = results.slice(offset ?? 0, (offset ?? 0) + (quantity ?? 10));
+    }
+    return this.policiesService.scopeOutput
+      ? this.policiesService.scopeOutput(
+          ModulesNameEnum.ATTENDANCE,
+          AttendanceMapper.toObjList(results),
+          token
+        )
+      : AttendanceMapper.toObjList(results);
   }
 }

@@ -37,6 +37,12 @@ export default class UpdateLesson
       FunctionCalledEnum.UPDATE,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.LESSON,
+      FunctionCalledEnum.UPDATE,
+      { id, duration, name, semester, subject, teacher },
+      token
+    );
 
     const lesson = await this._lessonRepository.find(token.masterId, id);
     if (!lesson) throw new LessonNotFoundError(id);

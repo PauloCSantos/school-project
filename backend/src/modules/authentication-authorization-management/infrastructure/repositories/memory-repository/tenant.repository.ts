@@ -11,6 +11,12 @@ import { TenantNotFoundError } from '@/modules/authentication-authorization-mana
  */
 export default class MemoryTenantRepository implements TenantGateway {
   private _tenants = new Map<string, Omit<TenantMapperProps, 'tenantUsers'>>();
+  private readonly membershipListeners: Array<
+    (organizationId: string, email: string) => void
+  > = [];
+  onMembershipChange(listener: (organizationId: string, email: string) => void): void {
+    this.membershipListeners.push(listener);
+  }
   private _cnpj = new Set<string>();
   private _tenantsUsers = new Map<
     string,
@@ -122,6 +128,20 @@ export default class MemoryTenantRepository implements TenantGateway {
     if (previousKey !== undefined) this._cnpj.delete(previousKey);
     this._cnpj.add(cnpjKey);
     this._tenants.set(id, { id: obj.id, cnpj: obj.cnpj });
+    const oldMemberships = Array.from(this._tenantsUsers.get(id)?.values() ?? []);
     this._tenantsUsers.set(id, usersTenantsMap);
+    const emails = new Set(
+      [...oldMemberships, ...obj.tenantUsers].map(member => member.email)
+    );
+    for (const email of emails) {
+      const before = JSON.stringify(
+        oldMemberships.filter(member => member.email === email)
+      );
+      const after = JSON.stringify(
+        obj.tenantUsers.filter(member => member.email === email)
+      );
+      if (before !== after)
+        for (const listener of this.membershipListeners) listener(id, email);
+    }
   }
 }

@@ -1,3 +1,4 @@
+import { ContextualAuthorizationService } from '@/modules/@shared/application/services/contextual-authorization.service';
 import { config, isProd } from '@/main/config/env';
 import { ExpressAdapter } from '@/modules/@shared/infraestructure/http/express.adapter';
 import initializeUserMaster from './setups/user-management/user-master.setup';
@@ -53,6 +54,21 @@ async function startServer() {
   const userStudentRepository = new MemoryUserStudentRepository();
   const userWorkerRepository = new MemoryUserWorkerRepository();
 
+  const resourceAuthorization = new ContextualAuthorizationService(
+    userRepository,
+    userTeacherRepository,
+    userStudentRepository
+  );
+  policiesService.configureResources(resourceAuthorization);
+  for (const [module, gateway] of Object.entries({
+    student: userStudentRepository,
+    teacher: userTeacherRepository,
+    worker: userWorkerRepository,
+    administrator: userAdministratorRepository,
+    master: userMasterRepository,
+  })) {
+    policiesService.registerResource(module, gateway);
+  }
   const tenantRepository = new MemoryTenantRepository();
   const tenantService = new TenantService(tenantRepository);
 

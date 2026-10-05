@@ -33,6 +33,12 @@ export default class AddTime
       FunctionCalledEnum.ADD,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.LESSON,
+      FunctionCalledEnum.ADD,
+      { id, newTimesList },
+      token
+    );
 
     const lesson = await this._lessonRepository.find(token.masterId, id);
     if (!lesson) throw new LessonNotFoundError(id);

@@ -22,6 +22,7 @@ export default function initializeSchedule(
   isProd: boolean
 ): void {
   const scheduleRepository = new MemoryScheduleRepository();
+  policiesService.registerResource('schedule', scheduleRepository);
 
   const createScheduleUsecase = new CreateSchedule(scheduleRepository, policiesService);
   const findScheduleUsecase = new FindSchedule(scheduleRepository, policiesService);

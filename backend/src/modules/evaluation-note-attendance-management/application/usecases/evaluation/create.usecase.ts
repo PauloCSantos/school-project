@@ -7,10 +7,7 @@ import {
 import EvaluationGateway from '@/modules/evaluation-note-attendance-management/application/gateway/evaluation.gateway';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import {
-  FunctionCalledEnum,
-  ModulesNameEnum,
-} from '@/modules/@shared/enums/enums';
+import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
 
 /**
  * Use case responsible for creating a new evaluation record.
@@ -18,8 +15,7 @@ import {
  * Checks for evaluation uniqueness and persists the record in the repository.
  */
 export default class CreateEvaluation
-  implements
-    UseCaseInterface<CreateEvaluationInputDto, CreateEvaluationOutputDto>
+  implements UseCaseInterface<CreateEvaluationInputDto, CreateEvaluationOutputDto>
 {
   /** Repository for persisting and retrieving evaluation records */
   private readonly _evaluationRepository: EvaluationGateway;
@@ -51,6 +47,12 @@ export default class CreateEvaluation
     await this.policiesService.verifyPolicies(
       ModulesNameEnum.EVALUATION,
       FunctionCalledEnum.CREATE,
+      token
+    );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.EVALUATION,
+      FunctionCalledEnum.CREATE,
+      { lesson, teacher, type, value },
       token
     );
 

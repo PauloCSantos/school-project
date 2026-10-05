@@ -1,5 +1,6 @@
 import express, { Application, Request, Response } from 'express';
 import cors, { CorsOptions } from 'cors';
+import { sessionOrigins } from '@/modules/authentication-authorization-management/interface/route/session.route';
 import {
   HttpServer,
   HttpRequest,
@@ -8,10 +9,10 @@ import {
 } from './http.interface';
 
 const corsOptions: CorsOptions = {
-  origin: 'http://localhost:3000',
+  origin: sessionOrigins(),
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
-  credentials: false,
+  credentials: true,
   optionsSuccessStatus: 204,
 };
 
@@ -84,7 +85,9 @@ export class ExpressAdapter implements HttpServer {
 
       runner()
         .then(response => {
-          res.status(response.statusCode).json(response.body);
+          if (response.headers) res.set(response.headers);
+          if (response.statusCode === 204) res.status(204).end();
+          else res.status(response.statusCode).json(response.body);
         })
         .catch(() => {
           res.status(500).json({ message: 'Internal server error' });

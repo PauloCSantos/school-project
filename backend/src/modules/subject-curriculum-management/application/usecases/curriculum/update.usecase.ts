@@ -29,6 +29,12 @@ export default class UpdateCurriculum
       FunctionCalledEnum.UPDATE,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.CURRICULUM,
+      FunctionCalledEnum.UPDATE,
+      { id, name, yearsToComplete },
+      token
+    );
 
     const curriculum = await this._curriculumRepository.find(token.masterId, id);
     if (!curriculum) throw new CurriculumNotFoundError(id);

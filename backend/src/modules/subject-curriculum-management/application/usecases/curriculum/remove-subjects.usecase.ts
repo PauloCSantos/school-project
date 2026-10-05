@@ -29,6 +29,12 @@ export default class RemoveSubjects
       FunctionCalledEnum.REMOVE,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.CURRICULUM,
+      FunctionCalledEnum.REMOVE,
+      { id, subjectsListToRemove },
+      token
+    );
 
     const curriculum = await this._curriculumRepository.find(token.masterId, id);
     if (!curriculum) throw new CurriculumNotFoundError(id);

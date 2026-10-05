@@ -45,6 +45,12 @@ export default class UpdateUserAdministrator
       FunctionCalledEnum.UPDATE,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.ADMINISTRATOR,
+      FunctionCalledEnum.UPDATE,
+      { id, name, address, email, birthday, graduation, salary },
+      token
+    );
 
     const userAdm = await this._userAdministratorRepository.find(token.masterId, id);
     if (!userAdm) throw new UserNotFoundError(RoleUsersEnum.ADMINISTRATOR, id);

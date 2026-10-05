@@ -36,12 +36,35 @@ export default class FindAllLesson
       FunctionCalledEnum.FIND_ALL,
       token
     );
-    const results = await this._lessonRepository.findAll(
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.LESSON,
+      FunctionCalledEnum.FIND_ALL,
+      { offset, quantity },
+      token
+    );
+    const needsScope =
+      !!this.policiesService.hasResourceAuthorization &&
+      ['teacher', 'student'].includes(token.role);
+    let results = await this._lessonRepository.findAll(
       token.masterId,
-      quantity,
-      offset
+      needsScope ? Number.MAX_SAFE_INTEGER : quantity,
+      needsScope ? 0 : offset
     );
 
-    return LessonMapper.toObjList(results);
+    if (needsScope) {
+      results = await this.policiesService.scopeResources!(
+        ModulesNameEnum.LESSON,
+        results,
+        token
+      );
+      results = results.slice(offset ?? 0, (offset ?? 0) + (quantity ?? 10));
+    }
+    return this.policiesService.scopeOutput
+      ? this.policiesService.scopeOutput(
+          ModulesNameEnum.LESSON,
+          LessonMapper.toObjList(results),
+          token
+        )
+      : LessonMapper.toObjList(results);
   }
 }
