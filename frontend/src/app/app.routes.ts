@@ -7,13 +7,13 @@ import { loginRedirectGuard } from './core/guards/login-redirect.guard';
 import { provideUsersFeature } from './features/users/users.providers';
 
 export const routes: Routes = [
+  { path: 'register', component: RegisterTenantComponent, canActivate: [loginRedirectGuard] },
   {
     path: '',
     component: MainLayoutComponent,
     canActivate: [loginRedirectGuard],
     children: [
       { path: 'login', component: LoginComponent },
-      { path: 'register', component: RegisterTenantComponent },
       { path: '', redirectTo: 'login', pathMatch: 'full' },
     ],
   },

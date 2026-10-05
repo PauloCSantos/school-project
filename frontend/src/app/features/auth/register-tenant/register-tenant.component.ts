@@ -7,14 +7,15 @@ import {
   ValidationErrors,
 } from '@angular/forms';
 import { CommonModule } from '@angular/common';
-import { Router } from '@angular/router';
+import { finalize } from 'rxjs';
+import { Router, RouterLink } from '@angular/router';
 import { TenantService } from './register-tenant.service';
 import { RegisterTenantResponse } from './register-tenant.response';
 
 @Component({
   selector: 'app-register-tenant',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule],
+  imports: [CommonModule, ReactiveFormsModule, RouterLink],
   templateUrl: './register-tenant.component.html',
   styleUrls: ['./register-tenant.component.scss'],
 })
@@ -27,7 +28,7 @@ export class RegisterTenantComponent {
   constructor(
     private fb: FormBuilder,
     private tenantService: TenantService,
-    private router: Router
+    private router: Router,
   ) {
     this.form = this.fb.group(
       {
@@ -37,11 +38,13 @@ export class RegisterTenantComponent {
         password: ['', [Validators.required, Validators.minLength(8)]],
         confirmPassword: ['', [Validators.required]],
       },
-      { validators: [passwordsMatchValidator] }
+      { validators: [passwordsMatchValidator] },
     );
   }
 
   submit(): void {
+    if (this.loading()) return;
+
     this.apiError.set(null);
     this.apiSuccess.set(null);
 
@@ -63,6 +66,7 @@ export class RegisterTenantComponent {
         cnpj: cnpjDigits!,
         role: 'master',
       })
+      .pipe(finalize(() => this.loading.set(false)))
       .subscribe({
         next: (res: RegisterTenantResponse) => {
           this.router.navigate(['/login'], {
@@ -76,7 +80,6 @@ export class RegisterTenantComponent {
           const msg = extractHttpErrorMessage(err) ?? 'Não foi possível registrar o tenant.';
           this.apiError.set(msg);
         },
-        complete: () => this.loading.set(false),
       });
   }
 
