@@ -11,7 +11,7 @@ import { TenantNotFoundError } from '@/modules/authentication-authorization-mana
  */
 export default class MemoryTenantRepository implements TenantGateway {
   private _tenants = new Map<string, Omit<TenantMapperProps, 'tenantUsers'>>();
-  private _cnpj = new Set();
+  private _cnpj = new Set<string>();
   private _tenantsUsers = new Map<
     string,
     Map<number, TenantMapperProps['tenantUsers'][number]>
@@ -21,15 +21,11 @@ export default class MemoryTenantRepository implements TenantGateway {
    * @param initialTenants lista opcional de Tenants para “seedar” o repositório
    */
   constructor(initialTenants: Tenant[] = []) {
-    initialTenants.forEach(t => {
-      const obj = TenantMapper.toObj(t);
-      this._tenants.set(obj.id, { id: obj.id, cnpj: obj.cnpj });
-
-      const usersTenantsMap = new Map<number, TenantMapperProps['tenantUsers'][number]>();
-      obj.tenantUsers.forEach((element, idx) => {
-        usersTenantsMap.set(idx, element);
-      });
-      this._tenantsUsers.set(obj.id, usersTenantsMap);
+    initialTenants.forEach(tenant => {
+      if (this._tenants.has(tenant.id)) {
+        throw new ConflictError('Tenant already exists');
+      }
+      this.persist(tenant.id, tenant);
     });
   }
 
@@ -41,19 +37,7 @@ export default class MemoryTenantRepository implements TenantGateway {
     if (this._tenants.has(tenant.id)) {
       throw new ConflictError('Tenant already exists');
     }
-    if (this._cnpj.has(tenant.cnpj)) {
-      throw new ConflictError('CNPJ already in use');
-    }
-    const obj = TenantMapper.toObj(tenant);
-
-    this._tenants.set(tenant.id, { id: obj.id, cnpj: obj.cnpj });
-    this._cnpj.add(tenant.cnpj);
-    const usersTenantsMap = new Map<number, TenantMapperProps['tenantUsers'][number]>();
-    obj.tenantUsers.forEach((element, idx) => {
-      usersTenantsMap.set(idx, element);
-    });
-
-    this._tenantsUsers.set(tenant.id, usersTenantsMap);
+    this.persist(tenant.id, tenant);
   }
 
   /**
@@ -106,17 +90,7 @@ export default class MemoryTenantRepository implements TenantGateway {
     if (!this._tenants.has(id)) {
       throw new TenantNotFoundError();
     }
-    this.changedCnpj(id, tenant.cnpj);
-
-    const obj = TenantMapper.toObj(tenant);
-    this._tenants.set(id, { id: obj.id, cnpj: obj.cnpj });
-
-    const usersTenantsMap = new Map<number, TenantMapperProps['tenantUsers'][number]>();
-    obj.tenantUsers.forEach((element, idx) => {
-      usersTenantsMap.set(idx, element);
-    });
-
-    this._tenantsUsers.set(id, usersTenantsMap);
+    this.persist(id, tenant);
   }
 
   /**
@@ -129,23 +103,25 @@ export default class MemoryTenantRepository implements TenantGateway {
       throw new TenantNotFoundError();
     }
 
-    const obj = TenantMapper.toObj(tenant);
-    this._tenants.set(tenant.id, { id: obj.id, cnpj: obj.cnpj });
-
-    const usersTenantsMap = new Map<number, TenantMapperProps['tenantUsers'][number]>();
-    obj.tenantUsers.forEach((element, idx) => {
-      usersTenantsMap.set(idx, element);
-    });
-
-    this._tenantsUsers.set(obj.id, usersTenantsMap);
+    this.persist(tenant.id, tenant);
   }
 
-  private changedCnpj(id: string, cnpj: string): void {
-    const tenant = this._tenants.get(id);
-    if (!tenant) return;
-    if (tenant.cnpj !== cnpj) {
-      tenant.cnpj = cnpj;
-      this._tenants.set(id, tenant);
+  /** Check the canonical identity before changing any stored tenant or membership. */
+  private persist(id: string, tenant: Tenant): void {
+    const cnpjKey = tenant.cnpj.replace(/\D/g, '');
+    const previous = this._tenants.get(id);
+    const previousKey = previous?.cnpj.replace(/\D/g, '');
+    if (cnpjKey !== previousKey && this._cnpj.has(cnpjKey)) {
+      throw new ConflictError('CNPJ already in use');
     }
+
+    const obj = TenantMapper.toObj(tenant);
+    const usersTenantsMap = new Map<number, TenantMapperProps['tenantUsers'][number]>();
+    obj.tenantUsers.forEach((element, idx) => usersTenantsMap.set(idx, element));
+
+    if (previousKey !== undefined) this._cnpj.delete(previousKey);
+    this._cnpj.add(cnpjKey);
+    this._tenants.set(id, { id: obj.id, cnpj: obj.cnpj });
+    this._tenantsUsers.set(id, usersTenantsMap);
   }
 }
