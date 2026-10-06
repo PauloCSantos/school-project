@@ -14,6 +14,10 @@ export function mapHttpError(err: HttpErrorResponse): ApiErrorEnvelope {
     return payload;
   }
 
+  if (isApiErrorBody(payload?.error)) {
+    return { statusCode, body: payload.error };
+  }
+
   if (isApiErrorBody(payload)) {
     return { statusCode, body: payload };
   }

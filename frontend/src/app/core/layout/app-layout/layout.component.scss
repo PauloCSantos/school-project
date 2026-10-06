@@ -1,27 +1,34 @@
-/* ocupa a tela toda e empilha header em cima */
-.layout {
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
+:host {
+  display: block;
+  min-height: 100dvh;
+  color: var(--color-text);
+  background: var(--color-background);
+}
+.shell {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  min-height: 100dvh;
+}
+.main {
+  box-sizing: border-box;
+  padding: 2rem;
+  width: 100%;
+  max-width: 1180px;
+  min-width: 0;
+  margin: 0 auto;
+}
+@media (max-width: 900px) {
+  .shell {
+    display: block;
+  }
+  .main {
+    box-sizing: border-box;
+    padding: 1.5rem;
+  }
 }
 
-/* área abaixo do header: sidebar + conteúdo lado a lado */
-.layout__body {
-  display: flex;
-  flex: 1;
-  min-height: 0; /* evita estouro e permite scroll no main */
-}
-
-/* sidebar fica com largura fixa (bate com o CSS do componente) */
-app-sidebar {
-  flex: 0 0 200px; /* mesma largura definida no .sidebar */
-}
-
-/* conteúdo cresce e rola quando precisar */
-.layout__content {
-  flex: 1;
-  min-width: 0; /* importante p/ o flex não quebrar */
-  overflow: auto; /* permite scroll no conteúdo */
-  padding: 1rem; /* espaço interno opcional */
-  background: #f5f6f8; /* opcional, só p/ destacar */
+@media (max-width: 600px) {
+  .main {
+    padding: 1rem;
+  }
 }

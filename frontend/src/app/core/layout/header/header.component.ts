@@ -42,7 +42,7 @@ export class HeaderComponent {
 
   goProfile() {
     this.closeMenu();
-    this.router.navigate(['/users']);
+    this.router.navigate(['/profile']);
   }
 
   changeContext() {
