@@ -7,3 +7,67 @@ body {
 body {
   margin: 0;
 }
+
+:root {
+  --color-primary: #2855d9;
+  --color-secondary: #7245c4;
+  --color-background: #f5f7fc;
+  --color-surface: #ffffff;
+  --color-text: #17243e;
+  --color-muted: #5d6b82;
+  --color-border: #d5ddeb;
+  --color-success: #13734d;
+  --color-warning: #8a5b0d;
+  --color-error: #b82e44;
+  --color-focus: #2855d9;
+}
+:root[data-theme='dark'] {
+  --color-primary: #97b2ff;
+  --color-secondary: #c2a3ff;
+  --color-background: #111827;
+  --color-surface: #1a2538;
+  --color-text: #edf2ff;
+  --color-muted: #adbbd2;
+  --color-border: #53647f;
+  --color-success: #70dbad;
+  --color-warning: #f2c56c;
+  --color-error: #ffa0ad;
+  --color-focus: #bcd0ff;
+}
+:root {
+  --spacing-xs: 0.25rem;
+  --spacing-sm: 0.5rem;
+  --spacing-md: 1rem;
+  --spacing-lg: 1.5rem;
+  --spacing-xl: 2rem;
+  --spacing-xxl: 3rem;
+  --radii-sm: 0.625rem;
+  --radii-md: 1rem;
+  --radii-lg: 1.5rem;
+  --radii-pill: 999px;
+  --font-family: 'Segoe UI', Inter, system-ui, -apple-system, sans-serif;
+  --font-caption: 0.8125rem;
+  --font-body: 0.9375rem;
+  --font-heading: 1.875rem;
+  --font-hero: 2.75rem;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+}
+body {
+  font:
+    400 0.9375rem/1.55 'Segoe UI',
+    Inter,
+    system-ui,
+    sans-serif;
+  color: var(--color-text);
+  background: var(--color-background);
+}
+
+html {
+  color-scheme: light;
+}
+html[data-theme='dark'] {
+  color-scheme: dark;
+}

@@ -1,3 +1,4 @@
+import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import { InternalError } from '@/modules/@shared/application/errors/internal.error';
 import UserGateway from '../../application/gateway/user.gateway';
 import { UserBase, UserBaseProps } from '../entity/user.entity';
@@ -70,7 +71,11 @@ export class UserService implements UserServiceInterface {
       );
     }
 
-    const newUser = new UserBase(userProps);
+    const reserved = this.usersGateway.reservedId?.(email);
+    const newUser = new UserBase({
+      ...userProps,
+      ...(reserved ? { id: new Id(reserved) } : {}),
+    });
     await this.usersGateway.create(newUser);
     return newUser;
   }

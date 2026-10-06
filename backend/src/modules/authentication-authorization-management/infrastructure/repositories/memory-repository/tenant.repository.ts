@@ -1,3 +1,4 @@
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import Tenant from '@/modules/authentication-authorization-management/domain/entity/tenant.entity';
 import TenantGateway from '../../../application/gateway/tenant.gateway';
 import { TenantMapper, TenantMapperProps } from '../../mapper/tenant.mapper';
@@ -10,23 +11,37 @@ import { TenantNotFoundError } from '@/modules/authentication-authorization-mana
  * Useful for testing and development purposes.
  */
 export default class MemoryTenantRepository implements TenantGateway {
-  private _tenants = new Map<string, Omit<TenantMapperProps, 'tenantUsers'>>();
+  private get _tenants() {
+    return this.database.collection(
+      'tenants',
+      () => new Map<string, Omit<TenantMapperProps, 'tenantUsers'>>()
+    );
+  }
   private readonly membershipListeners: Array<
-    (organizationId: string, email: string) => void
+    (organizationId: string, email: string, role?: string) => void
   > = [];
-  onMembershipChange(listener: (organizationId: string, email: string) => void): void {
+  onMembershipChange(
+    listener: (organizationId: string, email: string, role?: string) => void
+  ): void {
     this.membershipListeners.push(listener);
   }
-  private _cnpj = new Set<string>();
-  private _tenantsUsers = new Map<
-    string,
-    Map<number, TenantMapperProps['tenantUsers'][number]>
-  >();
+  private get _cnpj() {
+    return this.database.collection('cnpj', () => new Set<string>());
+  }
+  private get _tenantsUsers() {
+    return this.database.collection(
+      'tenantMemberships',
+      () => new Map<string, Map<number, TenantMapperProps['tenantUsers'][number]>>()
+    );
+  }
 
   /**
    * @param initialTenants lista opcional de Tenants para “seedar” o repositório
    */
-  constructor(initialTenants: Tenant[] = []) {
+  constructor(
+    initialTenants: Tenant[] = [],
+    private readonly database = new MemoryDatabase()
+  ) {
     initialTenants.forEach(tenant => {
       if (this._tenants.has(tenant.id)) {
         throw new ConflictError('Tenant already exists');
@@ -73,7 +88,7 @@ export default class MemoryTenantRepository implements TenantGateway {
       if (!usersMap) continue;
 
       for (const u of usersMap.values()) {
-        if (u.email === email) {
+        if (u.email.trim().toLowerCase() === email.trim().toLowerCase()) {
           tenantIds.push(tenantId);
           break;
         }
@@ -134,14 +149,23 @@ export default class MemoryTenantRepository implements TenantGateway {
       [...oldMemberships, ...obj.tenantUsers].map(member => member.email)
     );
     for (const email of emails) {
-      const before = JSON.stringify(
-        oldMemberships.filter(member => member.email === email)
+      const roles = new Set(
+        [...oldMemberships, ...obj.tenantUsers]
+          .filter(m => m.email === email)
+          .map(m => m.role)
       );
-      const after = JSON.stringify(
-        obj.tenantUsers.filter(member => member.email === email)
-      );
-      if (before !== after)
-        for (const listener of this.membershipListeners) listener(id, email);
+      for (const role of roles) {
+        const before = JSON.stringify(
+          oldMemberships.filter(m => m.email === email && m.role === role)
+        );
+        const after = JSON.stringify(
+          obj.tenantUsers.filter(m => m.email === email && m.role === role)
+        );
+        if (before !== after)
+          this.database.afterCommit(id + ':' + email + ':' + role, () => {
+            for (const listener of this.membershipListeners) listener(id, email, role);
+          });
+      }
     }
   }
 }

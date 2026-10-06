@@ -1,0 +1,465 @@
+<header class="top">
+  <div>
+    <span class="context-pill"
+      >{{ auth.context()?.organizationId }} · {{ labels[auth.context()?.role || 'student'] }}</span
+    >
+    <h2>{{ own ? 'Meu perfil' : 'Pessoas e vínculos' }}</h2>
+    <div class="muted">
+      {{ own ? 'Consultar e alterar cadastro próprio' : 'Administrar participantes' }}
+    </div>
+  </div>
+  <button type="button" (click)="changeContext()">Trocar contexto</button
+  ><button type="button" (click)="changeContext()">Sair</button>
+</header>
+@if (notice()) {
+  <div class="banner success" role="status">{{ notice() }}</div>
+}
+@if (error()) {
+  <div class="banner error" role="alert">
+    {{ error() }}
+    <button type="button" (click)="load()" [disabled]="loading()">Tentar novamente</button>
+  </div>
+}
+@if (loading()) {
+  <div class="banner" role="status">Carregando dados do contexto…</div>
+}
+@if (!own && !manager()) {
+  <div class="banner error" role="alert">
+    Acesso negado. Use Meu perfil para consultar seu cadastro.
+  </div>
+} @else {
+  <section class="card">
+    <div class="list-head">
+      <h3>{{ own ? 'Meu perfil' : 'Participantes e vínculos' }}</h3>
+      @if (!own) {
+        <button type="button" class="primary" (click)="create()">Adicionar</button>
+      }
+    </div>
+    @if (!own) {
+      <div class="toolbar">
+        <label class="field"
+          >Buscar<input
+            type="search"
+            placeholder="Buscar no contexto"
+            [ngModel]="search()"
+            (ngModelChange)="search.set($event)" /></label
+        ><label class="field"
+          >Papel<select [ngModel]="roleFilter()" (ngModelChange)="roleFilter.set($event)">
+            <option value="">Todos</option>
+            @for (role of commonRoles; track role) {
+              <option [value]="role">{{ labels[role] }}</option>
+            }
+          </select></label
+        >
+      </div>
+    }
+    @if (!loading() && !error() && !items().length) {
+      <p class="muted">
+        {{
+          own
+            ? 'Seu cadastro pessoal ainda não foi concluído. O acesso pelo vínculo master inicial permanece disponível.'
+            : 'Nenhum participante encontrado neste contexto.'
+        }}
+      </p>
+    }
+    @for (member of items(); track member.id) {
+      <div class="item">
+        <div>
+          <strong>{{ person(member.personId)?.name?.fullName || 'Cadastro pendente' }}</strong>
+          <p class="muted">
+            {{ labels[member.role] }} ·
+            {{
+              member.state === 'active'
+                ? 'ativo'
+                : member.state === 'pending'
+                  ? 'pendente'
+                  : 'inativo'
+            }}
+          </p>
+          @if (person(member.personId); as p) {
+            <small>{{ p.email }}</small>
+          }
+        </div>
+        <div class="row">
+          <button
+            type="button"
+            (click)="editMember(member)"
+            [disabled]="loading() || (!own && member.role === 'master')"
+          >
+            {{ member.state === 'pending' ? 'Completar cadastro' : 'Editar perfil' }}
+          </button>
+          @if (!own && member.role !== 'master') {
+            <button type="button" (click)="requestAction(member, 'change')">Alterar vínculo</button
+            ><button
+              type="button"
+              (click)="requestAction(member, 'inactive')"
+              [disabled]="member.state === 'inactive'"
+            >
+              Inativar vínculo
+            </button>
+          }
+        </div>
+      </div>
+    }
+  </section>
+  @if (!own) {
+    <p class="hint">Master é protegido. Vínculos pendentes e inativos não entram.</p>
+  }
+}
+@if (open()) {
+  <div class="modal-back">
+    <section
+      class="modal editor-modal wizard-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="modal-title"
+      (keydown.tab)="trapFocus($event)"
+    >
+      <div class="wizard-heading">
+        <div>
+          <small>{{ editing() ? 'Edição' : 'Novo cadastro' }}</small>
+          <h3 id="modal-title">{{ editing() ? 'Editar perfil' : 'Adicionar pessoa' }}</h3>
+        </div>
+        <button type="button" aria-label="Fechar" (click)="close()" [disabled]="locked()">×</button>
+      </div>
+      <ol class="wizard-progress">
+        @for (title of steps(); track $index) {
+          <li [class.active]="$index === step()" [class.done]="$index < step()">
+            <span>{{ $index + 1 }}</span
+            ><small>{{ title }}</small>
+          </li>
+        }
+      </ol>
+      @if (error()) {
+        <div class="banner error" role="alert">{{ error() }}</div>
+      }
+      <form #editorForm (submit)="$event.preventDefault(); submit()">
+        <fieldset [disabled]="locked()">
+          <legend>{{ steps()[step()] }}</legend>
+          @switch (steps()[step()]) {
+            @case ('Papel e modalidade') {
+              <label class="field"
+                >Papel<select
+                  name="role"
+                  [(ngModel)]="draft.role"
+                  (ngModelChange)="roleOrModeChanged()"
+                >
+                  @for (role of commonRoles; track role) {
+                    <option [value]="role">{{ labels[role] }}</option>
+                  }
+                </select></label
+              ><label class="field"
+                >Modalidade<select
+                  name="mode"
+                  [(ngModel)]="draft.mode"
+                  (ngModelChange)="roleOrModeChanged()"
+                >
+                  <option value="complete">Cadastro completo</option>
+                  <option value="partial">Cadastro parcial</option>
+                </select></label
+              >
+            }
+            @case ('Credencial') {
+              <label class="field"
+                >Uso da credencial<select
+                  name="credentialMode"
+                  [(ngModel)]="draft.credentialMode"
+                  (ngModelChange)="credentialChanged()"
+                >
+                  <option value="new">Criar nova credencial</option>
+                  <option value="existing">Reutilizar credencial existente</option>
+                </select></label
+              ><label class="field"
+                >E-mail<input
+                  name="email"
+                  type="email"
+                  required
+                  maxlength="254"
+                  [(ngModel)]="draft.email"
+              /></label>
+              @if (draft.credentialMode === 'new') {
+                <label class="field"
+                  >Senha inicial<input
+                    name="initialPassword"
+                    type="password"
+                    required
+                    minlength="8"
+                    maxlength="128"
+                    autocomplete="new-password"
+                    [(ngModel)]="draft.initialPassword"
+                /></label>
+              } @else {
+                <p class="hint">
+                  A credencial existente será reutilizada e nenhuma senha será pedida ou alterada.
+                </p>
+              }
+            }
+            @case ('Dados pessoais') {
+              @if (editing()) {
+                <p class="hint">
+                  Papel fixo: {{ labels[draft.role] }}. Alterações compartilhadas valem para todos
+                  os papéis.
+                </p>
+              }
+              <div class="grid">
+                <label class="field"
+                  >Primeiro nome<input
+                    name="firstName"
+                    required
+                    maxlength="100"
+                    [(ngModel)]="draft.firstName" /></label
+                ><label class="field"
+                  >Nome do meio<input
+                    name="middleName"
+                    maxlength="100"
+                    [(ngModel)]="draft.middleName" /></label
+                ><label class="field"
+                  >Último nome<input
+                    name="lastName"
+                    required
+                    maxlength="100"
+                    [(ngModel)]="draft.lastName"
+                /></label>
+                @if (editing()) {
+                  <label class="field"
+                    >E-mail<input
+                      name="email"
+                      type="email"
+                      required
+                      maxlength="254"
+                      [(ngModel)]="draft.email"
+                  /></label>
+                }
+                <label class="field"
+                  >Data de nascimento<input
+                    name="birthday"
+                    type="date"
+                    required
+                    [(ngModel)]="draft.birthday"
+                /></label>
+              </div>
+            }
+            @case ('Endereço') {
+              <div class="grid">
+                <label class="field"
+                  >Logradouro<input
+                    name="street"
+                    required
+                    maxlength="160"
+                    [(ngModel)]="draft.street" /></label
+                ><label class="field"
+                  >Complemento / avenida<input
+                    name="avenue"
+                    required
+                    maxlength="160"
+                    [(ngModel)]="draft.avenue" /></label
+                ><label class="field"
+                  >Cidade<input
+                    name="city"
+                    required
+                    maxlength="120"
+                    [(ngModel)]="draft.city" /></label
+                ><label class="field"
+                  >CEP<input
+                    name="zip"
+                    required
+                    pattern="[0-9]{8}"
+                    maxlength="8"
+                    [(ngModel)]="draft.zip" /></label
+                ><label class="field"
+                  >Número<input
+                    name="number"
+                    type="number"
+                    min="0"
+                    step="1"
+                    required
+                    [(ngModel)]="draft.number" /></label
+                ><label class="field"
+                  >Estado<input
+                    name="addressState"
+                    required
+                    pattern="[A-Z]{2}"
+                    maxlength="2"
+                    [(ngModel)]="draft.addressState"
+                /></label>
+              </div>
+            }
+            @case ('Revisão') {
+              <div class="wizard-review">
+                <p>
+                  {{
+                    editing()
+                      ? 'Somente campos alterados. Senha e papel ficam fora da edição.'
+                      : 'Confira somente os dados deste registro.'
+                  }}
+                </p>
+                <dl>
+                  @for (entry of reviewEntries(); track entry.label) {
+                    <div>
+                      <dt>{{ entry.label }}</dt>
+                      <dd>{{ entry.value }}</dd>
+                    </div>
+                  }
+                </dl>
+              </div>
+            }
+            @default {
+              <div class="grid">
+                @if (draft.role === 'administrator' || draft.role === 'teacher') {
+                  <label class="field"
+                    >Graduação<input
+                      name="graduation"
+                      required
+                      maxlength="200"
+                      [(ngModel)]="draft.graduation"
+                  /></label>
+                }
+                @if (draft.role === 'teacher') {
+                  <label class="field"
+                    >Título acadêmico<input
+                      name="academicTitle"
+                      required
+                      maxlength="500"
+                      [(ngModel)]="draft.academicTitle"
+                  /></label>
+                }
+                @if (draft.role === 'student') {
+                  <label class="field"
+                    >Valor anual<input
+                      name="paymentYear"
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      required
+                      [(ngModel)]="draft.paymentYear"
+                    /><small class="muted">Valor monetário em BRL</small></label
+                  >
+                }
+                @if (
+                  draft.role === 'worker' ||
+                  draft.role === 'teacher' ||
+                  draft.role === 'administrator'
+                ) {
+                  <label class="field"
+                    >Salário<input
+                      name="salaryAmount"
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      required
+                      [(ngModel)]="draft.salaryAmount" /></label
+                  ><label class="field"
+                    >Moeda<select name="currency" [(ngModel)]="draft.currency">
+                      <option value="BRL">BRL</option>
+                      <option value="EUR">EUR</option>
+                      <option value="USD">USD</option>
+                    </select></label
+                  >
+                }
+                @if (draft.role === 'master') {
+                  <label class="field"
+                    >CNPJ<input name="cnpj" required pattern="[0-9]{14}" [(ngModel)]="draft.cnpj"
+                  /></label>
+                }
+              </div>
+            }
+          }
+        </fieldset>
+        <div class="wizard-actions">
+          @if (step() > 0) {
+            <button type="button" (click)="previous()" [disabled]="locked()">Voltar</button>
+          }
+          @if (step() < steps().length - 1) {
+            <button
+              type="button"
+              class="primary"
+              (click)="nextStep(editorForm)"
+              [disabled]="locked()"
+            >
+              Próxima etapa
+            </button>
+          } @else {
+            <button type="submit" [disabled]="locked()">
+              {{ busy() ? 'Salvando…' : editing() ? 'Atualizar cadastro' : 'Concluir cadastro' }}
+            </button>
+          }
+        </div>
+      </form>
+      @if (editing()) {
+        <section
+          class="recovery-panel"
+          [attr.data-recovery-state]="edit.state()"
+          aria-label="Confirmação das alterações"
+        >
+          <div role="status" aria-live="polite">
+            <strong>{{ edit.message() }}</strong>
+            <ul>
+              <li>Pessoa: {{ edit.personStatus() }}</li>
+              <li>Perfil: {{ edit.profileStatus() }}</li>
+            </ul>
+          </div>
+          <div class="row">
+            @if (edit.state() === 'partial_success' || edit.state() === 'unknown_result') {
+              <button type="button" (click)="check()">Conferir cadastro</button>
+            }
+            @if (edit.state() === 'partial_success' && edit.verified()) {
+              <button type="button" (click)="retry()">Retomar somente etapa pendente</button>
+            }
+            @if (edit.state() === 'conflict') {
+              <button type="button" (click)="check()">Recarregar base e revisar rascunho</button
+              ><button type="button" (click)="reviewConflict()" [disabled]="!edit.verified()">
+                Revisar alterações
+              </button>
+            }
+            @if (locked() && edit.state() !== 'saving' && edit.state() !== 'checking') {
+              <button type="button" (click)="close(true)">Descartar rascunho e fechar</button>
+            }
+          </div>
+        </section>
+      }
+    </section>
+  </div>
+}
+@if (action(); as member) {
+  <div class="modal-back">
+    <section
+      class="modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="action-title"
+      (keydown.tab)="trapFocus($event)"
+    >
+      <h3 id="action-title">
+        {{ actionKind() === 'inactive' ? 'Confirmar inativação' : 'Alterar vínculo' }}
+      </h3>
+      <p>O histórico pertinente será preservado. O papel não muda na edição do perfil.</p>
+      @if (actionKind() === 'change') {
+        <label class="field"
+          >Novo papel<select [(ngModel)]="newRole">
+            @for (role of commonRoles; track role) {
+              <option [value]="role">{{ labels[role] }}</option>
+            }
+          </select></label
+        >
+      }
+      <label class="field"
+        >Motivo<textarea [(ngModel)]="reason" required maxlength="500"></textarea>
+      </label>
+      @if (error()) {
+        <div class="banner error" role="alert">{{ error() }}</div>
+      }
+      <div class="row">
+        <button
+          type="button"
+          class="primary"
+          (click)="performAction()"
+          [disabled]="busy() || !reason.trim()"
+        >
+          {{
+            actionKind() === 'inactive' ? 'Confirmar inativação' : 'Adicionar novo papel'
+          }}</button
+        ><button type="button" (click)="action.set(null)" [disabled]="busy()">Cancelar</button>
+      </div>
+    </section>
+  </div>
+}

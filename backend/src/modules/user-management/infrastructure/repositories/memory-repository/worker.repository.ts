@@ -1,3 +1,4 @@
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import UserWorkerGateway from '../../../application/gateway/worker.gateway';
 import UserWorker from '@/modules/user-management/domain/entity/worker.entity';
 import { WorkerMapper, WorkerMapperProps } from '../../mapper/worker.mapper';
@@ -9,7 +10,9 @@ import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
  * Stores and manipulates worker records in memory.
  */
 export default class MemoryUserWorkerRepository implements UserWorkerGateway {
-  private _workerUsers: Map<string, Map<string, WorkerMapperProps>> = new Map();
+  private get _workerUsers(): Map<string, Map<string, WorkerMapperProps>> {
+    return this.database.collection('workerProfiles', () => new Map());
+  }
 
   /**
    * Creates a new in-memory repository.
@@ -20,7 +23,8 @@ export default class MemoryUserWorkerRepository implements UserWorkerGateway {
     workerRecords?: Array<{
       masterId: string;
       records: UserWorker[];
-    }>
+    }>,
+    private readonly database = new MemoryDatabase()
   ) {
     if (workerRecords) {
       for (const { masterId, records } of workerRecords) {

@@ -1,3 +1,4 @@
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import UserMasterGateway from '../../../application/gateway/master.gateway';
 import UserMaster from '@/modules/user-management/domain/entity/master.entity';
 import { MasterMapper, MasterMapperProps } from '../../mapper/master.mapper';
@@ -9,7 +10,9 @@ import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
  * Stores and manipulates master records in memory.
  */
 export default class MemoryUserMasterRepository implements UserMasterGateway {
-  private _masterUsers: Map<string, Map<string, MasterMapperProps>> = new Map();
+  private get _masterUsers(): Map<string, Map<string, MasterMapperProps>> {
+    return this.database.collection('masterProfiles', () => new Map());
+  }
 
   /**
    * Creates a new in-memory repository.
@@ -20,7 +23,8 @@ export default class MemoryUserMasterRepository implements UserMasterGateway {
     masterRecords?: Array<{
       masterId: string;
       records: UserMaster[];
-    }>
+    }>,
+    private readonly database = new MemoryDatabase()
   ) {
     if (masterRecords) {
       for (const { masterId, records } of masterRecords) {

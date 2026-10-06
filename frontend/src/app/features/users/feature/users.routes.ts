@@ -5,8 +5,7 @@ export const usersRoutes: Routes = [
   {
     path: '',
     providers: [provideUsersFeature()],
-    loadComponent: () =>
-      import('../pages/users-list/users-list.component').then((m) => m.UsersListComponent),
+    loadComponent: () => import('../pages/people/people.component').then((m) => m.PeopleComponent),
     // canActivate/canMatch podem entrar aqui (item #4 do seu relatório)
   },
 ];

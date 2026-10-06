@@ -15,7 +15,15 @@ export const routes: Routes = [
     component: AppLayoutComponent,
     canActivate: [sessionGuard],
     children: [
-      { path: '', pathMatch: 'full', redirectTo: 'users' },
+      {
+        path: 'profile',
+        data: { own: true },
+        loadComponent: () =>
+          import('./features/users/pages/people/people.component').then((m) => m.PeopleComponent),
+      },
+      { path: 'perfil', redirectTo: 'profile', pathMatch: 'full' },
+      { path: 'pessoas', redirectTo: 'users', pathMatch: 'full' },
+      { path: '', pathMatch: 'full', redirectTo: 'profile' },
       {
         path: 'users',
         loadChildren: () => import('./features/users/feature').then((m) => m.usersRoutes),

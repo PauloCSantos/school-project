@@ -1,3 +1,4 @@
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import UserAdministratorGateway from '../../../application/gateway/administrator.gateway';
 import UserAdministrator from '@/modules/user-management/domain/entity/administrator.entity';
 import {
@@ -14,8 +15,9 @@ import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 export default class MemoryUserAdministratorRepository
   implements UserAdministratorGateway
 {
-  private _administratorUsers: Map<string, Map<string, AdministratorMapperProps>> =
-    new Map();
+  private get _administratorUsers(): Map<string, Map<string, AdministratorMapperProps>> {
+    return this.database.collection('administratorProfiles', () => new Map());
+  }
 
   /**
    * Creates a new in-memory repository.
@@ -26,7 +28,8 @@ export default class MemoryUserAdministratorRepository
     administratorRecords?: Array<{
       masterId: string;
       records: UserAdministrator[];
-    }>
+    }>,
+    private readonly database = new MemoryDatabase()
   ) {
     if (administratorRecords) {
       for (const { masterId, records } of administratorRecords) {

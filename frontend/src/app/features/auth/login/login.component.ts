@@ -120,7 +120,10 @@ export class LoginComponent {
           this.auth.setSession(session);
           this.credentials.reset();
           this.options.set([]);
-          this.router.navigate(['/users'], { replaceUrl: true });
+          this.router.navigate(
+            [['master', 'administrator'].includes(session.context.role) ? '/users' : '/profile'],
+            { replaceUrl: true },
+          );
         },
         error: () =>
           this.error.set(
