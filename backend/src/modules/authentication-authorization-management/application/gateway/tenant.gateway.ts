@@ -1,6 +1,7 @@
 import Tenant from '../../domain/entity/tenant.entity';
 
 export default interface TenantGateway {
+  onMembershipChange?(listener: (organizationId: string, email: string) => void): void;
   create(tenant: Tenant): Promise<void>;
   find(id: string): Promise<Tenant | null>;
   findByEmail(email: string): Promise<Tenant[]>;

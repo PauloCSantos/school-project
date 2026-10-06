@@ -35,10 +35,22 @@ export default class FindSchedule
       FunctionCalledEnum.ADD,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.SCHEDULE,
+      FunctionCalledEnum.ADD,
+      { id },
+      token
+    );
 
     const response = await this._scheduleRepository.find(token.masterId, id);
     if (response) {
-      return ScheduleMapper.toObj(response);
+      return this.policiesService.scopeOutput
+        ? this.policiesService.scopeOutput(
+            ModulesNameEnum.SCHEDULE,
+            ScheduleMapper.toObj(response),
+            token
+          )
+        : ScheduleMapper.toObj(response);
     }
     return null;
   }

@@ -6,10 +6,7 @@ import {
 import EvaluationGateway from '@/modules/evaluation-note-attendance-management/application/gateway/evaluation.gateway';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import {
-  FunctionCalledEnum,
-  ModulesNameEnum,
-} from '@/modules/@shared/enums/enums';
+import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
 import { EvaluationMapper } from '@/modules/evaluation-note-attendance-management/infrastructure/mapper/evaluation.mapper';
 
 /**
@@ -18,8 +15,7 @@ import { EvaluationMapper } from '@/modules/evaluation-note-attendance-managemen
  * Retrieves evaluation records from the repository and maps them to the appropriate output format.
  */
 export default class FindAllEvaluation
-  implements
-    UseCaseInterface<FindAllEvaluationInputDto, FindAllEvaluationOutputDto>
+  implements UseCaseInterface<FindAllEvaluationInputDto, FindAllEvaluationOutputDto>
 {
   /** Repository for persisting and retrieving evaluation records */
   private readonly _evaluationRepository: EvaluationGateway;
@@ -51,9 +47,36 @@ export default class FindAllEvaluation
       FunctionCalledEnum.FIND_ALL,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.EVALUATION,
+      FunctionCalledEnum.FIND_ALL,
+      { offset, quantity },
+      token
+    );
 
-    const results = await this._evaluationRepository.findAll(token.masterId, quantity, offset);
+    const needsScope =
+      !!this.policiesService.hasResourceAuthorization &&
+      ['teacher', 'student'].includes(token.role);
+    let results = await this._evaluationRepository.findAll(
+      token.masterId,
+      needsScope ? Number.MAX_SAFE_INTEGER : quantity,
+      needsScope ? 0 : offset
+    );
 
-    return EvaluationMapper.toObjList(results)  
+    if (needsScope) {
+      results = await this.policiesService.scopeResources!(
+        ModulesNameEnum.EVALUATION,
+        results,
+        token
+      );
+      results = results.slice(offset ?? 0, (offset ?? 0) + (quantity ?? 10));
+    }
+    return this.policiesService.scopeOutput
+      ? this.policiesService.scopeOutput(
+          ModulesNameEnum.EVALUATION,
+          EvaluationMapper.toObjList(results),
+          token
+        )
+      : EvaluationMapper.toObjList(results);
   }
 }

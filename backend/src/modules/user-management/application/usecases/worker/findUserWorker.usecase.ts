@@ -31,6 +31,12 @@ export default class FindUserWorker
       FunctionCalledEnum.FIND,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.WORKER,
+      FunctionCalledEnum.FIND,
+      { id },
+      token
+    );
 
     const response = await this._userWorkerRepository.find(token.masterId, id);
 

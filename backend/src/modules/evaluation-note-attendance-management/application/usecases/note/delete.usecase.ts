@@ -45,6 +45,12 @@ export default class DeleteNote
       FunctionCalledEnum.DELETE,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.NOTE,
+      FunctionCalledEnum.DELETE,
+      { id },
+      token
+    );
 
     const note = await this._noteRepository.find(token.masterId, id);
     if (!note) throw new NoteNotFoundError(id);

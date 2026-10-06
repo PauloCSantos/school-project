@@ -29,6 +29,12 @@ export default class DeleteSubject
       FunctionCalledEnum.DELETE,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.SUBJECT,
+      FunctionCalledEnum.DELETE,
+      { id },
+      token
+    );
     const subject = await this._subjectRepository.find(token.masterId, id);
     if (!subject) throw new SubjectNotFoundError(id);
     subject.deactivate();

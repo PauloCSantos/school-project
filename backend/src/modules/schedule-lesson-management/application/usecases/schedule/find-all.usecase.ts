@@ -35,13 +35,36 @@ export default class FindAllSchedule
       FunctionCalledEnum.FIND_ALL,
       token
     );
-
-    const results = await this._scheduleRepository.findAll(
-      token.masterId,
-      quantity,
-      offset
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.SCHEDULE,
+      FunctionCalledEnum.FIND_ALL,
+      { quantity, offset },
+      token
     );
 
-    return ScheduleMapper.toObjList(results);
+    const needsScope =
+      !!this.policiesService.hasResourceAuthorization &&
+      ['teacher', 'student'].includes(token.role);
+    let results = await this._scheduleRepository.findAll(
+      token.masterId,
+      needsScope ? Number.MAX_SAFE_INTEGER : quantity,
+      needsScope ? 0 : offset
+    );
+
+    if (needsScope) {
+      results = await this.policiesService.scopeResources!(
+        ModulesNameEnum.SCHEDULE,
+        results,
+        token
+      );
+      results = results.slice(offset ?? 0, (offset ?? 0) + (quantity ?? 10));
+    }
+    return this.policiesService.scopeOutput
+      ? this.policiesService.scopeOutput(
+          ModulesNameEnum.SCHEDULE,
+          ScheduleMapper.toObjList(results),
+          token
+        )
+      : ScheduleMapper.toObjList(results);
   }
 }

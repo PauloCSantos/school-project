@@ -1,15 +1,9 @@
 import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
-import {
-  FindNoteInputDto,
-  FindNoteOutputDto,
-} from '../../dto/note-usecase.dto';
+import { FindNoteInputDto, FindNoteOutputDto } from '../../dto/note-usecase.dto';
 import NoteGateway from '@/modules/evaluation-note-attendance-management/application/gateway/note.gateway';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import {
-  FunctionCalledEnum,
-  ModulesNameEnum,
-} from '@/modules/@shared/enums/enums';
+import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
 import { NoteMapper } from '@/modules/evaluation-note-attendance-management/infrastructure/mapper/note.mapper';
 
 /**
@@ -50,11 +44,23 @@ export default class FindNote
       FunctionCalledEnum.FIND,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.NOTE,
+      FunctionCalledEnum.FIND,
+      { id },
+      token
+    );
 
     const response = await this._noteRepository.find(token.masterId, id);
 
     if (response) {
-      return NoteMapper.toObj(response)
+      return this.policiesService.scopeOutput
+        ? this.policiesService.scopeOutput(
+            ModulesNameEnum.NOTE,
+            NoteMapper.toObj(response),
+            token
+          )
+        : NoteMapper.toObj(response);
     }
 
     return null;

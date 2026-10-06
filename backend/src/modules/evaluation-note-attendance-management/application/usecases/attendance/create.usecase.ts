@@ -7,10 +7,7 @@ import AttendanceGateway from '@/modules/evaluation-note-attendance-management/a
 import Attendance from '@/modules/evaluation-note-attendance-management/domain/entity/attendance.entity';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import {
-  FunctionCalledEnum,
-  ModulesNameEnum,
-} from '@/modules/@shared/enums/enums';
+import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
 
 /**
  * Use case responsible for creating a new attendance record.
@@ -18,8 +15,7 @@ import {
  * Checks for attendance uniqueness and persists the record in the repository.
  */
 export default class CreateAttendance
-  implements
-    UseCaseInterface<CreateAttendanceInputDto, CreateAttendanceOutputDto>
+  implements UseCaseInterface<CreateAttendanceInputDto, CreateAttendanceOutputDto>
 {
   /** Repository for persisting and retrieving attendance records */
   private readonly _attendanceRepository: AttendanceGateway;
@@ -53,6 +49,12 @@ export default class CreateAttendance
       FunctionCalledEnum.CREATE,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.ATTENDANCE,
+      FunctionCalledEnum.CREATE,
+      { date, day, hour, lesson, studentsPresent },
+      token
+    );
     const attendance = new Attendance({
       date: new Date(date),
       day,
@@ -61,10 +63,7 @@ export default class CreateAttendance
       studentsPresent,
     });
 
-    const result = await this._attendanceRepository.create(
-      token.masterId,
-      attendance
-    );
+    const result = await this._attendanceRepository.create(token.masterId, attendance);
 
     return { id: result };
   }

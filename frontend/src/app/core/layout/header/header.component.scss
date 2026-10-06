@@ -90,3 +90,25 @@ header {
 .user-menu__dropdown button:hover {
   background: rgba(44, 62, 80, 0.08);
 }
+
+.context-badge {
+  max-width: min(46vw, 420px);
+  overflow-wrap: anywhere;
+  padding: 0.3rem 0.65rem;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 0.75rem;
+}
+@media (max-width: 600px) {
+  .header__left .app-name {
+    font-size: 1rem;
+  }
+  .header__left .logo {
+    display: none;
+  }
+  .context-badge {
+    max-width: 46vw;
+    border-radius: 8px;
+    font-size: 0.65rem;
+  }
+}

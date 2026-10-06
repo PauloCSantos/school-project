@@ -7,18 +7,19 @@ import { SKIP_AUTH } from '../../../core/interceptors/auth.interceptor';
 
 @Injectable({ providedIn: 'root' })
 export class LoginService {
-  private path: string = '/login';
+  private path = '/api/v1/auth';
   constructor(private http: HttpClient) {}
 
   discoverTenants(payload: LoginDiscoverRequest): Observable<LoginDiscoverResponse> {
-    return this.http.post<LoginDiscoverResponse>(this.path, payload, {
+    return this.http.post<LoginDiscoverResponse>(this.path + '/context-options', payload, {
       context: new HttpContext().set(SKIP_AUTH, true),
     });
   }
 
   createSession(payload: LoginSessionRequest): Observable<LoginSessionResponse> {
-    return this.http.post<LoginSessionResponse>(this.path, payload, {
+    return this.http.post<LoginSessionResponse>(this.path + '/sessions', payload, {
       context: new HttpContext().set(SKIP_AUTH, true),
+      withCredentials: true,
     });
   }
 }

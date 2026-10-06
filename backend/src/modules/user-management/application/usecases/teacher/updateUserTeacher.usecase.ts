@@ -45,6 +45,12 @@ export default class UpdateUserTeacher
       FunctionCalledEnum.UPDATE,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.TEACHER,
+      FunctionCalledEnum.UPDATE,
+      { id, name, address, email, birthday, graduation, salary, academicDegrees },
+      token
+    );
 
     const userTeacher = await this._userTeacherRepository.find(token.masterId, id);
     if (!userTeacher) throw new UserNotFoundError(RoleUsersEnum.TEACHER, id);

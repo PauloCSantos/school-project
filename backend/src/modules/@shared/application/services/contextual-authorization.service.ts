@@ -1,0 +1,235 @@
+import { TokenData, ModulesName, FunctionCalled } from '../../type/sharedTypes';
+import { AppError } from '../../errors/errors';
+import { ErrorKindEnum } from '../../enums/enums';
+import { AcessDeniedError } from '../errors/access-denied.error';
+import UserGateway from '@/modules/user-management/application/gateway/user.gateway';
+import TeacherGateway from '@/modules/user-management/application/gateway/teacher.gateway';
+import StudentGateway from '@/modules/user-management/application/gateway/student.gateway';
+type Resource = { id: { value: string }; [field: string]: any };
+type Gateway = { find(tenant: string, id: string): Promise<any> };
+const profileModules = new Set([
+  'master',
+  'administrator',
+  'teacher',
+  'student',
+  'worker',
+]);
+const scopedModules = new Set(['lesson', 'schedule', 'evaluation', 'note', 'attendance']);
+
+/** Resource authorization stays at the application boundary and resolves relations from shared gateways. */
+export class ContextualAuthorizationService {
+  private readonly resources = new Map<string, Gateway>();
+  constructor(
+    private readonly users: UserGateway,
+    private readonly teachers: TeacherGateway,
+    private readonly students: StudentGateway
+  ) {}
+  register(module: string, gateway: Gateway): void {
+    this.resources.set(module, gateway);
+  }
+  private notFound(): never {
+    throw new AppError(ErrorKindEnum.NOT_FOUND, 'NOT_FOUND', 'Recurso não encontrado.');
+  }
+  private async find(module: string, token: TokenData, id: string): Promise<Resource> {
+    if (typeof id !== 'string') return this.notFound();
+    const repo = this.resources.get(module);
+    if (!repo) throw new Error('Resource gateway not configured');
+    const resource = await repo.find(token.masterId, id);
+    if (!resource || resource.isActive === false || resource.isPending)
+      return this.notFound();
+    return resource;
+  }
+  private async identity(token: TokenData): Promise<string> {
+    const user = await this.users.findByEmail(token.email);
+    if (
+      !user ||
+      ('isActive' in user && user.isActive === false) ||
+      ('isPending' in user && user.isPending)
+    )
+      return this.notFound();
+    const profile =
+      token.role === 'teacher'
+        ? await this.teachers.findByBaseUserId(token.masterId, user.id.value)
+        : token.role === 'student'
+          ? await this.students.findByBaseUserId(token.masterId, user.id.value)
+          : null;
+    if (!profile || profile.isActive === false || profile.isPending)
+      return this.notFound();
+    return profile.id.value;
+  }
+  private async lesson(module: string, resource: any, token: TokenData): Promise<any> {
+    if (module === 'lesson') return resource;
+    if (module === 'note') {
+      const evaluation = await this.find('evaluation', token, resource.evaluation);
+      return this.find('lesson', token, evaluation.lesson);
+    }
+    return this.find('lesson', token, resource.lesson);
+  }
+  private async permitted(
+    module: string,
+    resource: any,
+    token: TokenData
+  ): Promise<boolean> {
+    if (token.role === 'master' || token.role === 'administrator') return true;
+    if (token.role !== 'teacher' && token.role !== 'student') return false;
+    const identity = await this.identity(token);
+    if (module === 'schedule') {
+      if (token.role === 'student') return resource.student === identity;
+      const lessons = await Promise.all(
+        resource.lessonsList.map((id: string) => this.find('lesson', token, id))
+      );
+      return lessons.some(lesson => lesson.teacher === identity);
+    }
+    const lesson = await this.lesson(module, resource, token);
+    if (token.role === 'teacher') return lesson.teacher === identity;
+    if (!lesson.studentsList.includes(identity)) return false;
+    return module !== 'note' || resource.student === identity;
+  }
+
+  async authorize(
+    module: ModulesName,
+    action: FunctionCalled,
+    input: any,
+    token: TokenData
+  ): Promise<void> {
+    if (profileModules.has(module)) {
+      if (token.role === 'master' || token.role === 'administrator') return;
+      if (String(module) !== String(token.role) || !['find', 'update'].includes(action))
+        throw new AcessDeniedError('Perfil fora da identidade autorizada.');
+      const profile = await this.find(module, token, input.id);
+      const user = await this.users.findByEmail(token.email);
+      if (!user || profile.userId !== user.id.value) return this.notFound();
+      if (input.email !== undefined && input.email !== token.email)
+        throw new AcessDeniedError('Identidade não pode ser substituída.');
+      return;
+    }
+    if (module === 'subject' || module === 'curriculum') {
+      if (input.id) await this.find(module, token, input.id);
+      for (const field of ['subjectsList', 'newSubjectsList', 'subjectsListToRemove']) {
+        if (Array.isArray(input[field]))
+          for (const id of input[field]) await this.find('subject', token, id);
+      }
+      return;
+    }
+    if (!scopedModules.has(module) || action === 'findAll') return;
+    const current = input.id ? await this.find(module, token, input.id) : null;
+    if (current && !(await this.permitted(module, current, token)))
+      return this.notFound();
+    if (token.role === 'student' && action !== 'find')
+      throw new AcessDeniedError('Ação não permitida.');
+    // Validate every relationship supplied, including retargeting during an update.
+    const refs: Record<string, string> = {
+      lesson: 'lesson',
+      evaluation: 'evaluation',
+      student: 'student',
+      teacher: 'teacher',
+      subject: 'subject',
+      curriculum: 'curriculum',
+    };
+    for (const [field, target] of Object.entries(refs))
+      if (input[field] !== undefined) await this.find(target, token, input[field]);
+    for (const field of [
+      'studentsList',
+      'newStudentsList',
+      'studentsListToRemove',
+      'studentsPresent',
+      'newStudentsPresent',
+      'studentsToRemove',
+    ]) {
+      if (Array.isArray(input[field]))
+        for (const id of input[field]) await this.find('student', token, id);
+    }
+    for (const field of ['lessonsList', 'newLessonsList', 'lessonsListToRemove']) {
+      if (Array.isArray(input[field]))
+        for (const id of input[field]) {
+          const lesson = await this.find('lesson', token, id);
+          if (token.role === 'teacher' && lesson.teacher !== (await this.identity(token)))
+            return this.notFound();
+        }
+    }
+    if (token.role === 'teacher') {
+      // Avoid mutating an entity while evaluating proposed relations.
+      const proposed = {
+        lesson: input.lesson ?? current?.lesson,
+        evaluation: input.evaluation ?? current?.evaluation,
+        teacher: input.teacher ?? current?.teacher,
+        student: input.student ?? current?.student,
+        studentsList: input.studentsList ?? current?.studentsList,
+        lessonsList: input.lessonsList ?? current?.lessonsList,
+      };
+      if (!(await this.permitted(module, proposed, token))) return this.notFound();
+      if (input.teacher !== undefined && input.teacher !== (await this.identity(token)))
+        throw new AcessDeniedError('Professor fora da atuação.');
+    }
+    if (
+      ['evaluation', 'attendance'].includes(module) &&
+      (input.lesson !== undefined || input.studentsPresent || input.newStudentsList)
+    ) {
+      const lesson = await this.find('lesson', token, input.lesson ?? current?.lesson);
+      for (const id of [
+        ...(input.studentsPresent ?? []),
+        ...(input.newStudentsList ?? []),
+      ])
+        if (!lesson.studentsList.includes(id)) return this.notFound();
+    }
+    if (module === 'note') {
+      const evaluation = await this.find(
+        'evaluation',
+        token,
+        input.evaluation ?? current?.evaluation
+      );
+      const lesson = await this.find('lesson', token, evaluation.lesson);
+      if (!lesson.studentsList.includes(input.student ?? current?.student))
+        return this.notFound();
+    }
+  }
+
+  async filter(module: ModulesName, resources: any[], token: TokenData): Promise<any[]> {
+    const result = [];
+    for (const resource of resources) {
+      try {
+        if (
+          resource.isActive !== false &&
+          !resource.isPending &&
+          (await this.permitted(module, resource, token))
+        )
+          result.push(resource);
+      } catch (error) {
+        if (!(error instanceof AppError) || error.kind !== ErrorKindEnum.NOT_FOUND)
+          throw error;
+      }
+    }
+    return result;
+  }
+  async output(module: ModulesName, value: any, token: TokenData): Promise<any> {
+    if (
+      !scopedModules.has(module) ||
+      !value ||
+      !['teacher', 'student'].includes(token.role)
+    )
+      return value;
+    if (Array.isArray(value))
+      return Promise.all(value.map(item => this.output(module, item, token)));
+    const result = { ...value };
+    const identity = await this.identity(token);
+    if (token.role === 'student') {
+      if (Array.isArray(result.studentsList))
+        result.studentsList = result.studentsList.filter((id: string) => id === identity);
+      if (Array.isArray(result.studentsPresent))
+        result.studentsPresent = result.studentsPresent.filter(
+          (id: string) => id === identity
+        );
+    }
+    if (
+      module === 'schedule' &&
+      token.role === 'teacher' &&
+      Array.isArray(result.lessonsList)
+    ) {
+      const allowed = [];
+      for (const id of result.lessonsList)
+        if ((await this.find('lesson', token, id)).teacher === identity) allowed.push(id);
+      result.lessonsList = allowed;
+    }
+    return result;
+  }
+}

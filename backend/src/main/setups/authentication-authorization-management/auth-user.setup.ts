@@ -1,3 +1,5 @@
+import { ContextualSessionService } from '@/modules/authentication-authorization-management/application/services/contextual-session.service';
+import { SessionRoute } from '@/modules/authentication-authorization-management/interface/route/session.route';
 import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
 import CreateAuthUser from '@/modules/authentication-authorization-management/application/usecases/authUser/create-user.usecase';
 import DeleteAuthUser from '@/modules/authentication-authorization-management/application/usecases/authUser/delete-user.usecase';
@@ -38,6 +40,13 @@ export default function initializeAuthUser(
   workerFacade: WorkerFacadeInterface,
   isProd: boolean
 ): void {
+  const sessions = new ContextualSessionService(
+    authUserRepository,
+    tenantRepository,
+    tokenService.signingSecret
+  );
+  sessions.bind(tokenService);
+  new SessionRoute(express, sessions).routes();
   const createAuthUser = new CreateAuthUser(
     authUserRepository,
     tenantRepository,

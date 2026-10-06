@@ -36,6 +36,12 @@ export default class DeleteLesson
       FunctionCalledEnum.REMOVE,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.LESSON,
+      FunctionCalledEnum.REMOVE,
+      { id },
+      token
+    );
 
     const lesson = await this._lessonRepository.find(token.masterId, id);
     if (!lesson) throw new LessonNotFoundError(id);

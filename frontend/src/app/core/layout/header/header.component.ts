@@ -13,7 +13,10 @@ import { AuthService } from '../../services/auth.service';
 export class HeaderComponent {
   menuOpen = signal(false);
 
-  constructor(private router: Router, private authService: AuthService) {}
+  constructor(
+    private router: Router,
+    public authService: AuthService,
+  ) {}
 
   toggleMenu() {
     this.menuOpen.update((v) => !v);
@@ -42,9 +45,15 @@ export class HeaderComponent {
     this.router.navigate(['/users']);
   }
 
+  changeContext() {
+    this.closeMenu();
+    this.authService.logout().subscribe();
+    this.router.navigate(['/login'], { replaceUrl: true });
+  }
+
   logout() {
     this.closeMenu();
-    this.authService.logout();
+    this.authService.logout().subscribe();
     this.router.navigate(['/login'], { replaceUrl: true });
   }
 }

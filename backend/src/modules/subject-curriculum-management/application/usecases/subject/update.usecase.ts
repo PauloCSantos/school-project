@@ -29,6 +29,12 @@ export default class UpdateSubject
       FunctionCalledEnum.UPDATE,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.SUBJECT,
+      FunctionCalledEnum.UPDATE,
+      { id, name, description },
+      token
+    );
 
     const subject = await this._subjectRepository.find(token.masterId, id);
     if (!subject) throw new SubjectNotFoundError(id);

@@ -33,6 +33,12 @@ export default class RemoveTime
       FunctionCalledEnum.REMOVE,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.LESSON,
+      FunctionCalledEnum.REMOVE,
+      { id, timesListToRemove },
+      token
+    );
 
     const lesson = await this._lessonRepository.find(token.masterId, id);
     if (!lesson) throw new LessonNotFoundError(id);

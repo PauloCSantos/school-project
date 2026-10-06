@@ -8,10 +8,7 @@ import Subject from '@/modules/subject-curriculum-management/domain/entity/subje
 import SubjectGateway from '@/modules/subject-curriculum-management/application/gateway/subject.gateway';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import {
-  FunctionCalledEnum,
-  ModulesNameEnum,
-} from '@/modules/@shared/enums/enums';
+import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
 
 export default class CreateSubject
   implements UseCaseInterface<CreateSubjectInputDto, CreateSubjectOutputDto>
@@ -33,16 +30,19 @@ export default class CreateSubject
       FunctionCalledEnum.CREATE,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.SUBJECT,
+      FunctionCalledEnum.CREATE,
+      { name, description },
+      token
+    );
 
     const subject = new Subject({
       name,
       description,
     });
 
-    const result = await this._subjectRepository.create(
-      token.masterId,
-      subject
-    );
+    const result = await this._subjectRepository.create(token.masterId, subject);
 
     return { id: result };
   }

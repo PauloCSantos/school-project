@@ -6,10 +6,7 @@ import {
 import EvaluationGateway from '@/modules/evaluation-note-attendance-management/application/gateway/evaluation.gateway';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import {
-  FunctionCalledEnum,
-  ModulesNameEnum,
-} from '@/modules/@shared/enums/enums';
+import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
 import { EvaluationMapper } from '@/modules/evaluation-note-attendance-management/infrastructure/mapper/evaluation.mapper';
 
 /**
@@ -18,8 +15,7 @@ import { EvaluationMapper } from '@/modules/evaluation-note-attendance-managemen
  * Retrieves evaluation information from the repository and maps it to the appropriate output format.
  */
 export default class FindEvaluation
-  implements
-    UseCaseInterface<FindEvaluationInputDto, FindEvaluationOutputDto | null>
+  implements UseCaseInterface<FindEvaluationInputDto, FindEvaluationOutputDto | null>
 {
   /** Repository for persisting and retrieving evaluation records */
   private readonly _evaluationRepository: EvaluationGateway;
@@ -51,11 +47,23 @@ export default class FindEvaluation
       FunctionCalledEnum.FIND,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.EVALUATION,
+      FunctionCalledEnum.FIND,
+      { id },
+      token
+    );
 
     const response = await this._evaluationRepository.find(token.masterId, id);
 
     if (response) {
-      return EvaluationMapper.toObj(response)
+      return this.policiesService.scopeOutput
+        ? this.policiesService.scopeOutput(
+            ModulesNameEnum.EVALUATION,
+            EvaluationMapper.toObj(response),
+            token
+          )
+        : EvaluationMapper.toObj(response);
     }
 
     return null;

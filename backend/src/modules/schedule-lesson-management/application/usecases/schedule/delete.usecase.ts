@@ -35,6 +35,12 @@ export default class DeleteSchedule
       FunctionCalledEnum.DELETE,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.SCHEDULE,
+      FunctionCalledEnum.DELETE,
+      { id },
+      token
+    );
 
     const schedule = await this._scheduleRepository.find(token.masterId, id);
     if (!schedule) throw new ScheduleNotFoundError(id);

@@ -9,6 +9,7 @@ export interface HttpRequest<P = any, Q = any, B = any, H = any> {
 }
 
 export interface HttpResponseData {
+  headers?: Record<string, string | string[]>;
   statusCode: number;
   body: any;
 }
@@ -30,30 +31,22 @@ export interface HttpController<P = any, Q = any, B = any, H = any> {
 export interface HttpServer {
   get(
     path: string,
-    handler: (
-      req: HttpRequest<any, any, any, any>
-    ) => Promise<HttpResponseData>,
+    handler: (req: HttpRequest<any, any, any, any>) => Promise<HttpResponseData>,
     middlewares: HttpMiddleware<any, any, any, any>[]
   ): void;
   post(
     path: string,
-    handler: (
-      req: HttpRequest<any, any, any, any>
-    ) => Promise<HttpResponseData>,
+    handler: (req: HttpRequest<any, any, any, any>) => Promise<HttpResponseData>,
     middlewares: HttpMiddleware<any, any, any, any>[]
   ): void;
   patch(
     path: string,
-    handler: (
-      req: HttpRequest<any, any, any, any>
-    ) => Promise<HttpResponseData>,
+    handler: (req: HttpRequest<any, any, any, any>) => Promise<HttpResponseData>,
     middlewares: HttpMiddleware<any, any, any, any>[]
   ): void;
   delete(
     path: string,
-    handler: (
-      req: HttpRequest<any, any, any, any>
-    ) => Promise<HttpResponseData>,
+    handler: (req: HttpRequest<any, any, any, any>) => Promise<HttpResponseData>,
     middlewares: HttpMiddleware<any, any, any, any>[]
   ): void;
 }

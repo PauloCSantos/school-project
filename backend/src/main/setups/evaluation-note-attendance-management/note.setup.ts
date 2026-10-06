@@ -20,6 +20,7 @@ export default function initializeNote(
   isProd: boolean
 ): void {
   const noteRepository = new MemoryNoteRepository();
+  policiesService.registerResource('note', noteRepository);
 
   const createNoteUsecase = new CreateNote(noteRepository, policiesService);
   const findNoteUsecase = new FindNote(noteRepository, policiesService);

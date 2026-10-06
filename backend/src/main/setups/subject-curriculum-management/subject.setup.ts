@@ -20,6 +20,7 @@ export default function initializeSubject(
   isProd: boolean
 ): void {
   const subjectRepository = new MemorySubjectRepository();
+  policiesService.registerResource('subject', subjectRepository);
 
   const createSubjectUsecase = new CreateSubject(subjectRepository, policiesService);
   const findSubjectUsecase = new FindSubject(subjectRepository, policiesService);

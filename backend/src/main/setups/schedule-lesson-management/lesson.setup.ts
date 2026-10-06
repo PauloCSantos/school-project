@@ -26,6 +26,7 @@ export default function initializeLesson(
   isProd: boolean
 ): void {
   const lessonRepository = new MemoryLessonRepository();
+  policiesService.registerResource('lesson', lessonRepository);
 
   const createLessonUsecase = new CreateLesson(lessonRepository, policiesService);
   const findLessonUsecase = new FindLesson(lessonRepository, policiesService);

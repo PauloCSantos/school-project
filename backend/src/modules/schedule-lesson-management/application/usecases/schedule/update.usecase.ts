@@ -32,7 +32,13 @@ export default class UpdateSchedule
   ): Promise<UpdateScheduleOutputDto> {
     await this.policiesService.verifyPolicies(
       ModulesNameEnum.SCHEDULE,
-      FunctionCalledEnum.ADD,
+      FunctionCalledEnum.UPDATE,
+      token
+    );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.SCHEDULE,
+      FunctionCalledEnum.UPDATE,
+      { id, curriculum },
       token
     );
 

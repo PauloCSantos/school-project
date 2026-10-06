@@ -43,7 +43,13 @@ export default class UpdateNote
   ): Promise<UpdateNoteOutputDto> {
     await this.policiesService.verifyPolicies(
       ModulesNameEnum.NOTE,
-      FunctionCalledEnum.DELETE,
+      FunctionCalledEnum.UPDATE,
+      token
+    );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.NOTE,
+      FunctionCalledEnum.UPDATE,
+      { id, evaluation, note, student },
       token
     );
 

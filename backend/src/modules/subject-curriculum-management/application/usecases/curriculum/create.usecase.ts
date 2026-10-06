@@ -7,14 +7,10 @@ import Curriculum from '@/modules/subject-curriculum-management/domain/entity/cu
 import CurriculumGateway from '@/modules/subject-curriculum-management/application/gateway/curriculum.gateway';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import {
-  FunctionCalledEnum,
-  ModulesNameEnum,
-} from '@/modules/@shared/enums/enums';
+import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
 
 export default class CreateCurriculum
-  implements
-    UseCaseInterface<CreateCurriculumInputDto, CreateCurriculumOutputDto>
+  implements UseCaseInterface<CreateCurriculumInputDto, CreateCurriculumOutputDto>
 {
   private _curriculumRepository: CurriculumGateway;
 
@@ -33,6 +29,12 @@ export default class CreateCurriculum
       FunctionCalledEnum.CREATE,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.CURRICULUM,
+      FunctionCalledEnum.CREATE,
+      { name, subjectsList, yearsToComplete },
+      token
+    );
 
     const curriculum = new Curriculum({
       name,
@@ -40,10 +42,7 @@ export default class CreateCurriculum
       yearsToComplete,
     });
 
-    const result = await this._curriculumRepository.create(
-      token.masterId,
-      curriculum
-    );
+    const result = await this._curriculumRepository.create(token.masterId, curriculum);
 
     return { id: result };
   }

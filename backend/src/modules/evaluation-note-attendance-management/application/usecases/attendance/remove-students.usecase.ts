@@ -49,6 +49,12 @@ export default class RemoveStudents
       FunctionCalledEnum.REMOVE,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.ATTENDANCE,
+      FunctionCalledEnum.REMOVE,
+      { id, studentsListToRemove },
+      token
+    );
 
     const attendance = await this._attendanceRepository.find(token.masterId, id);
 

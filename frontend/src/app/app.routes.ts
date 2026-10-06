@@ -1,3 +1,4 @@
+import { sessionGuard } from './core/guards/session.guard';
 import { Routes } from '@angular/router';
 import { MainLayoutComponent } from './features/auth/main-layout/main-layout.component';
 import { LoginComponent } from './features/auth/login/login.component';
@@ -8,18 +9,11 @@ import { provideUsersFeature } from './features/users/users.providers';
 
 export const routes: Routes = [
   { path: 'register', component: RegisterTenantComponent, canActivate: [loginRedirectGuard] },
-  {
-    path: '',
-    component: MainLayoutComponent,
-    canActivate: [loginRedirectGuard],
-    children: [
-      { path: 'login', component: LoginComponent },
-      { path: '', redirectTo: 'login', pathMatch: 'full' },
-    ],
-  },
+  { path: 'login', component: LoginComponent, canActivate: [loginRedirectGuard] },
   {
     path: '',
     component: AppLayoutComponent,
+    canActivate: [sessionGuard],
     children: [
       { path: '', pathMatch: 'full', redirectTo: 'users' },
       {

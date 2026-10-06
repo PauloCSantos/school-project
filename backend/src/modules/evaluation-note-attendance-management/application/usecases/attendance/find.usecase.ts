@@ -6,10 +6,7 @@ import {
 import AttendanceGateway from '@/modules/evaluation-note-attendance-management/application/gateway/attendance.gateway';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import {
-  FunctionCalledEnum,
-  ModulesNameEnum,
-} from '@/modules/@shared/enums/enums';
+import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
 import { AttendanceMapper } from '@/modules/evaluation-note-attendance-management/infrastructure/mapper/attendance.mapper';
 
 /**
@@ -18,8 +15,7 @@ import { AttendanceMapper } from '@/modules/evaluation-note-attendance-managemen
  * Retrieves attendance information from the repository and maps it to the appropriate output format.
  */
 export default class FindAttendance
-  implements
-    UseCaseInterface<FindAttendanceInputDto, FindAttendanceOutputDto | null>
+  implements UseCaseInterface<FindAttendanceInputDto, FindAttendanceOutputDto | null>
 {
   /** Repository for persisting and retrieving attendance records */
   private readonly _attendanceRepository: AttendanceGateway;
@@ -51,11 +47,23 @@ export default class FindAttendance
       FunctionCalledEnum.FIND,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.ATTENDANCE,
+      FunctionCalledEnum.FIND,
+      { id },
+      token
+    );
 
     const response = await this._attendanceRepository.find(token.masterId, id);
 
     if (response) {
-      return AttendanceMapper.toObj(response)
+      return this.policiesService.scopeOutput
+        ? this.policiesService.scopeOutput(
+            ModulesNameEnum.ATTENDANCE,
+            AttendanceMapper.toObj(response),
+            token
+          )
+        : AttendanceMapper.toObj(response);
     }
 
     return null;
