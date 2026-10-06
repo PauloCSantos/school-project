@@ -3,7 +3,7 @@ export function isNotEmpty(value: string): boolean {
 }
 
 export function isAlpha(value: string): boolean {
-  return typeof value === 'string' && /^[a-zA-Z\s]+$/.test(value);
+  return typeof value === 'string' && /^[\p{L}\p{M}\s]+$/u.test(value);
 }
 
 export function maxLengthInclusive(value: string, maxlen: number): boolean {
@@ -31,9 +31,7 @@ export function validEmail(value: string): boolean {
 }
 
 export function validDate(value: Date): boolean {
-  return (
-    value instanceof Date && !isNaN(value.getTime()) && value <= new Date()
-  );
+  return value instanceof Date && !isNaN(value.getTime()) && value <= new Date();
 }
 
 export function validCNPJ(value: string): boolean {
@@ -46,9 +44,7 @@ export function validCNPJ(value: string): boolean {
 export function validId(value: string): boolean {
   return (
     typeof value === 'string' &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[4][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-      value
-    )
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[4][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
   );
 }
 
@@ -57,10 +53,7 @@ export function areAllValuesUnique(arr: string[]): boolean {
 }
 
 export function validHour24h(value: string): boolean {
-  return (
-    typeof value === 'string' &&
-    /^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$/.test(value)
-  );
+  return typeof value === 'string' && /^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$/.test(value);
 }
 
 export function validDay(value: string): boolean {

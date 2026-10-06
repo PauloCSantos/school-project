@@ -1,3 +1,6 @@
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
+import { PeopleService } from '@/modules/user-management/application/services/people.service';
+import { PeopleRoute } from '@/modules/user-management/interface/route/people.route';
 import { ContextualAuthorizationService } from '@/modules/@shared/application/services/contextual-authorization.service';
 import { config, isProd } from '@/main/config/env';
 import { ExpressAdapter } from '@/modules/@shared/infraestructure/http/express.adapter';
@@ -37,22 +40,30 @@ import MemoryTenantRepository from '@/modules/authentication-authorization-manag
 
 async function startServer() {
   const appCfg = config;
-  const expressHttp = new ExpressAdapter();
+  const database = new MemoryDatabase();
+  const expressHttp = new ExpressAdapter(database);
   const tokenService = tokenInstance(appCfg.jwt.secret);
 
   const authUserService = new AuthUserService();
   const policiesService = new PoliciesService();
-  const userRepository = new MemoryUserRepository();
+  const userRepository = new MemoryUserRepository(undefined, database);
 
   const userService = new UserService(userRepository);
-  const authUserRepository = new MemoryAuthUserRepository(authUserService);
+  const authUserRepository = new MemoryAuthUserRepository(
+    authUserService,
+    undefined,
+    database
+  );
   const emailValidatorService = new EmailAuthValidatorService(authUserRepository);
 
-  const userMasterRepository = new MemoryUserMasterRepository();
-  const userAdministratorRepository = new MemoryUserAdministratorRepository();
-  const userTeacherRepository = new MemoryUserTeacherRepository();
-  const userStudentRepository = new MemoryUserStudentRepository();
-  const userWorkerRepository = new MemoryUserWorkerRepository();
+  const userMasterRepository = new MemoryUserMasterRepository(undefined, database);
+  const userAdministratorRepository = new MemoryUserAdministratorRepository(
+    undefined,
+    database
+  );
+  const userTeacherRepository = new MemoryUserTeacherRepository(undefined, database);
+  const userStudentRepository = new MemoryUserStudentRepository(undefined, database);
+  const userWorkerRepository = new MemoryUserWorkerRepository(undefined, database);
 
   const resourceAuthorization = new ContextualAuthorizationService(
     userRepository,
@@ -69,7 +80,7 @@ async function startServer() {
   })) {
     policiesService.registerResource(module, gateway);
   }
-  const tenantRepository = new MemoryTenantRepository();
+  const tenantRepository = new MemoryTenantRepository([], database);
   const tenantService = new TenantService(tenantRepository);
 
   const masterFacade = MasterFacadeFactory.create(
@@ -104,6 +115,14 @@ async function startServer() {
     userService
   );
 
+  const people = new PeopleService(
+    database,
+    authUserRepository,
+    tenantRepository,
+    authUserService,
+    tokenService
+  );
+  new PeopleRoute(expressHttp, people).routes();
   initializeUserMaster(
     expressHttp,
     tokenService,

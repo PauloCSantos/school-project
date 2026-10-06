@@ -43,9 +43,13 @@ export class ContextualSessionService {
   ) {
     if (!Number.isFinite(refreshLifetimeMs) || refreshLifetimeMs <= 0)
       throw new Error('Invalid refresh lifetime');
-    tenants.onMembershipChange?.((organizationId, email) => {
+    tenants.onMembershipChange?.((organizationId, email, role) => {
       for (const session of this.sessions.values())
-        if (session.organizationId === organizationId && session.email === email)
+        if (
+          session.organizationId === organizationId &&
+          session.email === email &&
+          (role === undefined || role === session.role)
+        )
           session.revoked = true;
     });
   }
@@ -67,11 +71,12 @@ export class ContextualSessionService {
       throw new SessionError(403, 'Contexto indisponível.');
     return {
       credential,
-      membership: JSON.stringify(members.map(m => ({ role: m.role, state: m.state }))),
+      membership: JSON.stringify({ role: member.role, state: member.state }),
     };
   }
 
   async discover(email: string, password: string) {
+    email = email.trim().toLowerCase();
     await this.authenticate(email, password);
     const tenants = await this.tenants.findByEmail(email);
     return {
@@ -103,6 +108,7 @@ export class ContextualSessionService {
   }
 
   async create(email: string, password: string, organizationId: string, role: RoleUsers) {
+    email = email.trim().toLowerCase();
     await this.authenticate(email, password);
     return this.createFor(email, organizationId, role);
   }

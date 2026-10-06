@@ -1,3 +1,4 @@
+import { MemoryDatabase } from '../memory/memory-database';
 import express, { Application, Request, Response } from 'express';
 import cors, { CorsOptions } from 'cors';
 import { sessionOrigins } from '@/modules/authentication-authorization-management/interface/route/session.route';
@@ -11,7 +12,8 @@ import {
 const corsOptions: CorsOptions = {
   origin: sessionOrigins(),
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'If-Match', 'Idempotency-Key'],
+  exposedHeaders: ['ETag', 'X-Request-Id'],
   credentials: true,
   optionsSuccessStatus: 204,
 };
@@ -22,12 +24,15 @@ const corsOptions: CorsOptions = {
 export class ExpressAdapter implements HttpServer {
   private readonly app: Application;
 
-  constructor() {
+  constructor(private readonly database?: MemoryDatabase) {
     this.app = express();
+    this.app.set('query parser', 'simple');
     this.app.use(cors(corsOptions));
     this.app.options('*', cors(corsOptions));
 
-    this.app.use(express.json());
+    this.app.use(
+      express.json({ type: ['application/json', 'application/merge-patch+json'] })
+    );
   }
 
   get(
@@ -73,6 +78,8 @@ export class ExpressAdapter implements HttpServer {
         body: req.body,
         headers: req.headers,
       };
+      if (httpReq.body && typeof httpReq.body.email === 'string')
+        httpReq.body.email = httpReq.body.email.trim().toLowerCase();
       let idx = -1;
 
       const runner = async (): Promise<HttpResponseData> => {
@@ -83,7 +90,10 @@ export class ExpressAdapter implements HttpServer {
         return handler(httpReq);
       };
 
-      runner()
+      (this.database
+        ? this.database.write(runner, response => response.statusCode < 400)
+        : runner()
+      )
         .then(response => {
           if (response.headers) res.set(response.headers);
           if (response.statusCode === 204) res.status(204).end();

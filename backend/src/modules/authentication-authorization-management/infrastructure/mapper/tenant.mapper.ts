@@ -27,7 +27,7 @@ export class TenantMapper {
     const tenantUsers = Array.from(input.tenantUserRolesMap.entries()).flatMap(
       ([email, roles]) =>
         roles.map(r => ({
-          email,
+          email: email.trim().toLowerCase(),
           role: r.role,
           state: r.state,
         }))

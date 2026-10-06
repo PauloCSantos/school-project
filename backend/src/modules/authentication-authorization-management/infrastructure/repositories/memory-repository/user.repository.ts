@@ -1,3 +1,5 @@
+import { ConflictError } from '@/modules/@shared/application/errors/conflict.error';
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import AuthUser from '@/modules/authentication-authorization-management/domain/entity/user.entity';
 import AuthUserGateway from '../../../application/gateway/user.gateway';
 import { AuthUserServiceInterface } from '@/modules/authentication-authorization-management/domain/service/interface/user-entity-service.interface';
@@ -10,7 +12,9 @@ import { AuthUserNotFoundError } from '@/modules/authentication-authorization-ma
  * Useful for testing and development purposes.
  */
 export default class MemoryAuthUserRepository implements AuthUserGateway {
-  private _authUsers: Map<string, AuthUserMapperProps> = new Map();
+  private get _authUsers(): Map<string, AuthUserMapperProps> {
+    return this.database.collection('credentials', () => new Map());
+  }
 
   /**
    * Creates a new in-memory repository.
@@ -18,11 +22,15 @@ export default class MemoryAuthUserRepository implements AuthUserGateway {
    */
   constructor(
     private readonly authUserService: AuthUserServiceInterface,
-    authUsers?: AuthUser[]
+    authUsers?: AuthUser[],
+    private readonly database = new MemoryDatabase()
   ) {
     if (authUsers) {
       for (const user of authUsers) {
-        this._authUsers.set(user.email, AuthUserMapper.toObj(user));
+        this._authUsers.set(user.email.trim().toLowerCase(), {
+          ...AuthUserMapper.toObj(user),
+          email: user.email.trim().toLowerCase(),
+        });
       }
     }
   }
@@ -33,7 +41,7 @@ export default class MemoryAuthUserRepository implements AuthUserGateway {
    * @returns Promise resolving to the found AuthUser or null if not found
    */
   async find(email: string): Promise<AuthUser | null> {
-    const obj = this._authUsers.get(email);
+    const obj = this._authUsers.get(email.trim().toLowerCase());
     return obj ? AuthUserMapper.toInstance(obj, this.authUserService) : null;
   }
 
@@ -43,8 +51,10 @@ export default class MemoryAuthUserRepository implements AuthUserGateway {
    * @returns Promise resolving to an object containing the email and masterId of the created user
    */
   async create(authUser: AuthUser): Promise<{ email: string }> {
-    this._authUsers.set(authUser.email, AuthUserMapper.toObj(authUser));
-    return { email: authUser.email };
+    const email = authUser.email.trim().toLowerCase();
+    if (this._authUsers.has(email)) throw new ConflictError('Email already in use');
+    this._authUsers.set(email, { ...AuthUserMapper.toObj(authUser), email });
+    return { email };
   }
 
   /**
@@ -55,10 +65,18 @@ export default class MemoryAuthUserRepository implements AuthUserGateway {
    * @throws Error if the user is not found
    */
   async update(authUser: AuthUser, email: string): Promise<AuthUser> {
-    if (!this._authUsers.has(email)) {
+    if (!this._authUsers.has(email.trim().toLowerCase())) {
       throw new AuthUserNotFoundError(email);
     }
-    this._authUsers.set(email, AuthUserMapper.toObj(authUser));
+    if (email.trim().toLowerCase() !== authUser.email.trim().toLowerCase()) {
+      if (this._authUsers.has(authUser.email.trim().toLowerCase()))
+        throw new ConflictError('Email already in use');
+      this._authUsers.delete(email.trim().toLowerCase());
+    }
+    this._authUsers.set(authUser.email.trim().toLowerCase(), {
+      ...AuthUserMapper.toObj(authUser),
+      email: authUser.email.trim().toLowerCase(),
+    });
     return authUser;
   }
 
@@ -73,7 +91,10 @@ export default class MemoryAuthUserRepository implements AuthUserGateway {
       throw new AuthUserNotFoundError(authUser.email);
     }
 
-    this._authUsers.set(authUser.email, AuthUserMapper.toObj(authUser));
+    this._authUsers.set(authUser.email.trim().toLowerCase(), {
+      ...AuthUserMapper.toObj(authUser),
+      email: authUser.email.trim().toLowerCase(),
+    });
     return 'Operation completed successfully';
   }
 
@@ -83,6 +104,6 @@ export default class MemoryAuthUserRepository implements AuthUserGateway {
    * @returns Promise resolving to true if exists, false otherwise
    */
   async verify(email: string): Promise<boolean> {
-    return this._authUsers.has(email);
+    return this._authUsers.has(email.trim().toLowerCase());
   }
 }
