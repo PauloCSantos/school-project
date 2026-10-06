@@ -74,7 +74,7 @@ export class AuthService {
     this.message.set('Sua sessão terminou. Entre novamente.');
     void this.router.navigate(['/login'], { replaceUrl: true });
   }
-  refresh(): Observable<SessionResponse> {
+  refresh(redirectOnFailure = true): Observable<SessionResponse> {
     if (!this.restoreAllowed) return throwError(() => new Error('Nova entrada necessária.'));
     if (this.refreshFlight) return this.refreshFlight;
     const generation = this.generation;
@@ -90,7 +90,14 @@ export class AuthService {
           this.apply(session);
         }),
         catchError((error) => {
-          if (generation === this.generation) this.expire();
+          if (generation === this.generation) {
+            if (redirectOnFailure) this.expire();
+            else {
+              // Route guards decide navigation when an anonymous visit has no session.
+              this.clearLocal();
+              this.restoreAllowed = false;
+            }
+          }
           return throwError(() => error);
         }),
         finalize(() => {
@@ -102,7 +109,7 @@ export class AuthService {
   }
   ensureSession(): Observable<boolean> {
     if (this.isAuthenticated()) return of(true);
-    return this.refresh().pipe(
+    return this.refresh(false).pipe(
       map(() => true),
       catchError(() => of(false)),
     );

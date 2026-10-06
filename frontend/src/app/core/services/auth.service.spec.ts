@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { Router } from '@angular/router';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { AuthService, SessionResponse } from './auth.service';
@@ -73,6 +74,20 @@ describe('FEAT-002 AuthService', () => {
     });
   });
   describe('REGRESSION', () => {
+    it('anonymous session restoration does not redirect away from a public route', () => {
+      const navigate = spyOn(TestBed.inject(Router), 'navigate').and.returnValue(
+        Promise.resolve(true),
+      );
+      let restored = true;
+      auth.ensureSession().subscribe((value) => (restored = value));
+      http
+        .expectOne(base + '/api/v1/auth/sessions/refresh')
+        .flush({}, { status: 401, statusText: 'Unauthorized' });
+      expect(restored).toBeFalse();
+      expect(auth.isAuthenticated()).toBeFalse();
+      expect(navigate).not.toHaveBeenCalled();
+    });
+
     it('AC-FR-020-01: late refresh cannot replace a new context', () => {
       auth.refresh().subscribe({ error: () => {} });
       const old = http.expectOne(base + '/api/v1/auth/sessions/refresh');
