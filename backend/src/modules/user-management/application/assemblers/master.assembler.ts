@@ -1,6 +1,6 @@
 import Master from '../../domain/entity/master.entity';
 import { UserBase } from '../../domain/entity/user.entity';
-import { IFindUserMasterOutput as MasterAssemblerProps } from '../dto/base-master.dto';
+import { FindUserMasterOutputDto as MasterAssemblerProps } from '../dto/master-usecase.dto';
 
 /**
  * Interface that defines the data structure for mapping Master entities

@@ -16,7 +16,7 @@ describe('deleteNote usecase unit test', () => {
       findAll: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
-      delete: jest.fn((_id: string) =>
+      delete: jest.fn((_masterId: string, _note: Note) =>
         Promise.resolve('Operation completed successfully')
       ),
     };

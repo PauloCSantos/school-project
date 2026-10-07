@@ -17,7 +17,7 @@ export default function initializeSubject(
   express: HttpServer,
   tokenService: TokenService,
   policiesService: PoliciesService,
-  isProd: boolean
+  _isProd: boolean
 ): void {
   const subjectRepository = new MemorySubjectRepository();
   policiesService.registerResource('subject', subjectRepository);

@@ -1,3 +1,4 @@
+import { UserCreationModeEnum } from '../../domain/@shared/enums/creation-mode.enum';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 import CreateUserTeacher from '../../application/usecases/teacher/createUserTeacher.usecase';
 import DeleteUserTeacher from '../../application/usecases/teacher/deleteUserTeacher.usecase';
@@ -125,6 +126,7 @@ describe('UserTeacherController unit test', () => {
   it('should return a id for the new user created', async () => {
     const result = await controller.create(
       {
+        creationMode: UserCreationModeEnum.FULL,
         name: {
           firstName: 'John',
           lastName: 'Doe',

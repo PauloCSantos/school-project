@@ -2,14 +2,12 @@ import { PoliciesServiceInterface } from '@/modules/@shared/application/services
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import CreateEvent from '@/modules/event-calendar-management/application/usecases/event/create.usecase';
-import Event from '@/modules/event-calendar-management/domain/entity/event.entity';
 import EventGateway from '@/modules/event-calendar-management/application/gateway/event.gateway';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 
 describe('CreateEvent usecase unit test', () => {
   let repository: jest.Mocked<EventGateway>;
   let usecase: CreateEvent;
-  let event: Event;
   let policieService: jest.Mocked<PoliciesServiceInterface>;
   let token: TokenData;
 
@@ -49,7 +47,6 @@ describe('CreateEvent usecase unit test', () => {
       place: 'school',
     };
 
-    event = new Event(input);
     repository = MockRepository();
     policieService = MockPolicyService();
     usecase = new CreateEvent(repository, policieService);

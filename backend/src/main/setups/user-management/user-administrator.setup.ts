@@ -22,7 +22,7 @@ export default function initializeUserAdministrator(
   emailValidatorService: EmailAuthValidatorService,
   policiesService: PoliciesService,
   userService: UserService,
-  isProd: boolean
+  _isProd: boolean
 ): void {
   const createUserAdministratorUsecase = new CreateUserAdministrator(
     userAdministratorRepository,

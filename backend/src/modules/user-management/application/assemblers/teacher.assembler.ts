@@ -1,6 +1,6 @@
 import Teacher from '../../domain/entity/teacher.entity';
 import { UserBase } from '../../domain/entity/user.entity';
-import { IFindUserTeacherOutput as TeacherAssemblerProps } from '../dto/base-teacher.dto';
+import { FindUserTeacherOutputDto as TeacherAssemblerProps } from '../dto/teacher-usecase.dto';
 
 /**
  * Interface that defines the data structure for mapping Teacher entities

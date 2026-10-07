@@ -1,5 +1,4 @@
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
-import { States } from '@/modules/@shared/type/sharedTypes';
 import Lesson from '@/modules/schedule-lesson-management/domain/entity/lesson.entity';
 import { LessonMapper } from '@/modules/schedule-lesson-management/infrastructure/mapper/lesson-usecase.mapper';
 import MemoryLessonRepository from '@/modules/schedule-lesson-management/infrastructure/repositories/memory-repository/lesson.repository';
@@ -152,15 +151,12 @@ describe('MemoryLessonRepository unit test', () => {
     });
 
     it('should add a new student to the lesson', async () => {
-      const lessonObj = LessonMapper.toObj(lesson1);
-      const updatedLesson = new Lesson({
+      const lessonObj = LessonMapper.toObjRepository(lesson1);
+      const updatedLesson = LessonMapper.toInstance({
         ...lessonObj,
-        id: new Id(lessonObj.id),
-        days: [...lessonObj.days] as DayOfWeek[],
-        times: [...lessonObj.times] as Hour[],
-        semester: lessonObj.semester as 1 | 2,
+        days: [...lessonObj.days],
+        times: [...lessonObj.times],
         studentsList: [...lessonObj.studentsList],
-        state: lessonObj.state as States,
       });
       updatedLesson.addStudent(new Id().value);
       const response = await repository.addStudents(
@@ -172,15 +168,12 @@ describe('MemoryLessonRepository unit test', () => {
       expect(response).toBe('1 value was entered');
     });
     it('should remove a student from the lesson', async () => {
-      const lessonObj = LessonMapper.toObj(lesson1);
-      const updatedLesson = new Lesson({
+      const lessonObj = LessonMapper.toObjRepository(lesson1);
+      const updatedLesson = LessonMapper.toInstance({
         ...lessonObj,
-        id: new Id(lessonObj.id),
-        days: [...lessonObj.days] as DayOfWeek[],
-        times: [...lessonObj.times] as Hour[],
-        semester: lessonObj.semester as 1 | 2,
+        days: [...lessonObj.days],
+        times: [...lessonObj.times],
         studentsList: [...lessonObj.studentsList],
-        state: lessonObj.state as States,
       });
       updatedLesson.removeStudent(lesson1.studentsList[0]);
       const response = await repository.removeStudents(
@@ -193,15 +186,12 @@ describe('MemoryLessonRepository unit test', () => {
     });
 
     it('should add a new day to the lesson', async () => {
-      const lessonObj = LessonMapper.toObj(lesson1);
-      const updatedLesson = new Lesson({
+      const lessonObj = LessonMapper.toObjRepository(lesson1);
+      const updatedLesson = LessonMapper.toInstance({
         ...lessonObj,
-        id: new Id(lessonObj.id),
-        days: [...lessonObj.days] as DayOfWeek[],
-        times: [...lessonObj.times] as Hour[],
-        semester: lessonObj.semester as 1 | 2,
+        days: [...lessonObj.days],
+        times: [...lessonObj.times],
         studentsList: [...lessonObj.studentsList],
-        state: lessonObj.state as States,
       });
       updatedLesson.addDay('sun');
       const response = await repository.addDay(masterId, lesson1.id.value, updatedLesson);
@@ -210,15 +200,12 @@ describe('MemoryLessonRepository unit test', () => {
     });
 
     it('should remove a day from the lesson', async () => {
-      const lessonObj = LessonMapper.toObj(lesson1);
-      const updatedLesson = new Lesson({
+      const lessonObj = LessonMapper.toObjRepository(lesson1);
+      const updatedLesson = LessonMapper.toInstance({
         ...lessonObj,
-        id: new Id(lessonObj.id),
-        days: [...lessonObj.days] as DayOfWeek[],
-        times: [...lessonObj.times] as Hour[],
-        semester: lessonObj.semester as 1 | 2,
+        days: [...lessonObj.days],
+        times: [...lessonObj.times],
         studentsList: [...lessonObj.studentsList],
-        state: lessonObj.state as States,
       });
       updatedLesson.removeDay('mon');
 
@@ -232,15 +219,12 @@ describe('MemoryLessonRepository unit test', () => {
     });
 
     it('should add a new hour to the lesson', async () => {
-      const lessonObj = LessonMapper.toObj(lesson1);
-      const updatedLesson = new Lesson({
+      const lessonObj = LessonMapper.toObjRepository(lesson1);
+      const updatedLesson = LessonMapper.toInstance({
         ...lessonObj,
-        id: new Id(lessonObj.id),
-        days: [...lessonObj.days] as DayOfWeek[],
-        times: [...lessonObj.times] as Hour[],
-        semester: lessonObj.semester as 1 | 2,
+        days: [...lessonObj.days],
+        times: [...lessonObj.times],
         studentsList: [...lessonObj.studentsList],
-        state: lessonObj.state as States,
       });
       updatedLesson.addTime('10:00');
       updatedLesson.addTime('20:00');
@@ -254,15 +238,12 @@ describe('MemoryLessonRepository unit test', () => {
       expect(response).toBe('2 values were entered');
     });
     it('should remove a hour from the lesson', async () => {
-      const lessonObj = LessonMapper.toObj(lesson1);
-      const updatedLesson = new Lesson({
+      const lessonObj = LessonMapper.toObjRepository(lesson1);
+      const updatedLesson = LessonMapper.toInstance({
         ...lessonObj,
-        id: new Id(lessonObj.id),
-        days: [...lessonObj.days] as DayOfWeek[],
-        times: [...lessonObj.times] as Hour[],
-        semester: lessonObj.semester as 1 | 2,
+        days: [...lessonObj.days],
+        times: [...lessonObj.times],
         studentsList: [...lessonObj.studentsList],
-        state: lessonObj.state as States,
       });
       updatedLesson.removeTime('07:00');
 

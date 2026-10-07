@@ -1,6 +1,6 @@
 import Student from '../../domain/entity/student.entity';
 import { UserBase } from '../../domain/entity/user.entity';
-import { IFindUserStudentOutput as StudentAssemblerProps } from '../dto/base-student.dto';
+import { FindUserStudentOutputDto as StudentAssemblerProps } from '../dto/student-usecase.dto';
 
 /**
  * Interface that defines the data structure for mapping Student entities

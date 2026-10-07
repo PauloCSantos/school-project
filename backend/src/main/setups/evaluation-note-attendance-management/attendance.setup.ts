@@ -19,7 +19,7 @@ export default function initializeAttendance(
   express: HttpServer,
   tokenService: TokenService,
   policiesService: PoliciesService,
-  isProd: boolean
+  _isProd: boolean
 ): void {
   const attendanceRepository = new MemoryAttendanceRepository();
   policiesService.registerResource('attendance', attendanceRepository);

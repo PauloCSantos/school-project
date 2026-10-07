@@ -17,7 +17,7 @@ export default function initializeNote(
   express: HttpServer,
   tokenService: TokenService,
   policiesService: PoliciesService,
-  isProd: boolean
+  _isProd: boolean
 ): void {
   const noteRepository = new MemoryNoteRepository();
   policiesService.registerResource('note', noteRepository);

@@ -17,7 +17,7 @@ export default function initializeEvaluation(
   express: HttpServer,
   tokenService: TokenService,
   policiesService: PoliciesService,
-  isProd: boolean
+  _isProd: boolean
 ): void {
   const evaluationRepository = new MemoryEvaluationRepository();
   policiesService.registerResource('evaluation', evaluationRepository);

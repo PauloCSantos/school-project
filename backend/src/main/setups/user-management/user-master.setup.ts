@@ -22,7 +22,7 @@ export default function initializeUserMaster(
   policiesService: PoliciesService,
   userService: UserService,
   tenantService: TenantServiceInterface,
-  isProd: boolean
+  _isProd: boolean
 ): void {
   const createUserMasterUsecase = new CreateUserMaster(
     userMasterRepository,

@@ -17,7 +17,7 @@ export default function initializeEvent(
   express: HttpServer,
   tokenService: TokenService,
   policiesService: PoliciesService,
-  isProd: boolean
+  _isProd: boolean
 ): void {
   const eventRepository = new MemoryEventRepository();
 

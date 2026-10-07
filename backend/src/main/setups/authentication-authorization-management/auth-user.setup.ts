@@ -1,3 +1,4 @@
+import { CredentialAuthorizationService } from '@/modules/authentication-authorization-management/application/services/credential-authorization.service';
 import { ContextualSessionService } from '@/modules/authentication-authorization-management/application/services/contextual-session.service';
 import { SessionRoute } from '@/modules/authentication-authorization-management/interface/route/session.route';
 import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
@@ -38,7 +39,7 @@ export default function initializeAuthUser(
   teacherFacade: TeacherFacadeInterface,
   studentFacade: StudentFacadeInterface,
   workerFacade: WorkerFacadeInterface,
-  isProd: boolean
+  _isProd: boolean
 ): void {
   const sessions = new ContextualSessionService(
     authUserRepository,
@@ -105,7 +106,8 @@ export default function initializeAuthUser(
   const authUserRoute = new AuthUserRoute(
     authUserController,
     express,
-    authUserMiddleware
+    authUserMiddleware,
+    new CredentialAuthorizationService(tenantRepository, policiesService)
   );
   authUserRoute.routes();
 }
