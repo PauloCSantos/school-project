@@ -36,7 +36,9 @@ describe('AuthUserRoute with ExpressAdapter', () => {
       }),
     } as unknown as AuthUserMiddleware;
 
-    new AuthUserRoute(controller, http, middleware).routes();
+    new AuthUserRoute(controller, http, middleware, {
+      authorize: jest.fn().mockResolvedValue(undefined),
+    }).routes();
   });
 
   afterEach(() => {

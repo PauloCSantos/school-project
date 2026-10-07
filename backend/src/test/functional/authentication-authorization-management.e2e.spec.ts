@@ -1,3 +1,4 @@
+import { CredentialAuthorizationService } from '@/modules/authentication-authorization-management/application/services/credential-authorization.service';
 import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
 import CreateAuthUser from '@/modules/authentication-authorization-management/application/usecases/authUser/create-user.usecase';
 import DeleteAuthUser from '@/modules/authentication-authorization-management/application/usecases/authUser/delete-user.usecase';
@@ -292,7 +293,8 @@ describe('Authentication authorization management module end to end test', () =>
     const authUserRoute = new AuthUserRoute(
       authUserController,
       expressHttp,
-      authUserMiddlewareAuthUser
+      authUserMiddlewareAuthUser,
+      new CredentialAuthorizationService(tenantRepository, policiesService)
     );
     authUserRoute.routes();
     app = expressHttp.getNativeServer();

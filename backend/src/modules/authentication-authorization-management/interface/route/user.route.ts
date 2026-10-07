@@ -4,6 +4,7 @@ import {
   HttpRequest,
   HttpMiddleware,
 } from '@/modules/@shared/infraestructure/http/http.interface';
+import { CredentialAuthorizationService } from '../../application/services/credential-authorization.service';
 import AuthUserController from '../controller/user.controller';
 import {
   AddRoleInputDto,
@@ -21,7 +22,8 @@ export default class AuthUserRoute {
   constructor(
     private readonly authUserController: AuthUserController,
     private readonly httpGateway: HttpServer,
-    private readonly authMiddleware: HttpMiddleware
+    private readonly authMiddleware: HttpMiddleware,
+    private readonly credentials: Pick<CredentialAuthorizationService, 'authorize'>
   ) {}
 
   public routes(): void {
@@ -85,7 +87,8 @@ export default class AuthUserRoute {
     req: HttpRequest<FindAuthUserInputDto, {}, {}, {}>
   ): Promise<HttpResponseData> {
     try {
-      const { email } = req.params;
+      const email = req.params.email.trim().toLowerCase();
+      await this.credentials.authorize(email, FunctionCalledEnum.FIND, req.tokenData!);
       const response = await this.authUserController.find({ email }, req.tokenData!);
       if (!response) {
         throw new AuthUserNotFoundError(email);
@@ -104,6 +107,12 @@ export default class AuthUserRoute {
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
+      await this.credentials.authorize(
+        input.email,
+        FunctionCalledEnum.UPDATE,
+        req.tokenData!,
+        input.authUserDataToUpdate.role
+      );
       const response = await this.authUserController.update(input, req.tokenData!);
       return {
         statusCode: HttpStatus.OK,
@@ -118,7 +127,8 @@ export default class AuthUserRoute {
     req: HttpRequest<FindAuthUserInputDto, {}, {}, {}>
   ): Promise<HttpResponseData> {
     try {
-      const { email } = req.params;
+      const email = req.params.email.trim().toLowerCase();
+      await this.credentials.authorize(email, FunctionCalledEnum.DELETE, req.tokenData!);
       const response = await this.authUserController.delete({ email }, req.tokenData!);
       return {
         statusCode: HttpStatus.OK,
