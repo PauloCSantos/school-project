@@ -19,7 +19,7 @@ export default function initializeCurriculum(
   express: HttpServer,
   tokenService: TokenService,
   policiesService: PoliciesService,
-  isProd: boolean
+  _isProd: boolean
 ): void {
   const curriculumRepository = new MemoryCurriculumRepository();
   policiesService.registerResource('curriculum', curriculumRepository);

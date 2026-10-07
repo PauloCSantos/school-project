@@ -1,5 +1,4 @@
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
-import { States } from '@/modules/@shared/type/sharedTypes';
 import Curriculum from '@/modules/subject-curriculum-management/domain/entity/curriculum.entity';
 import { CurriculumMapper } from '@/modules/subject-curriculum-management/infrastructure/mapper/curriculum.mapper';
 import MemoryCurriculumRepository from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/curriculum.repository';
@@ -113,12 +112,10 @@ describe('MemoryCurriculumRepository unit test', () => {
     });
 
     it('should add a new subject to the curriculum', async () => {
-      const curriculumObj = CurriculumMapper.toObj(curriculum1);
-      const updatedCurriculum = new Curriculum({
+      const curriculumObj = CurriculumMapper.toObjRepository(curriculum1);
+      const updatedCurriculum = CurriculumMapper.toInstance({
         ...curriculumObj,
-        id: new Id(curriculumObj.id),
         subjectsList: [...curriculumObj.subjectsList],
-        state: curriculumObj.state as States,
       });
       updatedCurriculum.addSubject(new Id().value);
       const response = await repository.addSubjects(
@@ -130,12 +127,10 @@ describe('MemoryCurriculumRepository unit test', () => {
       expect(response).toBe('1 value was entered');
     });
     it('should remove a subject from the curriculum', async () => {
-      const curriculumObj = CurriculumMapper.toObj(curriculum1);
-      const updatedCurriculum = new Curriculum({
+      const curriculumObj = CurriculumMapper.toObjRepository(curriculum1);
+      const updatedCurriculum = CurriculumMapper.toInstance({
         ...curriculumObj,
-        id: new Id(curriculumObj.id),
         subjectsList: [...curriculumObj.subjectsList],
-        state: curriculumObj.state as States,
       });
       updatedCurriculum.removeSubject(curriculum1.subjectList[0]);
       const response = await repository.removeSubjects(

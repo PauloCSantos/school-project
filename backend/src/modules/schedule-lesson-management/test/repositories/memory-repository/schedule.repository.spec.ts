@@ -1,5 +1,4 @@
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
-import { States } from '@/modules/@shared/type/sharedTypes';
 import Schedule from '@/modules/schedule-lesson-management/domain/entity/schedule.entity';
 import { ScheduleMapper } from '@/modules/schedule-lesson-management/infrastructure/mapper/schedule.mapper';
 import MemoryScheduleRepository from '@/modules/schedule-lesson-management/infrastructure/repositories/memory-repository/schedule.repository';
@@ -114,12 +113,10 @@ describe('MemoryScheduleRepository unit test', () => {
     });
 
     it('should add a new student to the schedule', async () => {
-      const scheduleObj = ScheduleMapper.toObj(schedule1);
-      const updatedSchedule = new Schedule({
+      const scheduleObj = ScheduleMapper.toObjRepository(schedule1);
+      const updatedSchedule = ScheduleMapper.toInstance({
         ...scheduleObj,
-        id: new Id(scheduleObj.id),
         lessonsList: [...scheduleObj.lessonsList],
-        state: scheduleObj.state as States,
       });
       updatedSchedule.addLesson(new Id().value);
       const response = await repository.addLessons(
@@ -130,12 +127,10 @@ describe('MemoryScheduleRepository unit test', () => {
       expect(response).toBe('1 value was entered');
     });
     it('should remove a student from the schedule', async () => {
-      const scheduleObj = ScheduleMapper.toObj(schedule1);
-      const updatedSchedule = new Schedule({
+      const scheduleObj = ScheduleMapper.toObjRepository(schedule1);
+      const updatedSchedule = ScheduleMapper.toInstance({
         ...scheduleObj,
-        id: new Id(scheduleObj.id),
         lessonsList: [...scheduleObj.lessonsList],
-        state: scheduleObj.state as States,
       });
       updatedSchedule.removeLesson(schedule1.lessonsList[0]);
       const response = await repository.removeLessons(

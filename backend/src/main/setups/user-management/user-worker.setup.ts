@@ -22,7 +22,7 @@ export default function initializeUserWorker(
   emailValidatorService: EmailAuthValidatorService,
   policiesService: PoliciesService,
   userService: UserService,
-  isProd: boolean
+  _isProd: boolean
 ): void {
   const createUserWorkerUsecase = new CreateUserWorker(
     userWorkerRepository,

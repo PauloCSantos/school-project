@@ -23,7 +23,7 @@ export default function initializeLesson(
   express: HttpServer,
   tokenService: TokenService,
   policiesService: PoliciesService,
-  isProd: boolean
+  _isProd: boolean
 ): void {
   const lessonRepository = new MemoryLessonRepository();
   policiesService.registerResource('lesson', lessonRepository);

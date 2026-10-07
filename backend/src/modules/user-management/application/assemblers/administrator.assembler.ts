@@ -1,6 +1,6 @@
 import Administrator from '../../domain/entity/administrator.entity';
 import { UserBase } from '../../domain/entity/user.entity';
-import { IFindUserAdministratorOutput as AdministratorAssemblerProps } from '../dto/base-administrator.dto';
+import { FindUserAdministratorOutputDto as AdministratorAssemblerProps } from '../dto/administrator-usecase.dto';
 
 /**
  * Interface that defines the data structure for mapping Administrator entities

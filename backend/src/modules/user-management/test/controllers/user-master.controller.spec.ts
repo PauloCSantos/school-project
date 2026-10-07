@@ -1,3 +1,4 @@
+import { UserCreationModeEnum } from '../../domain/@shared/enums/creation-mode.enum';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 import CreateUserMaster from '../../application/usecases/master/createUserMaster.usecase';
 import FindUserMaster from '../../application/usecases/master/findUserMaster.usecase';
@@ -70,6 +71,7 @@ describe('UserMasterController unit test', () => {
   it('should return a id for the new user created', async () => {
     const result = await controller.create(
       {
+        creationMode: UserCreationModeEnum.FULL,
         name: {
           firstName: 'John',
           lastName: 'Doe',
@@ -84,7 +86,6 @@ describe('UserMasterController unit test', () => {
         },
         birthday: new Date('11-12-1995'),
         email: 'teste1@test.com',
-        cnpj: '35.741.901/0001-58',
       },
       token
     );

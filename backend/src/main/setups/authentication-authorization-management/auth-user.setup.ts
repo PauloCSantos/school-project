@@ -39,7 +39,7 @@ export default function initializeAuthUser(
   teacherFacade: TeacherFacadeInterface,
   studentFacade: StudentFacadeInterface,
   workerFacade: WorkerFacadeInterface,
-  isProd: boolean
+  _isProd: boolean
 ): void {
   const sessions = new ContextualSessionService(
     authUserRepository,

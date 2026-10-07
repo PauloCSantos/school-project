@@ -22,7 +22,7 @@ export default function initializeUserTeacher(
   emailValidatorService: EmailAuthValidatorService,
   policiesService: PoliciesService,
   userService: UserService,
-  isProd: boolean
+  _isProd: boolean
 ): void {
   const createUserTeacherUsecase = new CreateUserTeacher(
     userTeacherRepository,

@@ -1,5 +1,4 @@
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
-import { States } from '@/modules/@shared/type/sharedTypes';
 import Attendance from '@/modules/evaluation-note-attendance-management/domain/entity/attendance.entity';
 import { AttendanceMapper } from '@/modules/evaluation-note-attendance-management/infrastructure/mapper/attendance.mapper';
 import MemoryAttendanceRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/attendance.repository';
@@ -168,14 +167,10 @@ describe('MemoryAttendanceRepository unit test', () => {
 
     it('should add new students to the attendance and persist changes', async () => {
       const newStudents = [new Id().value, new Id().value];
-      const attendanceObj = AttendanceMapper.toObj(attendance1);
-      const updatedAttendance = new Attendance({
+      const attendanceObj = AttendanceMapper.toObjRepository(attendance1);
+      const updatedAttendance = AttendanceMapper.toInstance({
         ...attendanceObj,
-        id: new Id(attendanceObj.id),
-        hour: attendanceObj.hour as Hour,
-        day: attendanceObj.day as DayOfWeek,
         studentsPresent: [...attendanceObj.studentsPresent],
-        state: attendanceObj.state as States,
       });
       newStudents.forEach(student => {
         updatedAttendance.addStudent(student);
@@ -199,14 +194,10 @@ describe('MemoryAttendanceRepository unit test', () => {
 
     it('should remove students from the attendance and persist changes', async () => {
       const attendance = await repository.find(masterId, attendance1.id.value);
-      const attendanceObj = AttendanceMapper.toObj(attendance!);
-      const updatedAttendance = new Attendance({
+      const attendanceObj = AttendanceMapper.toObjRepository(attendance!);
+      const updatedAttendance = AttendanceMapper.toInstance({
         ...attendanceObj,
-        id: new Id(attendanceObj.id),
-        hour: attendanceObj.hour as Hour,
-        day: attendanceObj.day as DayOfWeek,
         studentsPresent: [...attendanceObj.studentsPresent],
-        state: attendanceObj.state as States,
       });
       const studentToRemove = attendance?.studentsPresent[0];
       updatedAttendance.removeStudent(studentToRemove!);

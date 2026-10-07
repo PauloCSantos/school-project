@@ -19,7 +19,7 @@ export default function initializeSchedule(
   express: HttpServer,
   tokenService: TokenService,
   policiesService: PoliciesService,
-  isProd: boolean
+  _isProd: boolean
 ): void {
   const scheduleRepository = new MemoryScheduleRepository();
   policiesService.registerResource('schedule', scheduleRepository);
