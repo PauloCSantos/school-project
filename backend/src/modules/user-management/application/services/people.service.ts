@@ -729,6 +729,113 @@ export class PeopleService {
       },
     };
   }
+  /** The same publication boundary serves canonical and legacy identity changes. */
+  private async renameIdentity(id: string, previousEmail: string, nextEmail: string) {
+    const email = normalize(nextEmail);
+    if (email === normalize(previousEmail)) return;
+    if (
+      (await this.credentials.find(email)) ||
+      this.identities().has(email) ||
+      [...this.people().values()].some(p => normalize(p.email) === email)
+    )
+      fail(409, 'EMAIL_CONFLICT', 'E-mail já utilizado.');
+    const credential = await this.credentials.find(previousEmail);
+    if (!credential) return fail(409, 'IDENTITY_CONFLICT', 'Credencial indisponível.');
+    credential.email = email;
+    await this.credentials.update(credential, previousEmail);
+    this.identities().delete(normalize(previousEmail));
+    this.identities().set(email, id);
+    const person = this.people().get(id);
+    if (person) this.people().set(id, { ...person, email });
+    for (const tenant of await this.tenants.findByEmail(previousEmail)) {
+      const map = new Map(tenant.tenantUserRolesMap);
+      const previous = map.get(previousEmail)!;
+      map.delete(previousEmail);
+      map.set(
+        email,
+        previous.map(m => new TenantUserRole({ email, role: m.role, state: m.state }))
+      );
+      const updated = new Tenant({ id: tenant.id, cnpj: tenant.cnpj });
+      updated.setRoles(map);
+      await this.tenants.update(tenant.id, updated);
+    }
+    for (const member of this.membershipRecords().values())
+      if (member.personId === id) member.email = email;
+  }
+  private async credentialTarget(token: TokenData, email: string) {
+    const members = (await this.members(token)).filter(m => normalize(m.email) === email);
+    if (!members.length) return fail(404, 'NOT_FOUND', 'Recurso não encontrado.');
+    if (token.role === 'administrator' && members.some(m => m.role === 'master'))
+      fail(403, 'FORBIDDEN', 'Cadastro master protegido.');
+    if (
+      !['master', 'administrator'].includes(token.role) &&
+      normalize(token.email) !== email
+    )
+      fail(403, 'FORBIDDEN', 'Ação não autorizada.');
+    return members;
+  }
+  async updateLegacyCredential(raw: string, value: unknown) {
+    const input = object(
+      value,
+      ['email', 'authUserDataToUpdate'],
+      ['email', 'authUserDataToUpdate']
+    );
+    if (!emailValid(input.email)) fail(400, 'BAD_REQUEST', 'E-mail inválido.');
+    const patch = object(input.authUserDataToUpdate, ['email', 'password', 'role'], []);
+    if (!Object.keys(patch).length)
+      fail(400, 'BAD_REQUEST', 'Informe os campos alterados.');
+    if (patch.email !== undefined && !emailValid(patch.email))
+      fail(400, 'BAD_REQUEST', 'E-mail inválido.');
+    return this.database.write(async () => {
+      const token = await this.authenticate(raw);
+      const email = normalize(input.email as string);
+      const members = await this.credentialTarget(token, email);
+      // Institutional authority never grants authority over a participant's secret.
+      if (patch.password !== undefined && normalize(token.email) !== email)
+        fail(403, 'FORBIDDEN', 'Somente o titular pode alterar a senha.');
+      if (
+        patch.role !== undefined &&
+        (patch.role !== token.role || normalize(token.email) !== email)
+      )
+        fail(403, 'FORBIDDEN', 'Altere o vínculo pela operação contextual.');
+      const credential = await this.credentials.find(email);
+      if (!credential) return fail(404, 'NOT_FOUND', 'Recurso não encontrado.');
+      if (patch.password !== undefined) {
+        if (typeof patch.password !== 'string')
+          fail(400, 'BAD_REQUEST', 'Senha inválida.');
+        credential.password = patch.password as string;
+        await credential.hashPassword();
+        await this.credentials.update(credential, email);
+      }
+      if (patch.email !== undefined)
+        await this.renameIdentity(members[0].personId, email, patch.email as string);
+      return {
+        email: normalize((patch.email as string | undefined) ?? email),
+        role: token.role,
+      };
+    });
+  }
+  async deactivateLegacyMembership(raw: string, emailValue: string, role?: unknown) {
+    if (!emailValid(emailValue)) fail(400, 'BAD_REQUEST', 'E-mail inválido.');
+    return this.database.write(async () => {
+      const token = await this.authenticate(raw);
+      this.manager(token);
+      const members = await this.credentialTarget(token, normalize(emailValue));
+      if (members.some(m => m.role === 'master'))
+        fail(403, 'FORBIDDEN', 'Vínculo master protegido.');
+      if (role === undefined && members.length !== 1)
+        fail(400, 'BAD_REQUEST', 'Informe o papel do vínculo a inativar.');
+      const member = role === undefined ? members[0] : members.find(m => m.role === role);
+      if (!member) return fail(404, 'NOT_FOUND', 'Vínculo não encontrado.');
+      await this.patchMembership(
+        raw,
+        member.id,
+        { state: 'inactive', reason: 'Inativação pelo adapter legado de credencial.' },
+        '"' + member.version + '"'
+      );
+      return { message: 'Operation completed successfully' };
+    });
+  }
   async patchPerson(raw: string, id: string, value: unknown, ifMatch: unknown) {
     validatePerson(value, true);
     const patch = value as Partial<PersonInput> & { email?: string };
@@ -748,32 +855,8 @@ export class PeopleService {
       if (patch.address) next.address = structuredClone(patch.address);
       if (patch.birthday) next.birthday = new Date(patch.birthday + 'T00:00:00.000Z');
       if (patch.email && normalize(patch.email) !== normalize(native.email)) {
-        const email = normalize(patch.email);
-        if (
-          (await this.credentials.find(email)) ||
-          this.identities().has(email) ||
-          [...this.people().values()].some(p => normalize(p.email) === email)
-        )
-          fail(409, 'EMAIL_CONFLICT', 'E-mail já utilizado.');
-        const credential = await this.credentials.find(native.email);
-        if (!credential) fail(409, 'IDENTITY_CONFLICT', 'Credencial indisponível.');
-        credential!.email = email;
-        await this.credentials.update(credential!, native.email);
-        this.identities().delete(normalize(native.email));
-        this.identities().set(email, id);
-        next.email = email;
-        for (const tenant of await this.tenants.findByEmail(native.email)) {
-          const map = new Map(tenant.tenantUserRolesMap);
-          const previous = map.get(native.email)!;
-          map.delete(native.email);
-          map.set(
-            email,
-            previous.map(m => new TenantUserRole({ email, role: m.role, state: m.state }))
-          );
-          const updatedTenant = new Tenant({ id: tenant.id, cnpj: tenant.cnpj });
-          updatedTenant.setRoles(map);
-          await this.tenants.update(tenant.id, updatedTenant);
-        }
+        await this.renameIdentity(id, native.email, patch.email);
+        next.email = normalize(patch.email);
       }
       this.people().set(
         id,

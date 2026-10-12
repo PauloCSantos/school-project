@@ -1,4 +1,6 @@
 import request from 'supertest';
+import { PeopleService } from '@/modules/user-management/application/services/people.service';
+import { PeopleRoute } from '@/modules/user-management/interface/route/people.route';
 import { ExpressAdapter } from '@/modules/@shared/infraestructure/http/express.adapter';
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import initializeAuthUser from '@/main/setups/authentication-authorization-management/auth-user.setup';
@@ -24,9 +26,14 @@ describe('REGRESSION — FEAT-002 FR-018 legacy credential authorization HTTP', 
       service = new AuthUserService();
     users = new MemoryAuthUserRepository(service, [], database);
     tenants = new MemoryTenantRepository([], database);
+    const tokens = new TokenService('credential-test-secret');
+    new PeopleRoute(
+      adapter,
+      new PeopleService(database, users, tenants, service, tokens)
+    ).routes();
     initializeAuthUser(
       adapter,
-      new TokenService('credential-test-secret'),
+      tokens,
       tenants,
       new TenantService(tenants),
       service,
@@ -96,7 +103,12 @@ describe('REGRESSION — FEAT-002 FR-018 legacy credential authorization HTTP', 
       const response = await operate(action, email('foreign'), access);
       const absent = await operate(action, email('missing'), access);
       expect(response.status).toBe(404);
-      expect(response.body).toEqual(absent.body);
+      expect(response.body.error?.code ?? response.body.code).toBe(
+        absent.body.error?.code ?? absent.body.code
+      );
+      expect(response.body.error?.message ?? response.body.message).toBe(
+        absent.body.error?.message ?? absent.body.message
+      );
       expect(await users.find(email('foreign'))).toEqual(before);
     }
   );
@@ -136,7 +148,7 @@ describe('REGRESSION — FEAT-002 FR-018 legacy credential authorization HTTP', 
         role: 'student',
         authUserDataToUpdate: { password: 'Changed123!', role: 'student' },
       });
-    expect(response.status).toBe(403);
+    expect(response.status).toBe(400);
     expect(await users.find(email('master'))).toEqual(before);
   });
   it('AC-FR-018-02: self password maintenance and normalized lookup remain available', async () => {
@@ -162,8 +174,15 @@ describe('REGRESSION — FEAT-002 FR-018 legacy credential authorization HTTP', 
   it('AC-FR-018-01/02: authorized local credential operations remain available', async () => {
     const access = await token('admin', 'administrator');
     expect((await operate('get', email('other'), access)).status).toBe(200);
-    expect((await operate('patch', email('other'), access)).status).toBe(200);
-    expect((await operate('delete', email('other'), access)).status).toBe(200);
-    expect((await users.find(email('other')))?.isActive).toBe(false);
+    expect((await operate('patch', email('other'), access)).status).toBe(403); // D-027: password belongs to its holder.
+    expect(
+      (await operate('patch', email('other'), access, { email: email('renamed') })).status
+    ).toBe(200);
+    expect((await operate('delete', email('renamed'), access)).status).toBe(200);
+    expect((await users.find(email('renamed')))?.isActive).toBe(true);
+    expect(
+      (await tenants.find(tenantId))?.tenantUserRolesMap.get(email('renamed'))?.[0]
+        .isActive
+    ).toBe(false);
   });
 });

@@ -43,13 +43,14 @@ describe('FEAT-003 HTTP', () => {
     access: string,
     credentials: MemoryAuthUserRepository,
     service: PeopleService,
-    database: MemoryDatabase;
+    database: MemoryDatabase,
+    tenants: MemoryTenantRepository;
   beforeEach(async () => {
     database = new MemoryDatabase();
     const adapter = new ExpressAdapter(database),
       passwords = new AuthUserService(),
-      tenants = new MemoryTenantRepository([], database),
       tokens = new TokenService('people-test-secret');
+    tenants = new MemoryTenantRepository([], database);
     credentials = new MemoryAuthUserRepository(passwords, undefined, database);
     service = new PeopleService(database, credentials, tenants, passwords, tokens);
     new PeopleRoute(adapter, service).routes();
@@ -69,14 +70,12 @@ describe('FEAT-003 HTTP', () => {
       false
     );
     app = adapter.getNativeServer();
-    const registered = await request(app)
-      .post('/registerTenant')
-      .send({
-        email: 'master@example.test',
-        password,
-        role: 'master',
-        cnpj: '12345678000111',
-      });
+    const registered = await request(app).post('/registerTenant').send({
+      email: 'master@example.test',
+      password,
+      role: 'master',
+      cnpj: '12345678000111',
+    });
     expect(registered.status).toBe(201);
     organization = registered.body.masterId;
     access = (await login('master@example.test', 'master')).body.accessToken;
@@ -229,14 +228,12 @@ describe('FEAT-003 HTTP', () => {
       ).toBe(404);
       expect((await get('memberships', token)).body.data).toHaveLength(1);
       expect((await register(complete('worker'), randomUUID(), token)).status).toBe(403);
-      const other = await request(app)
-        .post('/registerTenant')
-        .send({
-          email: 'other@example.test',
-          password,
-          role: 'master',
-          cnpj: '22345678000111',
-        });
+      const other = await request(app).post('/registerTenant').send({
+        email: 'other@example.test',
+        password,
+        role: 'master',
+        cnpj: '22345678000111',
+      });
       const outside = (await login('other@example.test', 'master', other.body.masterId))
         .body.accessToken;
       expect((await get('people/' + own.body.data.personId, outside)).status).toBe(404);
@@ -400,6 +397,268 @@ describe('FEAT-003 HTTP', () => {
     });
   });
   describe('REGRESSION', () => {
+    const legacyPatch = (email: string, updates: object, token = access) =>
+      request(app)
+        .patch('/authUser')
+        .set('Authorization', 'Bearer ' + token)
+        .send({ email, authUserDataToUpdate: updates });
+    const otherOrganization = async (email = 'foreign-master@example.test') => {
+      const result = await request(app).post('/registerTenant').send({
+        email,
+        password,
+        role: 'master',
+        cnpj: '12345678000122',
+      });
+      expect(result.status).toBe(201);
+      const org = result.body.masterId;
+      const session = await login(email, 'master', org);
+      expect(session.status).toBe(201);
+      return { org, token: session.body.accessToken };
+    };
+    it('AC-FR-023-05: legacy DELETE by administrator A preserves shared credential, teacher A and master B sessions', async () => {
+      const foreign = await otherOrganization('shared@example.test');
+      const student = await register(complete('student', 'shared@example.test', false));
+      await register(complete('teacher', 'shared@example.test', false));
+      await register(complete('administrator'));
+      const admin = (await login('administrator@example.test', 'administrator')).body
+        .accessToken;
+      const studentSession = (await login('shared@example.test', 'student')).body
+        .accessToken;
+      const teacherSession = (await login('shared@example.test', 'teacher')).body
+        .accessToken;
+      const before = await credentials.find('shared@example.test');
+      const ambiguous = await request(app)
+        .delete('/authUser/shared@example.test')
+        .set('Authorization', 'Bearer ' + admin);
+      expect(ambiguous.status).toBe(400);
+      expect((await get('people', studentSession)).status).toBe(200);
+      const result = await request(app)
+        .delete('/authUser/shared@example.test?role=student')
+        .set('Authorization', 'Bearer ' + admin);
+      expect(result.status).toBe(200);
+      expect(await credentials.find('shared@example.test')).toEqual(before);
+      expect((await get('people', studentSession)).status).toBe(401);
+      expect((await get('people', teacherSession)).status).toBe(200);
+      expect((await get('people', foreign.token)).status).toBe(200);
+      expect((await login('shared@example.test', 'master', foreign.org)).status).toBe(
+        201
+      );
+      expect(
+        (await get('memberships/' + student.body.data.membershipId)).body.data.state
+      ).toBe('inactive');
+    });
+    it('AC-FR-023-05: legacy DELETE without role targets the single student A and preserves master B refresh', async () => {
+      const foreign = await otherOrganization('shared@example.test');
+      const student = await register(complete('student', 'shared@example.test', false));
+      await register(complete('administrator'));
+      const admin = (await login('administrator@example.test', 'administrator')).body
+        .accessToken;
+      const a = await login('shared@example.test', 'student');
+      const b = await login('shared@example.test', 'master', foreign.org);
+      expect(
+        (
+          await request(app)
+            .delete('/authUser/shared@example.test')
+            .set('Authorization', 'Bearer ' + admin)
+        ).status
+      ).toBe(200);
+      for (const [session, status] of [
+        [a, 401],
+        [b, 200],
+      ] as const) {
+        expect(
+          (
+            await request(app)
+              .post('/api/v1/auth/sessions/refresh')
+              .set('Origin', origin)
+              .set('Cookie', session.headers['set-cookie'][0].split(';')[0])
+          ).status
+        ).toBe(status);
+      }
+      expect((await credentials.find('shared@example.test'))!.isActive).toBe(true);
+      expect(
+        (await get('memberships/' + student.body.data.membershipId)).body.data.state
+      ).toBe('inactive');
+    });
+    it('AC-FR-023-05: legacy DELETE refuses local master and foreign target without mutation', async () => {
+      const foreign = await otherOrganization();
+      await register(complete('administrator'));
+      const admin = (await login('administrator@example.test', 'administrator')).body
+        .accessToken;
+      for (const [email, status] of [
+        ['master@example.test', 403],
+        ['foreign-master@example.test', 404],
+      ] as const) {
+        const before = await credentials.find(email);
+        expect(
+          (
+            await request(app)
+              .delete('/authUser/' + email)
+              .set('Authorization', 'Bearer ' + admin)
+          ).status
+        ).toBe(status);
+        expect(await credentials.find(email)).toEqual(before);
+      }
+      expect((await get('people', foreign.token)).status).toBe(200);
+      expect((await get('people')).status).toBe(200);
+    });
+    it.each(['legacy', 'canonical'])(
+      'AC-FR-022-03: %s rename preserves person/profile/membership IDs and secret across A/B and roles',
+      async entry => {
+        const foreign = await otherOrganization();
+        const student = await register(complete('student', 'shared@example.test'));
+        const teacher = await register(complete('teacher', 'shared@example.test', false));
+        const external = await register(
+          complete('teacher', 'shared@example.test', false),
+          randomUUID(),
+          foreign.token
+        );
+        const externalBefore = await get(
+          'profiles/teacher/' + external.body.data.profileId,
+          foreign.token
+        );
+        const secret = (await credentials.find('shared@example.test'))!.password;
+        const response =
+          entry === 'legacy'
+            ? await legacyPatch('SHARED@EXAMPLE.TEST', { email: 'renamed@example.test' })
+            : await patch('people/' + student.body.data.personId, {
+                email: 'renamed@example.test',
+              });
+        expect(response.status).toBe(200);
+        expect(await credentials.find('shared@example.test')).toBeNull();
+        expect((await credentials.find('renamed@example.test'))!.password).toBe(secret);
+        expect((await get('people/' + student.body.data.personId)).body.data.email).toBe(
+          'renamed@example.test'
+        );
+        expect(
+          (await get('profiles/teacher/' + external.body.data.profileId, foreign.token))
+            .body
+        ).toEqual(externalBefore.body);
+        expect(
+          (await get('profiles/teacher/' + teacher.body.data.profileId)).body.data
+            .personId
+        ).toBe(student.body.data.personId);
+        expect(
+          (await get('memberships/' + student.body.data.membershipId)).body.data.personId
+        ).toBe(student.body.data.personId);
+        for (const [role, org] of [
+          ['student', organization],
+          ['teacher', organization],
+          ['teacher', foreign.org],
+        ])
+          expect((await login('renamed@example.test', role, org)).status).toBe(201);
+      }
+    );
+    it('AC-FR-022-03: legacy rename collision or publication failure rolls back all identity indexes', async () => {
+      const foreign = await otherOrganization();
+      const student = await register(complete('student', 'shared@example.test'));
+      await register(
+        complete('teacher', 'shared@example.test', false),
+        randomUUID(),
+        foreign.token
+      );
+      const before = await credentials.find('shared@example.test');
+      expect(
+        (
+          await legacyPatch('shared@example.test', {
+            email: 'foreign-master@example.test',
+          })
+        ).status
+      ).toBe(409);
+      const self = (await login('shared@example.test', 'student')).body.accessToken;
+      expect(
+        (
+          await legacyPatch(
+            'shared@example.test',
+            { email: 'foreign-master@example.test', password: 'Changed123!' },
+            self
+          )
+        ).status
+      ).toBe(409);
+      expect(await credentials.find('shared@example.test')).toEqual(before);
+      expect((await get('people', self)).status).toBe(200);
+      const update = jest
+        .spyOn(tenants, 'update')
+        .mockRejectedValueOnce(new Error('synthetic publication failure'));
+      expect(
+        (await legacyPatch('shared@example.test', { email: 'renamed@example.test' }))
+          .status
+      ).toBe(500);
+      update.mockRestore();
+      expect(await credentials.find('shared@example.test')).toEqual(before);
+      expect(await credentials.find('renamed@example.test')).toBeNull();
+      expect((await get('people/' + student.body.data.personId)).body.data.email).toBe(
+        'shared@example.test'
+      );
+      expect((await login('shared@example.test', 'student')).status).toBe(201);
+      expect((await login('shared@example.test', 'teacher', foreign.org)).status).toBe(
+        201
+      );
+    });
+    it('AC-FR-022-02: legacy role mutation cannot promote a participant, including a request made by master', async () => {
+      await register(complete('student'));
+      const before = await credentials.find('student@example.test');
+      expect((await legacyPatch('student@example.test', { role: 'master' })).status).toBe(
+        403
+      );
+      expect(await credentials.find('student@example.test')).toEqual(before);
+      expect((await login('student@example.test', 'student')).status).toBe(201);
+    });
+    it('D-027/AC-FR-022-03: administrative password change refuses the entire legacy request without mutation', async () => {
+      const student = await register(complete('student'));
+      const before = await credentials.find('student@example.test');
+      const response = await legacyPatch('student@example.test', {
+        email: 'renamed@example.test',
+        password: 'Changed123!',
+      });
+      expect(response.status).toBe(403);
+      expect(await credentials.find('student@example.test')).toEqual(before);
+      expect(await credentials.find('renamed@example.test')).toBeNull();
+      expect((await get('people/' + student.body.data.personId)).body.data.email).toBe(
+        'student@example.test'
+      );
+      const session = (await login('student@example.test', 'student')).body.accessToken;
+      expect(
+        (await legacyPatch('student@example.test', { password: 'Changed123!' }, session))
+          .status
+      ).toBe(200);
+      expect((await get('people', session)).status).toBe(401);
+    });
+    it('AC-FR-023-02: profile PATCH cannot activate an inactive membership; complete registration preserves IDs and permits access', async () => {
+      const full = await register(complete('teacher'));
+      const id = full.body.data.membershipId;
+      expect(
+        (
+          await patch('memberships/' + id, {
+            state: 'inactive',
+            reason: 'synthetic leave',
+          })
+        ).status
+      ).toBe(200);
+      expect(
+        (
+          await patch('profiles/teacher/' + full.body.data.profileId, {
+            academicTitle: 'Doutorado',
+          })
+        ).status
+      ).toBe(200);
+      expect((await get('memberships/' + id)).body.data.state).toBe('inactive');
+      const input = complete('teacher', 'teacher@example.test', false);
+      const invalid = await register({
+        ...input,
+        profile: { ...input.profile, salary: { amount: -1 } },
+      });
+      expect(invalid.status).toBe(400);
+      expect((await get('memberships/' + id)).body.data.state).toBe('inactive');
+      const reactivated = await register({
+        ...input,
+        profile: { ...input.profile, academicTitle: 'Doutorado' },
+      });
+      expect(reactivated.status).toBe(200);
+      expect(reactivated.body.data).toEqual(full.body.data);
+      expect((await login('teacher@example.test', 'teacher')).status).toBe(201);
+    });
+
     it('AC-FR-022-03: changing e-mail moves credential index, keeps hash and invalidates old session', async () => {
       const r = await register(complete('teacher'));
       const hash = (await credentials.find('teacher@example.test'))!.password;
