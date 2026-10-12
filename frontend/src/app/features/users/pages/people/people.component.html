@@ -81,13 +81,20 @@
           }
         </div>
         <div class="row">
-          <button
-            type="button"
-            (click)="editMember(member)"
-            [disabled]="loading() || (!own && member.role === 'master')"
-          >
-            {{ member.state === 'pending' ? 'Completar cadastro' : 'Editar perfil' }}
-          </button>
+          @if (member.state !== 'active' && manager() && member.role !== 'master') {
+            <button type="button" (click)="completeMember(member)" [disabled]="loading()">
+              {{ member.state === 'inactive' ? 'Reativar vínculo' : 'Completar cadastro' }}
+            </button>
+          }
+          @if (person(member.personId) || member.role === 'master') {
+            <button
+              type="button"
+              (click)="editMember(member)"
+              [disabled]="loading() || (!own && member.role === 'master')"
+            >
+              Editar perfil
+            </button>
+          }
           @if (!own && member.role !== 'master') {
             <button type="button" (click)="requestAction(member, 'change')">Alterar vínculo</button
             ><button
@@ -117,8 +124,20 @@
     >
       <div class="wizard-heading">
         <div>
-          <small>{{ editing() ? 'Edição' : 'Novo cadastro' }}</small>
-          <h3 id="modal-title">{{ editing() ? 'Editar perfil' : 'Adicionar pessoa' }}</h3>
+          <small>{{
+            editing() ? 'Edição' : completing() ? 'Conclusão de cadastro' : 'Novo cadastro'
+          }}</small>
+          <h3 id="modal-title">
+            {{
+              editing()
+                ? 'Editar perfil'
+                : completing()?.state === 'inactive'
+                  ? 'Reativar vínculo'
+                  : completing()
+                    ? 'Completar cadastro'
+                    : 'Adicionar pessoa'
+            }}
+          </h3>
         </div>
         <button type="button" aria-label="Fechar" (click)="close()" [disabled]="locked()">×</button>
       </div>
@@ -160,22 +179,31 @@
               >
             }
             @case ('Credencial') {
-              <label class="field"
-                >Uso da credencial<select
-                  name="credentialMode"
-                  [(ngModel)]="draft.credentialMode"
-                  (ngModelChange)="credentialChanged()"
+              @if (completing()) {
+                <p class="hint">
+                  Papel fixo: {{ labels[draft.role] }}. Reutilize a credencial deste vínculo. A
+                  ativação ocorre somente após concluir os dados válidos.
+                </p>
+              } @else {
+                <label class="field"
+                  >Uso da credencial<select
+                    name="credentialMode"
+                    [(ngModel)]="draft.credentialMode"
+                    (ngModelChange)="credentialChanged()"
+                  >
+                    <option value="new">Criar nova credencial</option>
+                    <option value="existing">Reutilizar credencial existente</option>
+                  </select></label
                 >
-                  <option value="new">Criar nova credencial</option>
-                  <option value="existing">Reutilizar credencial existente</option>
-                </select></label
-              ><label class="field"
+              }
+              <label class="field"
                 >E-mail<input
                   name="email"
                   type="email"
                   required
                   maxlength="254"
                   [(ngModel)]="draft.email"
+                  [readOnly]="sharedPersonFixed()"
               /></label>
               @if (draft.credentialMode === 'new') {
                 <label class="field"
@@ -195,6 +223,12 @@
               }
             }
             @case ('Dados pessoais') {
+              @if (sharedPersonFixed()) {
+                <p class="hint">
+                  Dados compartilhados preservados. Para alterá-los, use Editar perfil antes de
+                  concluir o vínculo.
+                </p>
+              }
               @if (editing()) {
                 <p class="hint">
                   Papel fixo: {{ labels[draft.role] }}. Alterações compartilhadas valem para todos
@@ -207,18 +241,21 @@
                     name="firstName"
                     required
                     maxlength="100"
-                    [(ngModel)]="draft.firstName" /></label
+                    [(ngModel)]="draft.firstName"
+                    [readOnly]="sharedPersonFixed()" /></label
                 ><label class="field"
                   >Nome do meio<input
                     name="middleName"
                     maxlength="100"
-                    [(ngModel)]="draft.middleName" /></label
+                    [(ngModel)]="draft.middleName"
+                    [readOnly]="sharedPersonFixed()" /></label
                 ><label class="field"
                   >Último nome<input
                     name="lastName"
                     required
                     maxlength="100"
                     [(ngModel)]="draft.lastName"
+                    [readOnly]="sharedPersonFixed()"
                 /></label>
                 @if (editing()) {
                   <label class="field"
@@ -236,6 +273,7 @@
                     type="date"
                     required
                     [(ngModel)]="draft.birthday"
+                    [readOnly]="sharedPersonFixed()"
                 /></label>
               </div>
             }
@@ -246,26 +284,30 @@
                     name="street"
                     required
                     maxlength="160"
-                    [(ngModel)]="draft.street" /></label
+                    [(ngModel)]="draft.street"
+                    [readOnly]="sharedPersonFixed()" /></label
                 ><label class="field"
                   >Complemento / avenida<input
                     name="avenue"
                     required
                     maxlength="160"
-                    [(ngModel)]="draft.avenue" /></label
+                    [(ngModel)]="draft.avenue"
+                    [readOnly]="sharedPersonFixed()" /></label
                 ><label class="field"
                   >Cidade<input
                     name="city"
                     required
                     maxlength="120"
-                    [(ngModel)]="draft.city" /></label
+                    [(ngModel)]="draft.city"
+                    [readOnly]="sharedPersonFixed()" /></label
                 ><label class="field"
                   >CEP<input
                     name="zip"
                     required
                     pattern="[0-9]{8}"
                     maxlength="8"
-                    [(ngModel)]="draft.zip" /></label
+                    [(ngModel)]="draft.zip"
+                    [readOnly]="sharedPersonFixed()" /></label
                 ><label class="field"
                   >Número<input
                     name="number"
@@ -273,7 +315,8 @@
                     min="0"
                     step="1"
                     required
-                    [(ngModel)]="draft.number" /></label
+                    [(ngModel)]="draft.number"
+                    [readOnly]="sharedPersonFixed()" /></label
                 ><label class="field"
                   >Estado<input
                     name="addressState"
@@ -281,6 +324,7 @@
                     pattern="[A-Z]{2}"
                     maxlength="2"
                     [(ngModel)]="draft.addressState"
+                    [readOnly]="sharedPersonFixed()"
                 /></label>
               </div>
             }
@@ -380,7 +424,15 @@
             </button>
           } @else {
             <button type="submit" [disabled]="locked()">
-              {{ busy() ? 'Salvando…' : editing() ? 'Atualizar cadastro' : 'Concluir cadastro' }}
+              {{
+                busy()
+                  ? 'Salvando…'
+                  : editing()
+                    ? 'Atualizar cadastro'
+                    : completing()?.state === 'inactive'
+                      ? 'Confirmar reativação'
+                      : 'Concluir cadastro'
+              }}
             </button>
           }
         </div>

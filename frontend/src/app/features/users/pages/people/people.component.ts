@@ -113,6 +113,11 @@ export class PeopleComponent {
   readonly next = signal('');
   readonly open = signal(false);
   readonly editing = signal(false);
+  readonly completing = signal<Membership | null>(null);
+  readonly sharedPersonFixed = computed(() => {
+    const member = this.completing();
+    return !!member && !!this.person(member.personId);
+  });
   readonly busy = signal(false);
   readonly step = signal(0);
   readonly action = signal<Membership | null>(null);
@@ -154,20 +159,29 @@ export class PeopleComponent {
   readonly steps = () =>
     this.editing()
       ? ['Dados pessoais', 'Endereço', 'Perfil de ' + labels[this.draft.role], 'Revisão']
-      : this.draft.mode === 'partial'
-        ? ['Papel e modalidade', 'Credencial', 'Revisão']
-        : [
-            'Papel e modalidade',
+      : this.completing()
+        ? [
             'Credencial',
             'Dados pessoais',
             'Endereço',
             'Perfil de ' + labels[this.draft.role],
             'Revisão',
-          ];
+          ]
+        : this.draft.mode === 'partial'
+          ? ['Papel e modalidade', 'Credencial', 'Revisão']
+          : [
+              'Papel e modalidade',
+              'Credencial',
+              'Dados pessoais',
+              'Endereço',
+              'Perfil de ' + labels[this.draft.role],
+              'Revisão',
+            ];
   constructor() {
     this.auth.contextChanged.pipe(takeUntilDestroyed(inject(DestroyRef))).subscribe(() => {
       this.requestGeneration++;
       this.previousMembership = null;
+      this.completing.set(null);
       this.people.set([]);
       this.memberships.set([]);
       this.open.set(false);
@@ -242,11 +256,38 @@ export class PeopleComponent {
     this.edit.clear();
     this.draft = blank();
     this.editing.set(false);
+    this.completing.set(null);
     this.step.set(0);
     this.notice.set('');
     this.error.set('');
     this.key = crypto.randomUUID();
     this.payload = '';
+  }
+  async completeMember(member: Membership) {
+    if (!this.manager() || member.role === 'master' || member.state === 'active' || this.loading())
+      return;
+    const generation = this.requestGeneration;
+    this.loading.set(true);
+    this.error.set('');
+    try {
+      const person = this.person(member.personId);
+      const profiles = await firstValueFrom(this.api.profiles(member.role));
+      if (generation !== this.requestGeneration) return;
+      this.resetModal();
+      this.previousMembership = null;
+      this.completing.set(member);
+      this.draft.role = member.role;
+      this.draft.mode = 'complete';
+      this.draft.credentialMode = 'existing';
+      if (person) this.fillPerson(person);
+      const profile = profiles.find((p) => p.personId === member.personId);
+      if (profile) this.fillProfile(profile);
+      this.open.set(true);
+    } catch (e) {
+      if (generation === this.requestGeneration) this.error.set(errorMessage(e));
+    } finally {
+      if (generation === this.requestGeneration) this.loading.set(false);
+    }
   }
   async editMember(member: Membership) {
     if (this.loading()) return;
@@ -441,6 +482,14 @@ export class PeopleComponent {
       return;
     }
     if (this.draft.role === 'master') return;
+    const completion = this.completing();
+    if (completion) {
+      if (!this.manager() || completion.role === 'master') return;
+      this.draft.role = completion.role;
+      this.draft.mode = 'complete';
+      this.draft.credentialMode = 'existing';
+      this.draft.initialPassword = '';
+    }
     const input: RegistrationInput = {
       mode: this.draft.mode,
       role: this.draft.role,
@@ -503,6 +552,7 @@ export class PeopleComponent {
     if (this.locked() && !force) return;
     this.open.set(false);
     this.edit.clear();
+    this.completing.set(null);
     this.draft = blank();
     this.payload = '';
   }
