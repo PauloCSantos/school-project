@@ -176,6 +176,26 @@ export class PeopleRoute {
   }
   /** Compatibility writes delegate to the canonical coordinator; master onboarding stays separate. */
   private legacyRoutes(): void {
+    this.server.patch(
+      '/authUser',
+      this.safe(async (r, t) => ({
+        statusCode: 200,
+        body: await this.people.updateLegacyCredential(t, r.body),
+      })),
+      []
+    );
+    this.server.delete(
+      '/authUser/:email',
+      this.safe(async (r, t) => ({
+        statusCode: 200,
+        body: await this.people.deactivateLegacyMembership(
+          t,
+          r.params.email,
+          r.query.role
+        ),
+      })),
+      []
+    );
     for (const role of [
       RoleUsersEnum.ADMINISTRATOR,
       RoleUsersEnum.TEACHER,
