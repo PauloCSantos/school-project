@@ -20,11 +20,15 @@
       <span class="auth-eyebrow">O primeiro passo da sua instituição</span>
       <h1>Vamos cadastrar sua escola.</h1>
       <p class="auth-description">Crie o contexto institucional e o acesso master para começar.</p>
+      <p class="auth-description">
+        Se o e-mail já possui conta, use a senha atual. O cadastro cria o vínculo master sem iniciar
+        sessão; o perfil pessoal será preenchido depois.
+      </p>
       @if (loading()) {
         <p class="banner" role="status">Cadastrando instituição…</p>
       }
       @if (apiError()) {
-        <p class="banner error" role="alert">{{ apiError() }}</p>
+        <p class="banner error" role="alert" tabindex="-1">{{ apiError() }}</p>
       }
       <fieldset
         class="auth-fields"
@@ -47,7 +51,7 @@
             @if (f.cnpj.touched && f.cnpj.errors?.['required']) {
               CNPJ é obrigatório.
             } @else if (f.cnpj.touched && f.cnpj.errors?.['cnpj']) {
-              Informe um CNPJ com 14 dígitos.
+              Informe um CNPJ válido com 14 dígitos.
             }
           </small>
         </label>
@@ -70,7 +74,7 @@
           </small>
         </label>
         <label class="field" for="password"
-          >Senha
+          >Senha atual ou inicial
           <input
             id="password"
             type="password"
@@ -110,7 +114,7 @@
         </label>
       </fieldset>
       <div class="row">
-        <button type="submit" [disabled]="form.invalid || loading()">
+        <button type="submit" [disabled]="form.invalid || loading() || outcomeUnknown()">
           {{ loading() ? 'Cadastrando...' : 'Criar instituição' }}
         </button>
       </div>

@@ -1,6 +1,7 @@
 import { TestBed, ComponentFixture } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { Subject } from 'rxjs';
+import { HttpErrorResponse } from '@angular/common/http';
 import { RegisterTenantComponent } from './register-tenant.component';
 import { TenantService } from './register-tenant.service';
 import { RegisterTenantResponse } from './register-tenant.response';
@@ -37,14 +38,14 @@ describe('RegisterTenantComponent', () => {
   }
 
   describe('PRD', () => {
-    it('AC-FR-016-06: invalid form never sends a creation', () => {
+    it('AC-FR-001-02: invalid form never sends a creation', () => {
       component.submit();
       expect(service.registerTenant).not.toHaveBeenCalled();
       expect(component.form.touched).toBeTrue();
       expect(component.loading()).toBeFalse();
     });
 
-    it('AC-FR-016-07: sends canonical CNPJ and master, excluding confirmation', () => {
+    it('AC-FR-001-01: sends canonical CNPJ and master, excluding confirmation', () => {
       fillValidForm();
       component.submit();
       expect(service.registerTenant).toHaveBeenCalledOnceWith({
@@ -58,13 +59,17 @@ describe('RegisterTenantComponent', () => {
       expect(fixture.nativeElement.querySelector('input').matches(':disabled')).toBeTrue();
     });
 
-    it('AC-FR-016-05: success navigates to login with context and completes loading', () => {
+    it('AC-FR-001-01: success navigates to login with context and completes loading', () => {
       fillValidForm();
       component.submit();
       response.next({ email: 'master@example.com', masterId: 'organization-id' });
       response.complete();
       expect(router.navigate).toHaveBeenCalledOnceWith(['/login'], {
-        state: { email: 'master@example.com', masterId: 'organization-id' },
+        state: {
+          email: 'master@example.com',
+          masterId: 'organization-id',
+          registrationComplete: true,
+        },
       });
       expect(component.loading()).toBeFalse();
       expect(component.apiError()).toBeNull();
@@ -72,11 +77,12 @@ describe('RegisterTenantComponent', () => {
   });
 
   describe('EDGE CASES', () => {
-    it('AC-FR-016-06: rejects invalid email, short CNPJ/password and mismatched confirmation', () => {
+    it('AC-FR-001-02: rejects invalid email, short CNPJ/password and mismatched confirmation', () => {
       fillValidForm();
       for (const change of [
         { email: 'invalid' },
         { cnpj: '123' },
+        { cnpj: '11111111111111' },
         { password: 'short', confirmPassword: 'short' },
         { confirmPassword: 'different' },
       ]) {
@@ -87,21 +93,26 @@ describe('RegisterTenantComponent', () => {
       }
     });
 
-    it('AC-FR-016-10: shows a fallback message for an unknown error without navigation', () => {
+    it('AC-FR-001-02: shows a fallback message for an unknown error without navigation', () => {
       fillValidForm();
       component.submit();
       response.error({});
       expect(component.apiError()).toBeTruthy();
       expect(router.navigate).not.toHaveBeenCalled();
       expect(component.apiSuccess()).toBeNull();
+      expect(component.outcomeUnknown()).toBeTrue();
+      component.submit();
+      expect(service.registerTenant).toHaveBeenCalledTimes(1);
     });
   });
 
   describe('REGRESSION', () => {
-    it('AC-FR-016-10: clears loading on error and permits an explicit retry', () => {
+    it('AC-FR-001-02: clears loading on error and permits an explicit retry', () => {
       fillValidForm();
       component.submit();
-      response.error({ error: { message: 'CNPJ already in use' } });
+      response.error(
+        new HttpErrorResponse({ status: 409, error: { message: 'CNPJ already in use' } }),
+      );
       fixture.detectChanges();
       expect(component.loading()).toBeFalse();
       expect(component.apiError()).toBe('CNPJ already in use');
@@ -116,7 +127,7 @@ describe('RegisterTenantComponent', () => {
       expect(component.loading()).toBeTrue();
     });
 
-    it('AC-FR-016-09: ignores another submit while creation is in flight', () => {
+    it('AC-FR-001-02: ignores another submit while creation is in flight', () => {
       fillValidForm();
       component.submit();
       component.submit();

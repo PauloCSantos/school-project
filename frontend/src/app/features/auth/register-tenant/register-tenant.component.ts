@@ -1,4 +1,4 @@
-import { Component, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, inject, signal } from '@angular/core';
 import {
   FormBuilder,
   Validators,
@@ -8,6 +8,9 @@ import {
 } from '@angular/forms';
 import { CommonModule } from '@angular/common';
 import { finalize } from 'rxjs';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { HttpErrorResponse } from '@angular/common/http';
+import { ApiError } from '../../../core/interceptors/api-error.interceptor';
 import { Router, RouterLink } from '@angular/router';
 import { TenantService } from './register-tenant.service';
 import { RegisterTenantResponse } from './register-tenant.response';
@@ -20,6 +23,9 @@ import { RegisterTenantResponse } from './register-tenant.response';
   styleUrls: ['./register-tenant.component.scss'],
 })
 export class RegisterTenantComponent {
+  private readonly destroy = inject(DestroyRef);
+  private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
+  readonly outcomeUnknown = signal(false);
   loading = signal(false);
   apiError = signal<string | null>(null);
   apiSuccess = signal<string | null>(null);
@@ -43,13 +49,14 @@ export class RegisterTenantComponent {
   }
 
   submit(): void {
-    if (this.loading()) return;
+    if (this.loading() || this.outcomeUnknown()) return;
 
     this.apiError.set(null);
     this.apiSuccess.set(null);
 
     if (this.form.invalid) {
       this.form.markAllAsTouched();
+      this.element.nativeElement.querySelector<HTMLInputElement>('input.ng-invalid')?.focus();
       return;
     }
 
@@ -61,24 +68,43 @@ export class RegisterTenantComponent {
     this.loading.set(true);
     this.tenantService
       .registerTenant({
-        email: email!,
+        email: email!.trim().toLowerCase(),
         password: password!,
         cnpj: cnpjDigits!,
         role: 'master',
       })
-      .pipe(finalize(() => this.loading.set(false)))
+      .pipe(
+        takeUntilDestroyed(this.destroy),
+        finalize(() => this.loading.set(false)),
+      )
       .subscribe({
         next: (res: RegisterTenantResponse) => {
           this.router.navigate(['/login'], {
             state: {
               email: res.email,
               masterId: res.masterId,
+              registrationComplete: true,
             },
           });
         },
         error: (err) => {
-          const msg = extractHttpErrorMessage(err) ?? 'Não foi possível registrar o tenant.';
-          this.apiError.set(msg);
+          const status =
+            err instanceof ApiError
+              ? err.envelope.statusCode
+              : err instanceof HttpErrorResponse
+                ? err.status
+                : undefined;
+          if (status === undefined || status === 0 || status >= 500) {
+            this.outcomeUnknown.set(true);
+            this.apiError.set(
+              'Não foi possível confirmar o resultado do cadastro. Antes de repetir, entre para conferir seus vínculos. O cadastro não será reenviado automaticamente.',
+            );
+          } else {
+            this.apiError.set(
+              extractHttpErrorMessage(err) ??
+                'Não foi possível cadastrar a instituição. Revise os dados.',
+            );
+          }
         },
       });
   }
@@ -107,7 +133,7 @@ function cnpjValidator(ctrl: AbstractControl): ValidationErrors | null {
   const value = (ctrl.value ?? '') as string;
   if (!value) return null;
   const digits = value.replace(/\D/g, '');
-  return digits.length === 14 ? null : { cnpj: true };
+  return digits.length === 14 && !/^(\d)\1{13}$/.test(digits) ? null : { cnpj: true };
 }
 
 function passwordsMatchValidator(group: AbstractControl): ValidationErrors | null {
@@ -117,9 +143,12 @@ function passwordsMatchValidator(group: AbstractControl): ValidationErrors | nul
   return password === confirm ? null : { passwordsDontMatch: true };
 }
 
-function extractHttpErrorMessage(err: any): string | null {
-  if (!err) return null;
-  const msg = err?.error?.message || err?.message;
-  if (typeof msg === 'string') return msg;
+function extractHttpErrorMessage(err: unknown): string | null {
+  if (err instanceof ApiError) return err.envelope.body.message;
+  if (err instanceof HttpErrorResponse) {
+    const body: unknown = err.error;
+    if (body && typeof body === 'object' && 'message' in body && typeof body.message === 'string')
+      return body.message;
+  }
   return null;
 }
