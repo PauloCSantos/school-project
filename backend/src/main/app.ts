@@ -38,7 +38,7 @@ import WorkerFacadeFactory from '@/modules/user-management/application/factory/w
 import { TenantService } from '@/modules/authentication-authorization-management/domain/service/tenant.service';
 import MemoryTenantRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/tenant.repository';
 
-async function startServer() {
+export function createApplication() {
   const appCfg = config;
   const database = new MemoryDatabase();
   const expressHttp = new ExpressAdapter(database);
@@ -193,10 +193,15 @@ async function startServer() {
     isProd
   );
 
-  expressHttp.listen(appCfg.port);
+  return { http: expressHttp, database, authUserRepository, tenantRepository };
 }
 
-startServer().catch(err => {
-  console.error('Fatal error: ', err);
-  process.exit(1);
-});
+async function startServer() {
+  createApplication().http.listen(config.port);
+}
+
+if (require.main === module)
+  startServer().catch(err => {
+    console.error('Fatal error: ', err);
+    process.exit(1);
+  });

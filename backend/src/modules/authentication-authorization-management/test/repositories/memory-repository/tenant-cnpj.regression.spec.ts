@@ -12,12 +12,12 @@ const tenant = (cnpj: string, email = 'master@example.com') => {
   return instance;
 };
 
-describe('REGRESSION — FR-015: canonical CNPJ uniqueness', () => {
+describe('REGRESSION — FR-001: canonical CNPJ uniqueness', () => {
   it.each([
     [digits, masked],
     [masked, digits],
   ])(
-    'AC-FR-015-02/03: rejects equivalent CNPJ %s then %s for another email',
+    'AC-FR-001-02: rejects equivalent CNPJ %s then %s for another email',
     async (first, second) => {
       const repository = new MemoryTenantRepository();
       const original = tenant(first);
@@ -30,7 +30,7 @@ describe('REGRESSION — FR-015: canonical CNPJ uniqueness', () => {
     }
   );
 
-  it('AC-FR-015-02: indexes seeded organizations', async () => {
+  it('AC-FR-001-02: indexes seeded organizations', async () => {
     const original = tenant(masked);
     const repository = new MemoryTenantRepository([original]);
     await expect(repository.create(tenant(digits))).rejects.toThrow(
@@ -39,13 +39,13 @@ describe('REGRESSION — FR-015: canonical CNPJ uniqueness', () => {
     expect(await repository.find(original.id)).not.toBeNull();
   });
 
-  it('AC-FR-015-02: rejects duplicate canonical CNPJ in seed data', () => {
+  it('AC-FR-001-02: rejects duplicate canonical CNPJ in seed data', () => {
     expect(() => new MemoryTenantRepository([tenant(digits), tenant(masked)])).toThrow(
       'CNPJ already in use'
     );
   });
 
-  it('AC-FR-015-02: rejects conflicting update and preserves CNPJ and memberships', async () => {
+  it('AC-FR-001-02: rejects conflicting update and preserves CNPJ and memberships', async () => {
     const first = tenant(digits);
     const second = tenant(another, 'other@example.com');
     const repository = new MemoryTenantRepository([first, second]);
@@ -58,7 +58,7 @@ describe('REGRESSION — FR-015: canonical CNPJ uniqueness', () => {
     expect(await repository.findByEmail('new@example.com')).toEqual([]);
   });
 
-  it('AC-FR-015-02: updating CNPJ reserves the new value and releases the old one', async () => {
+  it('AC-FR-001-02: updating CNPJ reserves the new value and releases the old one', async () => {
     const original = tenant(digits);
     const repository = new MemoryTenantRepository();
     await repository.create(original);
@@ -73,7 +73,7 @@ describe('REGRESSION — FR-015: canonical CNPJ uniqueness', () => {
   });
 });
 
-describe('EDGE CASES — FR-015: same organization and concurrency', () => {
+describe('EDGE CASES — FR-001: same organization and concurrency', () => {
   it('allows updating formatting on the same organization without releasing its CNPJ', async () => {
     const original = tenant(digits);
     const repository = new MemoryTenantRepository([original]);
@@ -94,7 +94,7 @@ describe('EDGE CASES — FR-015: same organization and concurrency', () => {
     );
   });
 
-  it('AC-FR-016-09: only one concurrent creation succeeds', async () => {
+  it('AC-FR-001-02: only one concurrent creation succeeds', async () => {
     const repository = new MemoryTenantRepository();
     const results = await Promise.allSettled([
       repository.create(tenant(digits)),
