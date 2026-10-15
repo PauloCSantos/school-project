@@ -180,6 +180,17 @@ export class PeopleComponent {
   constructor() {
     this.auth.contextChanged.pipe(takeUntilDestroyed(inject(DestroyRef))).subscribe(() => {
       this.requestGeneration++;
+      this.loadVersion++;
+      this.search.set('');
+      this.roleFilter.set('');
+      this.next.set('');
+      this.notice.set('');
+      this.error.set('');
+      this.step.set(0);
+      this.editing.set(false);
+      this.newRole = 'student';
+      this.actionKind.set('inactive');
+      this.key = crypto.randomUUID();
       this.previousMembership = null;
       this.completing.set(null);
       this.people.set([]);

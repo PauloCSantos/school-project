@@ -1,5 +1,6 @@
 import { MemoryDatabase } from '../memory/memory-database';
-import express, { Application, Request, Response } from 'express';
+import express, { Application, Request, Response, NextFunction } from 'express';
+import { randomUUID } from 'crypto';
 import cors, { CorsOptions } from 'cors';
 import { sessionOrigins } from '@/modules/authentication-authorization-management/interface/route/session.route';
 import {
@@ -33,6 +34,47 @@ export class ExpressAdapter implements HttpServer {
     this.app.use(
       express.json({ type: ['application/json', 'application/merge-patch+json'] })
     );
+    this.app.use((error: unknown, req: Request, res: Response, next: NextFunction) => {
+      if (!this.isSessionOperation(req)) return next(error);
+      const badRequest =
+        error instanceof SyntaxError ||
+        (typeof error === 'object' &&
+          error !== null &&
+          'status' in error &&
+          typeof error.status === 'number' &&
+          error.status >= 400 &&
+          error.status < 500);
+      this.sessionFailure(res, badRequest ? 400 : 500);
+    });
+  }
+
+  private isSessionOperation(req: Request): boolean {
+    const path = req.path.replace(/\/$/, '').toLowerCase();
+    return (
+      (req.method === 'POST' &&
+        [
+          '/api/v1/auth/context-options',
+          '/api/v1/auth/sessions',
+          '/api/v1/auth/sessions/refresh',
+        ].includes(path)) ||
+      (req.method === 'DELETE' && path === '/api/v1/auth/sessions/current')
+    );
+  }
+
+  private sessionFailure(res: Response, status: 400 | 500): void {
+    const requestId = randomUUID();
+    res.set({
+      'Cache-Control': 'no-store',
+      Pragma: 'no-cache',
+      'X-Request-Id': requestId,
+    });
+    res.status(status).json({
+      error: {
+        code: status === 400 ? 'BAD_REQUEST' : 'INTERNAL_ERROR',
+        message: status === 400 ? 'Pedido inválido.' : 'Erro interno.',
+        requestId,
+      },
+    });
   }
 
   get(
@@ -100,7 +142,8 @@ export class ExpressAdapter implements HttpServer {
           else res.status(response.statusCode).json(response.body);
         })
         .catch(() => {
-          res.status(500).json({ message: 'Internal server error' });
+          if (this.isSessionOperation(req)) this.sessionFailure(res, 500);
+          else res.status(500).json({ message: 'Internal server error' });
         });
     };
   }

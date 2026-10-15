@@ -39,7 +39,16 @@
         @if (loading()) {
           <p class="banner" role="status">Entrando…</p>
         }
-        <fieldset class="auth-fields" [disabled]="loading()" aria-label="Credenciais">
+        @if (outcomeUnknown()) {
+          <button type="button" (click)="checkSession()" [disabled]="loading()">
+            Conferir sessão
+          </button>
+        }
+        <fieldset
+          class="auth-fields"
+          [disabled]="loading() || outcomeUnknown()"
+          aria-label="Credenciais"
+        >
           <label class="field" for="email"
             >E-mail<input
               id="email"
@@ -74,7 +83,7 @@
           </label>
         </fieldset>
         <div class="row">
-          <button type="submit" [disabled]="loading() || credentials.invalid">
+          <button type="submit" [disabled]="loading() || credentials.invalid || outcomeUnknown()">
             Entrar na minha escola
           </button>
         </div>
@@ -105,7 +114,12 @@
       @if (loading()) {
         <p class="banner" role="status">Iniciando sessão…</p>
       }
-      <fieldset [disabled]="loading()">
+      @if (outcomeUnknown()) {
+        <button type="button" (click)="checkSession()" [disabled]="loading()">
+          Conferir sessão
+        </button>
+      }
+      <fieldset [disabled]="loading() || outcomeUnknown()">
         <label class="field" for="organization"
           >Organização<select id="organization" formControlName="organizationId">
             @for (option of options(); track option.organizationId) {
@@ -121,10 +135,12 @@
           </select></label
         >
       </fieldset>
-      <button type="submit" [disabled]="loading() || contextForm.invalid">
+      <button type="submit" [disabled]="loading() || contextForm.invalid || outcomeUnknown()">
         Confirmar contexto
       </button>
     </form>
-    <button type="button" (click)="back()" [disabled]="loading()">Voltar</button>
+    <button type="button" (click)="back()" [disabled]="loading() || outcomeUnknown()">
+      Voltar
+    </button>
   </main>
 }

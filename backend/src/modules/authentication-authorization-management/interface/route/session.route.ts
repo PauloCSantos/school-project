@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import {
   ContextualSessionService,
   SessionError,
@@ -10,8 +11,8 @@ import {
 import { RoleUsers } from '@/modules/@shared/type/sharedTypes';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 import { validEmail, validId } from '@/modules/@shared/utils/validations';
-export const REFRESH_COOKIE = 'schoolproject_refresh';
-const cookiePath = '/api/v1/auth/sessions';
+export const REFRESH_COOKIE = '__Host-school_refresh';
+const cookiePath = '/';
 export const sessionOrigins = () =>
   (process.env.SESSION_ALLOWED_ORIGINS ?? 'http://localhost:4200,http://localhost:3000')
     .split(',')
@@ -138,25 +139,34 @@ export class SessionRoute {
   }
   private safe(handler: (req: HttpRequest) => Promise<HttpResponseData>) {
     return async (req: HttpRequest): Promise<HttpResponseData> => {
+      const requestId = randomUUID();
       try {
-        return await handler(req);
+        const response = await handler(req);
+        return {
+          ...response,
+          headers: { ...response.headers, 'X-Request-Id': requestId },
+        };
       } catch (e) {
         const status = e instanceof SessionError ? e.status : 500;
         return {
           statusCode: status,
           body: {
-            code:
-              status === 401
-                ? 'UNAUTHORIZED'
-                : status === 403
-                  ? 'FORBIDDEN'
-                  : status === 400
-                    ? 'BAD_REQUEST'
-                    : 'INTERNAL_ERROR',
-            message: e instanceof SessionError ? e.message : 'Erro interno.',
+            error: {
+              requestId,
+              code:
+                status === 401
+                  ? 'UNAUTHORIZED'
+                  : status === 403
+                    ? 'FORBIDDEN'
+                    : status === 400
+                      ? 'BAD_REQUEST'
+                      : 'INTERNAL_ERROR',
+              message: e instanceof SessionError ? e.message : 'Erro interno.',
+            },
           },
           headers: {
             ...this.privateHeaders(),
+            'X-Request-Id': requestId,
             ...(status === 401 ? { 'Set-Cookie': this.cookie('', 0) } : {}),
           },
         };
