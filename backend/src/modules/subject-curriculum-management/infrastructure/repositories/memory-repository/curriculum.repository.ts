@@ -1,3 +1,4 @@
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import Curriculum from '@/modules/subject-curriculum-management/domain/entity/curriculum.entity';
 import CurriculumGateway from '../../../application/gateway/curriculum.gateway';
 import { CurriculumMapper, CurriculumMapperProps } from '../../mapper/curriculum.mapper';
@@ -8,14 +9,34 @@ import { CurriculumNotFoundError } from '@/modules/subject-curriculum-management
  * Stores and manipulates curriculum records in memory.
  */
 export default class MemoryCurriculumRepository implements CurriculumGateway {
-  private _curriculums: Map<string, Map<string, CurriculumMapperProps>> = new Map();
+  private get _curriculums(): Map<string, Map<string, CurriculumMapperProps>> {
+    return this.database.collection('academic.curriculum', () => new Map());
+  }
+  version(tenant: string, id: string): number {
+    return (
+      this.database
+        .collection<Map<string, number>>('academic.curriculum.versions', () => new Map())
+        .get(tenant + ':' + id) ?? 1
+    );
+  }
+  private bump(tenant: string, id: string): void {
+    const versions = this.database.collection<Map<string, number>>(
+      'academic.curriculum.versions',
+      () => new Map()
+    );
+    const key = tenant + ':' + id;
+    versions.set(key, (versions.get(key) ?? 0) + 1);
+  }
 
   /**
    * Creates a new in-memory repository.
    * @param curriculumsRecords - Optional initial array of curriculum records
    *  Ex.: new MemoryCurriculumRepository([{ masterId, records: [c1, c2] }])
    */
-  constructor(curriculumsRecords?: Array<{ masterId: string; records: Curriculum[] }>) {
+  constructor(
+    curriculumsRecords?: Array<{ masterId: string; records: Curriculum[] }>,
+    private readonly database = new MemoryDatabase()
+  ) {
     if (curriculumsRecords) {
       for (const { masterId, records } of curriculumsRecords) {
         let curriculums = this._curriculums.get(masterId);
@@ -73,6 +94,7 @@ export default class MemoryCurriculumRepository implements CurriculumGateway {
   async create(masterId: string, curriculum: Curriculum): Promise<string> {
     const curriculums = this.getOrCreateBucket(masterId);
     curriculums.set(curriculum.id.value, CurriculumMapper.toObjRepository(curriculum));
+    this.bump(masterId, curriculum.id.value);
     return curriculum.id.value;
   }
 
@@ -89,6 +111,7 @@ export default class MemoryCurriculumRepository implements CurriculumGateway {
       throw new CurriculumNotFoundError(curriculum.id.value);
     }
     curriculums.set(curriculum.id.value, CurriculumMapper.toObjRepository(curriculum));
+    this.bump(masterId, curriculum.id.value);
     return curriculum;
   }
 
@@ -105,6 +128,7 @@ export default class MemoryCurriculumRepository implements CurriculumGateway {
       throw new CurriculumNotFoundError(curriculum.id.value);
     }
     curriculums.set(curriculum.id.value, CurriculumMapper.toObjRepository(curriculum));
+    this.bump(masterId, curriculum.id.value);
     return 'Operation completed successfully';
   }
 
@@ -128,6 +152,7 @@ export default class MemoryCurriculumRepository implements CurriculumGateway {
     }
 
     curriculums!.set(id, CurriculumMapper.toObjRepository(curriculum));
+    this.bump(masterId, id);
 
     const previousCount = obj.subjectsList.length;
     const nextCount = curriculum.subjectList.length;
@@ -156,6 +181,7 @@ export default class MemoryCurriculumRepository implements CurriculumGateway {
     }
 
     curriculums!.set(id, CurriculumMapper.toObjRepository(curriculum));
+    this.bump(masterId, id);
 
     const previousCount = obj.subjectsList.length;
     const nextCount = curriculum.subjectList.length;

@@ -69,17 +69,12 @@ export default class Subject {
     return (
       isString(input) &&
       isNotEmpty(input) &&
-      maxLengthInclusive(input, 255) &&
-      minLength(input, 3)
+      maxLengthInclusive(input, 160) &&
+      minLength(input, 1)
     );
   }
   private validateDescription(input: string): boolean {
-    return (
-      isString(input) &&
-      isNotEmpty(input) &&
-      maxLengthInclusive(input, 500) &&
-      minLength(input, 4)
-    );
+    return isString(input) && maxLengthInclusive(input, 1000);
   }
 
   get state(): States {

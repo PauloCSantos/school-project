@@ -1,3 +1,4 @@
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
 import MemoryCurriculumRepository from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/curriculum.repository';
 import CreateCurriculum from '@/modules/subject-curriculum-management/application/usecases/curriculum/create.usecase';
@@ -19,9 +20,10 @@ export default function initializeCurriculum(
   express: HttpServer,
   tokenService: TokenService,
   policiesService: PoliciesService,
-  _isProd: boolean
-): void {
-  const curriculumRepository = new MemoryCurriculumRepository();
+  _isProd: boolean,
+  database?: MemoryDatabase
+): MemoryCurriculumRepository {
+  const curriculumRepository = new MemoryCurriculumRepository(undefined, database);
   policiesService.registerResource('curriculum', curriculumRepository);
 
   const createCurriculumUsecase = new CreateCurriculum(
@@ -67,4 +69,5 @@ export default function initializeCurriculum(
     authUserMiddleware
   );
   curriculumRoute.routes();
+  return curriculumRepository;
 }

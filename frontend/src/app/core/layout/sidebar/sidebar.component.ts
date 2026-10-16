@@ -11,6 +11,7 @@ import { AuthService } from '../../services/auth.service';
 export class SidebarComponent {
   readonly expanded = signal(false);
   readonly auth = inject(AuthService);
+  readonly academicReader = computed(() => ['master', 'administrator', 'teacher', 'student'].includes(this.auth.context()?.role ?? ''));
   readonly manager = computed(() =>
     ['master', 'administrator'].includes(this.auth.context()?.role ?? ''),
   );

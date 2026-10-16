@@ -23,7 +23,7 @@ describe('Subject unit test', () => {
       expect(() => {
         new Subject({
           ...validSubjectProps,
-          name: 'A',
+          name: '',
         });
       }).toThrow('Field name is not valid');
     });
@@ -32,7 +32,7 @@ describe('Subject unit test', () => {
       expect(() => {
         new Subject({
           ...validSubjectProps,
-          description: 'A',
+          description: 'A'.repeat(1001),
         });
       }).toThrow('Field description is not valid');
     });

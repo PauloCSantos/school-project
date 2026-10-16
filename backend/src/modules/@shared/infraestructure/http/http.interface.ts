@@ -29,6 +29,7 @@ export interface HttpController<P = any, Q = any, B = any, H = any> {
  * HTTP server abstraction for registering routes and middlewares.
  */
 export interface HttpServer {
+  put: HttpServer['patch'];
   get(
     path: string,
     handler: (req: HttpRequest<any, any, any, any>) => Promise<HttpResponseData>,

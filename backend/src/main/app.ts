@@ -1,3 +1,4 @@
+import initializeAcademic from './setups/subject-curriculum-management/academic.setup';
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import { PeopleService } from '@/modules/user-management/application/services/people.service';
 import { PeopleRoute } from '@/modules/user-management/interface/route/people.route';
@@ -169,8 +170,28 @@ export function createApplication() {
     userService,
     isProd
   );
-  initializeSubject(expressHttp, tokenService, policiesService, isProd);
-  initializeCurriculum(expressHttp, tokenService, policiesService, isProd);
+  const subjects = initializeSubject(
+    expressHttp,
+    tokenService,
+    policiesService,
+    isProd,
+    database
+  );
+  const curricula = initializeCurriculum(
+    expressHttp,
+    tokenService,
+    policiesService,
+    isProd,
+    database
+  );
+  initializeAcademic(
+    expressHttp,
+    tokenService,
+    policiesService,
+    database,
+    subjects,
+    curricula
+  );
   initializeSchedule(expressHttp, tokenService, policiesService, isProd);
   initializeLesson(expressHttp, tokenService, policiesService, isProd);
   initializeEvent(expressHttp, tokenService, policiesService, isProd);
