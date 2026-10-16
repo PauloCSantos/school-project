@@ -11,13 +11,19 @@
   <button type="button" (click)="changeContext()">Trocar contexto</button
   ><button type="button" (click)="changeContext()">Sair</button>
 </header>
-@if (notice()) {
+@if (notice() && !open()) {
   <div class="banner success" role="status">{{ notice() }}</div>
 }
-@if (error()) {
+@if (error() && !open()) {
   <div class="banner error" role="alert">
     {{ error() }}
     <button type="button" (click)="load()" [disabled]="loading()">Tentar novamente</button>
+  </div>
+}
+@if (pendingRecovery() && !open()) {
+  <div class="banner" role="status">
+    Uma operação precisa de conferência antes de nova escrita.
+    <button type="button" (click)="recover()">Conferir operação pendente</button>
   </div>
 }
 @if (loading()) {
@@ -32,7 +38,14 @@
     <div class="list-head">
       <h3>{{ own ? 'Meu perfil' : 'Participantes e vínculos' }}</h3>
       @if (!own) {
-        <button type="button" class="primary" (click)="create()">Adicionar</button>
+        <button
+          type="button"
+          class="primary"
+          (click)="create()"
+          [disabled]="pendingRecovery() || busy()"
+        >
+          Adicionar
+        </button>
       }
     </div>
     @if (!own) {
@@ -76,9 +89,7 @@
                   : 'inativo'
             }}
           </p>
-          @if (person(member.personId); as p) {
-            <small>{{ p.email }}</small>
-          }
+          <small>{{ member.email || person(member.personId)?.email }}</small>
         </div>
         <div class="row">
           @if (member.state !== 'active' && manager() && member.role !== 'master') {
@@ -90,9 +101,15 @@
             <button
               type="button"
               (click)="editMember(member)"
-              [disabled]="loading() || (!own && member.role === 'master')"
+              [disabled]="
+                loading() || (!own && member.role === 'master' && auth.context()?.role !== 'master')
+              "
             >
-              Editar perfil
+              {{
+                own && member.role === 'master' && !person(member.personId)
+                  ? 'Completar meu perfil'
+                  : 'Editar perfil'
+              }}
             </button>
           }
           @if (!own && member.role !== 'master') {
@@ -114,33 +131,46 @@
   }
 }
 @if (open()) {
-  <div class="modal-back">
+  <div [class.modal-back]="!own">
     <section
-      class="modal editor-modal wizard-modal"
-      role="dialog"
-      aria-modal="true"
+      [class]="own ? 'card own-editor' : 'modal editor-modal wizard-modal'"
+      [attr.role]="own ? null : 'dialog'"
+      [attr.aria-modal]="own ? null : 'true'"
       aria-labelledby="modal-title"
-      (keydown.tab)="trapFocus($event)"
+      aria-describedby="modal-context"
+      (keydown)="!own && trapFocus($event)"
     >
       <div class="wizard-heading">
         <div>
           <small>{{
-            editing() ? 'Edição' : completing() ? 'Conclusão de cadastro' : 'Novo cadastro'
+            masterCompletion()
+              ? 'Meu perfil'
+              : editing()
+                ? 'Edição'
+                : completing()
+                  ? 'Conclusão de cadastro'
+                  : 'Novo cadastro'
           }}</small>
           <h3 id="modal-title">
             {{
-              editing()
-                ? 'Editar perfil'
-                : completing()?.state === 'inactive'
-                  ? 'Reativar vínculo'
-                  : completing()
-                    ? 'Completar cadastro'
-                    : 'Adicionar pessoa'
+              masterCompletion()
+                ? 'Completar meu perfil'
+                : editing()
+                  ? 'Editar perfil'
+                  : reactivating()
+                    ? 'Revisar reativação'
+                    : completing()
+                      ? 'Completar cadastro'
+                      : 'Adicionar pessoa'
             }}
           </h3>
         </div>
-        <button type="button" aria-label="Fechar" (click)="close()" [disabled]="locked()">×</button>
+        <button type="button" (click)="close()">Fechar</button>
       </div>
+      <p id="modal-context" class="modal-context muted">
+        {{ auth.context()?.organizationId }} · {{ labels[draft.role]
+        }}{{ draft.email ? ' · ' + draft.email : '' }}
+      </p>
       <ol class="wizard-progress">
         @for (title of steps(); track $index) {
           <li [class.active]="$index === step()" [class.done]="$index < step()">
@@ -152,7 +182,10 @@
       @if (error()) {
         <div class="banner error" role="alert">{{ error() }}</div>
       }
-      <form #editorForm (submit)="$event.preventDefault(); submit()">
+      <form
+        #editorForm
+        (submit)="$event.preventDefault(); step() === steps().length - 1 && submit()"
+      >
         <fieldset [disabled]="locked()">
           <legend>{{ steps()[step()] }}</legend>
           @switch (steps()[step()]) {
@@ -179,7 +212,7 @@
               >
             }
             @case ('Credencial') {
-              @if (completing()) {
+              @if (completing() || changing()) {
                 <p class="hint">
                   Papel fixo: {{ labels[draft.role] }}. Reutilize a credencial deste vínculo. A
                   ativação ocorre somente após concluir os dados válidos.
@@ -203,7 +236,7 @@
                   required
                   maxlength="254"
                   [(ngModel)]="draft.email"
-                  [readOnly]="sharedPersonFixed()"
+                  [readOnly]="!!completing() || !!changing()"
               /></label>
               @if (draft.credentialMode === 'new') {
                 <label class="field"
@@ -225,8 +258,8 @@
             @case ('Dados pessoais') {
               @if (sharedPersonFixed()) {
                 <p class="hint">
-                  Dados compartilhados preservados. Para alterá-los, use Editar perfil antes de
-                  concluir o vínculo.
+                  Dados compartilhados preservados. Após concluir o perfil, use Editar perfil para
+                  alterá-los.
                 </p>
               }
               @if (editing()) {
@@ -257,7 +290,7 @@
                     [(ngModel)]="draft.lastName"
                     [readOnly]="sharedPersonFixed()"
                 /></label>
-                @if (editing()) {
+                @if (editing() || masterCompletion()) {
                   <label class="field"
                     >E-mail<input
                       name="email"
@@ -265,6 +298,7 @@
                       required
                       maxlength="254"
                       [(ngModel)]="draft.email"
+                      [readOnly]="masterCompletion()"
                   /></label>
                 }
                 <label class="field"
@@ -429,14 +463,29 @@
                   ? 'Salvando…'
                   : editing()
                     ? 'Atualizar cadastro'
-                    : completing()?.state === 'inactive'
-                      ? 'Confirmar reativação'
-                      : 'Concluir cadastro'
+                    : masterCompletion()
+                      ? 'Concluir meu perfil'
+                      : reactivating()
+                        ? 'Confirmar ativação'
+                        : 'Concluir cadastro'
               }}
             </button>
           }
         </div>
       </form>
+      @if (writeMessage()) {
+        <section class="recovery-panel" [attr.data-recovery-state]="writeState()">
+          <p role="status" aria-live="polite">{{ writeMessage() }}</p>
+          @if (writeState() === 'unknown' || writeState() === 'conflict') {
+            <button type="button" (click)="checkWrite()" [disabled]="busy()">
+              Conferir cadastro
+            </button>
+          }
+          @if (writeState() === 'verified') {
+            <button type="button" (click)="retryWrite()">Retomar operação conferida</button>
+          }
+        </section>
+      }
       @if (editing()) {
         <section
           class="recovery-panel"
@@ -464,7 +513,7 @@
               </button>
             }
             @if (locked() && edit.state() !== 'saving' && edit.state() !== 'checking') {
-              <button type="button" (click)="close(true)">Descartar rascunho e fechar</button>
+              <button type="button" (click)="close()">Fechar e conferir depois</button>
             }
           </div>
         </section>
@@ -479,7 +528,7 @@
       role="dialog"
       aria-modal="true"
       aria-labelledby="action-title"
-      (keydown.tab)="trapFocus($event)"
+      (keydown)="trapFocus($event)"
     >
       <h3 id="action-title">
         {{ actionKind() === 'inactive' ? 'Confirmar inativação' : 'Alterar vínculo' }}
@@ -500,18 +549,68 @@
       @if (error()) {
         <div class="banner error" role="alert">{{ error() }}</div>
       }
+      @if (writeMessage()) {
+        <div class="banner" role="status">{{ writeMessage() }}</div>
+        @if (writeState() === 'unknown' || writeState() === 'conflict') {
+          <button type="button" (click)="checkWrite()" [disabled]="busy()">
+            Conferir cadastro
+          </button>
+        }
+        @if (writeState() === 'verified') {
+          <button type="button" (click)="retryWrite()">Retomar operação conferida</button>
+        }
+      }
       <div class="row">
         <button
           type="button"
           class="primary"
           (click)="performAction()"
-          [disabled]="busy() || !reason.trim()"
+          [disabled]="busy() || !reason.trim() || writeState() !== 'ready'"
         >
           {{
             actionKind() === 'inactive' ? 'Confirmar inativação' : 'Adicionar novo papel'
           }}</button
-        ><button type="button" (click)="action.set(null)" [disabled]="busy()">Cancelar</button>
+        ><button type="button" (click)="action.set(null)">Cancelar</button>
       </div>
     </section>
   </div>
+}
+
+@if (own) {
+  <section class="card" aria-labelledby="password-title">
+    <h3 id="password-title">Minha senha</h3>
+    <p class="muted">Altere somente sua senha. Após a alteração, entre novamente.</p>
+    <form #passwordForm (submit)="$event.preventDefault(); changeOwnPassword(passwordForm)">
+      <div class="grid">
+        <label class="field"
+          >Nova senha<input
+            name="newPassword"
+            type="password"
+            required
+            minlength="8"
+            maxlength="128"
+            autocomplete="new-password"
+            [(ngModel)]="password"
+            [disabled]="passwordBusy()"
+        /></label>
+        <label class="field"
+          >Confirmar nova senha<input
+            name="passwordConfirmation"
+            type="password"
+            required
+            minlength="8"
+            maxlength="128"
+            autocomplete="new-password"
+            [(ngModel)]="passwordConfirmation"
+            [disabled]="passwordBusy()"
+        /></label>
+      </div>
+      @if (passwordError()) {
+        <p class="banner error" role="alert">{{ passwordError() }}</p>
+      }
+      <button type="submit" [disabled]="passwordBusy()">
+        {{ passwordBusy() ? 'Alterando…' : 'Alterar minha senha' }}
+      </button>
+    </form>
+  </section>
 }

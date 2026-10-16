@@ -39,6 +39,7 @@ export type Profile = ProfileInput & {
   version: number;
 };
 export type Membership = {
+  email: string;
   id: string;
   personId: string;
   role: Role;
@@ -66,7 +67,8 @@ export type Page<T> = { data: T[]; page: { next: string | null } };
 @Injectable({ providedIn: 'root' })
 export class PeopleApi {
   private readonly http = inject(HttpClient);
-  private readonly base = inject(API_BASE_URL) + '/api/v1';
+  private readonly origin = inject(API_BASE_URL);
+  private readonly base = this.origin + '/api/v1';
   private all<T>(path: string): Observable<T[]> {
     const page = (cursor?: string) =>
       this.http.get<Page<T>>(this.base + '/' + path, {
@@ -118,6 +120,15 @@ export class PeopleApi {
       { state, reason },
       this.headers(version),
     );
+  }
+  completeMaster(input: PersonInput & { email: string; creationMode: 'full' }) {
+    return this.http.post<{ id: string }>(this.origin + '/user-master', input);
+  }
+  changePassword(email: string, password: string) {
+    return this.http.patch<unknown>(this.origin + '/authUser', {
+      email,
+      authUserDataToUpdate: { password },
+    });
   }
   private headers(version: number) {
     return {

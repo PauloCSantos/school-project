@@ -63,7 +63,7 @@ describe('FEAT-003 PeopleEditFacade', () => {
     facade.open(person, profile);
   });
   describe('PRD', () => {
-    it('AC-FR-022-02: one resource diff never patches the other or sends forbidden fields', async () => {
+    it('AC-FR-004-08: one resource diff never patches the other or sends forbidden fields', async () => {
       await facade.save({}, { academicTitle: 'Doutorado' });
       expect(api.patchPerson).not.toHaveBeenCalled();
       expect(api.patchProfile).toHaveBeenCalledOnceWith(
@@ -74,7 +74,7 @@ describe('FEAT-003 PeopleEditFacade', () => {
       );
       expect(facade.state()).toBe('success');
     });
-    it('AC-FR-022-04: confirmed person is preserved after profile rejection; reads before explicit retry, never repeats person', async () => {
+    it('AC-FR-004-08: confirmed person is preserved after profile rejection; reads before explicit retry, never repeats person', async () => {
       api.patchProfile.and.returnValues(
         throwError(() => new HttpErrorResponse({ status: 422 })),
         of(e({ ...profile, academicTitle: 'Doutorado', version: 2 })),
@@ -91,7 +91,7 @@ describe('FEAT-003 PeopleEditFacade', () => {
       expect(api.patchPerson).toHaveBeenCalledTimes(1);
       expect(api.patchProfile).toHaveBeenCalledTimes(2);
     });
-    it('AC-FR-022-04: lost response confirmed by GET is not patched again', async () => {
+    it('AC-FR-004-08: lost response confirmed by GET is not patched again', async () => {
       api.patchProfile.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
       api.profile.and.returnValue(of(e({ ...profile, academicTitle: 'Doutorado', version: 2 })));
       await facade.save({}, { academicTitle: 'Doutorado' });
@@ -102,7 +102,7 @@ describe('FEAT-003 PeopleEditFacade', () => {
       expect(facade.state()).toBe('success');
       expect(api.patchProfile).toHaveBeenCalledTimes(1);
     });
-    it('AC-FR-022-04: lost person response is read, then profile is read before allowing only its pending patch', async () => {
+    it('AC-FR-004-08: lost person response is read, then profile is read before allowing only its pending patch', async () => {
       api.patchPerson.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
       api.person.and.returnValue(of(e({ ...person, birthday: '1991-01-30', version: 2 })));
       await facade.save({ birthday: '1991-01-30' }, { academicTitle: 'Doutorado' });
@@ -115,8 +115,32 @@ describe('FEAT-003 PeopleEditFacade', () => {
       expect(api.patchPerson).toHaveBeenCalledTimes(1);
     });
   });
+  it('AC-FR-004-08: another edit after success sends the new diff using the confirmed version', async () => {
+    await facade.save({}, { academicTitle: 'Doutorado' });
+    api.patchProfile.and.returnValue(
+      of(e({ ...profile, academicTitle: 'Pós-doutorado', version: 3 })),
+    );
+    await facade.save({}, { academicTitle: 'Pós-doutorado' });
+    expect(api.patchProfile).toHaveBeenCalledTimes(2);
+    expect(api.patchProfile.calls.mostRecent().args).toEqual([
+      'teacher',
+      'profile',
+      { academicTitle: 'Pós-doutorado' },
+      2,
+    ]);
+  });
+  it('AC-FR-004-08: unreadable successful response requires a query and never repeats the confirmed write', async () => {
+    api.patchProfile.and.returnValue(throwError(() => new HttpErrorResponse({ status: 200 })));
+    api.profile.and.returnValue(of(e({ ...profile, academicTitle: 'Doutorado', version: 2 })));
+    await facade.save({}, { academicTitle: 'Doutorado' });
+    expect(facade.state()).toBe('unknown_result');
+    await facade.retry();
+    await facade.check();
+    expect(facade.state()).toBe('success');
+    expect(api.patchProfile).toHaveBeenCalledTimes(1);
+  });
   describe('EDGE CASES', () => {
-    it('AC-FR-022-04: failed verification remains unknown and forbids retry', async () => {
+    it('AC-FR-004-08: failed verification remains unknown and forbids retry', async () => {
       api.patchProfile.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
       api.profile.and.returnValue(throwError(() => new HttpErrorResponse({ status: 500 })));
       await facade.save({}, { academicTitle: 'Doutorado' });
@@ -126,7 +150,7 @@ describe('FEAT-003 PeopleEditFacade', () => {
       await facade.retry();
       expect(api.patchProfile).toHaveBeenCalledTimes(1);
     });
-    it('AC-FR-022-04: larger version with divergent fields requires review, not silent overwrite', async () => {
+    it('AC-FR-004-08: larger version with divergent fields requires review, not silent overwrite', async () => {
       api.patchProfile.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
       api.profile.and.returnValue(of(e({ ...profile, academicTitle: 'Concorrente', version: 4 })));
       await facade.save({}, { academicTitle: 'Doutorado' });
@@ -137,7 +161,7 @@ describe('FEAT-003 PeopleEditFacade', () => {
       await facade.retry();
       expect(api.patchProfile).toHaveBeenCalledTimes(1);
     });
-    it('AC-FR-022-04: another failed retry keeps the confirmed step and draft', async () => {
+    it('AC-FR-004-08: another failed retry keeps the confirmed step and draft', async () => {
       api.patchProfile.and.returnValue(throwError(() => new HttpErrorResponse({ status: 422 })));
       await facade.save({ birthday: '1991-01-30' }, { academicTitle: 'Doutorado' });
       await facade.check();
@@ -147,7 +171,7 @@ describe('FEAT-003 PeopleEditFacade', () => {
       expect(facade.profilePatch.academicTitle).toBe('Doutorado');
       expect(api.patchPerson).toHaveBeenCalledTimes(1);
     });
-    it('AC-FR-022-02: no diff sends no mutation; name/address diffs contain complete valid objects', async () => {
+    it('AC-FR-004-08: no diff sends no mutation; name/address diffs contain complete valid objects', async () => {
       expect(personDiff(person, { address: { ...person.address, number: 42 } })).toEqual({
         address: { ...person.address, number: 42 },
       });
@@ -158,7 +182,7 @@ describe('FEAT-003 PeopleEditFacade', () => {
     });
   });
   describe('REGRESSION', () => {
-    it('AC-FR-022-04/FEAT-002: context switch during verification clears all drafts and ignores the late response', async () => {
+    it('AC-FR-004-08/FEAT-002: context switch during verification clears all drafts and ignores the late response', async () => {
       const read = new Subject<ReturnType<typeof e>>();
       api.patchProfile.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
       api.profile.and.returnValue(read);

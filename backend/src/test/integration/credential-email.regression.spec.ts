@@ -2,7 +2,7 @@ import MemoryAuthUserRepository from '@/modules/authentication-authorization-man
 import { AuthUserService } from '@/modules/authentication-authorization-management/infrastructure/services/user-entity.service';
 import AuthUser from '@/modules/authentication-authorization-management/domain/entity/user.entity';
 describe('FEAT-003 REGRESSION', () => {
-  it('AC-FR-022-03: e-mail update moves the credential index without changing the password hash', async () => {
+  it('AC-FR-004-08: e-mail update moves the credential index without changing the password hash', async () => {
     const passwords = new AuthUserService();
     const repository = new MemoryAuthUserRepository(passwords);
     const user = new AuthUser(
