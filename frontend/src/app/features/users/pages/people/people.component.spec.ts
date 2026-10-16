@@ -191,4 +191,27 @@ describe('REGRESSION — FEAT-003 conclusion/reactivation', () => {
     expect(component.draft.email).toBe('');
     expect(component.notice()).toBe('');
   });
+  it('AC-FR-003-01/03: context invalidation removes prior filters, notices and wizard selections', () => {
+    component.search.set('previous person');
+    component.roleFilter.set('teacher');
+    component.next.set('previous cursor');
+    component.notice.set('previous success');
+    component.error.set('previous error');
+    component.step.set(3);
+    component.editing.set(true);
+    component.newRole = 'teacher';
+    component.draft.initialPassword = 'old-secret';
+    changes.next();
+    expect(component.search()).toBe('');
+    expect(component.roleFilter()).toBe('');
+    expect(component.next()).toBe('');
+    expect(component.notice()).toBe('');
+    expect(component.error()).toBe('');
+    expect(component.step()).toBe(0);
+    expect(component.editing()).toBeFalse();
+    expect(component.newRole).toBe('student');
+    expect(component.draft.initialPassword).toBe('');
+    expect(component.people()).toEqual([]);
+    expect(component.memberships()).toEqual([]);
+  });
 });

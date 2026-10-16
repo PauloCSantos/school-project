@@ -2,11 +2,12 @@ import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import { finalize } from 'rxjs';
+import { finalize, takeUntil } from 'rxjs';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { LoginService } from './login.service';
 import { TenantOption } from './login.response';
 import { AuthService } from '../../../core/services/auth.service';
+import { ApiError } from '../../../core/interceptors/api-error.interceptor';
 import { Role } from '../../../domain/users/role.type';
 
 @Component({
@@ -25,6 +26,7 @@ export class LoginComponent {
   readonly step = signal<'credentials' | 'context'>('credentials');
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
+  readonly outcomeUnknown = signal(false);
   readonly options = signal<ReadonlyArray<TenantOption>>([]);
   readonly roles = signal<Role[]>([]);
   readonly roleLabels: Record<Role, string> = {
@@ -57,7 +59,7 @@ export class LoginComponent {
       });
   }
   discover(): void {
-    if (this.loading()) return;
+    if (this.loading() || this.outcomeUnknown()) return;
     if (this.credentials.invalid) {
       this.credentials.markAllAsTouched();
       return;
@@ -68,6 +70,7 @@ export class LoginComponent {
       .discoverTenants(this.credentials.getRawValue())
       .pipe(
         takeUntilDestroyed(this.destroy),
+        takeUntil(this.auth.contextChanged),
         finalize(() => {
           if (!this.creating) this.loading.set(false);
         }),
@@ -89,12 +92,17 @@ export class LoginComponent {
           this.step.set('context');
           this.contextForm.patchValue({ organizationId: selected.organizationId });
         },
-        error: () =>
-          this.error.set('Não foi possível entrar. Confira e-mail e senha e tente novamente.'),
+        error: (error: unknown) =>
+          this.error.set(
+            this.errorMessage(
+              error,
+              'Não foi possível entrar. Confira e-mail e senha e tente novamente.',
+            ),
+          ),
       });
   }
   confirm(): void {
-    if (this.contextForm.invalid || this.loading()) return;
+    if (this.contextForm.invalid || this.loading() || this.outcomeUnknown()) return;
     const { organizationId, role } = this.contextForm.getRawValue();
     if (
       role &&
@@ -110,6 +118,7 @@ export class LoginComponent {
       .createSession({ ...this.credentials.getRawValue(), organizationId, role })
       .pipe(
         takeUntilDestroyed(this.destroy),
+        takeUntil(this.auth.contextChanged),
         finalize(() => {
           this.creating = false;
           this.loading.set(false);
@@ -117,22 +126,89 @@ export class LoginComponent {
       )
       .subscribe({
         next: (session) => {
-          this.auth.setSession(session);
-          this.credentials.reset();
-          this.options.set([]);
-          this.router.navigate(
-            [['master', 'administrator'].includes(session.context.role) ? '/users' : '/profile'],
-            { replaceUrl: true },
+          this.enter(session);
+        },
+        error: (error: unknown) => {
+          const status = error instanceof ApiError ? error.envelope.statusCode : 0;
+          this.outcomeUnknown.set(status < 400 || status >= 500);
+          this.error.set(
+            this.outcomeUnknown()
+              ? 'Não foi possível confirmar a entrada. Confira a sessão antes de tentar novamente.'
+              : this.errorMessage(
+                  error,
+                  'Não foi possível iniciar a sessão nesse contexto. Volte e confira seus vínculos.',
+                ),
           );
         },
-        error: () =>
-          this.error.set(
-            'Não foi possível iniciar a sessão nesse contexto. Volte e confira seus vínculos.',
-          ),
+      });
+  }
+  private errorMessage(error: unknown, fallback: string): string {
+    return error instanceof ApiError ? error.envelope.body.message : fallback;
+  }
+  private enter(session: import('../../../core/services/auth.service').SessionResponse): void {
+    this.auth.setSession(session);
+    this.credentials.reset();
+    this.contextForm.reset();
+    this.options.set([]);
+    this.roles.set([]);
+    this.outcomeUnknown.set(false);
+    void this.router.navigate(
+      [['master', 'administrator'].includes(session.context.role) ? '/users' : '/profile'],
+      { replaceUrl: true },
+    );
+  }
+  checkSession(): void {
+    if (this.loading() || !this.outcomeUnknown()) return;
+    this.loading.set(true);
+    this.auth
+      .checkSession()
+      .pipe(
+        takeUntilDestroyed(this.destroy),
+        finalize(() => this.loading.set(false)),
+      )
+      .subscribe({
+        next: (session) => {
+          const selected = this.contextForm.getRawValue();
+          const only =
+            this.options().length === 1 && this.options()[0].roles.length === 1
+              ? {
+                  organizationId: this.options()[0].organizationId,
+                  role: this.options()[0].roles[0],
+                }
+              : selected;
+          if (
+            session.context.organizationId !== only.organizationId ||
+            session.context.role !== only.role
+          ) {
+            this.error.set(
+              'A sessão encontrada pertence a outro contexto. Encerre o acesso antes de tentar novamente.',
+            );
+            const logout = this.auth.logout();
+            const generation = this.auth.generation;
+            logout.pipe(takeUntilDestroyed(this.destroy)).subscribe((confirmed) => {
+              if (generation !== this.auth.generation) return;
+              if (confirmed) {
+                this.outcomeUnknown.set(false);
+                this.error.set(
+                  'O contexto anterior foi encerrado. Confirme novamente a entrada desejada.',
+                );
+              }
+            });
+            return;
+          }
+          this.enter(session);
+        },
+        error: (error: unknown) => {
+          if (error instanceof ApiError && error.envelope.statusCode === 401) {
+            this.outcomeUnknown.set(false);
+            this.error.set('Nenhuma sessão ativa confirmada. Você pode tentar entrar novamente.');
+          } else
+            this.error.set('A conferência falhou. Confira novamente antes de repetir a entrada.');
+        },
       });
   }
   back(): void {
-    if (this.loading()) return;
+    if (this.loading() || this.outcomeUnknown()) return;
     this.step.set('credentials');
     this.options.set([]);
     this.roles.set([]);

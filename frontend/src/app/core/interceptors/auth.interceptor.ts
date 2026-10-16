@@ -1,6 +1,5 @@
 import { HttpContextToken, HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
-import { Router } from '@angular/router';
 import { Observable, catchError, of, switchMap, takeUntil, throwError } from 'rxjs';
 import { AuthService } from '../services/auth.service';
 import { API_BASE_URL } from '../tokens/api-base-url.token';
@@ -8,7 +7,6 @@ export const SKIP_AUTH = new HttpContextToken<boolean>(() => false);
 
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const auth = inject(AuthService),
-    router = inject(Router),
     base = inject(API_BASE_URL);
   const api = new URL(base, location.origin),
     target = new URL(req.url, location.origin);
@@ -21,7 +19,6 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const entry: Observable<unknown> = auth.needsRefresh() ? auth.refresh() : of(null);
   const expire = (error: unknown) => {
     if (generation === auth.generation) auth.expire();
-    router.navigate(['/login'], { replaceUrl: true });
     return throwError(() => error);
   };
   return entry.pipe(

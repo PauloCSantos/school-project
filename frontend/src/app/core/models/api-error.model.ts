@@ -4,6 +4,7 @@ export interface ApiErrorBody {
   code: ApiErrorCode;
   message: string;
   details?: unknown;
+  requestId?: string;
 }
 
 export interface ApiErrorEnvelope {
@@ -18,8 +19,18 @@ export interface ApiSuccessEnvelope<T> {
 
 export type ApiEnvelope<T> = ApiSuccessEnvelope<T> | ApiErrorEnvelope;
 
-export const isApiErrorEnvelope = (v: any): v is ApiErrorEnvelope =>
-  !!v && typeof v.statusCode === 'number' && !!v.body && typeof v.body.code === 'string';
+export const isApiErrorEnvelope = (v: unknown): v is ApiErrorEnvelope =>
+  typeof v === 'object' &&
+  v !== null &&
+  'statusCode' in v &&
+  'body' in v &&
+  typeof v.statusCode === 'number' &&
+  isApiErrorBody(v.body);
 
-export const isApiErrorBody = (v: any): v is ApiErrorBody =>
-  !!v && typeof v.code === 'string' && typeof v.message === 'string';
+export const isApiErrorBody = (v: unknown): v is ApiErrorBody =>
+  typeof v === 'object' &&
+  v !== null &&
+  'code' in v &&
+  'message' in v &&
+  typeof v.code === 'string' &&
+  typeof v.message === 'string';

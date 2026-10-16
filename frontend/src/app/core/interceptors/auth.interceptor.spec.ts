@@ -29,7 +29,7 @@ describe('FEAT-002 authInterceptor', () => {
   });
   afterEach(() => controller.verify({ ignoreCancelled: true }));
   describe('PRD', () => {
-    it('AC-FR-020-07: concurrent reads renew once and replay with the new token', () => {
+    it('AC-FR-003-01/02: concurrent reads renew once and replay with the new token', () => {
       http.get(base + '/one').subscribe();
       http.get(base + '/two').subscribe();
       controller.expectOne(base + '/one').flush({}, { status: 401, statusText: 'Unauthorized' });
@@ -43,7 +43,7 @@ describe('FEAT-002 authInterceptor', () => {
       one.flush({});
       two.flush({});
     });
-    it('AC-FR-020-07: a mutation is never replayed after renewal', () => {
+    it('AC-FR-003-01/02: a mutation is never replayed after renewal', () => {
       let status = 0;
       http.post(base + '/change', {}).subscribe({ error: (e) => (status = e.status) });
       controller.expectOne(base + '/change').flush({}, { status: 401, statusText: 'Unauthorized' });
@@ -54,7 +54,7 @@ describe('FEAT-002 authInterceptor', () => {
       expect(status).toBe(401);
       expect(auth.getToken()).toBe('token-b');
     });
-    it('AC-FR-020-01: context change cancels an in-flight response', () => {
+    it('AC-FR-003-01/03: context change cancels an in-flight response', () => {
       let received = false;
       http.get(base + '/one').subscribe(() => (received = true));
       const req = controller.expectOne(base + '/one');

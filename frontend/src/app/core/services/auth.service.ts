@@ -1,7 +1,8 @@
 import { Injectable, inject, signal } from '@angular/core';
-import { HttpBackend, HttpClient } from '@angular/common/http';
+import { HttpBackend, HttpClient, HttpErrorResponse } from '@angular/common/http';
 import {
   Observable,
+  EMPTY,
   Subject,
   catchError,
   finalize,
@@ -9,10 +10,13 @@ import {
   of,
   shareReplay,
   tap,
+  takeUntil,
   throwError,
 } from 'rxjs';
 import { API_BASE_URL } from '../tokens/api-base-url.token';
 import { Router } from '@angular/router';
+import { ApiError } from '../interceptors/api-error.interceptor';
+import { mapHttpError } from '../mappers/http-error.mapper';
 import { Role } from '../../domain/users/role.type';
 export type SessionResponse = {
   accessToken: string;
@@ -60,10 +64,11 @@ export class AuthService {
   }
   private clearLocal(): void {
     this.generation++;
-    this.contextChanged.next();
+    this.refreshFlight = undefined;
     this.token = null;
     this.expiresAt = 0;
     this.context.set(null);
+    this.contextChanged.next();
   }
   clearToken(): void {
     this.clearLocal();
@@ -78,18 +83,21 @@ export class AuthService {
     if (!this.restoreAllowed) return throwError(() => new Error('Nova entrada necessária.'));
     if (this.refreshFlight) return this.refreshFlight;
     const generation = this.generation;
-    this.refreshFlight = this.http
+    const flight = this.http
       .post<SessionResponse>(
         this.base + '/api/v1/auth/sessions/refresh',
         {},
         { withCredentials: true },
       )
       .pipe(
+        takeUntil(this.contextChanged),
         tap((session) => {
           if (generation !== this.generation) throw new Error('Contexto encerrado.');
           this.apply(session);
         }),
         catchError((error) => {
+          // Obsolete requests must not update even their callers' UI state.
+          if (generation !== this.generation) return EMPTY;
           if (generation === this.generation) {
             if (redirectOnFailure) this.expire();
             else {
@@ -98,14 +106,22 @@ export class AuthService {
               this.restoreAllowed = false;
             }
           }
-          return throwError(() => error);
+          return throwError(() =>
+            error instanceof HttpErrorResponse ? new ApiError(mapHttpError(error)) : error,
+          );
         }),
         finalize(() => {
-          this.refreshFlight = undefined;
+          if (this.refreshFlight === flight) this.refreshFlight = undefined;
         }),
         shareReplay({ bufferSize: 1, refCount: false }),
       );
-    return this.refreshFlight;
+    this.refreshFlight = flight;
+    return flight;
+  }
+  // Explicit recovery after an unconfirmed session creation is a user action.
+  checkSession(): Observable<SessionResponse> {
+    this.restoreAllowed = true;
+    return this.refresh(false);
   }
   ensureSession(): Observable<boolean> {
     if (this.isAuthenticated()) return of(true);
@@ -118,6 +134,7 @@ export class AuthService {
     const token = this.token;
     this.restoreAllowed = false;
     this.clearLocal();
+    const generation = this.generation;
     this.message.set(null);
     if (!token) return of(true);
     return this.http
@@ -126,11 +143,13 @@ export class AuthService {
         headers: { Authorization: `Bearer ${token}` },
       })
       .pipe(
+        takeUntil(this.contextChanged),
         map(() => true),
         catchError(() => {
-          this.message.set(
-            'O acesso local foi encerrado. Não foi possível confirmar o encerramento no servidor.',
-          );
+          if (generation === this.generation)
+            this.message.set(
+              'O acesso local foi encerrado. Não foi possível confirmar o encerramento no servidor.',
+            );
           return of(false);
         }),
       );
