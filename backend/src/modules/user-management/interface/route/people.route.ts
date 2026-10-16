@@ -72,6 +72,14 @@ export class PeopleRoute {
       }),
       []
     );
+    this.server.delete(
+      path + '/people/:personId',
+      this.safe(async (r, t) => {
+        await this.people.deactivatePerson(t, r.params.personId, r.headers['if-match']);
+        return { statusCode: 204, body: undefined };
+      }),
+      []
+    );
     this.server.get(
       path + '/profiles/:role',
       this.safe(async (r, t) => ({
@@ -176,6 +184,32 @@ export class PeopleRoute {
   }
   /** Compatibility writes delegate to the canonical coordinator; master onboarding stays separate. */
   private legacyRoutes(): void {
+    this.server.post(
+      '/user-master',
+      async (r: Request): Promise<HttpResponseData> => {
+        try {
+          const auth = r.headers.authorization;
+          if (!auth?.startsWith('Bearer '))
+            throw new PeopleError(401, 'UNAUTHORIZED', 'Sessão ausente.');
+          return {
+            statusCode: 201,
+            body: await this.people.completeOwnMaster(auth.slice(7), r.body),
+          };
+        } catch (error) {
+          const mapped =
+            error instanceof AppError
+              ? mapErrorToHttp(error)
+              : { statusCode: 500, body: { message: 'Erro interno.' } };
+          return {
+            statusCode: error instanceof PeopleError ? error.status : mapped.statusCode,
+            body: {
+              message: error instanceof PeopleError ? error.message : mapped.body.message,
+            },
+          };
+        }
+      },
+      []
+    );
     this.server.patch(
       '/authUser',
       this.safe(async (r, t) => ({

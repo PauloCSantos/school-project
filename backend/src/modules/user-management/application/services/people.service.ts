@@ -17,7 +17,7 @@ import { AuthUserServiceInterface } from '@/modules/authentication-authorization
 import AuthUser from '@/modules/authentication-authorization-management/domain/entity/user.entity';
 import { TenantUserRole } from '@/modules/authentication-authorization-management/domain/entity/tenant-user.entity';
 import TokenService from '@/modules/authentication-authorization-management/infrastructure/services/token.service';
-import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
+import { RoleUsersEnum, StatesEnum } from '@/modules/@shared/enums/enums';
 import { RoleUsers, TokenData, States } from '@/modules/@shared/type/sharedTypes';
 import { UserMapperProps } from '../../infrastructure/mapper/user.mapper';
 
@@ -71,6 +71,7 @@ export type ProfileView = ProfileInput & {
   version: number;
 };
 export type MembershipView = {
+  email: string;
   id: string;
   personId: string;
   role: RoleUsers;
@@ -398,12 +399,7 @@ export class PeopleService {
     };
   }
   private membershipView(m: MembershipRecord): MembershipView {
-    const {
-      organizationId: _organizationId,
-      email: _email,
-      reason: _reason,
-      ...view
-    } = m;
+    const { organizationId: _organizationId, reason: _reason, ...view } = m;
     return structuredClone(view);
   }
   private envelope<T>(data: T, version: number): Envelope<T> {
@@ -524,6 +520,12 @@ export class PeopleService {
       let membership = members.find(
         m => m.personId === personId && m.role === input.role
       );
+      if (membership?.state === 'inactive')
+        fail(
+          409,
+          'REACTIVATION_REVIEW_REQUIRED',
+          'Reative o vínculo para pendente e revise antes de concluir.'
+        );
       const currentPerson = this.people().get(personId);
       const profileKey = token.masterId + ':' + personId + ':' + input.role;
       const profileIndex = this.database.collection(
@@ -899,6 +901,86 @@ export class PeopleService {
       return this.envelope(profile, profile.version);
     });
   }
+  async completeOwnMaster(raw: string, value: unknown): Promise<{ id: string }> {
+    const input = object(
+      value,
+      ['creationMode', 'email', 'name', 'address', 'birthday'],
+      ['creationMode', 'email', 'name', 'address', 'birthday']
+    );
+    if (input.creationMode !== 'full' || !emailValid(input.email))
+      fail(400, 'BAD_REQUEST', 'Cadastro completo inválido.');
+    validatePerson({
+      name: input.name,
+      address: input.address,
+      birthday: input.birthday,
+    });
+    return this.database.write(async () => {
+      const token = await this.authenticate(raw);
+      if (
+        token.role !== 'master' ||
+        normalize(input.email as string) !== normalize(token.email)
+      )
+        fail(403, 'FORBIDDEN', 'Conclua somente o próprio perfil master.');
+      const member = (await this.members(token)).find(
+        m => normalize(m.email) === normalize(token.email) && m.role === 'master'
+      );
+      if (!member) return fail(403, 'FORBIDDEN', 'Vínculo master indisponível.');
+      const tenant = (await this.tenants.find(token.masterId))!;
+      const profiles = this.profiles(RoleUsersEnum.MASTER, token.masterId);
+      if ([...profiles.values()].some(p => p.userId === member.personId))
+        fail(409, 'PROFILE_CONFLICT', 'Perfil master já preenchido.');
+      const candidate = this.inputPerson(
+        {
+          name: input.name,
+          address: input.address,
+          birthday: input.birthday,
+        } as PersonInput,
+        member.personId,
+        normalize(token.email)
+      );
+      const current = this.people().get(member.personId);
+      if (current && canonical(current) !== canonical(candidate))
+        fail(
+          409,
+          'SHARED_PERSON_DATA_MISMATCH',
+          'Dados compartilhados divergentes. Edite a pessoa antes de concluir.'
+        );
+      const profile = this.nativeProfile(
+        { cnpj: tenant.cnpj },
+        randomUUID(),
+        member.personId
+      );
+      this.validateNativeProfile(RoleUsersEnum.MASTER, profile);
+      this.people().set(member.personId, current ?? candidate);
+      profiles.set(profile.id, profile);
+      this.database
+        .collection('profileIdentity', () => new Map<string, string>())
+        .set(token.masterId + ':' + member.personId + ':master', profile.id);
+      return { id: profile.id };
+    });
+  }
+  async deactivatePerson(raw: string, id: string, ifMatch: unknown): Promise<void> {
+    return this.database.write(async () => {
+      const token = await this.authenticate(raw);
+      this.manager(token);
+      await this.authorizePerson(id, token);
+      const current = this.personView(id);
+      this.checkVersion(ifMatch, current.version);
+      const members = (await this.members(token)).filter(m => m.personId === id);
+      if (members.some(m => m.role === 'master'))
+        fail(403, 'FORBIDDEN', 'Vínculo master protegido.');
+      // Authority is checked once inside the serialized candidate. Inactivating
+      // the actor's own manager role must not invalidate this operation midway.
+      for (const member of members)
+        if (member.state !== 'inactive')
+          await this.updateMembership(
+            token,
+            member,
+            StatesEnum.INACTIVE,
+            'Inativação coletiva da pessoa na organização.'
+          );
+    });
+  }
   async patchMembership(raw: string, id: string, value: unknown, ifMatch: unknown) {
     const patch = object(value, ['state', 'reason'], ['state', 'reason']);
     if (
@@ -913,27 +995,40 @@ export class PeopleService {
       if (!record) fail(404, 'NOT_FOUND', 'Recurso não encontrado.');
       if (record!.role === 'master') fail(403, 'FORBIDDEN', 'Vínculo master protegido.');
       this.checkVersion(ifMatch, record!.version);
-      const tenant = (await this.tenants.find(t.masterId))!;
-      const map = new Map(tenant.tenantUserRolesMap);
-      map.set(
-        record!.email,
-        (map.get(record!.email) ?? []).map(m =>
-          m.role === record!.role
-            ? new TenantUserRole({
-                email: record!.email,
-                role: m.role,
-                state: patch.state as States,
-              })
-            : m
-        )
+      return this.updateMembership(
+        t,
+        record!,
+        patch.state as States,
+        patch.reason as string
       );
-      const updatedTenant = new Tenant({ id: tenant.id, cnpj: tenant.cnpj });
-      updatedTenant.setRoles(map);
-      await this.tenants.update(tenant.id, updatedTenant);
-      const updated = (await this.members(t)).find(m => m.id === id)!;
-      updated.reason = patch.reason as string;
-      const view = this.membershipView(updated);
-      return this.envelope(view, view.version);
     });
+  }
+  private async updateMembership(
+    t: TokenData,
+    record: MembershipRecord,
+    state: States,
+    reason: string
+  ) {
+    const tenant = (await this.tenants.find(t.masterId))!;
+    const map = new Map(tenant.tenantUserRolesMap);
+    map.set(
+      record.email,
+      (map.get(record.email) ?? []).map(m =>
+        m.role === record.role
+          ? new TenantUserRole({
+              email: record.email,
+              role: m.role,
+              state: state,
+            })
+          : m
+      )
+    );
+    const updatedTenant = new Tenant({ id: tenant.id, cnpj: tenant.cnpj });
+    updatedTenant.setRoles(map);
+    await this.tenants.update(tenant.id, updatedTenant);
+    const updated = (await this.members(t)).find(m => m.id === record.id)!;
+    updated.reason = reason;
+    const view = this.membershipView(updated);
+    return this.envelope(view, view.version);
   }
 }

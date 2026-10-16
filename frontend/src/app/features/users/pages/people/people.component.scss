@@ -219,8 +219,8 @@ textarea {
   overflow: auto;
 }
 .modal {
-  width: min(100%, 540px);
-  max-height: calc(100dvh - 4rem);
+  width: min(52rem, calc(100vw - 2rem));
+  max-height: 90dvh;
   overflow: auto;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
@@ -229,16 +229,16 @@ textarea {
   box-shadow: 0 24px 80px #11182740;
 }
 .editor-modal {
-  max-width: 760px;
-  max-height: 85dvh;
+  max-width: 52rem;
+  max-height: 90dvh;
   overflow: auto;
 }
 .wizard-modal {
   padding: 0;
-  width: 94%;
+  width: min(52rem, calc(100vw - 2rem));
 }
 .wizard-modal form {
-  padding: 1.5rem;
+  padding: 28px;
   margin: 0;
 }
 .wizard-heading {
@@ -246,7 +246,7 @@ textarea {
   align-items: flex-start;
   justify-content: space-between;
   gap: 1rem;
-  padding: 1.5rem;
+  padding: 28px;
   border-bottom: 1px solid var(--color-border);
 }
 .wizard-heading h3 {
@@ -394,14 +394,14 @@ legend {
   }
   .modal {
     padding: 1rem;
-    max-height: 85dvh;
+    max-height: 92dvh;
   }
   .wizard-modal {
     padding: 0;
   }
   .wizard-modal form,
   .wizard-heading {
-    padding: 1rem;
+    padding: 20px 16px;
   }
   .recovery-panel {
     margin: 0 1rem 1rem;
@@ -445,4 +445,31 @@ legend {
 .wizard-modal .hint {
   border-left: 3px solid var(--color-secondary);
   padding-left: 0.75rem;
+}
+
+.own-editor .wizard-heading {
+  padding: 0 0 1rem;
+}
+.own-editor .wizard-progress {
+  margin-bottom: 1rem;
+}
+.own-editor form {
+  padding: 0;
+}
+.own-editor .recovery-panel {
+  margin: 1rem 0 0;
+}
+input[readonly] {
+  background: var(--color-background);
+  border-style: dashed;
+}
+
+.modal-context {
+  margin: 1rem 28px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .modal-context {
+    margin: 1rem;
+  }
 }

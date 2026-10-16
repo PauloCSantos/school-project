@@ -20,6 +20,8 @@ export function errorStatus(error: unknown): number {
       ? Number(error.status)
       : 0;
 }
+export const uncertainResult = (status: number) =>
+  status === 0 || status >= 500 || (status >= 200 && status < 300);
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Não foi possível concluir. Tente novamente.';
 }
@@ -160,6 +162,12 @@ export class PeopleEditFacade {
               ),
             );
       if (generation !== this.generation) return;
+      if (
+        !result?.data ||
+        result.data.id !== this.original?.id ||
+        !Number.isInteger(result.data.version)
+      )
+        throw new Error('Resposta de salvamento sem confirmação válida.');
       this.confirm(resource, result.data);
       await this.advance();
     } catch (error) {
@@ -168,7 +176,7 @@ export class PeopleEditFacade {
       this.state.set(
         status === 409
           ? 'conflict'
-          : status === 0 || status >= 500
+          : uncertainResult(status)
             ? 'unknown_result'
             : 'partial_success',
       );
@@ -176,14 +184,14 @@ export class PeopleEditFacade {
         resource,
         status === 409
           ? 'Conflito; revisar a base preservando o rascunho'
-          : status === 0 || status >= 500
+          : uncertainResult(status)
             ? 'Resultado desconhecido; conferir antes de reenviar'
             : 'Pendente; conferir antes de retomar',
       );
       this.message.set(
         status === 409
           ? 'O cadastro mudou em outra operação. Revise sem sobrescrever alterações.'
-          : status === 0 || status >= 500
+          : uncertainResult(status)
             ? 'Não foi possível confirmar o resultado. Nenhum reenvio até conferir.'
             : 'Salvamento incompleto. Etapas confirmadas foram preservadas; valores pendentes continuam no rascunho. ' +
               errorMessage(error),

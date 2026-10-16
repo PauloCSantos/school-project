@@ -115,7 +115,7 @@ describe('FEAT-003 HTTP', () => {
   });
   describe('PRD', () => {
     it.each(Object.keys(specific) as Array<keyof typeof specific>)(
-      'AC-FR-021-01/03: complete %s creates safe identity, profile and active membership',
+      'AC-FR-004-05/07: complete %s creates safe identity, profile and active membership',
       async role => {
         const r = await register(complete(role));
         expect(r.status).toBe(201);
@@ -131,7 +131,7 @@ describe('FEAT-003 HTTP', () => {
         expect((await login(role + '@example.test', role)).status).toBe(201);
       }
     );
-    it('AC-FR-021-02 and AC-FR-023-02: partial new has no invented person/profile, only validated complete activates it', async () => {
+    it('AC-FR-004-06/AC-FR-014-01/02: partial new has no invented person/profile, only validated complete activates it', async () => {
       const partial = await register({
         mode: 'partial',
         role: 'teacher',
@@ -157,7 +157,7 @@ describe('FEAT-003 HTTP', () => {
       expect(full.body.data.state).toBe('active');
       expect((await login('teacher@example.test', 'teacher')).status).toBe(201);
     });
-    it('AC-FR-023-01 and AC-FR-022-03: multiple roles share person and credential, but specific changes stay local', async () => {
+    it('AC-FR-005-01/05/AC-FR-004-08: multiple roles share person and credential, but specific changes stay local', async () => {
       const first = await register(complete('teacher', 'shared@example.test'));
       const hash = (await credentials.find('shared@example.test'))!.password;
       const second = await register(complete('student', 'shared@example.test', false));
@@ -184,7 +184,7 @@ describe('FEAT-003 HTTP', () => {
           .paymentYear
       ).toBe(1200);
     });
-    it('AC-FR-023-03/05: inactivation preserves IDs/history and revokes access/refresh only in the affected context', async () => {
+    it('AC-FR-005-03/AC-FR-014-03: inactivation preserves IDs/history and revokes access/refresh only in the affected context', async () => {
       const r = await register(complete('student'));
       const session = await login('student@example.test', 'student');
       const token = session.body.accessToken;
@@ -207,7 +207,7 @@ describe('FEAT-003 HTTP', () => {
       ).toBe(401);
       expect((await get('people')).status).toBe(200);
     });
-    it('AC-FR-022-01/05: own person/profile allowed, peers and external organization IDs invisible', async () => {
+    it('AC-FR-004-01/02/04/BR-001: own person/profile allowed, peers and external organization IDs invisible', async () => {
       const own = await register(complete('teacher'));
       const peer = await register(complete('teacher', 'peer@example.test'));
       const token = (await login('teacher@example.test', 'teacher')).body.accessToken;
@@ -250,7 +250,7 @@ describe('FEAT-003 HTTP', () => {
     });
   });
   describe('EDGE CASES', () => {
-    it('AC-FR-021-05: same key concurrent replay converges; changed payload conflicts without exposing password', async () => {
+    it('AC-FR-005-02/BR-011: same key concurrent replay converges; changed payload conflicts without exposing password', async () => {
       const key = randomUUID(),
         body = complete('worker');
       const results = await Promise.all([register(body, key), register(body, key)]);
@@ -268,7 +268,7 @@ describe('FEAT-003 HTTP', () => {
         )
       ).toHaveLength(1);
     });
-    it('AC-FR-021-05: injected persistence failure publishes none of the candidate; partial stays pending', async () => {
+    it('AC-FR-005-06: injected persistence failure publishes none of the candidate; partial stays pending', async () => {
       const p = await register({
         mode: 'partial',
         role: 'student',
@@ -288,7 +288,7 @@ describe('FEAT-003 HTTP', () => {
       );
       expect((await register(complete('worker'))).status).toBe(201);
     });
-    it('AC-FR-021-01: domain-invalid complete input cannot publish unusable legacy entities', async () => {
+    it('AC-FR-004-03/05: domain-invalid complete input cannot publish unusable legacy entities', async () => {
       const input = complete('teacher');
       const failed = await register({
         ...input,
@@ -298,7 +298,7 @@ describe('FEAT-003 HTTP', () => {
       expect(await credentials.find('teacher@example.test')).toBeNull();
       expect((await get('profiles/teacher')).body.data).toEqual([]);
     });
-    it('AC-FR-022-02: rejects extra/forbidden fields, empty PATCH, wrong role fields, null, bad civil dates and stale versions', async () => {
+    it('AC-FR-004-03/08: rejects extra/forbidden fields, empty PATCH, wrong role fields, null, bad civil dates and stale versions', async () => {
       const r = await register(complete('student'));
       for (const data of [
         { role: 'teacher' },
@@ -336,7 +336,7 @@ describe('FEAT-003 HTTP', () => {
         ).status
       ).toBe(400);
     });
-    it('AC-FR-021-02/04: partial extra fields and master are rejected; admin cannot target master', async () => {
+    it('AC-FR-004-01/06/AC-FR-005-04: partial extra fields and master are rejected; admin cannot target master', async () => {
       expect(
         (
           await register({
@@ -383,7 +383,7 @@ describe('FEAT-003 HTTP', () => {
       ).toBe(403);
       expect((await get('memberships/' + admin.body.data.membershipId)).status).toBe(200);
     });
-    it('AC-FR-022-05: pagination is applied after authorization and cursor is context bound', async () => {
+    it('BR-001/AC-FR-004-02: pagination is applied after authorization and cursor is context bound', async () => {
       await register(complete('worker'));
       await register(complete('worker', 'otherworker@example.test'));
       const first = await get('people?page[size]=1');
@@ -415,7 +415,7 @@ describe('FEAT-003 HTTP', () => {
       expect(session.status).toBe(201);
       return { org, token: session.body.accessToken };
     };
-    it('AC-FR-023-05: legacy DELETE by administrator A preserves shared credential, teacher A and master B sessions', async () => {
+    it('D-027/AC-FR-005-03/AC-FR-014-03: legacy DELETE by administrator A preserves shared credential, teacher A and master B sessions', async () => {
       const foreign = await otherOrganization('shared@example.test');
       const student = await register(complete('student', 'shared@example.test', false));
       await register(complete('teacher', 'shared@example.test', false));
@@ -447,7 +447,7 @@ describe('FEAT-003 HTTP', () => {
         (await get('memberships/' + student.body.data.membershipId)).body.data.state
       ).toBe('inactive');
     });
-    it('AC-FR-023-05: legacy DELETE without role targets the single student A and preserves master B refresh', async () => {
+    it('D-027/AC-FR-005-03/AC-FR-014-03: legacy DELETE without role targets the single student A and preserves master B refresh', async () => {
       const foreign = await otherOrganization('shared@example.test');
       const student = await register(complete('student', 'shared@example.test', false));
       await register(complete('administrator'));
@@ -480,7 +480,7 @@ describe('FEAT-003 HTTP', () => {
         (await get('memberships/' + student.body.data.membershipId)).body.data.state
       ).toBe('inactive');
     });
-    it('AC-FR-023-05: legacy DELETE refuses local master and foreign target without mutation', async () => {
+    it('D-027/AC-FR-005-03/AC-FR-014-03: legacy DELETE refuses local master and foreign target without mutation', async () => {
       const foreign = await otherOrganization();
       await register(complete('administrator'));
       const admin = (await login('administrator@example.test', 'administrator')).body
@@ -503,7 +503,7 @@ describe('FEAT-003 HTTP', () => {
       expect((await get('people')).status).toBe(200);
     });
     it.each(['legacy', 'canonical'])(
-      'AC-FR-022-03: %s rename preserves person/profile/membership IDs and secret across A/B and roles',
+      'AC-FR-004-08/AC-FR-005-05: %s rename preserves person/profile/membership IDs and secret across A/B and roles',
       async entry => {
         const foreign = await otherOrganization();
         const student = await register(complete('student', 'shared@example.test'));
@@ -549,7 +549,7 @@ describe('FEAT-003 HTTP', () => {
           expect((await login('renamed@example.test', role, org)).status).toBe(201);
       }
     );
-    it('AC-FR-022-03: legacy rename collision or publication failure rolls back all identity indexes', async () => {
+    it('AC-FR-004-08: legacy rename collision or publication failure rolls back all identity indexes', async () => {
       const foreign = await otherOrganization();
       const student = await register(complete('student', 'shared@example.test'));
       await register(
@@ -595,7 +595,7 @@ describe('FEAT-003 HTTP', () => {
         201
       );
     });
-    it('AC-FR-022-02: legacy role mutation cannot promote a participant, including a request made by master', async () => {
+    it('AC-FR-005-04/AC-FR-004-08: legacy role mutation cannot promote a participant, including a request made by master', async () => {
       await register(complete('student'));
       const before = await credentials.find('student@example.test');
       expect((await legacyPatch('student@example.test', { role: 'master' })).status).toBe(
@@ -604,7 +604,7 @@ describe('FEAT-003 HTTP', () => {
       expect(await credentials.find('student@example.test')).toEqual(before);
       expect((await login('student@example.test', 'student')).status).toBe(201);
     });
-    it('D-027/AC-FR-022-03: administrative password change refuses the entire legacy request without mutation', async () => {
+    it('D-027/AC-FR-004-07: administrative password change refuses the entire legacy request without mutation', async () => {
       const student = await register(complete('student'));
       const before = await credentials.find('student@example.test');
       const response = await legacyPatch('student@example.test', {
@@ -624,7 +624,7 @@ describe('FEAT-003 HTTP', () => {
       ).toBe(200);
       expect((await get('people', session)).status).toBe(401);
     });
-    it('AC-FR-023-02: profile PATCH cannot activate an inactive membership; complete registration preserves IDs and permits access', async () => {
+    it('AC-FR-014-02/D-032: profile PATCH cannot activate inactive membership; review then complete preserves IDs', async () => {
       const full = await register(complete('teacher'));
       const id = full.body.data.membershipId;
       expect(
@@ -650,6 +650,19 @@ describe('FEAT-003 HTTP', () => {
       });
       expect(invalid.status).toBe(400);
       expect((await get('memberships/' + id)).body.data.state).toBe('inactive');
+      expect((await register(input)).status).toBe(409);
+      expect(
+        (
+          await patch(
+            'memberships/' + id,
+            {
+              state: 'pending',
+              reason: 'Revisão para reativação',
+            },
+            2
+          )
+        ).status
+      ).toBe(200);
       const reactivated = await register({
         ...input,
         profile: { ...input.profile, academicTitle: 'Doutorado' },
@@ -659,7 +672,7 @@ describe('FEAT-003 HTTP', () => {
       expect((await login('teacher@example.test', 'teacher')).status).toBe(201);
     });
 
-    it('AC-FR-022-03: changing e-mail moves credential index, keeps hash and invalidates old session', async () => {
+    it('AC-FR-004-08: changing e-mail moves credential index, keeps hash and invalidates old session', async () => {
       const r = await register(complete('teacher'));
       const hash = (await credentials.find('teacher@example.test'))!.password;
       const token = (await login('teacher@example.test', 'teacher')).body.accessToken;
@@ -672,7 +685,7 @@ describe('FEAT-003 HTTP', () => {
       expect((await login('new@example.test', 'teacher')).status).toBe(201);
       expect((await get('people/' + r.body.data.personId, token)).status).toBe(401);
     });
-    it('AC-FR-023-03: changing one role does not revoke another active role session', async () => {
+    it('AC-FR-005-03/AC-FR-014-03: changing one role does not revoke another active role session', async () => {
       const teacher = await register(complete('teacher', 'dual@example.test'));
       const student = await register(complete('student', 'dual@example.test', false));
       const teacherSession = await login('dual@example.test', 'teacher');
@@ -702,7 +715,7 @@ describe('FEAT-003 HTTP', () => {
         ).status
       ).toBe(401);
     });
-    it('AC-FR-021-06: master initial logs in without personal profile', async () => {
+    it('D-023: master initial logs in without personal profile', async () => {
       expect(
         (await get('memberships')).body.data.find(
           (m: { role: string }) => m.role === 'master'
@@ -710,7 +723,7 @@ describe('FEAT-003 HTTP', () => {
       ).toBe('active');
       expect((await login('master@example.test', 'master')).status).toBe(201);
     });
-    it('AC-FR-021-02/AC-FR-023-03: legacy writes delegate and cannot create partial profile or leave active session when removing', async () => {
+    it('AC-FR-004-06/AC-FR-014-03: legacy writes delegate and cannot create partial profile or leave active session when removing', async () => {
       const partial = await request(app)
         .post('/user-teacher')
         .set('Authorization', 'Bearer ' + access)
