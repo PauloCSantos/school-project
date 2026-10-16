@@ -104,10 +104,29 @@ export class ContextualAuthorizationService {
       return;
     }
     if (module === 'subject' || module === 'curriculum') {
-      if (input.id) await this.find(module, token, input.id);
+      // D-034: historical reads/removal resolve inactive records; only new edges require activity.
+      const resolve = async (target: string, id: string) => {
+        const gateway = this.resources.get(target);
+        if (!gateway) throw new Error('Resource gateway not configured');
+        const record = await gateway.find(token.masterId, id);
+        return record ?? this.notFound();
+      };
+      const current = input.id ? await resolve(module, input.id) : null;
       for (const field of ['subjectsList', 'newSubjectsList', 'subjectsListToRemove']) {
-        if (Array.isArray(input[field]))
-          for (const id of input[field]) await this.find('subject', token, id);
+        if (Array.isArray(input[field])) {
+          for (const id of input[field]) {
+            const subject = await resolve('subject', id);
+            if (
+              action !== 'remove' &&
+              (subject.state !== 'active' || (current && current.state !== 'active'))
+            )
+              throw new AppError(
+                ErrorKindEnum.VALIDATION,
+                'INACTIVE_REFERENCE',
+                'Nova associação exige registros ativos.'
+              );
+          }
+        }
       }
       return;
     }
@@ -185,6 +204,7 @@ export class ContextualAuthorizationService {
   }
 
   async filter(module: ModulesName, resources: any[], token: TokenData): Promise<any[]> {
+    if (module === 'subject' || module === 'curriculum') return resources;
     const result = [];
     for (const resource of resources) {
       try {

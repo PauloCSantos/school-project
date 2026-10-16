@@ -777,3 +777,370 @@ describe('Subject curriculum management module end to end test', () => {
     });
   });
 });
+
+describe('FEAT-004 canonical composition through app.ts', () => {
+  let app: import('express').Application;
+  let access: string;
+  let organizationId: string;
+  const headers = () => ({ Authorization: 'Bearer ' + access });
+  const create = (kind: string, body: object, key = new Id().value) =>
+    supertest(app)
+      .post('/api/v1/' + kind)
+      .set(headers())
+      .set('Idempotency-Key', key)
+      .send(body);
+  const get = (path: string) =>
+    supertest(app)
+      .get('/api/v1/' + path)
+      .set(headers());
+  beforeEach(async () => {
+    process.env.JWT_SECRET = 'academic-test-secret';
+    process.env.ENVIRONMENT = 'development';
+    const { createApplication } = require('@/main/app') as typeof import('@/main/app');
+    app = createApplication().http.getNativeServer();
+    const org = await supertest(app).post('/registerTenant').send({
+      email: 'academic@example.test',
+      password: 'Password123!',
+      role: 'master',
+      cnpj: '12345678000111',
+    });
+    expect(org.status).toBe(201);
+    organizationId = org.body.masterId;
+    const login = await supertest(app)
+      .post('/api/v1/auth/sessions')
+      .set('Origin', 'http://localhost:4200')
+      .send({
+        email: 'academic@example.test',
+        password: 'Password123!',
+        organizationId: org.body.masterId,
+        role: 'master',
+      });
+    expect(login.status).toBe(201);
+    access = login.body.accessToken;
+  });
+  it('AC-FR-006-01: canonical schemas, envelopes, partial edit, version and creation retry', async () => {
+    const key = new Id().value;
+    const body = { name: 'A', description: '' };
+    const s = await create('subjects', body, key);
+    expect(s.status).toBe(201);
+    expect(s.body).toMatchObject({
+      data: { ...body, state: 'active', version: 1 },
+      meta: { version: 1 },
+    });
+    expect((await create('subjects', body, key)).body).toEqual(s.body);
+    expect((await create('subjects', { ...body, name: 'B' }, key)).status).toBe(409);
+    const patch = await supertest(app)
+      .patch('/api/v1/subjects/' + s.body.data.id)
+      .set(headers())
+      .set('Content-Type', 'application/merge-patch+json')
+      .set('If-Match', '"1"')
+      .send({ description: 'Atualizada' });
+    expect(patch.status).toBe(200);
+    expect(patch.body.meta.version).toBe(2);
+    expect((await get('subjects/' + s.body.data.id)).body.data.description).toBe(
+      'Atualizada'
+    );
+  });
+  const remove = (path: string, version = 1) =>
+    supertest(app)
+      .delete('/api/v1/' + path)
+      .set(headers())
+      .set('If-Match', '"' + version + '"');
+  const edge = (c: string, id: string, version: number, del = false) =>
+    supertest(app)
+      [del ? 'delete' : 'put']('/api/v1/curricula/' + c + '/subjects/' + id)
+      .set(headers())
+      .set('If-Match', '"' + version + '"');
+  it('AC-FR-006-02/03 D-034: preserve relations, idempotent historical PUT/DELETE, stale version conflicts', async () => {
+    const s = await create('subjects', { name: 'Disciplina', description: '' });
+    const c = await create('curricula', {
+      name: 'Curso',
+      yearsToComplete: 1,
+      subjectIds: [s.body.data.id],
+    });
+    const id = c.body.data.id,
+      sid = s.body.data.id;
+    expect((await remove('subjects/' + sid)).status).toBe(204);
+    expect((await get('subjects/' + sid)).body.data.state).toBe('inactive');
+    expect((await get('curricula/' + id)).body.data.subjectIds).toEqual([sid]);
+    expect((await edge(id, sid, 1)).status).toBe(204);
+    expect((await get('curricula/' + id)).body.meta.version).toBe(1);
+    expect((await remove('curricula/' + id)).status).toBe(204);
+    expect((await edge(id, sid, 2)).status).toBe(204);
+    expect((await edge(id, sid, 1)).status).toBe(409);
+    expect((await edge(id, sid, 2, true)).status).toBe(204);
+    expect((await edge(id, sid, 3, true)).status).toBe(204);
+    expect((await edge(id, sid, 2, true)).status).toBe(409);
+    expect((await get('curricula/' + id)).body.data).toMatchObject({
+      state: 'inactive',
+      subjectIds: [],
+      version: 3,
+    });
+    expect((await edge(id, sid, 3)).status).toBe(422);
+  });
+  it('AC-FR-006-02/03: missing/inactive/mixed/duplicate references never publish a curriculum', async () => {
+    const s = await create('subjects', { name: 'Ativa', description: '' });
+    const inactiveSubject = await create('subjects', {
+      name: 'Inativa',
+      description: '',
+    });
+    await remove('subjects/' + inactiveSubject.body.data.id);
+    const before = await get('curricula');
+    for (const [subjectIds, status] of [
+      [[s.body.data.id, new Id().value], 404],
+      [[s.body.data.id, inactiveSubject.body.data.id], 422],
+      [[s.body.data.id, s.body.data.id], 400],
+    ] as [string[], number][]) {
+      expect(
+        (await create('curricula', { name: 'Conjunto', yearsToComplete: 20, subjectIds }))
+          .status
+      ).toBe(status);
+      expect((await get('curricula')).body).toEqual(before.body);
+    }
+    const c = await create('curricula', { name: 'Currículo', yearsToComplete: 2 });
+    expect((await edge(c.body.data.id, inactiveSubject.body.data.id, 1)).status).toBe(
+      422
+    );
+    expect((await edge(c.body.data.id, new Id().value, 1)).status).toBe(404);
+    await remove('curricula/' + c.body.data.id);
+    expect((await edge(c.body.data.id, s.body.data.id, 2)).status).toBe(422);
+  });
+  it('AC-FR-006-01: schema boundaries, headers and invalid cursors are refused without mutation', async () => {
+    for (const body of [
+      { name: '', description: '' },
+      { name: 'x'.repeat(161), description: '' },
+      { name: 'A', description: 'x'.repeat(1001) },
+      { name: 'A', description: null },
+      { name: 'A', description: '', tenant: new Id().value },
+    ])
+      expect((await create('subjects', body)).status).toBe(400);
+    for (const yearsToComplete of [0, 21, 1.5, '1', null])
+      expect((await create('curricula', { name: 'A', yearsToComplete })).status).toBe(
+        400
+      );
+    const s = await create('subjects', {
+      name: 'x'.repeat(160),
+      description: 'x'.repeat(1000),
+    });
+    expect(s.status).toBe(201);
+    const id = s.body.data.id;
+    expect(
+      (
+        await supertest(app)
+          .patch('/api/v1/subjects/' + id)
+          .set(headers())
+          .set('Content-Type', 'application/merge-patch+json')
+          .send({ name: 'B' })
+      ).status
+    ).toBe(400);
+    expect((await remove('subjects/' + id, 2)).status).toBe(409);
+    expect((await get('subjects/' + id)).body.meta.version).toBe(1);
+    expect((await get('subjects?page[size]=101')).status).toBe(400);
+    expect((await get('subjects?page[after]=garbage')).status).toBe(400);
+    expect((await get('subjects?state=other')).status).toBe(400);
+    expect((await supertest(app).get('/api/v1/subjects')).status).toBe(401);
+  });
+  it('AC-FR-006-01/02: signed cursors paginate, bind scope/filter, retain inactive resources', async () => {
+    const ids: string[] = [];
+    for (let n = 0; n < 5; n++)
+      ids.push(
+        (await create('subjects', { name: 'S' + n, description: '' })).body.data.id
+      );
+    await remove('subjects/' + ids[0]);
+    const seen: string[] = [];
+    let next: string | null = null;
+    do {
+      const page = await get(
+        'subjects?page[size]=2' + (next ? '&page[after]=' + encodeURIComponent(next) : '')
+      );
+      expect(page.status).toBe(200);
+      seen.push(...page.body.data.map((e: { id: string }) => e.id));
+      next = page.body.page.next;
+      if (next)
+        expect(
+          (await get('subjects?state=active&page[after]=' + encodeURIComponent(next)))
+            .status
+        ).toBe(400);
+    } while (next);
+    expect(seen.sort()).toEqual(ids.sort());
+    const inactivePage = await get('subjects?state=inactive');
+    expect(inactivePage.body.data).toHaveLength(1);
+  });
+  it('AC-FR-006-02/03: cross-tenant resources are indistinguishable from missing references', async () => {
+    const s = await create('subjects', { name: 'Privada', description: '' });
+    const firstAccess = access;
+    const org = await supertest(app).post('/registerTenant').send({
+      email: 'other@example.test',
+      password: 'Password123!',
+      role: 'master',
+      cnpj: '98765432000122',
+    });
+    const login = await supertest(app)
+      .post('/api/v1/auth/sessions')
+      .set('Origin', 'http://localhost:4200')
+      .send({
+        email: 'other@example.test',
+        password: 'Password123!',
+        organizationId: org.body.masterId,
+        role: 'master',
+      });
+    access = login.body.accessToken;
+    expect((await get('subjects/' + s.body.data.id)).status).toBe(404);
+    expect(
+      (
+        await create('curricula', {
+          name: 'Externo',
+          yearsToComplete: 1,
+          subjectIds: [s.body.data.id],
+        })
+      ).status
+    ).toBe(404);
+    expect((await get('curricula')).body.data).toEqual([]);
+    access = firstAccess;
+    expect((await get('subjects/' + s.body.data.id)).body.data.name).toBe('Privada');
+  });
+  it('AC-FR-006-03 D-034: concurrent deactivation and new association serialize without an inactive new edge', async () => {
+    const s = await create('subjects', { name: 'Concorrente', description: '' });
+    const c = await create('curricula', { name: 'Curso', yearsToComplete: 1 });
+    const results = await Promise.all([
+      remove('subjects/' + s.body.data.id),
+      edge(c.body.data.id, s.body.data.id, 1),
+    ]);
+    expect(results[0].status).toBe(204);
+    expect([204, 422]).toContain(results[1].status);
+    const curriculum = await get('curricula/' + c.body.data.id);
+    expect(curriculum.body.data.subjectIds).toEqual(
+      results[1].status === 204 ? [s.body.data.id] : []
+    );
+    expect(
+      (await edge(c.body.data.id, s.body.data.id, curriculum.body.meta.version)).status
+    ).toBe(results[1].status === 204 ? 204 : 422);
+  });
+
+  it('AC-FR-006-01/02: contextual master/admin maintain, teacher/student read, worker is refused', async () => {
+    const s = await create('subjects', { name: 'Institucional', description: '' });
+    const masterAccess = access;
+    const person = {
+      name: { firstName: 'Pessoa', lastName: 'Teste' },
+      birthday: '1990-01-30',
+      address: {
+        street: 'Rua Escola',
+        avenue: 'Centro',
+        city: 'São Paulo',
+        zip: '01001000',
+        number: 12,
+        state: 'SP',
+      },
+    };
+    for (const role of ['administrator', 'teacher', 'student', 'worker']) {
+      const email = role + '@example.test';
+      const registration = await supertest(app)
+        .post('/api/v1/people/registrations')
+        .set(headers())
+        .set('Idempotency-Key', new Id().value)
+        .send({
+          mode: 'complete',
+          role,
+          credential: { email, initialPassword: 'Password123!' },
+          person,
+          profile:
+            role === 'student'
+              ? { paymentYear: 1200 }
+              : {
+                  salary: { amount: 3000 },
+                  ...(role === 'teacher' || role === 'administrator'
+                    ? { graduation: 'Matemática' }
+                    : {}),
+                  ...(role === 'teacher' ? { academicTitle: 'Mestrado' } : {}),
+                },
+        });
+      expect(registration.status).toBe(201);
+      const login = await supertest(app)
+        .post('/api/v1/auth/sessions')
+        .set('Origin', 'http://localhost:4200')
+        .send({ email, password: 'Password123!', organizationId, role });
+      expect(login.status).toBe(201);
+      access = login.body.accessToken;
+      const read = await get('subjects/' + s.body.data.id);
+      expect(read.status).toBe(role === 'worker' ? 403 : 200);
+      expect(
+        (await create('subjects', { name: 'Tentativa', description: '' })).status
+      ).toBe(role === 'administrator' ? 201 : 403);
+      expect((await remove('subjects/' + s.body.data.id)).status).toBe(
+        role === 'administrator' ? 204 : 403
+      );
+      access = masterAccess;
+    }
+  });
+  it('AC-FR-006-03: failure after repository staging rolls back entity/version and permits safe keyed retry', async () => {
+    const original = MemoryCurriculumRepository.prototype.create;
+    const spy = jest
+      .spyOn(MemoryCurriculumRepository.prototype, 'create')
+      .mockImplementationOnce(async function (
+        this: MemoryCurriculumRepository,
+        tenant,
+        entity
+      ) {
+        await original.call(this, tenant, entity);
+        throw new Error('synthetic publication failure');
+      });
+    const key = new Id().value;
+    const body = { name: 'Atômico', yearsToComplete: 1 };
+    try {
+      const failed = await create('curricula', body, key);
+      expect(failed.status).toBe(500);
+      expect(failed.body.error.code).toBe('INTERNAL_ERROR');
+      expect(JSON.stringify(failed.body)).not.toContain('synthetic');
+      expect((await get('curricula')).body.data).toEqual([]);
+      const retry = await create('curricula', body, key);
+      expect(retry.status).toBe(201);
+      expect(retry.body.meta.version).toBe(1);
+      expect((await get('curricula')).body.data).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+  it('AC-FR-006-01/03: legacy and canonical adapters share records, versions and historical removal', async () => {
+    const s = await create('subjects', { name: 'Legado', description: '' });
+    const c = await create('curricula', {
+      name: 'Curso',
+      yearsToComplete: 1,
+      subjectIds: [s.body.data.id],
+    });
+    await remove('subjects/' + s.body.data.id);
+    const legacy = await supertest(app)
+      .post('/curriculum/subject/remove')
+      .set(headers())
+      .send({ id: c.body.data.id, subjectsListToRemove: [s.body.data.id] });
+    expect(legacy.status).toBe(200);
+    const current = await get('curricula/' + c.body.data.id);
+    expect(current.body.data.subjectIds).toEqual([]);
+    expect(current.body.meta.version).toBe(2);
+  });
+  it('AC-FR-006-01/03: malformed JSON returns safe canonical error envelopes without mutation', async () => {
+    const subject = await create('subjects', { name: 'Intacta', description: '' });
+    const post = await supertest(app)
+      .post('/api/v1/subjects')
+      .set(headers())
+      .set('Content-Type', 'application/json')
+      .set('Idempotency-Key', new Id().value)
+      .send('{');
+    const patch = await supertest(app)
+      .patch('/api/v1/subjects/' + subject.body.data.id)
+      .set(headers())
+      .set('Content-Type', 'application/merge-patch+json')
+      .set('If-Match', '"1"')
+      .send('{');
+    for (const result of [post, patch]) {
+      expect(result.status).toBe(400);
+      expect(result.body.error).toMatchObject({
+        code: 'BAD_REQUEST',
+        requestId: expect.any(String),
+      });
+      expect(result.headers['content-type']).toContain('application/json');
+      expect(result.text).not.toContain('<!DOCTYPE');
+    }
+    expect((await get('subjects')).body.data).toHaveLength(1);
+    expect((await get('subjects/' + subject.body.data.id)).body.meta.version).toBe(1);
+  });
+});

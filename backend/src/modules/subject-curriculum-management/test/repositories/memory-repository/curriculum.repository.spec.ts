@@ -39,6 +39,20 @@ describe('MemoryCurriculumRepository unit test', () => {
     ]);
   });
 
+  it('AC-FR-006-03: preparing a candidate relation never mutates the stored curriculum before publication', async () => {
+    const id = new Id().value;
+    const fresh = new Curriculum({
+      name: 'Isolado',
+      yearsToComplete: 1,
+      subjectsList: [id],
+    });
+    await repository.create(masterId, fresh);
+    const candidate = await repository.find(masterId, fresh.id.value);
+    candidate!.addSubject(new Id().value);
+    expect((await repository.find(masterId, fresh.id.value))!.subjectList).toEqual([id]);
+    expect(repository.version(masterId, fresh.id.value)).toBe(1);
+  });
+
   describe('On fail', () => {
     it('should received an null', async () => {
       const curriculumId = new Id().value;
@@ -102,8 +116,8 @@ describe('MemoryCurriculumRepository unit test', () => {
       expect(allCurriculums.length).toBe(2);
       expect(allCurriculums[0].name).toBe(curriculum1.name);
       expect(allCurriculums[1].name).toBe(curriculum2.name);
-      expect(allCurriculums[0].subjectList).toBe(curriculum1.subjectList);
-      expect(allCurriculums[1].subjectList).toBe(curriculum2.subjectList);
+      expect(allCurriculums[0].subjectList).toEqual(curriculum1.subjectList);
+      expect(allCurriculums[1].subjectList).toEqual(curriculum2.subjectList);
     });
     it('should remove the curriculum', async () => {
       const response = await repository.delete(masterId, curriculum1);

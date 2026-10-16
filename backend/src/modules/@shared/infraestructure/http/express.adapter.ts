@@ -35,7 +35,11 @@ export class ExpressAdapter implements HttpServer {
       express.json({ type: ['application/json', 'application/merge-patch+json'] })
     );
     this.app.use((error: unknown, req: Request, res: Response, next: NextFunction) => {
-      if (!this.isSessionOperation(req)) return next(error);
+      if (
+        !this.isSessionOperation(req) &&
+        !/^\/api\/v1\/(subjects|curricula)(?:\/|$)/i.test(req.path)
+      )
+        return next(error);
       const badRequest =
         error instanceof SyntaxError ||
         (typeof error === 'object' &&
@@ -91,6 +95,14 @@ export class ExpressAdapter implements HttpServer {
     middlewares: HttpMiddleware<any, any, any, any>[]
   ): void {
     this.app.post(path, this.handleRequest(handler, middlewares));
+  }
+
+  put(
+    path: string,
+    handler: Parameters<HttpServer['put']>[1],
+    middlewares: Parameters<HttpServer['put']>[2]
+  ): void {
+    this.app.put(path, this.handleRequest(handler, middlewares));
   }
 
   patch(

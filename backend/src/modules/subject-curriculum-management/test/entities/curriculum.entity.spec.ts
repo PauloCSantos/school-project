@@ -27,7 +27,7 @@ describe('Curriculum unit test', () => {
       expect(() => {
         new Curriculum({
           ...validCurriculumProps,
-          name: 'A',
+          name: '',
         });
       }).toThrow('Field name is not valid');
     });
@@ -43,11 +43,7 @@ describe('Curriculum unit test', () => {
       expect(() => {
         new Curriculum({
           ...validCurriculumProps,
-          subjectsList: [
-            'InvalidSubject1',
-            'InvalidSubject2',
-            'InvalidSubject1',
-          ],
+          subjectsList: ['InvalidSubject1', 'InvalidSubject2', 'InvalidSubject1'],
         });
       }).toThrow('Subject IDs do not match pattern');
     });
@@ -66,11 +62,7 @@ describe('Curriculum unit test', () => {
       ]);
 
       curriculum.removeSubject(id2.value);
-      expect(curriculum.subjectList).toEqual([
-        id1.value,
-        id3.value,
-        newId.value,
-      ]);
+      expect(curriculum.subjectList).toEqual([id1.value, id3.value, newId.value]);
     });
   });
 });

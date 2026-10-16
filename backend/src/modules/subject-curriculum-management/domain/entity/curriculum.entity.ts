@@ -1,9 +1,7 @@
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import {
   areAllValuesUnique,
-  isGreaterZero,
   isNotEmpty,
-  isNumeric,
   isString,
   maxLengthInclusive,
   minLength,
@@ -102,15 +100,19 @@ export default class Curriculum {
     return (
       isString(input) &&
       isNotEmpty(input) &&
-      maxLengthInclusive(input, 255) &&
-      minLength(input, 3)
+      maxLengthInclusive(input, 160) &&
+      minLength(input, 1)
     );
   }
   private validateYears(input: number): boolean {
-    return isNumeric(input) && isGreaterZero(input);
+    return Number.isInteger(input) && input >= 1 && input <= 20;
   }
   private validateSubjects(subjects: string[]): boolean {
-    return subjects.every(id => validId(id)) && areAllValuesUnique(subjects);
+    return (
+      Array.isArray(subjects) &&
+      subjects.every(id => validId(id)) &&
+      areAllValuesUnique(subjects)
+    );
   }
 
   get state(): States {

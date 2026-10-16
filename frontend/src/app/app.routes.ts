@@ -30,6 +30,10 @@ export const routes: Routes = [
         loadComponent: () =>
           import('./features/users/pages/people/people.component').then((m) => m.PeopleComponent),
       },
+      {
+        path: 'academic-structure',
+        loadComponent: () => import('./features/academic-structure/academic-structure.component').then(m => m.AcademicStructureComponent),
+      },
       { path: 'perfil', redirectTo: 'profile', pathMatch: 'full' },
       { path: 'pessoas', redirectTo: 'users', pathMatch: 'full' },
       { path: '', pathMatch: 'full', redirectTo: 'profile' },

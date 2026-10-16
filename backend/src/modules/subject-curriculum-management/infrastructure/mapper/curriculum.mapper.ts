@@ -28,7 +28,7 @@ export class CurriculumMapper {
       id: input.id.value,
       name: input.name,
       yearsToComplete: input.yearsToComplete,
-      subjectsList: input.subjectList,
+      subjectsList: [...input.subjectList],
       state: input.state,
     };
   }
@@ -46,7 +46,7 @@ export class CurriculumMapper {
       id: input.id.value,
       name: input.name,
       yearsToComplete: input.yearsToComplete,
-      subjectsList: input.subjectList,
+      subjectsList: [...input.subjectList],
     };
   }
 
@@ -64,7 +64,7 @@ export class CurriculumMapper {
       id: new Id(input.id),
       name: input.name,
       yearsToComplete: input.yearsToComplete,
-      subjectsList: input.subjectsList || [],
+      subjectsList: [...(input.subjectsList || [])],
       state: toStateType(input.state),
     });
   }
