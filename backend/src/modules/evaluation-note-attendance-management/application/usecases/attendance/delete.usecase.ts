@@ -40,6 +40,15 @@ export default class DeleteAttendance
    * @throws Error if the attendance record with the specified id does not exist
    */
   async execute(
+    input: DeleteAttendanceInputDto,
+    token: TokenData
+  ): ReturnType<DeleteAttendance['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._attendanceRepository.write
+      ? this._attendanceRepository.write!(work)
+      : work();
+  }
+  async executeInUnit(
     { id }: DeleteAttendanceInputDto,
     token: TokenData
   ): Promise<DeleteAttendanceOutputDto> {

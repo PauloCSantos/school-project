@@ -1,0 +1,116 @@
+<header class="top">
+  <h2>Consulta acadêmica</h2>
+  <p>Acompanhe a situação acadêmica no seu recorte.</p>
+  @if (auth.context(); as context) {
+    <span class="context-pill" aria-label="Contexto atual"
+      >{{ context.organizationId }} · {{ context.role }}</span
+    >
+  }
+</header>
+@if (allowed()) {
+  <form class="card query" (ngSubmit)="consult()" aria-describedby="period-help query-status">
+    <label for="academic-from"
+      >Início do período
+      <input
+        id="academic-from"
+        name="dateFrom"
+        type="date"
+        required
+        [ngModel]="dateFrom"
+        (ngModelChange)="dateFrom = $event; changeDates()"
+        [attr.aria-invalid]="state() === 'invalid' ? true : null"
+      />
+    </label>
+    <label for="academic-to"
+      >Fim do período
+      <input
+        id="academic-to"
+        name="dateTo"
+        type="date"
+        required
+        [ngModel]="dateTo"
+        (ngModelChange)="dateTo = $event; changeDates()"
+        [attr.aria-invalid]="state() === 'invalid' ? true : null"
+      />
+    </label>
+    <button class="primary" type="submit" [disabled]="state() === 'loading'">
+      Consultar meu recorte
+    </button>
+  </form>
+  <p id="period-help" class="hint">
+    O intervalo de datas filtra somente as presenças. Avaliações e notas mostram a situação vigente.
+  </p>
+  <p
+    id="query-status"
+    class="notice"
+    role="status"
+    aria-live="polite"
+    [class.error]="['invalid', 'error', 'denied', 'expired', 'unknown'].includes(state())"
+  >
+    {{ message() }}
+  </p>
+  @if (state() === 'result') {
+    <div class="scroll" role="region" aria-label="Resultado da consulta acadêmica" tabindex="0">
+      <table>
+        <caption class="sr-only">
+          Situação acadêmica vigente e presenças no período consultado
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">Aula</th>
+            <th scope="col">Avaliação</th>
+            <th scope="col">Nota</th>
+            <th scope="col">Presença</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (row of rows(); track row.rowId) {
+            <tr>
+              <td>
+                <strong>{{ row.lesson.name }}</strong
+                ><small>{{
+                  row.student
+                    ? row.student.displayName + ' · ' + row.student.id
+                    : 'Sem aluno vinculado'
+                }}</small>
+              </td>
+              <td>{{ row.evaluation ? row.evaluation.type : 'Sem avaliação' }}</td>
+              <td>
+                {{
+                  row.grade !== null
+                    ? row.grade.score + ' / ' + row.evaluation?.maxScore
+                    : 'Sem nota'
+                }}
+              </td>
+              <td>
+                @if (!row.student) {
+                  Sem aluno · {{ row.attendance.occurrenceCount }} ocorrência(s)
+                } @else if (row.attendance.occurrenceCount === 0) {
+                  Sem ocorrências no período
+                } @else {
+                  {{ row.attendance.presentCount }} de
+                  {{ row.attendance.occurrenceCount }} ocorrência(s) com presença
+                }
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+  <p class="hint">
+    Recorte aplicado no servidor conforme organização, atuação ou identidade. Os totais de presença
+    de uma aula/aluno se repetem por avaliação; não devem ser somados.
+  </p>
+  <button type="button" (click)="nextPage()" [disabled]="!next() || state() === 'loading'">
+    Próxima página
+  </button>
+} @else {
+  <p class="notice error" role="status">
+    {{
+      auth.context()
+        ? 'Consulta não permitida neste contexto.'
+        : 'Sua sessão terminou. Entre novamente.'
+    }}
+  </p>
+}

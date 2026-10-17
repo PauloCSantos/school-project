@@ -1,3 +1,8 @@
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
+import { CanonicalScheduleService } from '@/modules/schedule-lesson-management/application/usecases/schedule/canonical.service';
+import MemoryLessonRepository from '@/modules/schedule-lesson-management/infrastructure/repositories/memory-repository/lesson.repository';
+import CurriculumGateway from '@/modules/subject-curriculum-management/application/gateway/curriculum.gateway';
+import SubjectGateway from '@/modules/subject-curriculum-management/application/gateway/subject.gateway';
 import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
 import MemoryScheduleRepository from '@/modules/schedule-lesson-management/infrastructure/repositories/memory-repository/schedule.repository';
 import CreateSchedule from '@/modules/schedule-lesson-management/application/usecases/schedule/create.usecase';
@@ -19,9 +24,14 @@ export default function initializeSchedule(
   express: HttpServer,
   tokenService: TokenService,
   policiesService: PoliciesService,
-  _isProd: boolean
-): void {
-  const scheduleRepository = new MemoryScheduleRepository();
+  _isProd: boolean,
+  database = new MemoryDatabase(),
+  lessons?: MemoryLessonRepository,
+  curricula?: CurriculumGateway,
+  subjects?: SubjectGateway,
+  clock: () => Date = () => new Date()
+): MemoryScheduleRepository {
+  const scheduleRepository = new MemoryScheduleRepository(undefined, database);
   policiesService.registerResource('schedule', scheduleRepository);
 
   const createScheduleUsecase = new CreateSchedule(scheduleRepository, policiesService);
@@ -52,7 +62,20 @@ export default function initializeSchedule(
   const scheduleRoute = new ScheduleRoute(
     scheduleController,
     express,
-    authUserMiddleware
+    authUserMiddleware,
+    tokenService,
+    lessons && curricula && subjects
+      ? new CanonicalScheduleService(
+          database,
+          scheduleRepository,
+          lessons,
+          curricula,
+          subjects,
+          policiesService,
+          clock
+        )
+      : undefined
   );
   scheduleRoute.routes();
+  return scheduleRepository;
 }

@@ -1,3 +1,4 @@
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
 import MemoryAttendanceRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/attendance.repository';
 import CreateAttendance from '@/modules/evaluation-note-attendance-management/application/usecases/attendance/create.usecase';
@@ -19,9 +20,10 @@ export default function initializeAttendance(
   express: HttpServer,
   tokenService: TokenService,
   policiesService: PoliciesService,
-  _isProd: boolean
+  _isProd: boolean,
+  database = new MemoryDatabase(),
+  attendanceRepository = new MemoryAttendanceRepository(undefined, database)
 ): void {
-  const attendanceRepository = new MemoryAttendanceRepository();
   policiesService.registerResource('attendance', attendanceRepository);
 
   const createAttendanceUsecase = new CreateAttendance(

@@ -41,7 +41,7 @@ describe('MemoryAttendanceRepository unit test', () => {
       studentsPresent: studentsPresent2,
     });
     attendance3 = new Attendance({
-      lesson: lesson2,
+      lesson: lesson3,
       date: date2,
       hour: hour2,
       day: day2,
@@ -102,10 +102,10 @@ describe('MemoryAttendanceRepository unit test', () => {
       expect(attendanceFound).toBeDefined();
       expect(attendanceFound!.id.value).toBe(attendance1.id.value);
       expect(attendanceFound!.lesson).toBe(attendance1.lesson);
-      expect(attendanceFound!.date).toBe(attendance1.date);
+      expect(attendanceFound!.date).toEqual(attendance1.date);
       expect(attendanceFound!.hour).toBe(attendance1.hour);
       expect(attendanceFound!.day).toBe(attendance1.day);
-      expect(attendanceFound!.studentsPresent).toBe(attendance1.studentsPresent);
+      expect(attendanceFound!.studentsPresent).toEqual(attendance1.studentsPresent);
     });
 
     it('should create a new attendance and return its id', async () => {
@@ -155,8 +155,8 @@ describe('MemoryAttendanceRepository unit test', () => {
       expect(allAttendances[1].lesson).toBe(attendance2.lesson);
       expect(allAttendances[0].hour).toBe(attendance1.hour);
       expect(allAttendances[1].hour).toBe(attendance2.hour);
-      expect(allAttendances[0].studentsPresent).toBe(attendance1.studentsPresent);
-      expect(allAttendances[1].studentsPresent).toBe(attendance2.studentsPresent);
+      expect(allAttendances[0].studentsPresent).toEqual(attendance1.studentsPresent);
+      expect(allAttendances[1].studentsPresent).toEqual(attendance2.studentsPresent);
     });
 
     it('should delete an existing attendance and update repository state', async () => {
