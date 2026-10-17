@@ -144,7 +144,8 @@ export class ContextualAuthorizationService {
     }
     if (!scopedModules.has(module) || action === 'findAll') return;
     const current = input.id
-      ? module === 'lesson' && ['master', 'administrator'].includes(token.role)
+      ? ['lesson', 'schedule'].includes(module) &&
+        ['master', 'administrator'].includes(token.role)
         ? (await this.resources.get(module)?.find(token.masterId, input.id)) ??
           this.notFound()
         : await this.find(module, token, input.id)
@@ -182,6 +183,29 @@ export class ContextualAuthorizationService {
           if (token.role === 'teacher' && lesson.teacher !== (await this.identity(token)))
             return this.notFound();
         }
+    }
+    if (module === 'schedule' && ['create', 'update', 'add'].includes(action)) {
+      const curriculum = await this.find(
+        'curriculum',
+        token,
+        input.curriculum ?? current?.curriculum
+      );
+      const lessonIds = [
+        ...new Set<string>([
+          ...(input.lessonsList ?? current?.lessonsList ?? []),
+          ...(input.newLessonsList ?? []),
+        ]),
+      ];
+      for (const id of lessonIds) {
+        const lesson = await this.find('lesson', token, id);
+        await this.find('subject', token, lesson.subject);
+        if (!curriculum.subjectList.includes(lesson.subject))
+          throw new AppError(
+            ErrorKindEnum.VALIDATION,
+            'CURRICULUM_MISMATCH',
+            'A disciplina da aula deve pertencer ao currículo da grade.'
+          );
+      }
     }
     if (token.role === 'teacher') {
       // Avoid mutating an entity while evaluating proposed relations.

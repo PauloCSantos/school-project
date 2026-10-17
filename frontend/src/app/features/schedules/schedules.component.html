@@ -1,0 +1,405 @@
+<section class="page">
+  <header class="top">
+    <div>
+      <p class="eyebrow">Vida acadêmica</p>
+      <h2>{{ student() ? 'Minha grade' : 'Grades e horários' }}</h2>
+      <p class="muted">
+        {{
+          student()
+            ? 'Organize seu semestre e encontre as aulas disponíveis para você.'
+            : 'Consulte os compromissos no contexto da sua escola.'
+        }}
+      </p>
+      <span class="context-pill"
+        >{{ auth.context()?.organizationId }} · {{ auth.context()?.role }}</span
+      >
+    </div>
+    <div class="row">
+      <button type="button" class="refresh" (click)="load()" [disabled]="loading()">
+        Atualizar</button
+      ><button type="button" (click)="changeContext()">Trocar contexto</button>
+    </div>
+  </header>
+  @if (!allowed()) {
+    <p class="banner error" role="alert">Seu papel não permite consultar grades.</p>
+  } @else {
+    @if (error()) {
+      <p class="banner error" role="alert">{{ error() }}</p>
+    }
+    @if (pending() && !open()) {
+      <p class="banner" role="status">
+        Há uma operação aguardando confirmação.
+        <button type="button" (click)="resume()">Retomar operação pendente</button>
+      </p>
+    }
+    <div class="list-head">
+      <h3>{{ student() ? 'Minhas grades' : 'Grades do contexto' }}</h3>
+      @if (manager()) {
+        <button
+          type="button"
+          class="primary"
+          (click)="begin('create')"
+          [disabled]="loading() || !!pending()"
+        >
+          Criar grade
+        </button>
+      }
+    </div>
+    @if (loading()) {
+      <p role="status">Carregando grades…</p>
+    } @else if (!schedules().length && !error()) {
+      <p class="card empty">
+        {{
+          student()
+            ? 'Sua grade ainda não foi definida. Entre em contato com o gestor para definir o currículo.'
+            : 'Nenhuma grade disponível neste contexto.'
+        }}
+      </p>
+    }
+    @for (schedule of schedules(); track schedule.id) {
+      <article class="card">
+        <div class="list-head">
+          <div>
+            <h3>{{ student() ? 'Minha grade' : 'Grade de ' + name(schedule.studentId) }}</h3>
+            <p class="muted">
+              Currículo: {{ curriculum(schedule.curriculumId)?.name || schedule.curriculumId }} ·
+              {{ schedule.state === 'active' ? 'Ativa' : 'Inativa' }}
+            </p>
+            <small class="muted">Grade {{ schedule.id }}</small>
+          </div>
+          @if (schedule.state === 'active') {
+            @if (student()) {
+              <button
+                type="button"
+                class="primary"
+                (click)="begin('enroll', schedule)"
+                [disabled]="!!pending()"
+              >
+                Ver aulas disponíveis
+              </button>
+            }
+            @if (manager()) {
+              <div class="row">
+                <button type="button" (click)="begin('edit', schedule)" [disabled]="!!pending()">
+                  Editar grade</button
+                ><button
+                  type="button"
+                  (click)="begin('compose', schedule)"
+                  [disabled]="!!pending()"
+                >
+                  Compor aulas</button
+                ><button
+                  type="button"
+                  class="danger"
+                  (click)="begin('deactivate', schedule)"
+                  [disabled]="!!pending()"
+                >
+                  Inativar grade
+                </button>
+              </div>
+            }
+          }
+        </div>
+        @if (!schedule.lessonIds.length) {
+          <p class="empty">Ainda não há aulas nesta grade.</p>
+        } @else {
+          <div class="scroll">
+            <table>
+              <caption class="sr-only">
+                Aulas e encontros da grade
+              </caption>
+              <thead>
+                <tr>
+                  <th>Aula</th>
+                  <th>Disciplina</th>
+                  <th>Professor</th>
+                  <th>Encontros</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (id of schedule.lessonIds; track id) {
+                  <tr>
+                    <td>
+                      {{ lesson(id)?.name || 'Aula ' + id }}
+                      @if (lesson(id); as item) {
+                        <small
+                          >{{ item.semester }}º semestre · {{ item.durationMinutes }} min</small
+                        >
+                      }
+                    </td>
+                    <td>{{ lesson(id) ? subject(lesson(id)!.subjectId) : 'Consulta restrita' }}</td>
+                    <td>{{ lesson(id)?.teacherId || 'Consulta restrita' }}</td>
+                    <td>
+                      @for (meeting of lesson(id)?.meetings || []; track meeting.id) {
+                        <span class="meeting"
+                          >{{ days[meeting.weekday] || meeting.weekday }} ·
+                          {{ meeting.startTime }}</span
+                        >
+                      }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      </article>
+    }
+  }
+</section>
+@if (open()) {
+  <dialog
+    class="record-modal"
+    [class.enrollment-modal]="mode === 'enroll'"
+    aria-labelledby="modal-title"
+    aria-describedby="modal-description"
+    (cancel)="$event.preventDefault(); close()"
+  >
+    <div class="modal-heading">
+      <div>
+        <p class="eyebrow">{{ mode === 'enroll' ? 'Matrícula' : 'Gestão de grades' }}</p>
+        <h3 id="modal-title">
+          {{
+            mode === 'enroll'
+              ? 'Aulas disponíveis'
+              : mode === 'create'
+                ? 'Criar grade'
+                : mode === 'edit'
+                  ? 'Editar grade'
+                  : mode === 'compose'
+                    ? 'Compor aulas da grade'
+                    : 'Inativar grade'
+          }}
+        </h3>
+      </div>
+      <button
+        type="button"
+        class="close-modal"
+        [attr.aria-label]="
+          mode === 'enroll' ? 'Fechar aulas disponíveis' : 'Fechar gestão da grade'
+        "
+        (click)="close()"
+      >
+        {{ mode === 'enroll' ? '×' : 'Fechar' }}
+      </button>
+    </div>
+    <p id="modal-description" class="muted">
+      {{
+        mode === 'enroll'
+          ? 'Escolha uma aula do seu currículo e do semestre atual para efetivar a matrícula.'
+          : 'Mantenha a grade e o currículo do aluno no contexto selecionado.'
+      }}
+    </p>
+    @if (record) {
+      <p class="context-pill">
+        Currículo: {{ curriculum(record.curriculumId)?.name || record.curriculumId }} · Grade
+        {{ record.id }}
+      </p>
+    }
+    @if (mode === 'enroll' && period(); as reference) {
+      <p class="period">{{ reference.semester }}º semestre · {{ reference.year }}</p>
+    }
+    @if (message()) {
+      <p
+        class="banner"
+        [class.success]="messageTone() === 'success'"
+        [class.error]="messageTone() === 'error'"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        tabindex="-1"
+      >
+        {{ message() }}
+      </p>
+    }
+    @if (modalLoading()) {
+      <p role="status">Carregando…</p>
+    }
+    @if (mode === 'enroll') {
+      <div [attr.aria-busy]="modalLoading() || state() === 'saving'">
+        @if (!options().length && !modalLoading()) {
+          <p class="empty">Nenhuma aula elegível disponível para este currículo e semestre.</p>
+        }
+        @if (options().length) {
+          <div class="scroll">
+            <table>
+              <caption class="sr-only">
+                Aulas elegíveis para matrícula
+              </caption>
+              <thead>
+                <tr>
+                  <th>Aula / disciplina</th>
+                  <th>Professor</th>
+                  <th>Encontros</th>
+                  <th>Ação</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (item of options(); track item.id) {
+                  <tr>
+                    <td>
+                      <strong>{{ item.name }}</strong
+                      ><small>{{ subject(item.subjectId) }} · {{ item.durationMinutes }} min</small>
+                    </td>
+                    <td>{{ item.teacherId }}</td>
+                    <td>
+                      @for (meeting of item.meetings; track meeting.id) {
+                        <span class="meeting"
+                          >{{ days[meeting.weekday] || meeting.weekday }} ·
+                          {{ meeting.startTime }}</span
+                        >
+                      }
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        class="primary"
+                        (click)="enroll(item)"
+                        [disabled]="locked()"
+                      >
+                        Matricular-me
+                      </button>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+        <div class="pagination">
+          <button type="button" (click)="page(-1)" [disabled]="locked() || pageIndex() === 0">
+            Anterior</button
+          ><span>Página {{ pageIndex() + 1 }}</span
+          ><button type="button" (click)="page(1)" [disabled]="locked() || !next()">Próxima</button>
+        </div>
+        @if (!modalLoading() && !pending()) {
+          <button type="button" (click)="catalog(pageIndex())" [disabled]="locked()">
+            Atualizar aulas disponíveis
+          </button>
+        }
+      </div>
+    } @else if (mode === 'create' || mode === 'edit') {
+      <form #form (submit)="$event.preventDefault(); submit(form)">
+        <fieldset [disabled]="locked()">
+          <div class="grid">
+            @if (mode === 'create') {
+              <label class="field"
+                >Aluno<select name="studentId" required [(ngModel)]="draft.studentId">
+                  <option value="">Selecione o aluno</option>
+                  @for (profile of students(); track profile.id) {
+                    <option [value]="profile.id">{{ name(profile.id) }} · {{ profile.id }}</option>
+                  }
+                </select></label
+              >
+            } @else {
+              <label class="field">Aluno<input readonly [value]="name(draft.studentId)" /></label>
+            }
+            <label class="field"
+              >Currículo<select
+                name="curriculumId"
+                required
+                [(ngModel)]="draft.curriculumId"
+                (ngModelChange)="mode === 'create' ? (draft.lessonIds = []) : null"
+              >
+                <option value="">Selecione o currículo</option>
+                @for (item of availableCurricula(); track item.id) {
+                  <option [value]="item.id">{{ item.name }} · {{ item.id }}</option>
+                }
+              </select></label
+            >
+          </div>
+          @if (mode === 'create') {
+            <fieldset class="selection">
+              <legend>Aulas iniciais (opcional)</legend>
+              <p class="muted">
+                Selecione aulas do currículo. O servidor valida a composição final.
+              </p>
+              <div class="options">
+                @for (item of compositionLessons(); track item.id) {
+                  <label
+                    ><input
+                      type="checkbox"
+                      [checked]="draft.lessonIds?.includes(item.id)"
+                      (change)="toggle(item.id, $any($event.target).checked)"
+                    /><span
+                      >{{ item.name
+                      }}<small>{{ item.id }} · {{ item.semester }}º semestre</small></span
+                    ></label
+                  >
+                } @empty {
+                  <p>Selecione um currículo com aulas disponíveis.</p>
+                }
+              </div>
+            </fieldset>
+          } @else {
+            <p class="hint">
+              Todas as aulas já associadas precisam pertencer ao currículo escolhido. Nenhuma aula é
+              removida automaticamente.
+            </p>
+          }
+          <div class="actions">
+            <button type="submit" class="primary">
+              {{ mode === 'create' ? 'Criar' : 'Salvar alterações' }}
+            </button>
+          </div>
+        </fieldset>
+      </form>
+    } @else if (mode === 'compose' && record) {
+      <p class="hint">
+        Adicione ou remova aulas pelo identificador. Alterações são confirmadas individualmente.
+      </p>
+      <ul class="relations">
+        @for (id of record.lessonIds; track id) {
+          <li>
+            <span
+              >{{ lesson(id)?.name || id }}<small>{{ id }}</small></span
+            ><button type="button" (click)="relation(id, false)" [disabled]="locked()">
+              Remover aula
+            </button>
+          </li>
+        } @empty {
+          <li>A grade ainda não possui aulas.</li>
+        }
+      </ul>
+      <h4>Aulas do currículo</h4>
+      <div class="options">
+        @for (item of compositionLessons(); track item.id) {
+          @if (!record.lessonIds.includes(item.id)) {
+            <div class="item">
+              <span
+                >{{ item.name }}<small>{{ item.id }} · {{ item.semester }}º semestre</small></span
+              ><button type="button" (click)="relation(item.id, true)" [disabled]="locked()">
+                Adicionar aula
+              </button>
+            </div>
+          }
+        }
+      </div>
+    } @else if (mode === 'deactivate') {
+      <p>Confirme a inativação desta grade. Esta ação é reservada à gestão.</p>
+      <button type="button" class="danger" (click)="deactivate()" [disabled]="locked()">
+        Confirmar inativação
+      </button>
+    }
+    @if (pending() && (state() === 'unknown' || state() === 'conflict' || state() === 'verified')) {
+      <div class="actions">
+        <button type="button" (click)="check()">Consultar situação vigente</button>
+        @if (state() === 'verified') {
+          <button type="button" (click)="review()">
+            {{ mode === 'edit' ? 'Revisar rascunho' : 'Confirmar novamente' }}
+          </button>
+        }
+      </div>
+    }
+    <footer class="modal-footer">
+      <p class="muted">
+        {{
+          mode === 'enroll'
+            ? 'Sua matrícula é efetivada ao escolher a aula.'
+            : 'Sucesso e falha permanecem nesta janela até o fechamento.'
+        }}
+      </p>
+      <button type="button" (click)="close()">Fechar</button>
+    </footer>
+  </dialog>
+}
