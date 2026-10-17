@@ -4,7 +4,11 @@ import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import UpdateEvent from '@/modules/event-calendar-management/application/usecases/event/update.usecase';
 import Event from '@/modules/event-calendar-management/domain/entity/event.entity';
 import EventGateway from '@/modules/event-calendar-management/application/gateway/event.gateway';
-import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
+import {
+  FunctionCalledEnum,
+  ModulesNameEnum,
+  RoleUsersEnum,
+} from '@/modules/@shared/enums/enums';
 
 describe('UpdateEvent usecase unit test', () => {
   let repository: jest.Mocked<EventGateway>;
@@ -111,6 +115,11 @@ describe('UpdateEvent usecase unit test', () => {
         token
       );
 
+      expect(policieService.verifyPolicies).toHaveBeenCalledWith(
+        ModulesNameEnum.EVENT,
+        FunctionCalledEnum.UPDATE,
+        token
+      );
       expect(repository.find).toHaveBeenCalledWith(token.masterId, event.id.value);
       expect(repository.update).toHaveBeenCalled();
       expect(result).toStrictEqual({

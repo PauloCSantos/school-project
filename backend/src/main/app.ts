@@ -223,7 +223,15 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     subjects,
     options.clock
   );
-  initializeEvent(expressHttp, tokenService, policiesService, isProd);
+  const eventRepository = initializeEvent(
+    expressHttp,
+    tokenService,
+    policiesService,
+    isProd,
+    database,
+    people,
+    options.clock
+  );
   initializeEvaluation(
     expressHttp,
     tokenService,
@@ -299,6 +307,7 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     tenantRepository,
     lessonRepository,
     scheduleRepository,
+    eventRepository,
     evaluationRepository,
   };
 }

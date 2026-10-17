@@ -309,6 +309,11 @@ export class PeopleService {
       return fail(401, 'UNAUTHORIZED', 'Vínculo indisponível.');
     return token;
   }
+  /** Stable identity from the same registry as memberships, including initial master. */
+  async resolveAuthenticatedPerson(raw: string) {
+    const token = await this.authenticate(raw);
+    return { token, personId: this.identity(token.email) };
+  }
   private manager(token: TokenData) {
     if (!['master', 'administrator'].includes(token.role))
       fail(403, 'FORBIDDEN', 'Ação reservada à gestão.');
