@@ -47,6 +47,13 @@ export const routes: Routes = [
         loadComponent: () =>
           import('./features/schedules/schedules.component').then((m) => m.SchedulesComponent),
       },
+      {
+        path: 'academic-records',
+        loadComponent: () =>
+          import('./features/academic-records/academic-records.component').then(
+            (m) => m.AcademicRecordsComponent,
+          ),
+      },
       { path: 'perfil', redirectTo: 'profile', pathMatch: 'full' },
       { path: 'pessoas', redirectTo: 'users', pathMatch: 'full' },
       { path: '', pathMatch: 'full', redirectTo: 'profile' },
