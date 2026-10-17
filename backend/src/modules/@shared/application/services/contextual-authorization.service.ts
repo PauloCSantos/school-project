@@ -1,3 +1,4 @@
+import TenantGateway from '@/modules/authentication-authorization-management/application/gateway/tenant.gateway';
 import { TokenData, ModulesName, FunctionCalled } from '../../type/sharedTypes';
 import { AppError } from '../../errors/errors';
 import { ErrorKindEnum } from '../../enums/enums';
@@ -22,7 +23,8 @@ export class ContextualAuthorizationService {
   constructor(
     private readonly users: UserGateway,
     private readonly teachers: TeacherGateway,
-    private readonly students: StudentGateway
+    private readonly students: StudentGateway,
+    private readonly tenants?: TenantGateway
   ) {}
   register(module: string, gateway: Gateway): void {
     this.resources.set(module, gateway);
@@ -37,6 +39,16 @@ export class ContextualAuthorizationService {
     const resource = await repo.find(token.masterId, id);
     if (!resource || resource.isActive === false || resource.isPending)
       return this.notFound();
+    if (this.tenants && ['teacher', 'student'].includes(module)) {
+      const user = await this.users.find(resource.userId);
+      const tenant = await this.tenants.find(token.masterId);
+      const eligible =
+        user &&
+        (tenant?.tenantUserRolesMap.get(user.email) ?? []).some(
+          m => m.role === module && m.isActive && !m.isPending
+        );
+      if (!eligible) return this.notFound();
+    }
     return resource;
   }
   private async identity(token: TokenData): Promise<string> {
@@ -131,7 +143,12 @@ export class ContextualAuthorizationService {
       return;
     }
     if (!scopedModules.has(module) || action === 'findAll') return;
-    const current = input.id ? await this.find(module, token, input.id) : null;
+    const current = input.id
+      ? module === 'lesson' && ['master', 'administrator'].includes(token.role)
+        ? (await this.resources.get(module)?.find(token.masterId, input.id)) ??
+          this.notFound()
+        : await this.find(module, token, input.id)
+      : null;
     if (current && !(await this.permitted(module, current, token)))
       return this.notFound();
     if (token.role === 'student' && action !== 'find')
@@ -190,6 +207,19 @@ export class ContextualAuthorizationService {
         ...(input.newStudentsList ?? []),
       ])
         if (!lesson.studentsList.includes(id)) return this.notFound();
+    }
+    if (module === 'evaluation' && action !== 'find' && action !== 'delete') {
+      const finalLesson = await this.find(
+        'lesson',
+        token,
+        input.lesson ?? current?.lesson
+      );
+      if ((input.teacher ?? current?.teacher) !== finalLesson.teacher)
+        throw new AppError(
+          ErrorKindEnum.VALIDATION,
+          'TEACHER_LESSON_MISMATCH',
+          'O professor deve ser o responsável pela aula.'
+        );
     }
     if (module === 'note') {
       const evaluation = await this.find(

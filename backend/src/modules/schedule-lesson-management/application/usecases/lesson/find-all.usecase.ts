@@ -28,6 +28,13 @@ export default class FindAllLesson
    * Fetches all lessons using offset and quantity.
    */
   async execute(
+    input: FindAllLessonInputDto,
+    token: TokenData
+  ): ReturnType<FindAllLesson['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._lessonRepository.read ? this._lessonRepository.read!(work) : work();
+  }
+  async executeInUnit(
     { offset, quantity }: FindAllLessonInputDto,
     token: TokenData
   ): Promise<FindAllLessonOutputDto> {

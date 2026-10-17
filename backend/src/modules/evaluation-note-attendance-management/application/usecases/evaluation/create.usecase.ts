@@ -41,6 +41,15 @@ export default class CreateEvaluation
    * @throws ValidationError if any of the input data fails validation during entity creation
    */
   async execute(
+    input: CreateEvaluationInputDto,
+    token: TokenData
+  ): ReturnType<CreateEvaluation['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._evaluationRepository.write
+      ? this._evaluationRepository.write!(work)
+      : work();
+  }
+  async executeInUnit(
     { lesson, teacher, type, value }: CreateEvaluationInputDto,
     token: TokenData
   ): Promise<CreateEvaluationOutputDto> {

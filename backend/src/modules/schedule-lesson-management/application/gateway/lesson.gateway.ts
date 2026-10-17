@@ -5,6 +5,8 @@ import Lesson from '../../domain/entity/lesson.entity';
  * Provides methods to interact with lesson data persistence layer.
  */
 export default interface LessonGateway {
+  write?<T>(work: () => Promise<T>): Promise<T>;
+  read?<T>(work: () => Promise<T>): Promise<T>;
   /**
    * Finds a lesson by its ID.
    * @param id - The ID of the lesson to search for

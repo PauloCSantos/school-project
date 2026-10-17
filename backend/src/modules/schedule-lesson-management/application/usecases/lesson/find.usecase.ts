@@ -25,6 +25,13 @@ export default class FindLesson
    * Fetches a lesson by ID and returns its details.
    */
   async execute(
+    input: FindLessonInputDto,
+    token: TokenData
+  ): ReturnType<FindLesson['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._lessonRepository.read ? this._lessonRepository.read!(work) : work();
+  }
+  async executeInUnit(
     { id }: FindLessonInputDto,
     token: TokenData
   ): Promise<FindLessonOutputDto | null> {

@@ -1,3 +1,4 @@
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import Evaluation from '@/modules/evaluation-note-attendance-management/domain/entity/evaluation.entity';
 import EvaluationGateway from '../../../application/gateway/evaluation.gateway';
 import { EvaluationMapper, EvaluationMapperProps } from '../../mapper/evaluation.mapper';
@@ -8,14 +9,37 @@ import { EvaluationNotFoundError } from '@/modules/evaluation-note-attendance-ma
  * Stores and manipulates evaluation records in memory.
  */
 export default class MemoryEvaluationRepository implements EvaluationGateway {
-  private _evaluations: Map<string, Map<string, EvaluationMapperProps>> = new Map();
+  private get _evaluations(): Map<string, Map<string, EvaluationMapperProps>> {
+    return this.database.collection('evaluation.records', () => new Map());
+  }
+  write<T>(work: () => Promise<T>): Promise<T> {
+    return this.database.write(work);
+  }
+  read<T>(work: () => Promise<T>): Promise<T> {
+    return this.database.read(work);
+  }
+  version(tenant: string, id: string): number {
+    return (
+      this.database
+        .collection<Map<string, number>>('evaluation.versions', () => new Map())
+        .get(JSON.stringify([tenant, id])) ?? 1
+    );
+  }
+  private bump(tenant: string, id: string): void {
+    this.database
+      .collection<Map<string, number>>('evaluation.versions', () => new Map())
+      .set(JSON.stringify([tenant, id]), this.version(tenant, id) + 1);
+  }
 
   /**
    * Creates a new in-memory repository.
    * @param evaluationsRecords - Optional initial grouped array of evaluation records
    * Ex.: new MemoryEvaluationRepository([{ masterId, records: [e1, e2] }])
    */
-  constructor(evaluationsRecords?: Array<{ masterId: string; records: Evaluation[] }>) {
+  constructor(
+    evaluationsRecords?: Array<{ masterId: string; records: Evaluation[] }>,
+    private readonly database = new MemoryDatabase()
+  ) {
     if (evaluationsRecords?.length) {
       for (const { masterId, records } of evaluationsRecords) {
         const evaluations = this.getOrCreateBucket(masterId);
@@ -37,7 +61,7 @@ export default class MemoryEvaluationRepository implements EvaluationGateway {
    */
   async find(masterId: string, id: string): Promise<Evaluation | null> {
     const obj = this._evaluations.get(masterId)?.get(id);
-    return obj ? EvaluationMapper.toInstance(obj) : null;
+    return obj ? EvaluationMapper.toInstance(structuredClone(obj)) : null;
   }
 
   /**
@@ -57,9 +81,18 @@ export default class MemoryEvaluationRepository implements EvaluationGateway {
     const evaluations = this._evaluations.get(masterId);
     if (!evaluations) return [];
     const page = Array.from(evaluations.values()).slice(offS, offS + qtd);
-    return EvaluationMapper.toInstanceList(page);
+    return EvaluationMapper.toInstanceList(structuredClone(page));
   }
 
+  async findByLesson(masterId: string, lessonId: string): Promise<Evaluation[]> {
+    return EvaluationMapper.toInstanceList(
+      structuredClone(
+        Array.from(this._evaluations.get(masterId)?.values() ?? []).filter(
+          e => e.lesson === lessonId
+        )
+      )
+    );
+  }
   /**
    * Creates a new evaluation record in memory.
    * @param masterId - The tenant unique identifier
@@ -84,6 +117,7 @@ export default class MemoryEvaluationRepository implements EvaluationGateway {
     if (!evaluations || !evaluations.has(evaluation.id.value)) {
       throw new EvaluationNotFoundError(evaluation.id.value);
     }
+    this.bump(masterId, evaluation.id.value);
     evaluations.set(evaluation.id.value, EvaluationMapper.toObjRepository(evaluation));
     return evaluation;
   }
@@ -100,6 +134,7 @@ export default class MemoryEvaluationRepository implements EvaluationGateway {
     if (!evaluations || !evaluations.has(evaluation.id.value)) {
       throw new EvaluationNotFoundError(evaluation.id.value);
     }
+    this.bump(masterId, evaluation.id.value);
     evaluations.set(evaluation.id.value, EvaluationMapper.toObjRepository(evaluation));
     return 'Operation completed successfully';
   }

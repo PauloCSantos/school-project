@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from 'async_hooks';
 type Transaction = {
   state: Map<string, unknown>;
   notifications: Map<string, () => void>;
+  readOnly?: boolean;
 };
 /** Shared R1 snapshot: readers see one committed root; failures discard the candidate. */
 export class MemoryDatabase {
@@ -19,11 +20,20 @@ export class MemoryDatabase {
     if (transaction) transaction.notifications.set(key, notify);
     else notify();
   }
+  async read<T>(work: () => Promise<T>): Promise<T> {
+    if (this.context.getStore()) return work();
+    return this.context.run(
+      { state: this.state, notifications: new Map(), readOnly: true },
+      work
+    );
+  }
   async write<T>(
     work: () => Promise<T>,
     commit: (result: T) => boolean = () => true
   ): Promise<T> {
-    if (this.context.getStore()) return work();
+    const active = this.context.getStore();
+    if (active && !active.readOnly) return work();
+    if (active?.readOnly) throw new Error('Cannot write inside a read snapshot');
     const previous = this.queue;
     let release!: () => void;
     this.queue = new Promise<void>(resolve => {

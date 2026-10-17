@@ -20,7 +20,20 @@ import {
 /**
  * Properties required to create a lesson
  */
+export const MEETING_WEEKDAYS = [
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+  'sunday',
+] as const;
+export type MeetingWeekday = (typeof MEETING_WEEKDAYS)[number];
+export type LessonMeeting = { id: string; weekday: MeetingWeekday; startTime: string };
+
 export type LessonProps = {
+  meetings?: LessonMeeting[];
   id?: Id;
   name: string;
   duration: number;
@@ -39,6 +52,7 @@ export type LessonProps = {
  * Responsible for validating and managing lesson information
  */
 export default class Lesson {
+  private _meetings: LessonMeeting[];
   private _id: Id;
   private _name: string;
   private _duration: number;
@@ -59,14 +73,16 @@ export default class Lesson {
   constructor(input: LessonProps) {
     this.validateConstructorParams(input);
 
+    this._meetings = [];
+    for (const meeting of input.meetings ?? []) this.addMeeting(meeting);
     this._id = input.id || new Id();
     this._name = input.name;
     this._duration = input.duration;
     this._teacher = input.teacher;
-    this._studentsList = input.studentsList;
+    this._studentsList = [...input.studentsList];
     this._subject = input.subject;
-    this._days = input.days;
-    this._times = input.times;
+    this._days = [...input.days];
+    this._times = [...input.times];
     this._semester = input.semester;
     this._lifecycle = Lifecycle.from(input.state ?? StatesEnum.ACTIVE);
   }
@@ -134,6 +150,32 @@ export default class Lesson {
   /**
    * Lesson's unique identifier
    */
+  get meetings(): LessonMeeting[] {
+    return structuredClone(this._meetings);
+  }
+  addMeeting(meeting: LessonMeeting): void {
+    if (
+      !validId(meeting.id) ||
+      !MEETING_WEEKDAYS.includes(meeting.weekday) ||
+      !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(meeting.startTime)
+    )
+      throw new ValidationError('Invalid meeting');
+    if (
+      this._meetings.some(
+        m =>
+          m.id === meeting.id ||
+          (m.weekday === meeting.weekday && m.startTime === meeting.startTime)
+      )
+    )
+      throw new ConflictError('Meeting pair already exists');
+    this._meetings.push({ ...meeting });
+  }
+  removeMeeting(id: string): boolean {
+    const index = this._meetings.findIndex(m => m.id === id);
+    if (index === -1) return false;
+    this._meetings.splice(index, 1);
+    return true;
+  }
   get id(): Id {
     return this._id;
   }
@@ -371,7 +413,7 @@ export default class Lesson {
       isString(input) &&
       isNotEmpty(input) &&
       maxLengthInclusive(input, 255) &&
-      minLength(input, 4)
+      minLength(input, 1)
     );
   }
 

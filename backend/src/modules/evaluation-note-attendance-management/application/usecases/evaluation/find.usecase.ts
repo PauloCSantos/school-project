@@ -39,6 +39,15 @@ export default class FindEvaluation
    * @returns Evaluation data if found, null otherwise
    */
   async execute(
+    input: FindEvaluationInputDto,
+    token: TokenData
+  ): ReturnType<FindEvaluation['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._evaluationRepository.read
+      ? this._evaluationRepository.read!(work)
+      : work();
+  }
+  async executeInUnit(
     { id }: FindEvaluationInputDto,
     token: TokenData
   ): Promise<FindEvaluationOutputDto | null> {
@@ -57,13 +66,15 @@ export default class FindEvaluation
     const response = await this._evaluationRepository.find(token.masterId, id);
 
     if (response) {
+      const mapped = {
+        ...EvaluationMapper.toObj(response),
+        ...(this._evaluationRepository.version
+          ? { version: this._evaluationRepository.version(token.masterId, id) }
+          : {}),
+      };
       return this.policiesService.scopeOutput
-        ? this.policiesService.scopeOutput(
-            ModulesNameEnum.EVALUATION,
-            EvaluationMapper.toObj(response),
-            token
-          )
-        : EvaluationMapper.toObj(response);
+        ? this.policiesService.scopeOutput(ModulesNameEnum.EVALUATION, mapped, token)
+        : mapped;
     }
 
     return null;

@@ -1,0 +1,88 @@
+import { Injectable, inject } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { EMPTY, expand, reduce } from 'rxjs';
+import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
+export type LessonEvaluation = { id: string; teacher: string; lesson: string; version?: number };
+export type MeetingWrite = { weekday: string; startTime: string };
+export type Meeting = MeetingWrite & { id: string };
+export type LessonWrite = {
+  name: string;
+  durationMinutes: number;
+  semester: number;
+  teacherId: string;
+  subjectId: string;
+  studentIds?: string[];
+  meetings?: MeetingWrite[];
+};
+export type LessonPatch = Omit<LessonWrite, 'studentIds' | 'meetings'>;
+export type Lesson = Omit<LessonWrite, 'studentIds' | 'meetings'> & {
+  id: string;
+  state: 'active' | 'inactive';
+  version: number;
+  studentIds: string[];
+  meetings: Meeting[];
+};
+export type Envelope<T> = { data: T; meta: { version: number } };
+export type Page<T> = { data: T[]; page: { next: string | null } };
+@Injectable({ providedIn: 'root' })
+export class LessonsApi {
+  private readonly http = inject(HttpClient);
+  private readonly origin = inject(API_BASE_URL);
+  private readonly base = this.origin + '/api/v1/lessons';
+  all() {
+    const page = (cursor?: string) =>
+      this.http.get<Page<Lesson>>(this.base, {
+        params: { 'page[size]': 100, ...(cursor ? { 'page[after]': cursor } : {}) },
+      });
+    return page().pipe(
+      expand((p) => (p.page.next ? page(p.page.next) : EMPTY)),
+      reduce((all, p) => [...all, ...p.data], [] as Lesson[]),
+    );
+  }
+  evaluations() {
+    const page = (offset: number) =>
+      this.http.get<LessonEvaluation[]>(this.origin + '/evaluations', {
+        params: { quantity: 100, offset },
+      });
+    return page(0).pipe(
+      expand((items, index) => (items.length === 100 ? page((index + 1) * 100) : EMPTY)),
+      reduce((all, items) => [...all, ...items], [] as LessonEvaluation[]),
+    );
+  }
+  get(id: string) {
+    return this.http.get<Envelope<Lesson>>(this.base + '/' + id);
+  }
+  create(body: LessonWrite, key: string) {
+    return this.http.post<Envelope<Lesson>>(this.base, body, {
+      headers: { 'Idempotency-Key': key },
+    });
+  }
+  patch(id: string, body: Partial<LessonPatch>, version: number) {
+    return this.http.patch<Envelope<Lesson>>(this.base + '/' + id, body, {
+      headers: { 'If-Match': '"' + version + '"', 'Content-Type': 'application/merge-patch+json' },
+    });
+  }
+  deactivate(id: string, version: number) {
+    return this.http.delete<void>(this.base + '/' + id, this.headers(version));
+  }
+  student(id: string, student: string, add: boolean, version: number) {
+    const url = this.base + '/' + id + '/students/' + student;
+    return add
+      ? this.http.put<void>(url, {}, this.headers(version))
+      : this.http.delete<void>(url, this.headers(version));
+  }
+  meeting(id: string, body: MeetingWrite, key: string, version: number) {
+    return this.http.post<{ data: Meeting }>(this.base + '/' + id + '/meetings', body, {
+      headers: { ...this.headers(version).headers, 'Idempotency-Key': key },
+    });
+  }
+  removeMeeting(id: string, meeting: string, version: number) {
+    return this.http.delete<void>(
+      this.base + '/' + id + '/meetings/' + meeting,
+      this.headers(version),
+    );
+  }
+  private headers(version: number) {
+    return { headers: { 'If-Match': '"' + version + '"' } };
+  }
+}

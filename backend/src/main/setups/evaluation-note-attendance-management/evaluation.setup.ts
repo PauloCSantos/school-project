@@ -1,3 +1,4 @@
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
 import MemoryEvaluationRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/evaluation.repository';
 import CreateEvaluation from '@/modules/evaluation-note-attendance-management/application/usecases/evaluation/create.usecase';
@@ -17,9 +18,10 @@ export default function initializeEvaluation(
   express: HttpServer,
   tokenService: TokenService,
   policiesService: PoliciesService,
-  _isProd: boolean
-): void {
-  const evaluationRepository = new MemoryEvaluationRepository();
+  _isProd: boolean,
+  database = new MemoryDatabase(),
+  evaluationRepository = new MemoryEvaluationRepository(undefined, database)
+): MemoryEvaluationRepository {
   policiesService.registerResource('evaluation', evaluationRepository);
 
   const createEvaluationUsecase = new CreateEvaluation(
@@ -61,4 +63,5 @@ export default function initializeEvaluation(
     authUserMiddleware
   );
   evaluationRoute.routes();
+  return evaluationRepository;
 }

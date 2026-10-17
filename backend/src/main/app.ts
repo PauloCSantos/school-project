@@ -1,3 +1,6 @@
+import MemoryLessonRepository from '@/modules/schedule-lesson-management/infrastructure/repositories/memory-repository/lesson.repository';
+import MemoryEvaluationRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/evaluation.repository';
+import { LessonTeacherCoordinator } from '@/modules/schedule-lesson-management/application/usecases/lesson/teacher-coordinator';
 import initializeAcademic from './setups/subject-curriculum-management/academic.setup';
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import { PeopleService } from '@/modules/user-management/application/services/people.service';
@@ -66,10 +69,12 @@ export function createApplication() {
   const userStudentRepository = new MemoryUserStudentRepository(undefined, database);
   const userWorkerRepository = new MemoryUserWorkerRepository(undefined, database);
 
+  const tenantRepository = new MemoryTenantRepository([], database);
   const resourceAuthorization = new ContextualAuthorizationService(
     userRepository,
     userTeacherRepository,
-    userStudentRepository
+    userStudentRepository,
+    tenantRepository
   );
   policiesService.configureResources(resourceAuthorization);
   for (const [module, gateway] of Object.entries({
@@ -81,7 +86,6 @@ export function createApplication() {
   })) {
     policiesService.registerResource(module, gateway);
   }
-  const tenantRepository = new MemoryTenantRepository([], database);
   const tenantService = new TenantService(tenantRepository);
 
   const masterFacade = MasterFacadeFactory.create(
@@ -193,9 +197,26 @@ export function createApplication() {
     curricula
   );
   initializeSchedule(expressHttp, tokenService, policiesService, isProd);
-  initializeLesson(expressHttp, tokenService, policiesService, isProd);
+  const lessonRepository = new MemoryLessonRepository(undefined, database);
+  const evaluationRepository = new MemoryEvaluationRepository(undefined, database);
+  initializeLesson(
+    expressHttp,
+    tokenService,
+    policiesService,
+    isProd,
+    database,
+    lessonRepository,
+    new LessonTeacherCoordinator(evaluationRepository)
+  );
   initializeEvent(expressHttp, tokenService, policiesService, isProd);
-  initializeEvaluation(expressHttp, tokenService, policiesService, isProd);
+  initializeEvaluation(
+    expressHttp,
+    tokenService,
+    policiesService,
+    isProd,
+    database,
+    evaluationRepository
+  );
   initializeNote(expressHttp, tokenService, policiesService, isProd);
   initializeAttendance(expressHttp, tokenService, policiesService, isProd);
   initializeAuthUser(
@@ -214,7 +235,14 @@ export function createApplication() {
     isProd
   );
 
-  return { http: expressHttp, database, authUserRepository, tenantRepository };
+  return {
+    http: expressHttp,
+    database,
+    authUserRepository,
+    tenantRepository,
+    lessonRepository,
+    evaluationRepository,
+  };
 }
 
 async function startServer() {

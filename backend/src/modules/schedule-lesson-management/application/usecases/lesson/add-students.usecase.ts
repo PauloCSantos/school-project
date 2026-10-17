@@ -25,6 +25,13 @@ export default class AddStudents
    * Adds a list of students to the specified lesson.
    */
   async execute(
+    input: AddStudentsInputDto,
+    token: TokenData
+  ): ReturnType<AddStudents['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._lessonRepository.write ? this._lessonRepository.write!(work) : work();
+  }
+  async executeInUnit(
     { id, newStudentsList }: AddStudentsInputDto,
     token: TokenData
   ): Promise<AddStudentsOutputDto> {
