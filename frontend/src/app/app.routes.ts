@@ -61,6 +61,11 @@ export const routes: Routes = [
             (m) => m.AcademicViewComponent,
           ),
       },
+      {
+        path: 'eventos',
+        loadComponent: () =>
+          import('./features/events/events.component').then((m) => m.EventsComponent),
+      },
       { path: 'perfil', redirectTo: 'profile', pathMatch: 'full' },
       { path: 'pessoas', redirectTo: 'users', pathMatch: 'full' },
       { path: '', pathMatch: 'full', redirectTo: 'profile' },

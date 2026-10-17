@@ -21,7 +21,8 @@
         aria-label="Consulta acadêmica"
         title="Consulta acadêmica"
         ><span class="nav-icon" aria-hidden="true"
-          ><svg viewBox="0 0 24 24"><path d="M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14M15 15l6 6" /></svg></span
+          ><svg viewBox="0 0 24 24">
+            <path d="M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14M15 15l6 6" /></svg></span
         ><span class="side-label">Consulta acadêmica</span></a
       >
       <a
@@ -83,6 +84,17 @@
         ><span class="side-label">Pessoas e vínculos</span></a
       >
     }
+    <a
+      routerLink="/eventos"
+      routerLinkActive="active"
+      (click)="expanded.set(false)"
+      aria-label="Eventos"
+      title="Eventos"
+      ><span class="nav-icon" aria-hidden="true"
+        ><svg viewBox="0 0 24 24">
+          <path d="M4 5h16v16H4zM8 3v4M16 3v4M4 10h16M8 14h3M14 14h2" /></svg></span
+      ><span class="side-label">Eventos</span></a
+    >
     <a
       routerLink="/profile"
       routerLinkActive="active"
