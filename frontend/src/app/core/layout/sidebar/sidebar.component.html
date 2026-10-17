@@ -15,6 +15,16 @@
   <nav>
     @if (academicReader()) {
       <a
+        routerLink="/consulta-academica"
+        routerLinkActive="active"
+        (click)="expanded.set(false)"
+        aria-label="Consulta acadêmica"
+        title="Consulta acadêmica"
+        ><span class="nav-icon" aria-hidden="true"
+          ><svg viewBox="0 0 24 24"><path d="M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14M15 15l6 6" /></svg></span
+        ><span class="side-label">Consulta acadêmica</span></a
+      >
+      <a
         routerLink="/academic-records"
         routerLinkActive="active"
         (click)="expanded.set(false)"

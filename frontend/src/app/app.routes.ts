@@ -54,6 +54,13 @@ export const routes: Routes = [
             (m) => m.AcademicRecordsComponent,
           ),
       },
+      {
+        path: 'consulta-academica',
+        loadComponent: () =>
+          import('./features/academic-view/academic-view.component').then(
+            (m) => m.AcademicViewComponent,
+          ),
+      },
       { path: 'perfil', redirectTo: 'profile', pathMatch: 'full' },
       { path: 'pessoas', redirectTo: 'users', pathMatch: 'full' },
       { path: '', pathMatch: 'full', redirectTo: 'profile' },
