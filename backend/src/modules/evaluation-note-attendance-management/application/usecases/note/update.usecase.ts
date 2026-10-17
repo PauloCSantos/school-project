@@ -38,6 +38,13 @@ export default class UpdateNote
    * @throws Error if the note with the specified id does not exist
    */
   async execute(
+    input: UpdateNoteInputDto,
+    token: TokenData
+  ): ReturnType<UpdateNote['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._noteRepository.write ? this._noteRepository.write!(work) : work();
+  }
+  async executeInUnit(
     { id, evaluation, note, student }: UpdateNoteInputDto,
     token: TokenData
   ): Promise<UpdateNoteOutputDto> {

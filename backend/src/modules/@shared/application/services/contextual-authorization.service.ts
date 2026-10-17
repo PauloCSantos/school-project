@@ -7,7 +7,10 @@ import UserGateway from '@/modules/user-management/application/gateway/user.gate
 import TeacherGateway from '@/modules/user-management/application/gateway/teacher.gateway';
 import StudentGateway from '@/modules/user-management/application/gateway/student.gateway';
 type Resource = { id: { value: string }; [field: string]: any };
-type Gateway = { find(tenant: string, id: string): Promise<any> };
+type Gateway = {
+  find(tenant: string, id: string): Promise<any>;
+  findAll?(tenant: string, quantity?: number, offset?: number): Promise<any[]>;
+};
 const profileModules = new Set([
   'master',
   'administrator',
@@ -245,6 +248,74 @@ export class ContextualAuthorizationService {
           'O professor deve ser o responsável pela aula.'
         );
     }
+    if (module === 'evaluation' && current && input.value !== undefined) {
+      const notes =
+        (await this.resources
+          .get('note')
+          ?.findAll?.(token.masterId, Number.MAX_SAFE_INTEGER, 0)) ?? [];
+      if (
+        notes.some(
+          n => n.isActive && n.evaluation === current.id.value && n.note > input.value
+        )
+      )
+        throw new AppError(
+          ErrorKindEnum.VALIDATION,
+          'INVALID_SCORE',
+          'O máximo preserva os limites das notas existentes.'
+        );
+    }
+    if (module === 'attendance') {
+      if (current && input.lesson !== undefined && input.lesson !== current.lesson)
+        throw new AppError(
+          ErrorKindEnum.VALIDATION,
+          'IMMUTABLE_LESSON',
+          'A ocorrência preserva a aula.'
+        );
+      const lesson = await this.find('lesson', token, input.lesson ?? current?.lesson);
+      const requested = [
+        ...(input.studentsPresent ?? []),
+        ...(input.newStudentsPresent ?? []),
+        ...(input.studentsToRemove ?? []),
+      ];
+      for (const id of requested) {
+        await this.find('student', token, id);
+        if (!lesson.studentsList.includes(id)) return this.notFound();
+      }
+      // Legacy temporal fields also obey D-039; entries and reads preserve historical meetings.
+      if (
+        input.date !== undefined ||
+        input.day !== undefined ||
+        input.hour !== undefined
+      ) {
+        const date = input.date ?? current?.date;
+        const day = input.day ?? current?.day;
+        const hour = input.hour ?? current?.hour;
+        const days = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+        const full = [
+          'sunday',
+          'monday',
+          'tuesday',
+          'wednesday',
+          'thursday',
+          'friday',
+          'saturday',
+        ];
+        if (
+          Object.prototype.toString.call(date) !== '[object Date]' ||
+          !Number.isFinite(date.getTime()) ||
+          days[date.getUTCDay()] !== day ||
+          !lesson.meetings.some(
+            (m: { weekday: string; startTime: string }) =>
+              m.weekday === full[days.indexOf(day)] && m.startTime === hour
+          )
+        )
+          throw new AppError(
+            ErrorKindEnum.VALIDATION,
+            'INVALID_MEETING',
+            'Data e encontro incompatíveis.'
+          );
+      }
+    }
     if (module === 'note') {
       const evaluation = await this.find(
         'evaluation',
@@ -254,6 +325,20 @@ export class ContextualAuthorizationService {
       const lesson = await this.find('lesson', token, evaluation.lesson);
       if (!lesson.studentsList.includes(input.student ?? current?.student))
         return this.notFound();
+      if (!['find', 'delete'].includes(action)) {
+        const score = input.note ?? input.score ?? current?.note;
+        if (
+          typeof score !== 'number' ||
+          !Number.isFinite(score) ||
+          score < 0 ||
+          score > evaluation.value
+        )
+          throw new AppError(
+            ErrorKindEnum.VALIDATION,
+            'INVALID_SCORE',
+            'Nota fora dos limites da avaliação.'
+          );
+      }
     }
   }
 

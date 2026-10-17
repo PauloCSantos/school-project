@@ -5,12 +5,10 @@ import { StatesEnum } from '@/modules/@shared/enums/enums';
 import { States } from '@/modules/@shared/type/sharedTypes';
 import {
   isNotEmpty,
-  isNumeric,
   isString,
   maxLengthInclusive,
   minLength,
   validId,
-  validNote,
 } from '@/modules/@shared/utils/validations';
 
 /**
@@ -85,7 +83,7 @@ export default class Evaluation {
     }
 
     if (!this.validateValue(input.value)) {
-      throw new ValidationError('The value field must be numeric and between 0 and 10');
+      throw new ValidationError('The value field must be finite and positive');
     }
   }
 
@@ -159,7 +157,7 @@ export default class Evaluation {
    */
   set value(value: number) {
     if (!this.validateValue(value)) {
-      throw new ValidationError('The value field must be numeric and between 0 and 10');
+      throw new ValidationError('The value field must be finite and positive');
     }
     this._value = value;
   }
@@ -175,7 +173,7 @@ export default class Evaluation {
       isString(value) &&
       isNotEmpty(value) &&
       maxLengthInclusive(value, 100) &&
-      minLength(value, 3)
+      minLength(value, 1)
     );
   }
 
@@ -186,7 +184,7 @@ export default class Evaluation {
    * @returns True if the value is valid, false otherwise
    */
   private validateValue(input: number): boolean {
-    return isNumeric(input) && validNote(input);
+    return typeof input === 'number' && Number.isFinite(input) && input > 0;
   }
 
   get state(): States {

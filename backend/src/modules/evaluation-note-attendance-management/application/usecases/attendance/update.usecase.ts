@@ -1,3 +1,4 @@
+import { attendanceDate } from '../../services/attendance-date';
 import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
 import {
   UpdateAttendanceInputDto,
@@ -42,6 +43,15 @@ export default class UpdateAttendance
    * @throws ValidationError if any of the updated data fails validation
    */
   async execute(
+    input: UpdateAttendanceInputDto,
+    token: TokenData
+  ): ReturnType<UpdateAttendance['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._attendanceRepository.write
+      ? this._attendanceRepository.write!(work)
+      : work();
+  }
+  async executeInUnit(
     { id, date, day, hour, lesson }: UpdateAttendanceInputDto,
     token: TokenData
   ): Promise<UpdateAttendanceOutputDto> {
@@ -50,10 +60,11 @@ export default class UpdateAttendance
       FunctionCalledEnum.UPDATE,
       token
     );
+    const occurredOn = date !== undefined ? attendanceDate(date) : undefined;
     await this.policiesService.authorizeResource?.(
       ModulesNameEnum.ATTENDANCE,
       FunctionCalledEnum.UPDATE,
-      { id, date, day, hour, lesson },
+      { id, date: occurredOn, day, hour, lesson },
       token
     );
 
@@ -63,7 +74,7 @@ export default class UpdateAttendance
       throw new AttendanceNotFoundError(id);
     }
 
-    date !== undefined && (attendance.date = date);
+    occurredOn !== undefined && (attendance.date = occurredOn);
     day !== undefined && (attendance.day = day);
     hour !== undefined && (attendance.hour = hour);
     lesson !== undefined && (attendance.lesson = lesson);
