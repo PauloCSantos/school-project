@@ -243,7 +243,7 @@ describe('FEAT-008 contextual academic query', () => {
       ]) {
         expect(sidebar.nativeElement.querySelector('[href="/' + destination + '"]')).not.toBeNull();
       }
-      expect(sidebar.nativeElement.textContent).not.toContain('Eventos');
+      expect(sidebar.nativeElement.querySelector('[href="/eventos"]')).not.toBeNull();
       sidebar.destroy();
     }
   });
