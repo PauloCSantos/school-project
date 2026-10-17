@@ -1,3 +1,5 @@
+import { ConflictError } from '@/modules/@shared/application/errors/conflict.error';
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import Note from '@/modules/evaluation-note-attendance-management/domain/entity/note.entity';
 import NoteGateway from '../../../application/gateway/note.gateway';
 import { NoteMapper, NoteMapperProps } from '../../mapper/note.mapper';
@@ -8,14 +10,37 @@ import { NoteNotFoundError } from '@/modules/evaluation-note-attendance-manageme
  * Stores and manipulates note records in memory.
  */
 export default class MemoryNoteRepository implements NoteGateway {
-  private _notes: Map<string, Map<string, NoteMapperProps>> = new Map();
+  private get _notes(): Map<string, Map<string, NoteMapperProps>> {
+    return this.database.collection('note.records', () => new Map());
+  }
+  read<T>(work: () => Promise<T>): Promise<T> {
+    return this.database.read(work);
+  }
+  write<T>(work: () => Promise<T>): Promise<T> {
+    return this.database.write(work);
+  }
+  version(tenant: string, id: string): number {
+    return (
+      this.database
+        .collection<Map<string, number>>('note.versions', () => new Map())
+        .get(JSON.stringify([tenant, id])) ?? 1
+    );
+  }
+  private bump(tenant: string, id: string): void {
+    this.database
+      .collection<Map<string, number>>('note.versions', () => new Map())
+      .set(JSON.stringify([tenant, id]), this.version(tenant, id) + 1);
+  }
 
   /**
  * Creates a new in-memory repository.
  * @param notesRecords - Optional initial array of note records
   Ex.: new MemoryNoteRepository([{ masterId, records: [n1, n2] }])
  */
-  constructor(notesRecords?: Array<{ masterId: string; records: Note[] }>) {
+  constructor(
+    notesRecords?: Array<{ masterId: string; records: Note[] }>,
+    private readonly database = new MemoryDatabase()
+  ) {
     if (notesRecords) {
       for (const { masterId, records } of notesRecords) {
         let notes = this._notes.get(masterId);
@@ -24,7 +49,7 @@ export default class MemoryNoteRepository implements NoteGateway {
           this._notes.set(masterId, notes);
         }
         for (const note of records) {
-          notes.set(note.id.value, NoteMapper.toObjRepository(note));
+          notes.set(note.id.value, structuredClone(NoteMapper.toObjRepository(note)));
         }
       }
     }
@@ -38,7 +63,7 @@ export default class MemoryNoteRepository implements NoteGateway {
    */
   async find(masterId: string, id: string): Promise<Note | null> {
     const obj = this._notes.get(masterId)?.get(id);
-    return obj ? NoteMapper.toInstance(obj) : null;
+    return obj ? NoteMapper.toInstance(structuredClone(obj)) : null;
   }
 
   /**
@@ -58,7 +83,7 @@ export default class MemoryNoteRepository implements NoteGateway {
     const notes = this._notes.get(masterId);
     if (!notes) return [];
     const page = Array.from(notes.values()).slice(offS, offS + qtd);
-    return NoteMapper.toInstanceList(page);
+    return NoteMapper.toInstanceList(structuredClone(page));
   }
 
   /**
@@ -68,8 +93,14 @@ export default class MemoryNoteRepository implements NoteGateway {
    * @returns Promise resolving to the unique identifier of the created note record
    */
   async create(masterId: string, note: Note): Promise<string> {
+    if (
+      (await this.findAll(masterId, Number.MAX_SAFE_INTEGER, 0)).some(
+        e => e.isActive && e.evaluation === note.evaluation && e.student === note.student
+      )
+    )
+      throw new ConflictError('Registro já existente.');
     const notes = this.getOrCreateBucket(masterId);
-    notes.set(note.id.value, NoteMapper.toObjRepository(note));
+    notes.set(note.id.value, structuredClone(NoteMapper.toObjRepository(note)));
     return note.id.value;
   }
 
@@ -81,11 +112,22 @@ export default class MemoryNoteRepository implements NoteGateway {
    * @throws Error if the note record is not found
    */
   async update(masterId: string, note: Note): Promise<Note> {
+    if (
+      (await this.findAll(masterId, Number.MAX_SAFE_INTEGER, 0)).some(
+        e =>
+          e.isActive &&
+          e.id.value !== note.id.value &&
+          e.evaluation === note.evaluation &&
+          e.student === note.student
+      )
+    )
+      throw new ConflictError('Nota ativa já existente.');
     const notes = this._notes.get(masterId);
     if (!notes || !notes.has(note.id.value)) {
       throw new NoteNotFoundError(note.id.value);
     }
-    notes.set(note.id.value, NoteMapper.toObjRepository(note));
+    this.bump(masterId, note.id.value);
+    notes.set(note.id.value, structuredClone(NoteMapper.toObjRepository(note)));
     return note;
   }
 
@@ -101,7 +143,8 @@ export default class MemoryNoteRepository implements NoteGateway {
     if (!notes || !notes.has(note.id.value)) {
       throw new NoteNotFoundError(note.id.value);
     }
-    notes.set(note.id.value, NoteMapper.toObjRepository(note));
+    this.bump(masterId, note.id.value);
+    notes.set(note.id.value, structuredClone(NoteMapper.toObjRepository(note)));
     return 'Operation completed successfully';
   }
 

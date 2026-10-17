@@ -41,19 +41,19 @@ describe('Note unit test', () => {
     it('should throw an error when note is not numeric', () => {
       expect(() => {
         new Note({ ...baseNoteData, note: 'excellent' as any });
-      }).toThrow('The note field must be numeric and between 0 and 10');
+      }).toThrow('The note field must be finite and nonnegative');
     });
 
     it('should throw an error when note is negative', () => {
       expect(() => {
         new Note({ ...baseNoteData, note: -1 });
-      }).toThrow('The note field must be numeric and between 0 and 10');
+      }).toThrow('The note field must be finite and nonnegative');
     });
 
-    it('should throw an error when note is greater than 10', () => {
+    it('should throw an error when note is infinite', () => {
       expect(() => {
-        new Note({ ...baseNoteData, note: 10.5 });
-      }).toThrow('The note field must be numeric and between 0 and 10');
+        new Note({ ...baseNoteData, note: Infinity });
+      }).toThrow('The note field must be finite and nonnegative');
     });
 
     it('should throw an error when setting an invalid evaluation id after creation', () => {
@@ -70,8 +70,8 @@ describe('Note unit test', () => {
 
     it('should throw an error when setting an invalid note value after creation', () => {
       expect(() => {
-        note.note = 12;
-      }).toThrow('The note field must be numeric and between 0 and 10');
+        note.note = NaN;
+      }).toThrow('The note field must be finite and nonnegative');
     });
   });
 

@@ -1,3 +1,4 @@
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import Event from '@/modules/event-calendar-management/domain/entity/event.entity';
 import EventGateway from '../../../application/gateway/event.gateway';
 import { EventMapper, EventMapperProps } from '../../mapper/event.mapper';
@@ -9,14 +10,38 @@ import { EventNotFoundError } from '@/modules/event-calendar-management/applicat
  * Useful for testing and development purposes.
  */
 export default class MemoryEventRepository implements EventGateway {
-  private _events: Map<string, Map<string, EventMapperProps>> = new Map();
+  private get _events(): Map<string, Map<string, EventMapperProps>> {
+    return this.database.collection('events', () => new Map());
+  }
+  private versions() {
+    return this.database.collection('eventVersions', () => new Map<string, number>());
+  }
+  version(tenant: string, id: string) {
+    return this.versions().get(tenant + ':' + id) ?? 1;
+  }
+  records(tenant: string): EventMapperProps[] {
+    return structuredClone([...this.getOrCreateBucket(tenant).values()]);
+  }
+  saveRecord(tenant: string, record: EventMapperProps) {
+    const key = tenant + ':' + record.id;
+    this.versions().set(
+      key,
+      this.getOrCreateBucket(tenant).has(record.id)
+        ? this.version(tenant, record.id) + 1
+        : 1
+    );
+    this.getOrCreateBucket(tenant).set(record.id, structuredClone(record));
+  }
 
   /**
    * Creates a new in-memory repository.
    * @param eventsRecords - Optional initial array of events records
    * Ex.: new MemoryEventRepository([{ masterId, records: [a1, a2] }])
    */
-  constructor(eventsRecords?: Array<{ masterId: string; records: Event[] }>) {
+  constructor(
+    eventsRecords?: Array<{ masterId: string; records: Event[] }>,
+    private readonly database = new MemoryDatabase()
+  ) {
     if (eventsRecords) {
       for (const { masterId, records } of eventsRecords) {
         let events = this._events.get(masterId);

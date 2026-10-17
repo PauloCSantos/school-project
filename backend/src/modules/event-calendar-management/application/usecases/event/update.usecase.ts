@@ -43,7 +43,7 @@ export default class UpdateEvent
   ): Promise<UpdateEventOutputDto> {
     await this.policiesService.verifyPolicies(
       ModulesNameEnum.EVENT,
-      FunctionCalledEnum.CREATE,
+      FunctionCalledEnum.UPDATE,
       token
     );
     const event = await this._eventRepository.find(token.masterId, id);

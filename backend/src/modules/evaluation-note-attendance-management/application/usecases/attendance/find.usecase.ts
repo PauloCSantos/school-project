@@ -39,6 +39,15 @@ export default class FindAttendance
    * @returns Attendance data if found, null otherwise
    */
   async execute(
+    input: FindAttendanceInputDto,
+    token: TokenData
+  ): ReturnType<FindAttendance['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._attendanceRepository.read
+      ? this._attendanceRepository.read!(work)
+      : work();
+  }
+  async executeInUnit(
     { id }: FindAttendanceInputDto,
     token: TokenData
   ): Promise<FindAttendanceOutputDto | null> {

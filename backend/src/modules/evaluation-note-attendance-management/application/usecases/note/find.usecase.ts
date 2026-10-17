@@ -36,6 +36,13 @@ export default class FindNote
    * @returns Note data if found, null otherwise
    */
   async execute(
+    input: FindNoteInputDto,
+    token: TokenData
+  ): ReturnType<FindNote['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._noteRepository.read ? this._noteRepository.read!(work) : work();
+  }
+  async executeInUnit(
     { id }: FindNoteInputDto,
     token: TokenData
   ): Promise<FindNoteOutputDto | null> {

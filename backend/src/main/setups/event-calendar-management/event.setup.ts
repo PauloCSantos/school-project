@@ -1,3 +1,7 @@
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
+import { PeopleService } from '@/modules/user-management/application/services/people.service';
+import { EventsService } from '@/modules/event-calendar-management/application/services/events.service';
+import { CanonicalEventsRoute } from '@/modules/event-calendar-management/interface/route/canonical-events.route';
 import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
 import MemoryEventRepository from '@/modules/event-calendar-management/infrastructure/repositories/memory-repository/event.repository';
 import CreateEvent from '@/modules/event-calendar-management/application/usecases/event/create.usecase';
@@ -17,9 +21,19 @@ export default function initializeEvent(
   express: HttpServer,
   tokenService: TokenService,
   policiesService: PoliciesService,
-  _isProd: boolean
-): void {
-  const eventRepository = new MemoryEventRepository();
+  _isProd: boolean,
+  database?: MemoryDatabase,
+  people?: PeopleService,
+  clock?: () => Date
+): MemoryEventRepository {
+  const eventRepository = new MemoryEventRepository(undefined, database);
+  if (database && people) {
+    new CanonicalEventsRoute(
+      express,
+      new EventsService(database, eventRepository, people, policiesService, clock)
+    ).routes();
+    return eventRepository;
+  }
 
   const createEventUsecase = new CreateEvent(eventRepository, policiesService);
   const findEventUsecase = new FindEvent(eventRepository, policiesService);
@@ -45,4 +59,5 @@ export default function initializeEvent(
   const authUserMiddleware = new AuthUserMiddleware(tokenService, allowedRoles);
   const eventRoute = new EventRoute(eventController, express, authUserMiddleware);
   eventRoute.routes();
+  return eventRepository;
 }

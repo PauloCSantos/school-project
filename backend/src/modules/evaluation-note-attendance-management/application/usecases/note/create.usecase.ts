@@ -37,6 +37,13 @@ export default class CreateNote
    * @throws Error if a note with the same id already exists
    */
   async execute(
+    input: CreateNoteInputDto,
+    token: TokenData
+  ): ReturnType<CreateNote['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._noteRepository.write ? this._noteRepository.write!(work) : work();
+  }
+  async executeInUnit(
     { evaluation, note, student }: CreateNoteInputDto,
     token: TokenData
   ): Promise<CreateNoteOutputDto> {

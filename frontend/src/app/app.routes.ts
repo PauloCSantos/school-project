@@ -32,9 +32,40 @@ export const routes: Routes = [
       },
       {
         path: 'academic-structure',
-        loadComponent: () => import('./features/academic-structure/academic-structure.component').then(m => m.AcademicStructureComponent),
+        loadComponent: () =>
+          import('./features/academic-structure/academic-structure.component').then(
+            (m) => m.AcademicStructureComponent,
+          ),
       },
-      { path: 'lessons', loadComponent: () => import('./features/lessons/lessons.component').then(m => m.LessonsComponent) },
+      {
+        path: 'lessons',
+        loadComponent: () =>
+          import('./features/lessons/lessons.component').then((m) => m.LessonsComponent),
+      },
+      {
+        path: 'schedules',
+        loadComponent: () =>
+          import('./features/schedules/schedules.component').then((m) => m.SchedulesComponent),
+      },
+      {
+        path: 'academic-records',
+        loadComponent: () =>
+          import('./features/academic-records/academic-records.component').then(
+            (m) => m.AcademicRecordsComponent,
+          ),
+      },
+      {
+        path: 'consulta-academica',
+        loadComponent: () =>
+          import('./features/academic-view/academic-view.component').then(
+            (m) => m.AcademicViewComponent,
+          ),
+      },
+      {
+        path: 'eventos',
+        loadComponent: () =>
+          import('./features/events/events.component').then((m) => m.EventsComponent),
+      },
       { path: 'perfil', redirectTo: 'profile', pathMatch: 'full' },
       { path: 'pessoas', redirectTo: 'users', pathMatch: 'full' },
       { path: '', pathMatch: 'full', redirectTo: 'profile' },
