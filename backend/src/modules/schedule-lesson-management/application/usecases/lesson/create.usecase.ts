@@ -40,6 +40,13 @@ export default class CreateLesson
    * @throws Error if a lesson with the same ID already exists
    */
   async execute(
+    input: CreateLessonInputDto,
+    token: TokenData
+  ): ReturnType<CreateLesson['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._lessonRepository.write ? this._lessonRepository.write!(work) : work();
+  }
+  async executeInUnit(
     {
       days,
       duration,

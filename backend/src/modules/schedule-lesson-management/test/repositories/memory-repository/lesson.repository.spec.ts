@@ -119,8 +119,8 @@ describe('MemoryLessonRepository unit test', () => {
       expect(lessonFound!.name).toBe(lesson1.name);
       expect(lessonFound!.duration).toBe(lesson1.duration);
       expect(lessonFound!.teacher).toBe(lesson1.teacher);
-      expect(lessonFound!.days).toBe(lesson1.days);
-      expect(lessonFound!.studentsList).toBe(lesson1.studentsList);
+      expect(lessonFound!.days).toEqual(lesson1.days);
+      expect(lessonFound!.studentsList).toEqual(lesson1.studentsList);
     });
     it('should create a new lesson and return its id', async () => {
       const result = await repository.create(masterId, lesson3);
@@ -141,8 +141,8 @@ describe('MemoryLessonRepository unit test', () => {
       expect(allLessons.length).toBe(2);
       expect(allLessons[0].name).toBe(lesson1.name);
       expect(allLessons[1].name).toBe(lesson2.name);
-      expect(allLessons[0].studentsList).toBe(lesson1.studentsList);
-      expect(allLessons[1].studentsList).toBe(lesson2.studentsList);
+      expect(allLessons[0].studentsList).toEqual(lesson1.studentsList);
+      expect(allLessons[1].studentsList).toEqual(lesson2.studentsList);
     });
     it('should remove the lesson', async () => {
       const response = await repository.delete(masterId, lesson1);

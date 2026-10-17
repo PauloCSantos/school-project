@@ -28,6 +28,13 @@ export default class RemoveStudents
    * Removes specified students from the given lesson.
    */
   async execute(
+    input: RemoveStudentsInputDto,
+    token: TokenData
+  ): ReturnType<RemoveStudents['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._lessonRepository.write ? this._lessonRepository.write!(work) : work();
+  }
+  async executeInUnit(
     { id, studentsListToRemove }: RemoveStudentsInputDto,
     token: TokenData
   ): Promise<RemoveStudentsOutputDto> {

@@ -1,3 +1,11 @@
+import { AppError } from '@/modules/@shared/errors/errors';
+import { randomUUID } from 'crypto';
+import TokenService from '@/modules/authentication-authorization-management/infrastructure/services/token.service';
+import { TokenData } from '@/modules/@shared/type/sharedTypes';
+import {
+  CanonicalLessonService,
+  LessonHttpError,
+} from '../../application/usecases/lesson/canonical.service';
 import {
   HttpServer,
   HttpResponseData,
@@ -31,10 +39,13 @@ export default class LessonRoute {
   constructor(
     private readonly lessonController: LessonController,
     private readonly httpGateway: HttpServer,
-    private readonly authMiddleware: AuthUserMiddleware
+    private readonly authMiddleware: AuthUserMiddleware,
+    private readonly token?: TokenService,
+    private readonly canonical?: CanonicalLessonService
   ) {}
 
   public routes(): void {
+    if (this.canonical && this.token) this.canonicalRoutes();
     const REQUIRED_FIELDS_ALL = ['quantity', 'offset'];
     const REQUIRED_FIELDS = [
       'name',
@@ -98,6 +109,144 @@ export default class LessonRoute {
       this.authMiddleware,
       createRequestMiddleware(FunctionCalledEnum.REMOVE, REQUIRED_FIELDS_REMOVE_TIME),
     ]);
+  }
+
+  private canonicalRoutes(): void {
+    const service = this.canonical!;
+    const server = this.httpGateway;
+    const root = '/api/v1/lessons';
+    type Request = HttpRequest<
+      Record<string, string>,
+      Record<string, unknown>,
+      unknown,
+      Record<string, string | undefined>
+    >;
+    const safe =
+      (handler: (r: Request, t: TokenData) => Promise<HttpResponseData>) =>
+      async (r: Request): Promise<HttpResponseData> => {
+        const requestId = randomUUID();
+        const headers = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+        try {
+          const auth = r.headers.authorization;
+          const t = auth?.startsWith('Bearer ')
+            ? await this.token!.validateToken(auth.slice(7))
+            : null;
+          if (!t) throw new LessonHttpError(401, 'UNAUTHORIZED', 'Sessão inválida.');
+          const response = await handler(r, t);
+          return { ...response, headers: { ...headers, ...response.headers } };
+        } catch (error) {
+          const mapped =
+            error instanceof LessonHttpError
+              ? {
+                  statusCode: error.status,
+                  body: { code: error.code, message: error.message },
+                }
+              : error instanceof AppError
+                ? mapErrorToHttp(error)
+                : {
+                    statusCode: 500,
+                    body: { code: 'INTERNAL_ERROR', message: 'Erro interno.' },
+                  };
+          return {
+            statusCode: mapped.statusCode,
+            body: { error: { ...mapped.body, requestId } },
+            headers,
+          };
+        }
+      };
+    const response = (
+      body: { meta?: { version: number } },
+      statusCode = 200
+    ): HttpResponseData => ({
+      statusCode,
+      body,
+      ...(body.meta ? { headers: { ETag: '"' + body.meta.version + '"' } } : {}),
+    });
+    server.get(
+      root,
+      safe(async (r, t) => ({ statusCode: 200, body: await service.list(t, r.query) })),
+      []
+    );
+    server.post(
+      root,
+      safe(async (r, t) =>
+        response(await service.create(t, r.body, r.headers['idempotency-key']), 201)
+      ),
+      []
+    );
+    server.get(
+      root + '/:id',
+      safe(async (r, t) => response(await service.get(t, r.params.id))),
+      []
+    );
+    server.patch(
+      root + '/:id',
+      safe(async (r, t) => {
+        if (
+          r.headers['content-type']?.split(';')[0].trim() !==
+          'application/merge-patch+json'
+        )
+          throw new LessonHttpError(
+            400,
+            'BAD_REQUEST',
+            'Use application/merge-patch+json.'
+          );
+        return response(
+          await service.patch(t, r.params.id, r.body, r.headers['if-match'])
+        );
+      }),
+      []
+    );
+    server.delete(
+      root + '/:id',
+      safe(async (r, t) => {
+        await service.deactivate(t, r.params.id, r.headers['if-match']);
+        return { statusCode: 204, body: undefined };
+      }),
+      []
+    );
+    for (const method of ['put', 'delete'] as const)
+      server[method](
+        root + '/:id/students/:studentId',
+        safe(async (r, t) => {
+          await service.student(
+            t,
+            r.params.id,
+            r.params.studentId,
+            r.headers['if-match'],
+            method === 'delete'
+          );
+          return { statusCode: 204, body: undefined };
+        }),
+        []
+      );
+    server.post(
+      root + '/:id/meetings',
+      safe(async (r, t) => ({
+        statusCode: 201,
+        body: await service.addMeeting(
+          t,
+          r.params.id,
+          r.body,
+          r.headers['if-match'],
+          r.headers['idempotency-key']
+        ),
+      })),
+      []
+    );
+    server.delete(
+      root + '/:id/meetings/:meetingId',
+      safe(async (r, t) => {
+        await service.removeMeeting(
+          t,
+          r.params.id,
+          r.params.meetingId,
+          r.headers['if-match']
+        );
+        return { statusCode: 204, body: undefined };
+      }),
+      []
+    );
   }
 
   private async findAllLessons(

@@ -71,7 +71,14 @@ export class UserMapper {
         state: input.address.state,
       }),
       email: input.email,
-      birthday: input.birthday as Date,
+      birthday:
+        input.birthday instanceof Date
+          ? new Date(input.birthday.getTime())
+          : new Date(
+              /^\d{4}-\d{2}-\d{2}$/.test(input.birthday)
+                ? input.birthday + 'T00:00:00.000Z'
+                : input.birthday
+            ),
     });
   }
 

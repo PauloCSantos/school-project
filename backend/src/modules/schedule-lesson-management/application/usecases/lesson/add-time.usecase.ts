@@ -25,6 +25,13 @@ export default class AddTime
    * Adds new time entries to the specified lesson.
    */
   async execute(
+    input: AddTimeInputDto,
+    token: TokenData
+  ): ReturnType<AddTime['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._lessonRepository.write ? this._lessonRepository.write!(work) : work();
+  }
+  async executeInUnit(
     { id, newTimesList }: AddTimeInputDto,
     token: TokenData
   ): Promise<AddTimeOutputDto> {

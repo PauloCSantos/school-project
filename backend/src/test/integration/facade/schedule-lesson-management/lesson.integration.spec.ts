@@ -146,7 +146,7 @@ describe('Lesson facade integration test', () => {
     const result = await facade.removeDay(
       {
         id: id.id,
-        daysListToRemove: ['mon'],
+        daysListToRemove: ['sun'],
       },
       token
     );

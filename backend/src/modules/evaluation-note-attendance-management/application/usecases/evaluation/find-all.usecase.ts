@@ -39,6 +39,15 @@ export default class FindAllEvaluation
    * @returns Array of evaluation records
    */
   async execute(
+    input: FindAllEvaluationInputDto,
+    token: TokenData
+  ): ReturnType<FindAllEvaluation['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._evaluationRepository.read
+      ? this._evaluationRepository.read!(work)
+      : work();
+  }
+  async executeInUnit(
     { offset, quantity }: FindAllEvaluationInputDto,
     token: TokenData
   ): Promise<FindAllEvaluationOutputDto> {
@@ -71,12 +80,14 @@ export default class FindAllEvaluation
       );
       results = results.slice(offset ?? 0, (offset ?? 0) + (quantity ?? 10));
     }
+    const mapped = results.map(e => ({
+      ...EvaluationMapper.toObj(e),
+      ...(this._evaluationRepository.version
+        ? { version: this._evaluationRepository.version(token.masterId, e.id.value) }
+        : {}),
+    }));
     return this.policiesService.scopeOutput
-      ? this.policiesService.scopeOutput(
-          ModulesNameEnum.EVALUATION,
-          EvaluationMapper.toObjList(results),
-          token
-        )
-      : EvaluationMapper.toObjList(results);
+      ? this.policiesService.scopeOutput(ModulesNameEnum.EVALUATION, mapped, token)
+      : mapped;
   }
 }

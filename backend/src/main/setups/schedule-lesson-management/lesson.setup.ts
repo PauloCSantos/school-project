@@ -1,3 +1,6 @@
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
+import { LessonTeacherCoordinator } from '@/modules/schedule-lesson-management/application/usecases/lesson/teacher-coordinator';
+import { CanonicalLessonService } from '@/modules/schedule-lesson-management/application/usecases/lesson/canonical.service';
 import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
 import MemoryLessonRepository from '@/modules/schedule-lesson-management/infrastructure/repositories/memory-repository/lesson.repository';
 import CreateLesson from '@/modules/schedule-lesson-management/application/usecases/lesson/create.usecase';
@@ -23,15 +26,21 @@ export default function initializeLesson(
   express: HttpServer,
   tokenService: TokenService,
   policiesService: PoliciesService,
-  _isProd: boolean
-): void {
-  const lessonRepository = new MemoryLessonRepository();
+  _isProd: boolean,
+  database = new MemoryDatabase(),
+  lessonRepository = new MemoryLessonRepository(undefined, database),
+  coordinator?: LessonTeacherCoordinator
+): MemoryLessonRepository {
   policiesService.registerResource('lesson', lessonRepository);
 
   const createLessonUsecase = new CreateLesson(lessonRepository, policiesService);
   const findLessonUsecase = new FindLesson(lessonRepository, policiesService);
   const findAllLessonUsecase = new FindAllLesson(lessonRepository, policiesService);
-  const updateLessonUsecase = new UpdateLesson(lessonRepository, policiesService);
+  const updateLessonUsecase = new UpdateLesson(
+    lessonRepository,
+    policiesService,
+    coordinator
+  );
   const deleteLessonUsecase = new DeleteLesson(lessonRepository, policiesService);
   const addStudents = new AddStudents(lessonRepository, policiesService);
   const removeStudents = new RemoveStudents(lessonRepository, policiesService);
@@ -61,6 +70,13 @@ export default function initializeLesson(
     RoleUsersEnum.STUDENT,
   ];
   const authUserMiddleware = new AuthUserMiddleware(tokenService, allowedRoles);
-  const lessonRoute = new LessonRoute(lessonController, express, authUserMiddleware);
+  const lessonRoute = new LessonRoute(
+    lessonController,
+    express,
+    authUserMiddleware,
+    tokenService,
+    new CanonicalLessonService(database, lessonRepository, policiesService, coordinator)
+  );
   lessonRoute.routes();
+  return lessonRepository;
 }

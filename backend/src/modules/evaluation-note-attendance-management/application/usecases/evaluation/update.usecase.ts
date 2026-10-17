@@ -42,6 +42,15 @@ export default class UpdateEvaluation
    * @throws ValidationError if any of the updated data fails validation
    */
   async execute(
+    input: UpdateEvaluationInputDto,
+    token: TokenData
+  ): ReturnType<UpdateEvaluation['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._evaluationRepository.write
+      ? this._evaluationRepository.write!(work)
+      : work();
+  }
+  async executeInUnit(
     { id, lesson, teacher, type, value }: UpdateEvaluationInputDto,
     token: TokenData
   ): Promise<UpdateEvaluationOutputDto> {

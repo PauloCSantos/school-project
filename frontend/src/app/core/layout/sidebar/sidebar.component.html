@@ -14,6 +14,7 @@
   </div>
   <nav>
     @if (academicReader()) {
+      <a routerLink="/lessons" routerLinkActive="active" (click)="expanded.set(false)" aria-label="Aulas e participantes" title="Aulas e participantes"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 3v4M16 3v4M4 10h16M8 14h3M14 14h2" /></svg></span><span class="side-label">Aulas e participantes</span></a>
       <a routerLink="/academic-structure" routerLinkActive="active" (click)="expanded.set(false)" aria-label="Disciplinas e currículos" title="Disciplinas e currículos"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 4h7l2 2 2-2h7v16h-7l-2 2-2-2H3zM12 6v16" /></svg></span><span class="side-label">Disciplinas e currículos</span></a>
     }
 

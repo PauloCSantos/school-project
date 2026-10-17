@@ -40,6 +40,15 @@ export default class DeleteEvaluation
    * @throws Error if the evaluation record with the specified id does not exist
    */
   async execute(
+    input: DeleteEvaluationInputDto,
+    token: TokenData
+  ): ReturnType<DeleteEvaluation['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._evaluationRepository.write
+      ? this._evaluationRepository.write!(work)
+      : work();
+  }
+  async executeInUnit(
     { id }: DeleteEvaluationInputDto,
     token: TokenData
   ): Promise<DeleteEvaluationOutputDto> {

@@ -28,6 +28,13 @@ export default class DeleteLesson
    * Deletes a lesson after verifying its existence.
    */
   async execute(
+    input: DeleteLessonInputDto,
+    token: TokenData
+  ): ReturnType<DeleteLesson['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._lessonRepository.write ? this._lessonRepository.write!(work) : work();
+  }
+  async executeInUnit(
     { id }: DeleteLessonInputDto,
     token: TokenData
   ): Promise<DeleteLessonOutputDto> {

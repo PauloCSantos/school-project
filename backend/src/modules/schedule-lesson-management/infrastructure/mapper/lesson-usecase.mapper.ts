@@ -27,14 +27,15 @@ export class LessonMapper {
 
     return {
       id: input.id.value,
-      days: input.days,
+      meetings: input.meetings,
+      days: [...input.days],
       duration: input.duration,
       name: input.name,
       semester: input.semester,
-      studentsList: input.studentsList,
+      studentsList: [...input.studentsList],
       subject: input.subject,
       teacher: input.teacher,
-      times: input.times,
+      times: [...input.times],
       state: input.state,
     };
   }
@@ -50,14 +51,14 @@ export class LessonMapper {
 
     return {
       id: input.id.value,
-      days: input.days,
+      days: [...input.days],
       duration: input.duration,
       name: input.name,
       semester: input.semester,
-      studentsList: input.studentsList,
+      studentsList: [...input.studentsList],
       subject: input.subject,
       teacher: input.teacher,
-      times: input.times,
+      times: [...input.times],
     };
   }
 
@@ -74,14 +75,15 @@ export class LessonMapper {
 
     return new Lesson({
       id: new Id(input.id),
-      days: input.days as DayOfWeek[],
+      meetings: input.meetings,
+      days: [...input.days] as DayOfWeek[],
       duration: input.duration,
       name: input.name,
       semester: input.semester as 1 | 2,
-      studentsList: input.studentsList || [], // Prevent null/undefined
+      studentsList: [...(input.studentsList || [])], // Prevent null/undefined
       subject: input.subject,
       teacher: input.teacher,
-      times: input.times as Hour[],
+      times: [...input.times] as Hour[],
       state: toStateType(input.state),
     });
   }
@@ -111,14 +113,14 @@ export class LessonMapper {
 
     return {
       id: input.id.value,
-      days: input.days,
+      days: [...input.days],
       duration: input.duration,
       name: input.name,
       semester: input.semester,
-      studentsList: input.studentsList,
+      studentsList: [...input.studentsList],
       subject: input.subject,
       teacher: input.teacher,
-      times: input.times,
+      times: [...input.times],
     };
   }
 }

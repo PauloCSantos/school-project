@@ -1,3 +1,4 @@
+import { LessonTeacherCoordinator } from '../usecases/lesson/teacher-coordinator';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import LessonFacade from '../facade/facade/lesson.facade';
 import AddDay from '../usecases/lesson/add-day.usecase';
@@ -24,13 +25,14 @@ export default class LessonFacadeFactory {
    */
   static create(
     repository: LessonGateway,
-    policiesService: PoliciesServiceInterface
+    policiesService: PoliciesServiceInterface,
+    coordinator?: LessonTeacherCoordinator
   ): LessonFacade {
     const createLesson = new CreateLesson(repository, policiesService);
     const deleteLesson = new DeleteLesson(repository, policiesService);
     const findAllLesson = new FindAllLesson(repository, policiesService);
     const findLesson = new FindLesson(repository, policiesService);
-    const updateLesson = new UpdateLesson(repository, policiesService);
+    const updateLesson = new UpdateLesson(repository, policiesService, coordinator);
     const addStudents = new AddStudents(repository, policiesService);
     const removeStudents = new RemoveStudents(repository, policiesService);
     const addDay = new AddDay(repository, policiesService);

@@ -1,3 +1,4 @@
+import { LessonTeacherCoordinator } from './teacher-coordinator';
 import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
 import {
   UpdateLessonInputDto,
@@ -20,7 +21,8 @@ export default class UpdateLesson
 
   constructor(
     lessonRepository: LessonGateway,
-    private readonly policiesService: PoliciesServiceInterface
+    private readonly policiesService: PoliciesServiceInterface,
+    private readonly coordinator?: LessonTeacherCoordinator
   ) {
     this._lessonRepository = lessonRepository;
   }
@@ -29,6 +31,13 @@ export default class UpdateLesson
    * Updates lesson fields and persists changes.
    */
   async execute(
+    input: UpdateLessonInputDto,
+    token: TokenData
+  ): ReturnType<UpdateLesson['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._lessonRepository.write ? this._lessonRepository.write!(work) : work();
+  }
+  async executeInUnit(
     { id, duration, name, semester, subject, teacher }: UpdateLessonInputDto,
     token: TokenData
   ): Promise<UpdateLessonOutputDto> {
@@ -47,6 +56,7 @@ export default class UpdateLesson
     const lesson = await this._lessonRepository.find(token.masterId, id);
     if (!lesson) throw new LessonNotFoundError(id);
 
+    const previous = LessonMapper.toInstance(LessonMapper.toObjRepository(lesson));
     duration !== undefined && (lesson.duration = duration);
     name !== undefined && (lesson.name = name);
     semester !== undefined && (lesson.semester = semester);
@@ -57,6 +67,17 @@ export default class UpdateLesson
       lesson.markVerified();
     }
 
+    if (
+      previous &&
+      lesson.name === previous.name &&
+      lesson.duration === previous.duration &&
+      lesson.teacher === previous.teacher &&
+      lesson.subject === previous.subject &&
+      lesson.semester === previous.semester &&
+      lesson.state === previous.state
+    )
+      return LessonMapper.toObjUsecase(lesson);
+    if (previous) await this.coordinator?.transfer(token.masterId, previous, lesson);
     const result = await this._lessonRepository.update(
       token.masterId,
       lesson.id.value,
