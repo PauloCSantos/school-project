@@ -1,3 +1,4 @@
+import initializeAcademicView from './setups/academic-view/academic-view.setup';
 import MemoryNoteRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/note.repository';
 import MemoryAttendanceRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/attendance.repository';
 import { AcademicRecordsService } from '@/modules/evaluation-note-attendance-management/application/services/academic-records.service';
@@ -262,6 +263,19 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     ),
     database
   ).routes();
+  initializeAcademicView(
+    expressHttp,
+    tokenService,
+    database,
+    lessonRepository,
+    evaluationRepository,
+    noteRepository,
+    attendanceRepository,
+    userRepository,
+    userStudentRepository,
+    userTeacherRepository,
+    tenantRepository
+  );
   initializeAuthUser(
     expressHttp,
     tokenService,
