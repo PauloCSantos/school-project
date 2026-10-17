@@ -42,7 +42,7 @@ import WorkerFacadeFactory from '@/modules/user-management/application/factory/w
 import { TenantService } from '@/modules/authentication-authorization-management/domain/service/tenant.service';
 import MemoryTenantRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/tenant.repository';
 
-export function createApplication() {
+export function createApplication(options: { clock?: () => Date } = {}) {
   const appCfg = config;
   const database = new MemoryDatabase();
   const expressHttp = new ExpressAdapter(database);
@@ -196,7 +196,6 @@ export function createApplication() {
     subjects,
     curricula
   );
-  initializeSchedule(expressHttp, tokenService, policiesService, isProd);
   const lessonRepository = new MemoryLessonRepository(undefined, database);
   const evaluationRepository = new MemoryEvaluationRepository(undefined, database);
   initializeLesson(
@@ -207,6 +206,17 @@ export function createApplication() {
     database,
     lessonRepository,
     new LessonTeacherCoordinator(evaluationRepository)
+  );
+  const scheduleRepository = initializeSchedule(
+    expressHttp,
+    tokenService,
+    policiesService,
+    isProd,
+    database,
+    lessonRepository,
+    curricula,
+    subjects,
+    options.clock
   );
   initializeEvent(expressHttp, tokenService, policiesService, isProd);
   initializeEvaluation(
@@ -241,6 +251,7 @@ export function createApplication() {
     authUserRepository,
     tenantRepository,
     lessonRepository,
+    scheduleRepository,
     evaluationRepository,
   };
 }
