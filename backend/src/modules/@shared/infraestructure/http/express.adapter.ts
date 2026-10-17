@@ -37,7 +37,7 @@ export class ExpressAdapter implements HttpServer {
     this.app.use((error: unknown, req: Request, res: Response, next: NextFunction) => {
       if (
         !this.isSessionOperation(req) &&
-        !/^\/api\/v1\/(subjects|curricula|lessons)(?:\/|$)/i.test(req.path)
+        !/^\/api\/v1\/(subjects|curricula|lessons|schedules|evaluations|grades|attendance-occurrences)(?:\/|$)/i.test(req.path)
       )
         return next(error);
       const badRequest =

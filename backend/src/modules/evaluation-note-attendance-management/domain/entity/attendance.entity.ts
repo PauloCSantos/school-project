@@ -6,7 +6,6 @@ import { StatesEnum } from '@/modules/@shared/enums/enums';
 import { States } from '@/modules/@shared/type/sharedTypes';
 import {
   areAllValuesUnique,
-  validDate,
   validDay,
   validHour24h,
   validId,
@@ -79,7 +78,12 @@ export default class Attendance {
       throw new ValidationError('Lesson id is not valid');
     }
 
-    if (!validDate(input.date)) {
+    if (
+      !(
+        Object.prototype.toString.call(input.date) === '[object Date]' &&
+        Number.isFinite(input.date.getTime())
+      )
+    ) {
       throw new ValidationError('Date is not up to standard');
     }
 
@@ -131,7 +135,12 @@ export default class Attendance {
    * Sets a new date after validation
    */
   set date(value: Date) {
-    if (!validDate(value)) {
+    if (
+      !(
+        Object.prototype.toString.call(value) === '[object Date]' &&
+        Number.isFinite(value.getTime())
+      )
+    ) {
       throw new ValidationError('Date is not up to standard');
     }
     this._date = value;

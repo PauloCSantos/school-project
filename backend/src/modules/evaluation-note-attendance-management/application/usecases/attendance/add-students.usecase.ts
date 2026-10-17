@@ -41,6 +41,15 @@ export default class AddStudents
    * @throws ValidationError if any student cannot be added due to business rules
    */
   async execute(
+    input: AddStudentsInputDto,
+    token: TokenData
+  ): ReturnType<AddStudents['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._attendanceRepository.write
+      ? this._attendanceRepository.write!(work)
+      : work();
+  }
+  async executeInUnit(
     { id, newStudentsList }: AddStudentsInputDto,
     token: TokenData
   ): Promise<AddStudentsOutputDto> {

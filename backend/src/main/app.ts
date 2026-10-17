@@ -1,3 +1,7 @@
+import MemoryNoteRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/note.repository';
+import MemoryAttendanceRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/attendance.repository';
+import { AcademicRecordsService } from '@/modules/evaluation-note-attendance-management/application/services/academic-records.service';
+import { AcademicRecordsRoute } from '@/modules/evaluation-note-attendance-management/interface/route/academic-records.route';
 import MemoryLessonRepository from '@/modules/schedule-lesson-management/infrastructure/repositories/memory-repository/lesson.repository';
 import MemoryEvaluationRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/evaluation.repository';
 import { LessonTeacherCoordinator } from '@/modules/schedule-lesson-management/application/usecases/lesson/teacher-coordinator';
@@ -42,7 +46,7 @@ import WorkerFacadeFactory from '@/modules/user-management/application/factory/w
 import { TenantService } from '@/modules/authentication-authorization-management/domain/service/tenant.service';
 import MemoryTenantRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/tenant.repository';
 
-export function createApplication() {
+export function createApplication(options: { clock?: () => Date } = {}) {
   const appCfg = config;
   const database = new MemoryDatabase();
   const expressHttp = new ExpressAdapter(database);
@@ -196,7 +200,6 @@ export function createApplication() {
     subjects,
     curricula
   );
-  initializeSchedule(expressHttp, tokenService, policiesService, isProd);
   const lessonRepository = new MemoryLessonRepository(undefined, database);
   const evaluationRepository = new MemoryEvaluationRepository(undefined, database);
   initializeLesson(
@@ -208,6 +211,17 @@ export function createApplication() {
     lessonRepository,
     new LessonTeacherCoordinator(evaluationRepository)
   );
+  const scheduleRepository = initializeSchedule(
+    expressHttp,
+    tokenService,
+    policiesService,
+    isProd,
+    database,
+    lessonRepository,
+    curricula,
+    subjects,
+    options.clock
+  );
   initializeEvent(expressHttp, tokenService, policiesService, isProd);
   initializeEvaluation(
     expressHttp,
@@ -217,8 +231,37 @@ export function createApplication() {
     database,
     evaluationRepository
   );
-  initializeNote(expressHttp, tokenService, policiesService, isProd);
-  initializeAttendance(expressHttp, tokenService, policiesService, isProd);
+  const noteRepository = new MemoryNoteRepository(undefined, database);
+  const attendanceRepository = new MemoryAttendanceRepository(undefined, database);
+  initializeNote(
+    expressHttp,
+    tokenService,
+    policiesService,
+    isProd,
+    database,
+    noteRepository
+  );
+  initializeAttendance(
+    expressHttp,
+    tokenService,
+    policiesService,
+    isProd,
+    database,
+    attendanceRepository
+  );
+  new AcademicRecordsRoute(
+    expressHttp,
+    tokenService,
+    new AcademicRecordsService(
+      database,
+      evaluationRepository,
+      noteRepository,
+      attendanceRepository,
+      lessonRepository,
+      policiesService
+    ),
+    database
+  ).routes();
   initializeAuthUser(
     expressHttp,
     tokenService,
@@ -241,6 +284,7 @@ export function createApplication() {
     authUserRepository,
     tenantRepository,
     lessonRepository,
+    scheduleRepository,
     evaluationRepository,
   };
 }

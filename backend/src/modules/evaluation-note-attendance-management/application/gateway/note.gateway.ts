@@ -5,6 +5,8 @@ import Note from '../../domain/entity/note.entity';
  * Provides methods to interact with student note data persistence layer.
  */
 export default interface NoteGateway {
+  read?<T>(work: () => Promise<T>): Promise<T>;
+  write?<T>(work: () => Promise<T>): Promise<T>;
   /**
    * Finds a note by its unique identifier.
    * @param id - The unique identifier of the note to search for

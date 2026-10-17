@@ -36,6 +36,13 @@ export default class FindAllNote
    * @returns Array of note data
    */
   async execute(
+    input: FindAllNoteInputDto,
+    token: TokenData
+  ): ReturnType<FindAllNote['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._noteRepository.read ? this._noteRepository.read!(work) : work();
+  }
+  async executeInUnit(
     { offset, quantity }: FindAllNoteInputDto,
     token: TokenData
   ): Promise<FindAllNoteOutputDto> {

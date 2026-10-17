@@ -1,3 +1,4 @@
+import { attendanceDate } from '../../services/attendance-date';
 import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
 import {
   CreateAttendanceInputDto,
@@ -41,6 +42,15 @@ export default class CreateAttendance
    * @throws ValidationError if any of the input data fails validation during entity creation
    */
   async execute(
+    input: CreateAttendanceInputDto,
+    token: TokenData
+  ): ReturnType<CreateAttendance['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._attendanceRepository.write
+      ? this._attendanceRepository.write!(work)
+      : work();
+  }
+  async executeInUnit(
     { date, day, hour, lesson, studentsPresent }: CreateAttendanceInputDto,
     token: TokenData
   ): Promise<CreateAttendanceOutputDto> {
@@ -49,14 +59,15 @@ export default class CreateAttendance
       FunctionCalledEnum.CREATE,
       token
     );
+    const occurredOn = attendanceDate(date);
     await this.policiesService.authorizeResource?.(
       ModulesNameEnum.ATTENDANCE,
       FunctionCalledEnum.CREATE,
-      { date, day, hour, lesson, studentsPresent },
+      { date: occurredOn, day, hour, lesson, studentsPresent },
       token
     );
     const attendance = new Attendance({
-      date: new Date(date),
+      date: occurredOn,
       day,
       hour,
       lesson,

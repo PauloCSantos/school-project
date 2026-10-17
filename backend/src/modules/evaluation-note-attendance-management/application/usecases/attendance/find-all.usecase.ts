@@ -39,6 +39,15 @@ export default class FindAllAttendance
    * @returns Array of attendance records
    */
   async execute(
+    input: FindAllAttendanceInputDto,
+    token: TokenData
+  ): ReturnType<FindAllAttendance['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._attendanceRepository.read
+      ? this._attendanceRepository.read!(work)
+      : work();
+  }
+  async executeInUnit(
     { offset, quantity }: FindAllAttendanceInputDto,
     token: TokenData
   ): Promise<FindAllAttendanceOutputDto> {

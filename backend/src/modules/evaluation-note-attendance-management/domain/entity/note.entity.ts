@@ -3,7 +3,7 @@ import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import Lifecycle from '@/modules/@shared/domain/value-object/state.value-object';
 import { StatesEnum } from '@/modules/@shared/enums/enums';
 import { States } from '@/modules/@shared/type/sharedTypes';
-import { isNumeric, validId, validNote } from '@/modules/@shared/utils/validations';
+import { validId } from '@/modules/@shared/utils/validations';
 
 /**
  * Properties required to create a note
@@ -69,7 +69,7 @@ export default class Note {
     }
 
     if (!this.validateNote(input.note)) {
-      throw new ValidationError('The note field must be numeric and between 0 and 10');
+      throw new ValidationError('The note field must be finite and nonnegative');
     }
   }
 
@@ -126,7 +126,7 @@ export default class Note {
    */
   set note(value: number) {
     if (!this.validateNote(value)) {
-      throw new ValidationError('The note field must be numeric and between 0 and 10');
+      throw new ValidationError('The note field must be finite and nonnegative');
     }
     this._note = value;
   }
@@ -138,7 +138,7 @@ export default class Note {
    * @returns True if the note is valid, false otherwise
    */
   private validateNote(input: number): boolean {
-    return isNumeric(input) && validNote(input);
+    return typeof input === 'number' && Number.isFinite(input) && input >= 0;
   }
 
   get state(): States {

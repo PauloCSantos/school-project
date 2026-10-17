@@ -14,8 +14,49 @@
   </div>
   <nav>
     @if (academicReader()) {
-      <a routerLink="/lessons" routerLinkActive="active" (click)="expanded.set(false)" aria-label="Aulas e participantes" title="Aulas e participantes"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 3v4M16 3v4M4 10h16M8 14h3M14 14h2" /></svg></span><span class="side-label">Aulas e participantes</span></a>
-      <a routerLink="/academic-structure" routerLinkActive="active" (click)="expanded.set(false)" aria-label="Disciplinas e currículos" title="Disciplinas e currículos"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 4h7l2 2 2-2h7v16h-7l-2 2-2-2H3zM12 6v16" /></svg></span><span class="side-label">Disciplinas e currículos</span></a>
+      <a
+        routerLink="/academic-records"
+        routerLinkActive="active"
+        (click)="expanded.set(false)"
+        aria-label="Avaliações, notas e presenças"
+        title="Avaliações, notas e presenças"
+        ><span class="nav-icon" aria-hidden="true"
+          ><svg viewBox="0 0 24 24"><path d="M5 3h14v18H5zM9 7h6M9 11h6M9 15h4" /></svg></span
+        ><span class="side-label">Avaliações, notas e presenças</span></a
+      >
+      <a
+        routerLink="/schedules"
+        routerLinkActive="active"
+        (click)="expanded.set(false)"
+        aria-label="Grades e horários"
+        title="Grades e horários"
+        ><span class="nav-icon" aria-hidden="true"
+          ><svg viewBox="0 0 24 24">
+            <path d="M4 4h16v16H4zM4 9h16M4 14h16M9 4v16M14 4v16" /></svg></span
+        ><span class="side-label">Grades e horários</span></a
+      >
+      <a
+        routerLink="/lessons"
+        routerLinkActive="active"
+        (click)="expanded.set(false)"
+        aria-label="Aulas e participantes"
+        title="Aulas e participantes"
+        ><span class="nav-icon" aria-hidden="true"
+          ><svg viewBox="0 0 24 24">
+            <path d="M4 5h16v14H4zM8 3v4M16 3v4M4 10h16M8 14h3M14 14h2" /></svg></span
+        ><span class="side-label">Aulas e participantes</span></a
+      >
+      <a
+        routerLink="/academic-structure"
+        routerLinkActive="active"
+        (click)="expanded.set(false)"
+        aria-label="Disciplinas e currículos"
+        title="Disciplinas e currículos"
+        ><span class="nav-icon" aria-hidden="true"
+          ><svg viewBox="0 0 24 24">
+            <path d="M3 4h7l2 2 2-2h7v16h-7l-2 2-2-2H3zM12 6v16" /></svg></span
+        ><span class="side-label">Disciplinas e currículos</span></a
+      >
     }
 
     @if (manager()) {
