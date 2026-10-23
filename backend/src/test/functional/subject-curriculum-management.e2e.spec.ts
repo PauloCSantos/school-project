@@ -841,6 +841,37 @@ describe('FEAT-004 canonical composition through app.ts', () => {
       'Atualizada'
     );
   });
+  it('AC-FR-006-01/03 PRD/EDGE CASES: canonical curriculum PATCH preserves relations and rejects invalid or stale writes', async () => {
+    const subject = await create('subjects', { name: 'Disciplina', description: '' });
+    const created = await create('curricula', {
+      name: 'Curso', yearsToComplete: 1, subjectIds: [subject.body.data.id],
+    });
+    const path = 'curricula/' + created.body.data.id;
+    const patch = (body: object, version = 1) => supertest(app)
+      .patch('/api/v1/' + path).set(headers())
+      .set('Content-Type', 'application/merge-patch+json')
+      .set('If-Match', '"' + version + '"').send(body);
+    const updated = await patch({ yearsToComplete: 20 });
+    expect(updated.status).toBe(200);
+    expect(updated.headers.etag).toBe('"2"');
+    expect(updated.body).toEqual({ data: {
+      ...created.body.data, yearsToComplete: 20, version: 2,
+    }, meta: { version: 2 } });
+    expect((await patch({ name: 'Obsoleto' })).status).toBe(409);
+    for (const body of [{ yearsToComplete: 21 }, { yearsToComplete: null },
+      { name: '' }, { subjectIds: [] }]) {
+      const refused = await patch(body, 2);
+      expect(refused.status).toBe(400);
+      expect(refused.body.error.code).toBe('BAD_REQUEST');
+    }
+    expect((await get(path)).body).toEqual(updated.body);
+    const renamed = await patch({ name: 'Curso revisado' }, 2);
+    expect(renamed.status).toBe(200);
+    expect(renamed.headers.etag).toBe('"3"');
+    expect(renamed.body.data).toEqual({
+      ...updated.body.data, name: 'Curso revisado', version: 3,
+    });
+  });
   const remove = (path: string, version = 1) =>
     supertest(app)
       .delete('/api/v1/' + path)
