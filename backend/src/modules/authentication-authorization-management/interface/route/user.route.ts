@@ -14,7 +14,12 @@ import {
   UpdateAuthUserInputDto,
 } from '../../application/dto/user-usecase.dto';
 import { createRequestMiddleware } from '@/modules/@shared/application/middleware/request.middleware';
-import { FunctionCalledEnum, HttpStatus } from '@/modules/@shared/enums/enums';
+import {
+  FunctionCalledEnum,
+  HttpStatus,
+  RoleUsersEnum,
+} from '@/modules/@shared/enums/enums';
+import { ValidationError } from '@/modules/@shared/application/errors/validation.error';
 import { mapErrorToHttp } from '@/modules/@shared/infraestructure/http/error.mapper';
 import { AuthUserNotFoundError } from '../../application/errors/auth-user-not-found.error';
 
@@ -45,9 +50,7 @@ export default class AuthUserRoute {
       createRequestMiddleware(FunctionCalledEnum.DELETE, REQUIRED_FIELD),
     ]);
 
-    this.httpGateway.post('/registerTenant', this.createAuthUser.bind(this), [
-      createRequestMiddleware(FunctionCalledEnum.CREATE, [...REQUIRED_FIELDS, 'cnpj']),
-    ]);
+    this.httpGateway.post('/registerTenant', this.registerTenant.bind(this), []);
 
     this.httpGateway.post('/register', this.createAuthUser.bind(this), [
       this.authMiddleware,
@@ -66,6 +69,33 @@ export default class AuthUserRoute {
       this.authMiddleware,
       createRequestMiddleware(FunctionCalledEnum.CREATE, [...REQUIRED_FIELD, 'role']),
     ]);
+  }
+
+  private async registerTenant(
+    req: HttpRequest<{}, {}, CreateAuthUserInputDto, {}>
+  ): Promise<HttpResponseData> {
+    // Public onboarding has its own DTO; authenticated creationMode is unrelated.
+    for (const field of ['email', 'password', 'role', 'cnpj'] as const) {
+      if (req.body?.[field] === undefined) {
+        return {
+          statusCode: HttpStatus.BAD_REQUEST,
+          body: {
+            code: 'BAD_REQUEST',
+            message: 'Missing required field',
+            details: { field },
+          },
+        };
+      }
+      if (typeof req.body[field] !== 'string') {
+        return this.handleError(new ValidationError(`Field ${field} must be a string`));
+      }
+    }
+    if (req.body.role !== RoleUsersEnum.MASTER) {
+      return this.handleError(
+        new ValidationError('Organization registration requires the master role')
+      );
+    }
+    return this.createAuthUser(req);
   }
 
   private async createAuthUser(

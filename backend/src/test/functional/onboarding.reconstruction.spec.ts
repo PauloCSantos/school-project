@@ -78,18 +78,35 @@ describe('FEAT-001 — real app onboarding', () => {
       { cnpj: undefined },
       { role: undefined },
       { email: 'invalid' },
+      { email: null },
+      { email: 123 },
+      { password: null },
+      { password: 123 },
+      { cnpj: null },
+      { cnpj: 123 },
+      { role: null },
+      { role: 123 },
       { password: '' },
       { cnpj: '123' },
       { cnpj: '11111111111111' },
+      // REGRESSION AC-FR-001-02: a non-master role is invalid public input, not a missing session.
       { role: 'administrator' },
       { role: 'student' },
       { role: 'unknown' },
     ])('AC-FR-001-02: refuses invalid input %j without publishing', async change => {
       const result = await post({ ...input, ...change });
-      expect(result.status).toBeGreaterThanOrEqual(400);
-      expect(result.status).toBeLessThan(500);
+      expect(result.status).toBe(Object.values(change).includes(undefined) ? 400 : 422);
+      expect(result.body).toEqual(
+        expect.objectContaining({ code: expect.any(String), message: expect.any(String) })
+      );
       expect(await composition.authUserRepository.find(email)).toBeNull();
       expect(await composition.tenantRepository.findByEmail(email)).toEqual([]);
+      expect(result.headers['set-cookie']).toBeUndefined();
+    });
+    it('AC-FR-001-01 / REGRESSION: extra creationMode does not enable authenticated registration modes', async () => {
+      const result = await post({ ...input, creationMode: 'partial' });
+      expect(result.status).toBe(201);
+      expect(result.body).toEqual({ email, masterId: expect.any(String) });
       expect(result.headers['set-cookie']).toBeUndefined();
     });
     it('AC-FR-001-01: ignores invalid bearer/refresh cookie and creates no session', async () => {
@@ -107,9 +124,11 @@ describe('FEAT-001 — real app onboarding', () => {
     it('AC-FR-001-02: duplicate normalized CNPJ never publishes the new credential', async () => {
       await post(input);
       const other = 'duplicate@onboarding.example';
-      expect(
-        (await post({ ...input, email: other, cnpj: '12345678000190' })).status
-      ).toBe(409);
+      const result = await post({ ...input, email: other, cnpj: '12345678000190' });
+      expect(result.status).toBe(409);
+      expect(result.body).toEqual(
+        expect.objectContaining({ code: expect.any(String), message: expect.any(String) })
+      );
       expect(await composition.authUserRepository.find(other)).toBeNull();
       expect(await composition.tenantRepository.findByEmail(other)).toEqual([]);
       expect(await composition.tenantRepository.findByEmail(email)).toHaveLength(1);
@@ -117,10 +136,15 @@ describe('FEAT-001 — real app onboarding', () => {
     it('AC-FR-001-01/02: wrong existing password never creates organization or resets credential', async () => {
       await post(input);
       const before = await composition.authUserRepository.find(email);
-      expect(
-        (await post({ ...input, password: 'WrongPassword!', cnpj: '98765432000110' }))
-          .status
-      ).toBe(409);
+      const result = await post({
+        ...input,
+        password: 'WrongPassword!',
+        cnpj: '98765432000110',
+      });
+      expect(result.status).toBe(409);
+      expect(result.body).toEqual(
+        expect.objectContaining({ code: expect.any(String), message: expect.any(String) })
+      );
       expect((await composition.authUserRepository.find(email))?.password).toBe(
         before?.password
       );
