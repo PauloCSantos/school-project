@@ -11,10 +11,13 @@ import { authInterceptor } from '../../../core/interceptors/auth.interceptor';
 import { routes } from '../../../app.routes';
 
 const base = 'http://localhost:3003';
+const orgA = '00112233-4455-4677-8899-aabbccddeeff';
+const orgB = 'aabbccdd-eeff-4011-8233-445566778899';
+const requestId = 'b431ed2b-c952-4564-a908-e63948fb9020';
 const session = {
   accessToken: 'session-a',
   expiresIn: 900,
-  context: { organizationId: 'org-a', role: 'master' as const },
+  context: { organizationId: orgA, role: 'master' as const },
 };
 describe('FEAT-002 real login transport / D-031', () => {
   let component: LoginComponent, http: HttpTestingController, auth: AuthService;
@@ -41,19 +44,19 @@ describe('FEAT-002 real login transport / D-031', () => {
     component.discover();
     const req = http.expectOne(base + '/api/v1/auth/context-options');
     expect(req.request.headers.has('Authorization')).toBeFalse();
-    req.flush({ data: [{ organizationId: 'org-a', roles: ['master'] }] });
+    req.flush({ data: [{ organizationId: orgA, roles: ['master'] }] });
     const creation = http.expectOne(base + '/api/v1/auth/sessions');
     expect(creation.request.withCredentials).toBeTrue();
     expect(creation.request.headers.has('Authorization')).toBeFalse();
     return creation;
   };
   it('AC-FR-002-01: real public transport enters the only eligible context without refresh or bearer', () => {
-    discoverSingle().flush(session);
+    discoverSingle().flush(session, { status: 201, statusText: 'Created' });
     expect(auth.context()).toEqual(session.context);
     expect(component.credentials.controls.password.value).toBe('');
     http.expectNone(base + '/api/v1/auth/sessions/refresh');
   });
-  for (const status of [401, 403, 429])
+  for (const status of [400, 401, 429])
     it(`AC-FR-002-03 / D-031: canonical ${status} discovery error is rendered`, () => {
       component.discover();
       http.expectOne(base + '/api/v1/auth/context-options').flush(
@@ -61,7 +64,7 @@ describe('FEAT-002 real login transport / D-031', () => {
           error: {
             code: 'ACCESS_DENIED',
             message: 'Mensagem segura do contrato.',
-            requestId: 'request-id',
+            requestId,
           },
         },
         { status, statusText: 'Rejected' },
@@ -72,7 +75,7 @@ describe('FEAT-002 real login transport / D-031', () => {
     });
   it('AC-FR-002-03: invalidated selection is refused without session', () => {
     discoverSingle().flush(
-      { error: { code: 'FORBIDDEN', message: 'Vínculo indisponível.', requestId: 'request-id' } },
+      { error: { code: 'FORBIDDEN', message: 'Vínculo indisponível.', requestId } },
       { status: 403, statusText: 'Forbidden' },
     );
     expect(auth.getToken()).toBeNull();
@@ -118,7 +121,7 @@ describe('FEAT-002 real login transport / D-031', () => {
     http
       .expectOne(base + '/api/v1/auth/sessions/refresh')
       .flush(
-        { error: { code: 'UNAUTHORIZED', message: 'Sessão ausente', requestId: 'request-id' } },
+        { error: { code: 'UNAUTHORIZED', message: 'Sessão ausente', requestId } },
         { status: 401, statusText: 'Unauthorized' },
       );
     expect(component.outcomeUnknown()).toBeFalse();
@@ -130,7 +133,7 @@ describe('FEAT-002 real login transport / D-031', () => {
     component.checkSession();
     http
       .expectOne(base + '/api/v1/auth/sessions/refresh')
-      .flush({ ...session, context: { organizationId: 'org-b', role: 'teacher' } });
+      .flush({ ...session, context: { organizationId: orgB, role: 'teacher' } });
     expect(auth.getToken()).toBeNull();
     http
       .expectOne(base + '/api/v1/auth/sessions/current')

@@ -1,4 +1,4 @@
-import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
@@ -23,6 +23,8 @@ export class LoginComponent {
   private readonly router = inject(Router);
   private readonly destroy = inject(DestroyRef);
   private readonly fb = inject(FormBuilder);
+  private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
+  private pendingFocus: string | null = null;
   readonly step = signal<'credentials' | 'context'>('credentials');
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
@@ -58,10 +60,19 @@ export class LoginComponent {
         this.contextForm.patchValue({ role: roles[0] ?? '' });
       });
   }
+  ngAfterViewChecked(): void {
+    if (!this.pendingFocus || this.loading()) return;
+    const target = this.element.nativeElement.querySelector<HTMLElement>(this.pendingFocus);
+    if (target) {
+      target.focus();
+      this.pendingFocus = null;
+    }
+  }
   discover(): void {
     if (this.loading() || this.outcomeUnknown()) return;
     if (this.credentials.invalid) {
       this.credentials.markAllAsTouched();
+      this.element.nativeElement.querySelector<HTMLInputElement>('input.ng-invalid')?.focus();
       return;
     }
     this.error.set(null);
@@ -90,6 +101,7 @@ export class LoginComponent {
           }
           const selected = options.find((x) => x.organizationId === this.preferredId) ?? options[0];
           this.step.set('context');
+          this.pendingFocus = '#organization';
           this.contextForm.patchValue({ organizationId: selected.organizationId });
         },
         error: (error: unknown) =>
@@ -214,5 +226,7 @@ export class LoginComponent {
     this.roles.set([]);
     this.error.set(null);
     this.credentials.controls.password.reset();
+    this.contextForm.reset();
+    this.pendingFocus = '#password';
   }
 }

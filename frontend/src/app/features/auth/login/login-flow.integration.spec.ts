@@ -1,0 +1,217 @@
+import { TestBed } from '@angular/core/testing';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { NavigationEnd, Router, provideRouter } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
+import { routes } from '../../../app.routes';
+import { AuthService, SessionResponse } from '../../../core/services/auth.service';
+import { API_BASE_URL } from '../../../core/tokens/api-base-url.token';
+import { baseUrlInterceptor } from '../../../core/interceptors/base-url.interceptor';
+import { apiErrorInterceptor } from '../../../core/interceptors/api-error.interceptor';
+import { authInterceptor } from '../../../core/interceptors/auth.interceptor';
+import { LoginComponent } from './login.component';
+import { Role } from '../../../domain/users/role.type';
+import { filter, firstValueFrom } from 'rxjs';
+
+const base = 'http://localhost:3003';
+const orgA = '00112233-4455-4677-8899-aabbccddeeff';
+const orgB = 'aabbccdd-eeff-4011-8233-445566778899';
+const session = (role: Role = 'master', organizationId = orgA): SessionResponse => ({
+  accessToken: 'synthetic-access-token',
+  expiresIn: 900,
+  context: { organizationId, role },
+});
+const error = (message: string) => ({
+  error: {
+    code: 'ACCESS_DENIED',
+    message,
+    requestId: 'b431ed2b-c952-4564-a908-e63948fb9020',
+  },
+});
+
+describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () => {
+  let http: HttpTestingController, auth: AuthService, harness: RouterTestingHarness;
+  beforeEach(async () => {
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter(routes),
+        provideHttpClient(
+          withInterceptors([baseUrlInterceptor, apiErrorInterceptor, authInterceptor]),
+        ),
+        provideHttpClientTesting(),
+        { provide: API_BASE_URL, useValue: base },
+      ],
+    });
+    http = TestBed.inject(HttpTestingController);
+    auth = TestBed.inject(AuthService);
+    // An explicitly signed-out browser must not restore its former session.
+    auth.logout().subscribe();
+    harness = await RouterTestingHarness.create();
+  });
+  afterEach(() => http.verify());
+
+  const root = () => harness.routeNativeElement!;
+  const input = (selector: string, value: string) => {
+    const field = root().querySelector<HTMLInputElement>(selector)!;
+    field.value = value;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    harness.detectChanges();
+  };
+  const submit = () => {
+    root().querySelector<HTMLFormElement>('form')!.requestSubmit();
+    harness.detectChanges();
+  };
+  const start = async () => {
+    const component = await harness.navigateByUrl('/login', LoginComponent);
+    input('#email', 'person@example.test');
+    input('#password', 'Password123!');
+    submit();
+    const request = http.expectOne(base + '/api/v1/auth/context-options');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body).toEqual({
+      email: 'person@example.test',
+      password: 'Password123!',
+    });
+    expect(request.request.withCredentials).toBeFalse();
+    expect(request.request.headers.has('Authorization')).toBeFalse();
+    expect(root().querySelector('form')!.getAttribute('aria-busy')).toBe('true');
+    expect(root().querySelector('input')!.matches(':disabled')).toBeTrue();
+    return { component, request };
+  };
+  const pageData = () => {
+    const requests = http.match(
+      (req) => req.url === base + '/api/v1/people' || req.url === base + '/api/v1/memberships',
+    );
+    expect(requests.length).toBe(2);
+    for (const request of requests) {
+      expect(request.request.headers.get('Authorization')).toBe('Bearer synthetic-access-token');
+      request.flush({ data: [], page: { next: null } });
+    }
+  };
+
+  it('REGRESSION AC-FR-002-02: confirms the selected organization and role through real selectors before opening the contextual page', async () => {
+    const { component, request } = await start();
+    request.flush({
+      data: [
+        { organizationId: orgA, roles: ['master', 'teacher'] },
+        { organizationId: orgB, roles: ['student'] },
+      ],
+    });
+    harness.detectChanges();
+    expect(document.activeElement).toBe(root().querySelector('#organization'));
+    http.expectNone(base + '/api/v1/auth/sessions');
+    const organization = root().querySelector<HTMLSelectElement>('#organization')!;
+    organization.value = orgB;
+    organization.dispatchEvent(new Event('change', { bubbles: true }));
+    harness.detectChanges();
+    const roles = root().querySelector<HTMLSelectElement>('#role')!;
+    expect(Array.from(roles.options).map((option) => option.value)).toEqual(['student']);
+    submit();
+    const creation = http.expectOne(base + '/api/v1/auth/sessions');
+    expect(creation.request.method).toBe('POST');
+    expect(creation.request.withCredentials).toBeTrue();
+    expect(creation.request.headers.has('Authorization')).toBeFalse();
+    expect(creation.request.body).toEqual({
+      email: 'person@example.test',
+      password: 'Password123!',
+      organizationId: orgB,
+      role: 'student',
+    });
+    const entered = firstValueFrom(
+      TestBed.inject(Router).events.pipe(filter((event) => event instanceof NavigationEnd)),
+    );
+    creation.flush(session('student', orgB), { status: 201, statusText: 'Created' });
+    await entered;
+    harness.detectChanges();
+    pageData();
+    await harness.fixture.whenStable();
+    harness.detectChanges();
+    expect(TestBed.inject(Router).url).toBe('/profile');
+    expect(root().textContent).toContain('Meu perfil');
+    expect(auth.context()).toEqual({ organizationId: orgB, role: 'student' });
+    expect(component.credentials.controls.password.value).toBe('');
+    expect(localStorage.getItem('auth.token')).toBeNull();
+    http.expectNone(base + '/api/v1/auth/sessions/refresh');
+  });
+
+  it('AC-FR-002-03: empty discovery renders feedback without creating a session', async () => {
+    const { request } = await start();
+    request.flush({ data: [] });
+    harness.detectChanges();
+    expect(root().querySelector('[role="alert"]')!.textContent).toContain('Nenhum vínculo ativo');
+    expect(root().querySelector('input')!.matches(':disabled')).toBeFalse();
+    http.expectNone(base + '/api/v1/auth/sessions');
+  });
+
+  it('REGRESSION AC-FR-002-02/03: returning from context selection clears password and selection and restores keyboard focus', async () => {
+    const { component, request } = await start();
+    request.flush({ data: [{ organizationId: orgA, roles: ['master', 'teacher'] }] });
+    harness.detectChanges();
+    Array.from(root().querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent?.trim() === 'Voltar')!
+      .click();
+    harness.detectChanges();
+    expect(document.activeElement).toBe(root().querySelector('#password'));
+    expect(component.credentials.controls.password.value).toBe('');
+    expect(component.contextForm.getRawValue()).toEqual({ organizationId: '', role: '' });
+    expect(component.options()).toEqual([]);
+    http.expectNone(base + '/api/v1/auth/sessions');
+  });
+
+  for (const status of [400, 401, 429]) {
+    it(`D-031 / AC-FR-002-03: discovery HTTP ${status} displays the canonical error without session restoration`, async () => {
+      const { request } = await start();
+      request.flush(error('Mensagem segura do contrato.'), { status, statusText: 'Rejected' });
+      harness.detectChanges();
+      expect(root().querySelector('[role="alert"]')!.textContent).toContain(
+        'Mensagem segura do contrato.',
+      );
+      expect(auth.context()).toBeNull();
+      http.expectNone(base + '/api/v1/auth/sessions');
+      http.expectNone(base + '/api/v1/auth/sessions/refresh');
+    });
+  }
+
+  for (const role of ['master', 'administrator', 'teacher', 'student', 'worker'] as const) {
+    it(`REGRESSION AC-FR-002-01/003-02: an existing ${role} session redirects to its applicable real page`, async () => {
+      auth.setSession(session(role));
+      await harness.navigateByUrl('/login');
+      pageData();
+      await harness.fixture.whenStable();
+      expect(TestBed.inject(Router).url).toBe(
+        ['master', 'administrator'].includes(role) ? '/users' : '/profile',
+      );
+      http.expectNone(base + '/api/v1/auth/sessions/refresh');
+    });
+  }
+
+  for (const label of ['Trocar contexto', 'Sair']) {
+    it(`AC-FR-003-01/03: ${label} clears the actual page and pending HTTP even when server logout is unconfirmed`, async () => {
+      auth.setSession(session());
+      await harness.navigateByUrl('/users');
+      const pending = http.match(
+        (req) => req.url === base + '/api/v1/people' || req.url === base + '/api/v1/memberships',
+      );
+      expect(pending.length).toBe(2);
+      harness.detectChanges();
+      Array.from(root().querySelectorAll<HTMLButtonElement>('button'))
+        .find((button) => button.textContent?.trim() === label)!
+        .click();
+      expect(auth.context()).toBeNull();
+      expect(auth.getToken()).toBeNull();
+      expect(pending.every((request) => request.cancelled)).toBeTrue();
+      const logout = http.expectOne(base + '/api/v1/auth/sessions/current');
+      expect(logout.request.method).toBe('DELETE');
+      expect(logout.request.withCredentials).toBeTrue();
+      expect(logout.request.headers.get('Authorization')).toBe('Bearer synthetic-access-token');
+      logout.error(new ProgressEvent('error'));
+      await harness.fixture.whenStable();
+      harness.detectChanges();
+      expect(TestBed.inject(Router).url).toBe('/login');
+      expect(root().querySelector('[role="status"]')!.textContent).toContain(
+        'Não foi possível confirmar o encerramento no servidor',
+      );
+      http.expectNone(base + '/api/v1/auth/sessions/refresh');
+    });
+  }
+});

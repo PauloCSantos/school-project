@@ -11,5 +11,11 @@ export const loginRedirectGuard: CanActivateFn = (route) => {
     router.currentNavigation()?.extras.state?.['registrationComplete']
   )
     return true;
-  return auth.ensureSession().pipe(map((ok) => (ok ? router.createUrlTree(['/users']) : true)));
+  return auth.ensureSession().pipe(
+    map((ok) => {
+      if (!ok) return true;
+      const manager = ['master', 'administrator'].includes(auth.context()?.role ?? '');
+      return router.createUrlTree([manager ? '/users' : '/profile']);
+    }),
+  );
 };
