@@ -8,6 +8,7 @@ import { AuthService } from '../../core/services/auth.service';
 import { ApiError } from '../../core/interceptors/api-error.interceptor';
 import { AcademicApi, Curriculum, Kind, RecordData, Subject, Write } from './academic-api.service';
 type Mode = 'create' | 'edit' | 'relations' | 'deactivate';
+type ListingAction = { mode: Exclude<Mode, 'create'>; label: string };
 type State = 'ready' | 'saving' | 'unknown' | 'checking' | 'conflict' | 'verified' | 'success';
 type Pending = {
     kind: Kind;
@@ -32,6 +33,7 @@ export class AcademicStructureComponent {
     readonly error = signal('');
     readonly message = signal('');
     readonly open = signal(false);
+    readonly openActions = signal<string | null>(null);
     readonly state = signal<State>('ready');
     readonly modalLoading = signal(false);
     readonly activeSubjects = computed(() => this.subjects().filter(x => x.state === 'active'));
@@ -47,11 +49,14 @@ export class AcademicStructureComponent {
     lifecycle = '';
     private generation = 0;
     private loadVersion = 0;
+    private modalGeneration = 0;
     private dialog: HTMLElement | null = null;
     private opener: HTMLElement | null = null;
     constructor() {
         this.auth.contextChanged.pipe(takeUntilDestroyed(inject(DestroyRef))).subscribe(() => {
+            this.closeActions();
             this.generation++;
+            this.modalGeneration++;
             this.loadVersion++;
             this.subjects.set([]);
             this.curricula.set([]);
@@ -98,6 +103,43 @@ export class AcademicStructureComponent {
                 this.loading.set(false);
         }
     }
+    availableActions(kind: Kind, item: RecordData): ListingAction[] {
+        if (!this.manager()) return [];
+        return [
+            { mode: 'edit' as const, label: 'Editar' },
+            ...(kind === 'curricula' ? [{ mode: 'relations' as const, label: 'Disciplinas' }] : []),
+            ...(item.state === 'active' ? [{ mode: 'deactivate' as const, label: 'Desativar' }] : []),
+        ];
+    }
+    actionLabel(item: RecordData) { return item.name + ' · ' + item.id; }
+    actionsToggle(id: string, event: Event) {
+        if ((event.target as HTMLElement).matches(':popover-open')) this.openActions.set(id);
+        else if (this.openActions() === id) this.openActions.set(null);
+    }
+    private closeActions(returnFocus = false) {
+        const menu = this.element.nativeElement.querySelector<HTMLElement>('[popover]:popover-open');
+        menu?.hidePopover();
+        if (menu && returnFocus)
+            this.element.nativeElement.querySelector<HTMLElement>(`[popovertarget="${menu.id}"]`)?.focus();
+        this.openActions.set(null);
+    }
+    actionsKeydown(event: KeyboardEvent) {
+        if (event.key === 'Escape') {
+            event.preventDefault(); event.stopPropagation(); this.closeActions(true); return;
+        }
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        const buttons = [...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+        const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        const index = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+            : (current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+        buttons[index]?.focus();
+    }
+    runAction(kind: Kind, mode: ListingAction['mode'], item: RecordData) {
+        if (this.pending() || this.loading() || this.modalLoading() || !this.availableActions(kind, item).some(a => a.mode === mode)) return;
+        this.closeActions(true);
+        void this.begin(kind, mode, item);
+    }
     title() {
         const name = this.kind === 'subjects' ? 'disciplina' : 'currículo';
         return this.mode === 'relations' ? 'Disciplinas do currículo' : (this.mode === 'create' ? 'Criar ' : this.mode === 'edit' ? 'Editar ' : 'Desativar ') + name;
@@ -105,7 +147,7 @@ export class AcademicStructureComponent {
     async begin(kind: Kind, mode: Mode, record: RecordData | null = null) {
         if (!this.manager() || this.pending() || this.loading() || this.modalLoading())
             return;
-        const generation = this.generation;
+        const generation = this.generation, modalGeneration = ++this.modalGeneration;
         this.kind = kind;
         this.mode = mode;
         this.record = null;
@@ -120,19 +162,19 @@ export class AcademicStructureComponent {
         this.modalLoading.set(true);
         try {
             const current = await firstValueFrom(this.api.get(kind, record.id));
-            if (generation !== this.generation)
+            if (generation !== this.generation || modalGeneration !== this.modalGeneration)
                 return;
             this.record = current.data;
             this.fill(current.data);
         }
         catch (e) {
-            if (generation === this.generation) {
+            if (generation === this.generation && modalGeneration === this.modalGeneration) {
                 this.message.set(this.errorText(e));
                 this.state.set('conflict');
             }
         }
         finally {
-            if (generation === this.generation)
+            if (generation === this.generation && modalGeneration === this.modalGeneration)
                 this.modalLoading.set(false);
         }
     }
@@ -288,6 +330,8 @@ export class AcademicStructureComponent {
     resume() { if (this.pending())
         this.open.set(true); }
     close() {
+        this.modalGeneration++;
+        this.modalLoading.set(false);
         this.open.set(false);
         if (!this.pending()) {
             this.record = null;
@@ -298,18 +342,20 @@ export class AcademicStructureComponent {
         }
     }
     @HostListener('document:keydown.escape')
-    escape() { if (this.open())
-        this.close(); }
+    escape() {
+        if (this.element.nativeElement.querySelector('[popover]:popover-open')) this.closeActions(true);
+        else if (this.open()) this.close();
+    }
     ngAfterViewChecked() {
         const dialog = this.element.nativeElement.querySelector<HTMLElement>('[role="dialog"]');
         if (dialog && dialog !== this.dialog) {
             this.opener = document.activeElement as HTMLElement;
             this.dialog = dialog;
-            (dialog.querySelector<HTMLElement>('input:not(:disabled),select:not(:disabled),textarea:not(:disabled)') ?? dialog.querySelector<HTMLElement>('button:not(:disabled)') ?? dialog).focus({ preventScroll: true });
+            (dialog.querySelector<HTMLElement>('[data-cancel-action]') ?? dialog.querySelector<HTMLElement>('input:not(:disabled),select:not(:disabled),textarea:not(:disabled)') ?? dialog.querySelector<HTMLElement>('button:not(:disabled)') ?? dialog).focus({ preventScroll: true });
         }
         else if (!dialog && this.dialog) {
             this.dialog = null;
-            (this.opener?.isConnected ? this.opener : this.element.nativeElement.querySelector<HTMLElement>('.refresh'))?.focus({ preventScroll: true });
+            (this.opener?.isConnected && !this.opener.matches(':disabled') ? this.opener : this.element.nativeElement.querySelector<HTMLElement>('.refresh'))?.focus({ preventScroll: true });
             this.opener = null;
         }
     }
