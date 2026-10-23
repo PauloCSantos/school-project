@@ -71,14 +71,14 @@ describe('FEAT-002 contextual resource integration', () => {
     scope.register('lesson', repo);
   });
   describe('PRD', () => {
-    it('AC-FR-018-03: teacher cannot read another assignment in the same tenant', async () => {
+    it('AC-FR-003-02/03: teacher cannot read another assignment in the same tenant', async () => {
       const other = lesson(otherTeacher);
       await repo.create(tenant, other);
       await expect(
         new FindLesson(repo, policy).execute({ id: other.id.value }, teacher)
       ).rejects.toMatchObject({ kind: 'NOT_FOUND' });
     });
-    it('AC-FR-018-03: filter before pagination, including assignments beyond the first page', async () => {
+    it('AC-FR-003-02/03: filter before pagination, including assignments beyond the first page', async () => {
       for (let i = 0; i < 12; i++) await repo.create(tenant, lesson(otherTeacher));
       const mine = lesson(teacherId);
       await repo.create(tenant, mine);
@@ -88,7 +88,7 @@ describe('FEAT-002 contextual resource integration', () => {
       );
       expect(results.map(x => x.id)).toEqual([mine.id.value]);
     });
-    it('AC-FR-018-03: students only receive their participation, without classmates identities', async () => {
+    it('AC-FR-003-02/03: students only receive their participation, without classmates identities', async () => {
       const mine = lesson(teacherId),
         unrelated = lesson(teacherId, [otherStudent]);
       await repo.create(tenant, mine);
@@ -100,7 +100,7 @@ describe('FEAT-002 contextual resource integration', () => {
         new FindLesson(repo, policy).execute({ id: unrelated.id.value }, student)
       ).rejects.toMatchObject({ kind: 'NOT_FOUND' });
     });
-    it('AC-FR-018-01: foreign tenant is indistinguishable from absent ID', async () => {
+    it('AC-FR-003-03: foreign tenant is indistinguishable from absent ID', async () => {
       const foreign = lesson(teacherId);
       await repo.create(new Id().value, foreign);
       await expect(
@@ -125,7 +125,7 @@ describe('FEAT-002 contextual resource integration', () => {
       ).rejects.toMatchObject({ kind: 'NOT_FOUND' });
       expect((await repo.find(tenant, mine.id.value))?.teacher).toBe(teacherId);
     });
-    it('AC-FR-018-03: note ownership also checks the student within the same class', async () => {
+    it('AC-FR-003-02/03: note ownership also checks the student within the same class', async () => {
       const mine = lesson(teacherId);
       await repo.create(tenant, mine);
       const evaluationId = new Id().value,
@@ -144,7 +144,7 @@ describe('FEAT-002 contextual resource integration', () => {
         scope.authorize(M.NOTE, A.FIND, { id: noteId }, student)
       ).rejects.toMatchObject({ kind: 'NOT_FOUND' });
     });
-    it('AC-FR-018-01: curriculum relations cannot reference a foreign subject', async () => {
+    it('AC-FR-003-03: curriculum relations cannot reference a foreign subject', async () => {
       scope.register('curriculum', {
         find: async () => ({ id: { value: new Id().value }, isActive: true }),
       } as any);

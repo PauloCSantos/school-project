@@ -1,7 +1,8 @@
 import request from 'supertest';
 import { Application } from 'express';
-import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
+import { RoleUsersEnum, StatesEnum } from '@/modules/@shared/enums/enums';
 import { ContextualSessionService } from '@/modules/authentication-authorization-management/application/services/contextual-session.service';
+import { TenantUserRole } from '@/modules/authentication-authorization-management/domain/entity/tenant-user.entity';
 import Tenant from '@/modules/authentication-authorization-management/domain/entity/tenant.entity';
 import AuthUser from '@/modules/authentication-authorization-management/domain/entity/user.entity';
 import { AuthUserService } from '@/modules/authentication-authorization-management/infrastructure/services/user-entity.service';
@@ -307,6 +308,88 @@ describe('FEAT-002 real application session contract — D-031 / D-027', () => {
       .auth(student.body.accessToken, { type: 'bearer' });
     expect(other.status).toBe(403);
     expect(await composition.authUserRepository.find(foreignEmail)).toEqual(before);
+  });
+  describe('EDGE CASES — current eligibility and credential state', () => {
+    it('AC-FR-002-02/03: same-organization roles exclude pending links and require the confirmed role', async () => {
+      const tenant = (await composition.tenantRepository.find(organizationId))!;
+      tenant.tenantUserRolesMap.get(email)!.push(
+        new TenantUserRole({ email, role: RoleUsersEnum.WORKER }),
+        new TenantUserRole({
+          email,
+          role: RoleUsersEnum.TEACHER,
+          state: StatesEnum.PENDING,
+        })
+      );
+      await composition.tenantRepository.update(organizationId, tenant);
+      const discovery = await request(app)
+        .post(base + '/context-options')
+        .send({ email, password });
+      expect(discovery.status).toBe(200);
+      expect(discovery.body).toEqual({
+        data: [
+          { organizationId, roles: ['student', 'worker'] },
+          { organizationId: foreignId, roles: ['master'] },
+        ],
+      });
+      expect(discovery.headers['set-cookie']).toBeUndefined();
+      const selected = await session(email, organizationId, 'worker');
+      expect(selected.status).toBe(201);
+      expect(selected.body.context).toEqual({ organizationId, role: 'worker' });
+      envelope(await session(email, organizationId, 'teacher'), 403, 'FORBIDDEN');
+    });
+    it.each([StatesEnum.INACTIVE, StatesEnum.PENDING])(
+      'AC-FR-002-03: %s credential cannot discover or start a session',
+      async state => {
+        const before = (await composition.authUserRepository.find(email))!;
+        const credential = new AuthUser(
+          { email, password: before.password, isHashed: true, state },
+          new AuthUserService()
+        );
+        await composition.authUserRepository.update(credential, email);
+        const discovery = await request(app)
+          .post(base + '/context-options')
+          .send({ email, password });
+        envelope(discovery, 401, 'UNAUTHORIZED');
+        expect(discovery.body.data).toBeUndefined();
+        const created = await session();
+        envelope(created, 401, 'UNAUTHORIZED');
+        expect(created.body.accessToken).toBeUndefined();
+        expect(await composition.authUserRepository.find(email)).toEqual(credential);
+      }
+    );
+    it('AC-FR-002-03, D-027: holder password change invalidates prior access and refresh in all organizations', async () => {
+      const local = await session();
+      const foreign = await session(email, foreignId, 'master');
+      const updated = await request(app)
+        .patch('/authUser')
+        .auth(local.body.accessToken, { type: 'bearer' })
+        .send({ email, authUserDataToUpdate: { password: 'Changed123!' } });
+      expect(updated.status).toBe(200);
+      for (const created of [local, foreign]) {
+        expect(
+          (
+            await request(app)
+              .get('/authUser/' + email)
+              .auth(created.body.accessToken, { type: 'bearer' })
+          ).status
+        ).toBe(401);
+        envelope(
+          await request(app)
+            .post(base + '/sessions/refresh')
+            .set('Origin', origin)
+            .set('Cookie', cookie(created)),
+          401,
+          'UNAUTHORIZED'
+        );
+      }
+      envelope(await session(), 401, 'UNAUTHORIZED');
+      const fresh = await request(app)
+        .post(base + '/sessions')
+        .set('Origin', origin)
+        .send({ email, password: 'Changed123!', organizationId, role: 'student' });
+      expect(fresh.status).toBe(201);
+      expect(fresh.body.context).toEqual({ organizationId, role: 'student' });
+    });
   });
   it('D-031 preserves the public onboarding exception', async () => {
     const response = await request(app).post('/registerTenant').send({});

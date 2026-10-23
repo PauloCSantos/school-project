@@ -9,7 +9,7 @@ import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import { StatesEnum } from '@/modules/@shared/enums/enums';
 
 describe('FEAT-002 REGRESSION', () => {
-  it('AC-FR-017-02: pending membership cannot authenticate or appear as eligible', async () => {
+  it('AC-FR-002-03: pending membership cannot authenticate or appear as eligible', async () => {
     const t = new Tenant({ id: new Id().value, cnpj: '12345678000111' });
     t.setRoles(
       new Map([
@@ -31,7 +31,7 @@ describe('FEAT-002 REGRESSION', () => {
     ).rejects.toThrow();
     expect(await service.getAvailableTenantsAndRoles('teacher@example.test')).toEqual([]);
   });
-  it('AC-FR-018-02: correcting a grade requires UPDATE, not DELETE permission', async () => {
+  it('AC-FR-003-02: correcting a grade requires UPDATE, not DELETE permission', async () => {
     const note = new Note({
       evaluation: new Id().value,
       student: new Id().value,
@@ -61,22 +61,20 @@ describe('FEAT-002 REGRESSION', () => {
 import Lesson from '@/modules/schedule-lesson-management/domain/entity/lesson.entity';
 import FindLesson from '@/modules/schedule-lesson-management/application/usecases/lesson/find.usecase';
 describe('FEAT-002 REGRESSION: contextual gate integration', () => {
-  it('AC-FR-018-03: a resource denial must run before returning a lesson', async () => {
+  it('AC-FR-003-02/03: a resource denial must run before returning a lesson', async () => {
     const repository: any = {
-      find: jest
-        .fn()
-        .mockResolvedValue(
-          new Lesson({
-            name: 'Math',
-            duration: 60,
-            teacher: new Id().value,
-            studentsList: [new Id().value],
-            subject: new Id().value,
-            days: ['mon'] as DayOfWeek[],
-            times: ['15:00'] as Hour[],
-            semester: 1,
-          })
-        ),
+      find: jest.fn().mockResolvedValue(
+        new Lesson({
+          name: 'Math',
+          duration: 60,
+          teacher: new Id().value,
+          studentsList: [new Id().value],
+          subject: new Id().value,
+          days: ['mon'] as DayOfWeek[],
+          times: ['15:00'] as Hour[],
+          semester: 1,
+        })
+      ),
     };
     const policies: any = {
       verifyPolicies: jest.fn(),

@@ -1,21 +1,18 @@
-import { ContextualSessionService } from '@/modules/authentication-authorization-management/application/services/contextual-session.service';
 import request from 'supertest';
+import { Application } from 'express';
 import jwt from 'jsonwebtoken';
-import { ExpressAdapter } from '@/modules/@shared/infraestructure/http/express.adapter';
-import initializeAuthUser from '@/main/setups/authentication-authorization-management/auth-user.setup';
-import TokenService from '@/modules/authentication-authorization-management/infrastructure/services/token.service';
-import { AuthUserService } from '@/modules/authentication-authorization-management/infrastructure/services/user-entity.service';
-import MemoryAuthUserRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/user.repository';
 import MemoryTenantRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/tenant.repository';
-import { TenantService } from '@/modules/authentication-authorization-management/domain/service/tenant.service';
-import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+process.env.JWT_SECRET = 'session-test-secret';
+process.env.ENVIRONMENT = 'development';
+const { createApplication } = require('@/main/app') as typeof import('@/main/app');
+
 const email = 'master@session.example',
   password = 'Password123!',
   origin = 'http://localhost:4200',
   path = '/api/v1/auth';
 describe('FEAT-002 contextual sessions HTTP', () => {
-  let app: any, tenantId: string, tenants: MemoryTenantRepository, tokens: TokenService;
+  let app: Application;
+  let tenantId: string, tenants: MemoryTenantRepository;
   const cookie = (r: any) => r.headers['set-cookie'][0].split(';')[0];
   const create = () =>
     request(app)
@@ -29,32 +26,12 @@ describe('FEAT-002 contextual sessions HTTP', () => {
       .set('Cookie', c);
   const access = (t: string) =>
     request(app)
-      .get('/protected')
+      .get('/authUser/' + email)
       .set('Authorization', 'Bearer ' + t);
   beforeEach(async () => {
-    const adapter = new ExpressAdapter(),
-      service = new AuthUserService();
-    tokens = new TokenService('session-test-secret');
-    tenants = new MemoryTenantRepository();
-    initializeAuthUser(
-      adapter,
-      tokens,
-      tenants,
-      new TenantService(tenants),
-      service,
-      new PoliciesService(),
-      new MemoryAuthUserRepository(service),
-      {} as any,
-      {} as any,
-      {} as any,
-      {} as any,
-      {} as any,
-      false
-    );
-    adapter.get('/protected', async req => ({ statusCode: 200, body: req.tokenData }), [
-      new AuthUserMiddleware(tokens),
-    ]);
-    app = adapter.getNativeServer();
+    const composition = createApplication();
+    app = composition.http.getNativeServer();
+    tenants = composition.tenantRepository;
     const r = await request(app)
       .post('/registerTenant')
       .send({ email, password, role: 'master', cnpj: '12345678000111' });
@@ -62,7 +39,7 @@ describe('FEAT-002 contextual sessions HTTP', () => {
     tenantId = r.body.masterId;
   });
   describe('PRD', () => {
-    it('AC-FR-017-04/06/07 and AC-FR-020-06: canonical discovery, initial master and protected cookie', async () => {
+    it('AC-FR-002-01, D-031: canonical discovery, initial master and protected cookie', async () => {
       const d = await request(app)
         .post(path + '/context-options')
         .send({ email, password });
@@ -79,7 +56,7 @@ describe('FEAT-002 contextual sessions HTTP', () => {
         expect(r.headers['set-cookie'][0]).toContain(flag);
       expect((await access(r.body.accessToken)).status).toBe(200);
     });
-    it('AC-FR-020-03: logout revokes access and refresh and clears cookie', async () => {
+    it('AC-FR-002-03, D-031: logout revokes access and refresh and clears cookie', async () => {
       const r = await create();
       const out = await request(app)
         .delete(path + '/sessions/current')
@@ -90,7 +67,7 @@ describe('FEAT-002 contextual sessions HTTP', () => {
       expect((await access(r.body.accessToken)).status).toBe(401);
       expect((await refresh(cookie(r))).status).toBe(401);
     });
-    it('AC-FR-020-04: rotate refresh; reuse revokes family', async () => {
+    it('AC-FR-002-03: rotate refresh; reuse revokes family', async () => {
       const r = await create(),
         next = await refresh(cookie(r));
       expect(next.status).toBe(200);
@@ -100,7 +77,7 @@ describe('FEAT-002 contextual sessions HTTP', () => {
     });
   });
   describe('EDGE CASES', () => {
-    it('AC-FR-017-02/09: bad credentials, invalid input and unavailable context', async () => {
+    it('AC-FR-002-03: bad credentials, invalid input and unavailable context', async () => {
       expect(
         (
           await request(app)
@@ -136,7 +113,7 @@ describe('FEAT-002 contextual sessions HTTP', () => {
         ).status
       ).toBe(403);
     });
-    it('AC-FR-020-04: concurrent refresh has one winner', async () => {
+    it('AC-FR-002-03: concurrent refresh has one winner', async () => {
       const r = await create();
       const results = await Promise.all([refresh(cookie(r)), refresh(cookie(r))]);
       expect(results.map(x => x.status).sort()).toEqual([200, 401]);
@@ -153,21 +130,16 @@ describe('FEAT-002 contextual sessions HTTP', () => {
     });
   });
   describe('REGRESSION', () => {
-    it('AC-FR-020-05: inactivation stops existing access', async () => {
+    it('AC-FR-002-03: inactivation stops existing access', async () => {
       const r = await create(),
         t = (await tenants.find(tenantId))!;
       t.tenantUserRolesMap.get(email)![0].deactivate();
       await tenants.update(tenantId, t);
       expect((await access(r.body.accessToken)).status).toBe(401);
     });
-    it('AC-FR-020-08: a restarted store rejects previously valid access and legacy JWT', async () => {
+    it('AC-FR-002-03: a restarted store rejects previously valid access and legacy JWT', async () => {
       const r = await create();
-      const restarted = new ContextualSessionService(
-        new MemoryAuthUserRepository(new AuthUserService()),
-        tenants,
-        'session-test-secret'
-      );
-      restarted.bind(tokens);
+      app = createApplication().http.getNativeServer();
       expect((await access(r.body.accessToken)).status).toBe(401);
       const legacy = jwt.sign(
         { email, masterId: tenantId, role: 'master' },
@@ -176,7 +148,7 @@ describe('FEAT-002 contextual sessions HTTP', () => {
       );
       expect((await access(legacy)).status).toBe(401);
     });
-    it('AC-FR-018-04: signed claims cannot substitute the stored contextual authority', async () => {
+    it('AC-FR-003-02/03: signed claims cannot substitute the stored contextual authority', async () => {
       const r = await create(),
         claims = jwt.decode(r.body.accessToken) as jwt.JwtPayload;
       const forged = jwt.sign(
@@ -185,7 +157,7 @@ describe('FEAT-002 contextual sessions HTTP', () => {
       );
       expect((await access(forged)).status).toBe(401);
     });
-    it('AC-FR-020-05: reactivation requires a new session instead of restoring old access', async () => {
+    it('AC-FR-002-03: reactivation requires a new session instead of restoring old access', async () => {
       const r = await create(),
         t = (await tenants.find(tenantId))!;
       t.tenantUserRolesMap.get(email)![0].deactivate();
@@ -195,7 +167,7 @@ describe('FEAT-002 contextual sessions HTTP', () => {
       expect((await access(r.body.accessToken)).status).toBe(401);
       expect((await refresh(cookie(r))).status).toBe(401);
     });
-    it('AC-FR-017-02: no eligible role means no organization option', async () => {
+    it('AC-FR-002-03: no eligible role means no organization option', async () => {
       const t = (await tenants.find(tenantId))!;
       t.tenantUserRolesMap.get(email)![0].deactivate();
       await tenants.update(tenantId, t);

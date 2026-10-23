@@ -1,52 +1,27 @@
 import request from 'supertest';
-import { PeopleService } from '@/modules/user-management/application/services/people.service';
-import { PeopleRoute } from '@/modules/user-management/interface/route/people.route';
-import { ExpressAdapter } from '@/modules/@shared/infraestructure/http/express.adapter';
-import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
-import initializeAuthUser from '@/main/setups/authentication-authorization-management/auth-user.setup';
-import TokenService from '@/modules/authentication-authorization-management/infrastructure/services/token.service';
 import { AuthUserService } from '@/modules/authentication-authorization-management/infrastructure/services/user-entity.service';
 import MemoryAuthUserRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/user.repository';
 import MemoryTenantRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/tenant.repository';
-import { TenantService } from '@/modules/authentication-authorization-management/domain/service/tenant.service';
-import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
 import AuthUser from '@/modules/authentication-authorization-management/domain/entity/user.entity';
 import Tenant from '@/modules/authentication-authorization-management/domain/entity/tenant.entity';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import { RoleUsers } from '@/modules/@shared/type/sharedTypes';
 
+process.env.JWT_SECRET = 'credential-test-secret';
+process.env.ENVIRONMENT = 'development';
+const { createApplication } = require('@/main/app') as typeof import('@/main/app');
+
 const password = 'Password123!';
 const email = (name: string) => name + '@credential.example';
-describe('REGRESSION — FEAT-002 FR-018 legacy credential authorization HTTP', () => {
+describe('REGRESSION — FEAT-002 FR-003 legacy credential authorization HTTP', () => {
   let app: any, users: MemoryAuthUserRepository, tenants: MemoryTenantRepository;
   let tenantId: string;
   beforeEach(async () => {
-    const database = new MemoryDatabase();
-    const adapter = new ExpressAdapter(database),
-      service = new AuthUserService();
-    users = new MemoryAuthUserRepository(service, [], database);
-    tenants = new MemoryTenantRepository([], database);
-    const tokens = new TokenService('credential-test-secret');
-    new PeopleRoute(
-      adapter,
-      new PeopleService(database, users, tenants, service, tokens)
-    ).routes();
-    initializeAuthUser(
-      adapter,
-      tokens,
-      tenants,
-      new TenantService(tenants),
-      service,
-      new PoliciesService(),
-      users,
-      {} as any,
-      {} as any,
-      {} as any,
-      {} as any,
-      {} as any,
-      false
-    );
-    app = adapter.getNativeServer();
+    const composition = createApplication();
+    app = composition.http.getNativeServer();
+    users = composition.authUserRepository;
+    tenants = composition.tenantRepository;
+    const service = new AuthUserService();
     const local = new Tenant({ id: new Id().value, cnpj: '12345678000111' });
     const foreign = new Tenant({ id: new Id().value, cnpj: '12345678000122' });
     tenantId = local.id;
@@ -96,7 +71,7 @@ describe('REGRESSION — FEAT-002 FR-018 legacy credential authorization HTTP', 
     return operation.set('Authorization', 'Bearer ' + access);
   }
   it.each(['get', 'patch', 'delete'])(
-    'AC-FR-018-01/04/05: %s hides foreign and missing credentials, even from master',
+    'AC-FR-003-01/03: %s hides foreign and missing credentials, even from master',
     async action => {
       const access = await token('master', 'master');
       const before = await users.find(email('foreign'));
@@ -113,7 +88,7 @@ describe('REGRESSION — FEAT-002 FR-018 legacy credential authorization HTTP', 
     }
   );
   it.each(['get', 'patch', 'delete'])(
-    'AC-FR-018-02/04: administrator %s cannot target a master or conceal its role',
+    'AC-FR-003-02: administrator %s cannot target a master or conceal its role',
     async action => {
       const access = await token('admin', 'administrator');
       for (const name of ['master', 'multi']) {
@@ -124,7 +99,7 @@ describe('REGRESSION — FEAT-002 FR-018 legacy credential authorization HTTP', 
       }
     }
   );
-  it('AC-FR-018-02/04: self-service cannot promote a student or administrator to master', async () => {
+  it('AC-FR-003-02: self-service cannot promote a student or administrator to master', async () => {
     for (const [name, role, desired] of [
       ['student', 'student', 'administrator'],
       ['admin', 'administrator', 'master'],
@@ -136,7 +111,7 @@ describe('REGRESSION — FEAT-002 FR-018 legacy credential authorization HTTP', 
       expect(await tenants.find(tenantId)).toEqual(before);
     }
   });
-  it('AC-FR-018-04: forged organization and role do not grant authority over a master', async () => {
+  it('AC-FR-003-02: forged organization and role do not grant authority over a master', async () => {
     const access = await token('admin', 'administrator');
     const before = await users.find(email('master'));
     const response = await request(app)
@@ -151,7 +126,7 @@ describe('REGRESSION — FEAT-002 FR-018 legacy credential authorization HTTP', 
     expect(response.status).toBe(400);
     expect(await users.find(email('master'))).toEqual(before);
   });
-  it('AC-FR-018-02: self password maintenance and normalized lookup remain available', async () => {
+  it('AC-FR-003-02: self password maintenance and normalized lookup remain available', async () => {
     const access = await token('student', 'student');
     expect((await operate('get', email('student').toUpperCase(), access)).status).toBe(
       200
@@ -163,7 +138,7 @@ describe('REGRESSION — FEAT-002 FR-018 legacy credential authorization HTTP', 
         ?.map(r => r.role)
     ).toEqual(['student']);
   });
-  it('AC-FR-018-02: student may read self but cannot read or change another participant', async () => {
+  it('AC-FR-003-02: student may read self but cannot read or change another participant', async () => {
     const access = await token('student', 'student');
     expect((await operate('get', email('student'), access)).body).toEqual({
       email: email('student'),
@@ -171,7 +146,7 @@ describe('REGRESSION — FEAT-002 FR-018 legacy credential authorization HTTP', 
     for (const action of ['get', 'patch', 'delete'])
       expect((await operate(action, email('other'), access)).status).toBe(403);
   });
-  it('AC-FR-018-01/02: authorized local credential operations remain available', async () => {
+  it('AC-FR-003-01/02: authorized local credential operations remain available', async () => {
     const access = await token('admin', 'administrator');
     expect((await operate('get', email('other'), access)).status).toBe(200);
     expect((await operate('patch', email('other'), access)).status).toBe(403); // D-027: password belongs to its holder.
