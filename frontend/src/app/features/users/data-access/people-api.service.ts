@@ -31,7 +31,9 @@ export type Person = {
   state: string;
   version: number;
 };
+export type DisplayReference = { id: string; displayName: string | null };
 export type Profile = ProfileInput & {
+  person: DisplayReference;
   id: string;
   personId: string;
   role: Role;
@@ -39,6 +41,7 @@ export type Profile = ProfileInput & {
   version: number;
 };
 export type Membership = {
+  person: DisplayReference;
   email: string;
   id: string;
   personId: string;

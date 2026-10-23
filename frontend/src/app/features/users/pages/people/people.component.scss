@@ -473,3 +473,36 @@ input[readonly] {
     margin: 1rem;
   }
 }
+
+.record-id {
+  display: block;
+}
+.actions-trigger {
+  min-width: 44px;
+}
+.actions-menu {
+  position: fixed;
+  position-area: block-end span-inline-start;
+  position-try-fallbacks: flip-block, flip-inline;
+  inset: auto;
+  margin: 0.35rem 0;
+  max-width: min(22rem, calc(100vw - 2rem));
+  padding: 0.4rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radii-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: 0 12px 32px #11182726;
+}
+.actions-menu:popover-open {
+  display: grid;
+  gap: 0.2rem;
+}
+.actions-menu button {
+  width: 100%;
+  text-align: left;
+  border-color: transparent;
+}
+.actions-menu button.destructive {
+  color: var(--color-error);
+}

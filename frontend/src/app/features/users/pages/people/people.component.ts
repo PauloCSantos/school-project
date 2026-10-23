@@ -77,6 +77,7 @@ const blank = (): Draft => ({
   paymentYear: 0,
   cnpj: '',
 });
+type ListingAction = { kind: 'complete' | 'edit' | 'change' | 'inactive'; label: string };
 type PendingWrite =
   | { kind: 'registration'; input: RegistrationInput; key: string }
   | { kind: 'master'; input: PersonInput & { email: string; creationMode: 'full' } }
@@ -151,6 +152,7 @@ export class PeopleComponent {
   private closedDraft: Draft | null = null;
   readonly step = signal(0);
   readonly action = signal<Membership | null>(null);
+  readonly openActions = signal<string | null>(null);
   readonly actionKind = signal<'inactive' | 'change'>('inactive');
   readonly labels = labels;
   readonly commonRoles: Exclude<Role, 'master'>[] = [
@@ -177,7 +179,7 @@ export class PeopleComponent {
       )
       .filter((m) => {
         const p = this.person(m.personId);
-        return [p?.name.fullName, m.email || p?.email, this.labels[m.role], m.id]
+        return [m.person.displayName, m.email || p?.email, this.labels[m.role], m.id, m.personId]
           .join(' ')
           .toLowerCase()
           .includes(this.search().toLowerCase());
@@ -214,6 +216,7 @@ export class PeopleComponent {
               ];
   constructor() {
     this.auth.contextChanged.pipe(takeUntilDestroyed(inject(DestroyRef))).subscribe(() => {
+      this.closeActions();
       this.requestGeneration++;
       this.loadVersion++;
       this.search.set('');
@@ -260,17 +263,24 @@ export class PeopleComponent {
       this.opener = document.activeElement as HTMLElement;
       this.focusedDialog = dialog;
       (
+        dialog.querySelector<HTMLElement>('[data-cancel-action]') ||
         dialog.querySelector<HTMLElement>(
           'input:not(:disabled),select:not(:disabled),textarea:not(:disabled)',
-        ) || dialog.querySelector<HTMLElement>('button:not(:disabled)')
+        ) ||
+        dialog.querySelector<HTMLElement>('button:not(:disabled)')
       )?.focus({ preventScroll: true });
     } else if (!dialog && this.focusedDialog) {
       this.focusedDialog = null;
-      (this.opener?.isConnected
+    }
+    if (!dialog && this.opener) {
+      const target = this.opener.isConnected
         ? this.opener
-        : this.element.nativeElement.querySelector<HTMLElement>('.list-head button')
-      )?.focus({ preventScroll: true });
-      this.opener = null;
+        : this.element.nativeElement.querySelector<HTMLElement>('.list-head button');
+      // A completed write may still be refreshing the row. Restore after it is enabled.
+      if (target && !target.matches(':disabled')) {
+        target.focus({ preventScroll: true });
+        this.opener = null;
+      }
     }
   }
   ngOnInit() {
@@ -287,6 +297,98 @@ export class PeopleComponent {
   }
   person(id: string) {
     return this.people().find((p) => p.id === id);
+  }
+  displayName(member: Membership): string {
+    return (
+      member.person.displayName ??
+      (member.state === 'pending' ? 'Cadastro pendente' : 'Nome indisponível')
+    );
+  }
+  actionLabel(member: Membership): string {
+    return `${this.displayName(member)} · ${member.personId} · ${labels[member.role]}`;
+  }
+  availableActions(member: Membership): ListingAction[] {
+    const ownMember = member.role === this.auth.context()?.role && member.email === this.ownEmail();
+    if (
+      this.own
+        ? !ownMember
+        : !this.manager() || (member.role === 'master' && this.auth.context()?.role !== 'master')
+    )
+      return [];
+    const actions: ListingAction[] = [];
+    if (!this.own && this.manager() && member.role !== 'master' && member.state !== 'active')
+      actions.push({
+        kind: 'complete',
+        label: member.state === 'inactive' ? 'Reativar vínculo' : 'Completar cadastro',
+      });
+    if (this.person(member.personId) || member.role === 'master')
+      actions.push({
+        kind: 'edit',
+        label:
+          this.own && member.role === 'master' && !this.person(member.personId)
+            ? 'Completar meu perfil'
+            : 'Editar perfil',
+      });
+    if (!this.own && member.role !== 'master') {
+      actions.push({ kind: 'change', label: 'Alterar vínculo' });
+      if (member.state !== 'inactive')
+        actions.push({ kind: 'inactive', label: 'Inativar vínculo' });
+    }
+    return actions;
+  }
+  actionsToggle(member: Membership, event: Event) {
+    const menu = event.target as HTMLElement;
+    if (menu.matches(':popover-open')) this.openActions.set(member.id);
+    else if (this.openActions() === member.id) this.openActions.set(null);
+  }
+  private closeActions(returnFocus = false) {
+    const menu = this.element.nativeElement.querySelector?.<HTMLElement>('[popover]:popover-open');
+    if (!menu) {
+      this.openActions.set(null);
+      return;
+    }
+    menu.hidePopover();
+    if (returnFocus)
+      this.element.nativeElement
+        .querySelector<HTMLElement>(`[popovertarget="${menu.id}"]`)
+        ?.focus();
+    this.openActions.set(null);
+  }
+  actionsKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      this.closeActions(true);
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const buttons = [
+      ...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>(
+        'button:not(:disabled)',
+      ),
+    ];
+    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const index =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? buttons.length - 1
+          : (current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+    buttons[index]?.focus();
+  }
+  runAction(member: Membership, kind: ListingAction['kind']) {
+    if (
+      this.loading() ||
+      this.pendingRecovery() ||
+      this.busy() ||
+      !this.availableActions(member).some((action) => action.kind === kind)
+    )
+      return;
+    this.closeActions(true);
+    if (kind === 'complete') void this.completeMember(member);
+    else if (kind === 'edit') void this.editMember(member);
+    else this.requestAction(member, kind);
   }
   async load() {
     const generation = this.requestGeneration,
@@ -940,6 +1042,10 @@ export class PeopleComponent {
     }
   }
   @HostListener('document:keydown.escape') escape() {
+    if (this.element.nativeElement.querySelector?.('[popover]:popover-open')) {
+      this.closeActions(true);
+      return;
+    }
     this.close();
     this.action.set(null);
   }

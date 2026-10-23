@@ -3,7 +3,13 @@ import { DestroyRef, ElementRef, Injector, runInInjectionContext, signal } from 
 import { ActivatedRoute, Router } from '@angular/router';
 import { of, Subject, throwError } from 'rxjs';
 import { TestBed } from '@angular/core/testing';
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideRouter } from '@angular/router';
+import { LoginComponent } from '../../../auth/login/login.component';
+import { API_BASE_URL } from '../../../../core/tokens/api-base-url.token';
+import { authInterceptor } from '../../../../core/interceptors/auth.interceptor';
+import { apiErrorInterceptor } from '../../../../core/interceptors/api-error.interceptor';
 import { PeopleComponent } from './people.component';
 import {
   PeopleApi,
@@ -33,6 +39,7 @@ const person: Person = {
   },
 };
 const profile: Profile = {
+  person: { id: 'person', displayName: 'Ana Martins' },
   id: 'profile',
   personId: 'person',
   role: 'teacher',
@@ -43,6 +50,7 @@ const profile: Profile = {
   salary: { amount: 5000, currency: 'BRL' },
 };
 const member: Membership = {
+  person: { id: 'person', displayName: 'Ana Martins' },
   id: 'membership',
   email: person.email,
   personId: 'person',
@@ -604,5 +612,320 @@ describe('FEAT-003 approved record-modal DOM', () => {
     expect(fixture.nativeElement.querySelector('.own-editor')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('input[name=newPassword]')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('input[name=initialPassword]')).toBeNull();
+  });
+});
+
+describe('REGRESSION — FEAT-003 FR-015 and listing actions HTTP integration', () => {
+  const origin = 'http://people-api.test';
+  const personId = '11111111-1111-4111-8111-111111111111';
+  const membershipId = '22222222-2222-4222-8222-222222222222';
+  const participant = {
+    ...member,
+    id: membershipId,
+    personId,
+    person: { id: personId, displayName: 'Ana Martins' as string | null },
+    state: 'active',
+  };
+  const completePerson = { ...person, id: personId };
+  let http: HttpTestingController;
+  let auth: AuthService;
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
+      imports: [PeopleComponent],
+      providers: [
+        provideRouter([{ path: 'login', component: LoginComponent }]),
+        provideHttpClient(withInterceptors([apiErrorInterceptor, authInterceptor])),
+        provideHttpClientTesting(),
+        { provide: API_BASE_URL, useValue: origin },
+      ],
+    }).compileComponents();
+    http = TestBed.inject(HttpTestingController);
+    auth = TestBed.inject(AuthService);
+    auth.setSession({
+      accessToken: 'x.' + btoa(JSON.stringify({ email: participant.email })) + '.x',
+      expiresIn: 900,
+      context: { role: 'administrator', organizationId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' },
+    });
+  });
+  afterEach(() => http.verify());
+  async function load(members = [participant], people: Person[] = [completePerson]) {
+    const fixture = TestBed.createComponent(PeopleComponent);
+    fixture.detectChanges();
+    for (const [path, data] of [
+      ['people', people],
+      ['memberships', members],
+    ] as const) {
+      const request = http.expectOne((r) => r.url === origin + '/api/v1/' + path);
+      expect(request.request.method).toBe('GET');
+      expect(request.request.headers.get('Authorization')).toBe('Bearer ' + auth.getToken());
+      expect(request.request.params.get('page[size]')).toBe('100');
+      expect(request.request.params.has('page[after]')).toBeFalse();
+      request.flush({ data, page: { next: null } });
+    }
+    await fixture.whenStable();
+    fixture.detectChanges();
+    return fixture;
+  }
+  it('AC-FR-015-03/04: reads the resource projection even without a full person and renders long HTML names as text with a secondary ID', async () => {
+    const name = '<img src=x onerror=alert(1)> ' + 'Nome completo longo '.repeat(12);
+    const fixture = await load(
+      [{ ...participant, person: { id: personId, displayName: name }, state: 'inactive' }],
+      [],
+    );
+    const row: HTMLElement = fixture.nativeElement.querySelector('.item');
+    expect(row.querySelector('strong')?.textContent).toBe(name);
+    expect(row.textContent).toContain(personId);
+    expect(row.querySelector('img')).toBeNull();
+    fixture.componentInstance.search.set('nome completo longo');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelectorAll('.item').length).toBe(1);
+    http.expectNone((r) => r.url.includes('/profiles/'));
+  });
+  it('AC-FR-015-03/04: distinguishes pending and unavailable names without substituting directory data', async () => {
+    const fixture = await load([
+      { ...participant, person: { id: personId, displayName: null }, state: 'pending' },
+      {
+        ...participant,
+        id: '33333333-3333-4333-8333-333333333333',
+        person: { id: personId, displayName: null },
+      },
+    ]);
+    const names = [...fixture.nativeElement.querySelectorAll('.item strong')].map(
+      (e: unknown) => (e as HTMLElement).textContent,
+    );
+    expect(names).toEqual(['Cadastro pendente', 'Nome indisponível']);
+    expect(fixture.nativeElement.textContent).toContain(participant.email);
+  });
+  it('listing-actions: hides unauthorized master actions and uses one neutral direct action or one disclosure for several', async () => {
+    const fixture = await load([
+      participant,
+      { ...participant, id: '33333333-3333-4333-8333-333333333333', role: 'master' },
+    ]);
+    let rows: HTMLElement[] = [...fixture.nativeElement.querySelectorAll('.item')];
+    expect(rows[0].querySelectorAll('.actions-trigger').length).toBe(1);
+    expect(rows[0].querySelectorAll('.row > button').length).toBe(1);
+    expect(rows[1].querySelectorAll('button').length).toBe(0);
+    auth.context.set({ role: 'master', organizationId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
+    fixture.detectChanges();
+    rows = [...fixture.nativeElement.querySelectorAll('.item')];
+    expect(rows[1].querySelectorAll('button').length).toBe(1);
+    expect(rows[1].querySelector('button')?.textContent).toContain('Editar perfil');
+    expect(rows[1].querySelector('.primary')).toBeNull();
+  });
+  it('listing-actions/D-046: disclosure supports keyboard, Escape, explicit confirmation and return to its trigger', async () => {
+    const fixture = await load();
+    const trigger = fixture.nativeElement.querySelector('.actions-trigger') as HTMLButtonElement;
+    expect(trigger.getAttribute('aria-label')).toContain('Ana Martins');
+    expect(trigger.getAttribute('aria-label')).toContain(personId);
+    trigger.focus();
+    trigger.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const menu = fixture.nativeElement.querySelector('[popover]') as HTMLElement;
+    expect(menu.matches(':popover-open')).toBeTrue();
+    const options = [...menu.querySelectorAll<HTMLButtonElement>('button')];
+    options[0].focus();
+    options[0].dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+    );
+    expect(document.activeElement).toBe(options[1]);
+    menu.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+    fixture.detectChanges();
+    expect(menu.matches(':popover-open')).toBeFalse();
+    expect(document.activeElement).toBe(trigger);
+    trigger.click();
+    options.find((b) => b.textContent?.includes('Inativar vínculo'))!.click();
+    fixture.detectChanges();
+    expect(menu.matches(':popover-open')).toBeFalse();
+    const dialog = fixture.nativeElement.querySelector('[role=dialog]') as HTMLElement;
+    expect(dialog.textContent).toContain('Ana Martins');
+    expect(dialog.textContent).toContain(personId);
+    expect(document.activeElement?.textContent).toContain('Cancelar');
+    (dialog.querySelector('textarea') as HTMLTextAreaElement).value = 'Encerramento local';
+    dialog.querySelector('textarea')!.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    [...dialog.querySelectorAll('button')]
+      .find((b) => b.textContent?.includes('Confirmar inativação'))!
+      .click();
+    const patch = http.expectOne(origin + '/api/v1/memberships/' + membershipId);
+    expect(patch.request.method).toBe('PATCH');
+    expect(patch.request.headers.get('If-Match')).toBe('"2"');
+    expect(patch.request.headers.get('Content-Type')).toBe('application/merge-patch+json');
+    expect(patch.request.body).toEqual({ state: 'inactive', reason: 'Encerramento local' });
+    patch.flush({ data: { ...participant, state: 'inactive', version: 3 }, meta: { version: 3 } });
+    await fixture.whenStable();
+    http
+      .expectOne((r) => r.url === origin + '/api/v1/people')
+      .flush({ data: [completePerson], page: { next: null } });
+    http
+      .expectOne((r) => r.url === origin + '/api/v1/memberships')
+      .flush({ data: [{ ...participant, state: 'inactive', version: 3 }], page: { next: null } });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[role=dialog]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+  it('AC-FR-015-05: follows opaque cursors, keeps homonyms distinct and refreshes current names', async () => {
+    const fixture = TestBed.createComponent(PeopleComponent);
+    fixture.detectChanges();
+    http
+      .expectOne((r) => r.url === origin + '/api/v1/people')
+      .flush({ data: [], page: { next: null } });
+    http
+      .expectOne((r) => r.url === origin + '/api/v1/memberships')
+      .flush({ data: [participant], page: { next: 'opaque-A-next' } });
+    const next = http.expectOne((r) => r.url === origin + '/api/v1/memberships');
+    expect(next.request.params.get('page[after]')).toBe('opaque-A-next');
+    expect(next.request.params.get('page[size]')).toBe('100');
+    const otherId = '44444444-4444-4444-8444-444444444444';
+    const other = {
+      ...participant,
+      id: '55555555-5555-4555-8555-555555555555',
+      personId: otherId,
+      person: { id: otherId, displayName: 'Ana Martins' },
+      email: 'homonima@example.test',
+    };
+    next.flush({ data: [other], page: { next: null } });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelectorAll('.item').length).toBe(2);
+    expect(fixture.nativeElement.textContent).toContain(personId);
+    expect(fixture.nativeElement.textContent).toContain(otherId);
+    const refresh = fixture.componentInstance.load();
+    http
+      .expectOne((r) => r.url === origin + '/api/v1/people')
+      .flush({ data: [], page: { next: null } });
+    http
+      .expectOne((r) => r.url === origin + '/api/v1/memberships')
+      .flush({
+        data: [{ ...participant, person: { id: personId, displayName: 'Ana Renomeada' } }, other],
+        page: { next: null },
+      });
+    await refresh;
+    fixture.detectChanges();
+    const rows: HTMLElement[] = [...fixture.nativeElement.querySelectorAll('.item')];
+    expect(rows[0].querySelector('strong')?.textContent).toBe('Ana Renomeada');
+    expect(rows[1].querySelector('strong')?.textContent).toBe('Ana Martins');
+  });
+  it('AC-FR-004-08/AC-FR-015-06: edits the fixed role using versioned write DTOs without sending enriched person labels', async () => {
+    const fixture = await load();
+    const c = fixture.componentInstance;
+    const enrichedProfile: Profile = {
+      ...profile,
+      id: '66666666-6666-4666-8666-666666666666',
+      personId,
+      person: participant.person,
+    };
+    const editing = c.editMember(participant);
+    http
+      .expectOne((r) => r.url === origin + '/api/v1/profiles/teacher')
+      .flush({ data: [enrichedProfile], page: { next: null } });
+    await Promise.resolve();
+    http
+      .expectOne(origin + '/api/v1/people/' + personId)
+      .flush({ data: completePerson, meta: { version: 1 } });
+    http
+      .expectOne(origin + '/api/v1/profiles/teacher/' + enrichedProfile.id)
+      .flush({ data: enrichedProfile, meta: { version: 1 } });
+    await editing;
+    c.draft.academicTitle = 'Doutorado';
+    const saving = c.submit();
+    const patch = http.expectOne(origin + '/api/v1/profiles/teacher/' + enrichedProfile.id);
+    expect(patch.request.method).toBe('PATCH');
+    expect(patch.request.headers.get('Content-Type')).toBe('application/merge-patch+json');
+    expect(patch.request.headers.get('If-Match')).toBe('"1"');
+    expect(patch.request.body).toEqual({ academicTitle: 'Doutorado' });
+    patch.flush({
+      data: { ...enrichedProfile, academicTitle: 'Doutorado', version: 2 },
+      meta: { version: 2 },
+    });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    http
+      .expectOne((r) => r.url === origin + '/api/v1/people')
+      .flush({ data: [completePerson], page: { next: null } });
+    http
+      .expectOne((r) => r.url === origin + '/api/v1/memberships')
+      .flush({ data: [participant], page: { next: null } });
+    await saving;
+    expect(c.edit.state()).toBe('success');
+    expect(c.open()).toBeTrue();
+    http.expectNone((r) => r.method === 'PATCH' && r.url.includes('/people/'));
+  });
+  it('AC-FR-004-07/AC-FR-014-02: reactivation becomes pending before review and registration reuses the credential without labels or password', async () => {
+    const inactive = { ...participant, state: 'inactive' };
+    const fixture = await load([inactive]);
+    const c = fixture.componentInstance;
+    const completing = c.completeMember(inactive);
+    const transition = http.expectOne(origin + '/api/v1/memberships/' + membershipId);
+    expect(transition.request.body.state).toBe('pending');
+    expect(Object.keys(transition.request.body).sort()).toEqual(['reason', 'state']);
+    const pending = { ...inactive, state: 'pending', version: 3 };
+    transition.flush({ data: pending, meta: { version: 3 } });
+    await Promise.resolve();
+    const enrichedProfile = {
+      ...profile,
+      id: '66666666-6666-4666-8666-666666666666',
+      personId,
+      person: participant.person,
+    };
+    http
+      .expectOne((r) => r.url === origin + '/api/v1/profiles/teacher')
+      .flush({ data: [enrichedProfile], page: { next: null } });
+    await completing;
+    expect(c.completing()?.state).toBe('pending');
+    expect(c.writeMessage()).toContain('sem acesso');
+    const saving = c.submit();
+    const request = http.expectOne(origin + '/api/v1/people/registrations');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/);
+    expect(request.request.body.credential).toEqual({ email: participant.email });
+    expect(request.request.body.profile).toEqual({
+      graduation: 'Matemática',
+      academicTitle: 'Mestrado',
+      salary: { amount: 5000, currency: 'BRL' },
+    });
+    expect(Object.keys(request.request.body.person).sort()).toEqual([
+      'address',
+      'birthday',
+      'name',
+    ]);
+    request.flush({
+      data: {
+        personId,
+        membershipId,
+        profileId: enrichedProfile.id,
+        role: 'teacher',
+        state: 'active',
+      },
+      meta: { version: 4 },
+    });
+    await Promise.resolve();
+    http
+      .expectOne((r) => r.url === origin + '/api/v1/people')
+      .flush({ data: [completePerson], page: { next: null } });
+    http
+      .expectOne((r) => r.url === origin + '/api/v1/memberships')
+      .flush({ data: [{ ...participant, version: 4 }], page: { next: null } });
+    await saving;
+    expect(c.writeState()).toBe('success');
+    expect(c.open()).toBeTrue();
+  });
+  it('AC-FR-015-06: context expiration clears names, closes menus and ignores responses from the prior context', async () => {
+    const fixture = await load();
+    (fixture.nativeElement.querySelector('.actions-trigger') as HTMLButtonElement).click();
+    const reload = fixture.componentInstance.load();
+    const peopleRequest = http.expectOne((r) => r.url === origin + '/api/v1/people');
+    const membersRequest = http.expectOne((r) => r.url === origin + '/api/v1/memberships');
+    auth.expire();
+    await reload;
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.item')).toBeNull();
+    expect(fixture.nativeElement.querySelector(':popover-open')).toBeNull();
+    expect(peopleRequest.cancelled).toBeTrue();
+    expect(membersRequest.cancelled).toBeTrue();
+    expect(fixture.nativeElement.textContent).not.toContain('Ana Martins');
   });
 });

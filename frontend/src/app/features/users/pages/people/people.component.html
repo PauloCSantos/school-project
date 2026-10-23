@@ -78,7 +78,7 @@
     @for (member of items(); track member.id) {
       <div class="item">
         <div>
-          <strong>{{ person(member.personId)?.name?.fullName || 'Cadastro pendente' }}</strong>
+          <strong>{{ displayName(member) }}</strong>
           <p class="muted">
             {{ labels[member.role] }} ·
             {{
@@ -89,40 +89,56 @@
                   : 'inativo'
             }}
           </p>
-          <small>{{ member.email || person(member.personId)?.email }}</small>
+          <small>{{ member.email }}</small>
+          <small class="record-id muted">ID: {{ member.personId }}</small>
         </div>
-        <div class="row">
-          @if (member.state !== 'active' && manager() && member.role !== 'master') {
-            <button type="button" (click)="completeMember(member)" [disabled]="loading()">
-              {{ member.state === 'inactive' ? 'Reativar vínculo' : 'Completar cadastro' }}
-            </button>
-          }
-          @if (person(member.personId) || member.role === 'master') {
+        @let actions = availableActions(member);
+        @if (actions.length === 1) {
+          <div class="row">
             <button
               type="button"
-              (click)="editMember(member)"
-              [disabled]="
-                loading() || (!own && member.role === 'master' && auth.context()?.role !== 'master')
-              "
+              (click)="runAction(member, actions[0].kind)"
+              [attr.aria-label]="actions[0].label + ': ' + actionLabel(member)"
+              [disabled]="loading() || pendingRecovery() || busy()"
             >
-              {{
-                own && member.role === 'master' && !person(member.personId)
-                  ? 'Completar meu perfil'
-                  : 'Editar perfil'
-              }}
+              {{ actions[0].label }}
             </button>
-          }
-          @if (!own && member.role !== 'master') {
-            <button type="button" (click)="requestAction(member, 'change')">Alterar vínculo</button
-            ><button
+          </div>
+        } @else if (actions.length > 1) {
+          <div class="row">
+            <button
               type="button"
-              (click)="requestAction(member, 'inactive')"
-              [disabled]="member.state === 'inactive'"
+              class="actions-trigger"
+              [attr.popovertarget]="'actions-' + member.id"
+              [attr.aria-controls]="'actions-' + member.id"
+              aria-haspopup="menu"
+              [attr.aria-expanded]="openActions() === member.id"
+              [attr.aria-label]="'Ações para ' + actionLabel(member)"
+              [disabled]="loading() || pendingRecovery() || busy()"
+            >⋯</button>
+            <div
+              popover="auto"
+              class="actions-menu"
+              role="menu"
+              [id]="'actions-' + member.id"
+              [attr.aria-label]="'Ações para ' + actionLabel(member)"
+              (toggle)="actionsToggle(member, $event)"
+              (keydown)="actionsKeydown($event)"
             >
-              Inativar vínculo
-            </button>
-          }
-        </div>
+              @for (option of actions; track option.kind) {
+                <button
+                  type="button"
+                  role="menuitem"
+                  [attr.autofocus]="$first ? '' : null"
+                  (click)="runAction(member, option.kind)"
+                  [class.destructive]="option.kind === 'inactive'"
+                >
+                  {{ option.label }}
+                </button>
+              }
+            </div>
+          </div>
+        }
       </div>
     }
   </section>
@@ -533,6 +549,10 @@
       <h3 id="action-title">
         {{ actionKind() === 'inactive' ? 'Confirmar inativação' : 'Alterar vínculo' }}
       </h3>
+      <p>
+        <strong>{{ displayName(member) }}</strong> · ID: {{ member.personId }} ·
+        {{ labels[member.role] }} · {{ auth.context()?.organizationId }}
+      </p>
       <p>O histórico pertinente será preservado. O papel não muda na edição do perfil.</p>
       @if (actionKind() === 'change') {
         <label class="field"
@@ -570,7 +590,7 @@
           {{
             actionKind() === 'inactive' ? 'Confirmar inativação' : 'Adicionar novo papel'
           }}</button
-        ><button type="button" (click)="action.set(null)">Cancelar</button>
+        ><button type="button" data-cancel-action (click)="action.set(null)">Cancelar</button>
       </div>
     </section>
   </div>

@@ -21,6 +21,7 @@ const person: Person = {
   version: 1,
 };
 const profile: Profile = {
+  person: { id: 'person', displayName: 'Ana Martins' },
   id: 'profile',
   personId: 'person',
   role: 'teacher',
