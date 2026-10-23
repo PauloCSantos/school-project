@@ -1,3 +1,4 @@
+import { DisplayReferenceService } from '@/modules/@shared/application/services/display-reference.service';
 import initializeAcademicView from './setups/academic-view/academic-view.setup';
 import MemoryNoteRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/note.repository';
 import MemoryAttendanceRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/attendance.repository';
@@ -125,12 +126,14 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     userService
   );
 
+  const displayReferences = new DisplayReferenceService(database);
   const people = new PeopleService(
     database,
     authUserRepository,
     tenantRepository,
     authUserService,
-    tokenService
+    tokenService,
+    displayReferences
   );
   new PeopleRoute(expressHttp, people).routes();
   initializeUserMaster(

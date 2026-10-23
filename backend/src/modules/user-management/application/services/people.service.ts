@@ -1,3 +1,7 @@
+import {
+  DisplayReference,
+  DisplayReferenceService,
+} from '@/modules/@shared/application/services/display-reference.service';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import Name from '../../domain/@shared/value-object/name.value-object';
 import Address from '../../domain/@shared/value-object/address.value-object';
@@ -64,6 +68,7 @@ export type PersonView = Omit<UserMapperProps, 'birthday'> & {
   version: number;
 };
 export type ProfileView = ProfileInput & {
+  person: DisplayReference;
   id: string;
   personId: string;
   role: RoleUsers;
@@ -71,6 +76,7 @@ export type ProfileView = ProfileInput & {
   version: number;
 };
 export type MembershipView = {
+  person: DisplayReference;
   email: string;
   id: string;
   personId: string;
@@ -80,7 +86,7 @@ export type MembershipView = {
   endedAt: string | null;
   version: number;
 };
-type MembershipRecord = MembershipView & {
+type MembershipRecord = Omit<MembershipView, 'person'> & {
   organizationId: string;
   email: string;
   reason?: string;
@@ -248,7 +254,8 @@ export class PeopleService {
     private readonly credentials: AuthUserGateway,
     private readonly tenants: TenantGateway,
     private readonly passwords: AuthUserServiceInterface,
-    private readonly tokens: TokenService
+    private readonly tokens: TokenService,
+    private readonly display = new DisplayReferenceService(database)
   ) {}
   private people() {
     return this.database.collection('people', () => new Map<string, UserMapperProps>());
@@ -387,6 +394,7 @@ export class PeopleService {
     return {
       ...rest,
       personId: userId,
+      person: this.display.person(userId),
       role,
       ...(academicDegrees !== undefined ? { academicTitle: academicDegrees } : {}),
       ...(salary
@@ -405,7 +413,7 @@ export class PeopleService {
   }
   private membershipView(m: MembershipRecord): MembershipView {
     const { organizationId: _organizationId, reason: _reason, ...view } = m;
-    return structuredClone(view);
+    return { ...structuredClone(view), person: this.display.person(m.personId) };
   }
   private envelope<T>(data: T, version: number): Envelope<T> {
     return { data, meta: { version } };
@@ -630,13 +638,15 @@ export class PeopleService {
     if (!roles.includes(role)) fail(400, 'BAD_REQUEST', 'Papel inválido.');
     if (t.role === 'administrator' && role === 'master')
       fail(403, 'FORBIDDEN', 'Cadastro master protegido.');
-    const p = this.profileView(role, t.masterId, id);
+    const stored = this.profiles(role, t.masterId).get(id);
+    if (!stored) return fail(404, 'NOT_FOUND', 'Recurso não encontrado.');
     if (
       !(await this.members(t)).some(
-        m => m.personId === p.personId && m.role === role && this.visible(m, t)
+        m => m.personId === stored.userId && m.role === role && this.visible(m, t)
       )
     )
       fail(404, 'NOT_FOUND', 'Recurso não encontrado.');
+    const p = this.profileView(role, t.masterId, id);
     return this.envelope(p, p.version);
   }
   async getMembership(raw: string, id: string) {
