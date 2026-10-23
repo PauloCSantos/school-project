@@ -37,7 +37,10 @@ export class ExpressAdapter implements HttpServer {
     this.app.use((error: unknown, req: Request, res: Response, next: NextFunction) => {
       if (
         !this.isSessionOperation(req) &&
-        !/^\/api\/v1\/(subjects|curricula|lessons|schedules|evaluations|grades|attendance-occurrences)(?:\/|$)/i.test(req.path)
+        !this.isPeopleOperation(req) &&
+        !/^\/api\/v1\/(subjects|curricula|lessons|schedules|evaluations|grades|attendance-occurrences)(?:\/|$)/i.test(
+          req.path
+        )
       )
         return next(error);
       const badRequest =
@@ -63,6 +66,10 @@ export class ExpressAdapter implements HttpServer {
         ].includes(path)) ||
       (req.method === 'DELETE' && path === '/api/v1/auth/sessions/current')
     );
+  }
+
+  private isPeopleOperation(req: Request): boolean {
+    return /^\/api\/v1\/(people|memberships|profiles)(?:\/|$)/i.test(req.path);
   }
 
   private sessionFailure(res: Response, status: 400 | 500): void {
@@ -154,7 +161,8 @@ export class ExpressAdapter implements HttpServer {
           else res.status(response.statusCode).json(response.body);
         })
         .catch(() => {
-          if (this.isSessionOperation(req)) this.sessionFailure(res, 500);
+          if (this.isSessionOperation(req) || this.isPeopleOperation(req))
+            this.sessionFailure(res, 500);
           else res.status(500).json({ message: 'Internal server error' });
         });
     };
