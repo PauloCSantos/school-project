@@ -14,6 +14,8 @@ const lesson: Lesson = {
   durationMinutes: 50,
   semester: 2,
   teacherId: 't',
+  teacher: { id: 't', displayName: null },
+  students: ['a', 'b'].map((id) => ({ id, displayName: null })),
   subjectId: 's',
   state: 'active',
   version: 1,

@@ -2,6 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { EMPTY, expand, reduce } from 'rxjs';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
+import { DisplayReference } from '../users/data-access/people-api.service';
 export type LessonEvaluation = { id: string; teacher: string; lesson: string; version?: number };
 export type MeetingWrite = { weekday: string; startTime: string };
 export type Meeting = MeetingWrite & { id: string };
@@ -20,6 +21,8 @@ export type Lesson = Omit<LessonWrite, 'studentIds' | 'meetings'> & {
   state: 'active' | 'inactive';
   version: number;
   studentIds: string[];
+  teacher: DisplayReference;
+  students: DisplayReference[];
   meetings: Meeting[];
 };
 export type Envelope<T> = { data: T; meta: { version: number } };
@@ -53,12 +56,12 @@ export class LessonsApi {
     return this.http.get<Envelope<Lesson>>(this.base + '/' + id);
   }
   create(body: LessonWrite, key: string) {
-    return this.http.post<Envelope<Lesson>>(this.base, body, {
+    return this.http.post<Envelope<Lesson>>(this.base, this.writeBody(body, true), {
       headers: { 'Idempotency-Key': key },
     });
   }
   patch(id: string, body: Partial<LessonPatch>, version: number) {
-    return this.http.patch<Envelope<Lesson>>(this.base + '/' + id, body, {
+    return this.http.patch<Envelope<Lesson>>(this.base + '/' + id, this.writeBody(body), {
       headers: { 'If-Match': '"' + version + '"', 'Content-Type': 'application/merge-patch+json' },
     });
   }
@@ -80,6 +83,26 @@ export class LessonsApi {
     return this.http.delete<void>(
       this.base + '/' + id + '/meetings/' + meeting,
       this.headers(version),
+    );
+  }
+  private writeBody(body: Partial<LessonWrite>, create = false): Partial<LessonWrite> {
+    const fields: (keyof LessonWrite)[] = [
+      'name',
+      'durationMinutes',
+      'semester',
+      'teacherId',
+      'subjectId',
+      ...(create ? (['studentIds', 'meetings'] as const) : []),
+    ];
+    return Object.fromEntries(
+      fields
+        .filter((key) => body[key] !== undefined)
+        .map((key) => [
+          key,
+          key === 'meetings'
+            ? body.meetings?.map(({ weekday, startTime }) => ({ weekday, startTime }))
+            : body[key],
+        ]),
     );
   }
   private headers(version: number) {

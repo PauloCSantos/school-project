@@ -56,7 +56,7 @@
           <strong>{{ item.name }}</strong>
           <p>
             {{ subject(item.subjectId)?.name || item.subjectId }} · Professor:
-            {{ name(item.teacherId) }}
+            {{ displayName(item.teacher) }}<small class="muted">{{ item.teacherId }}</small>
           </p>
           <small class="muted"
             >{{ item.id }} · {{ item.state === 'active' ? 'Ativa' : 'Inativa' }} ·
@@ -73,18 +73,25 @@
             <p class="muted">{{ item.studentIds.length }} aluno(s)</p>
           }
         </div>
-        @if (writer()) {
+        @let actions = availableActions(item);
+        @if (actions.length === 1) {
+          <div class="row"><button type="button" (click)="runAction(actions[0].mode, item)"
+            [attr.aria-label]="actions[0].label + ': ' + actionLabel(item)"
+            [disabled]="loading() || modalLoading() || !!pending()">{{ actions[0].label }}</button></div>
+        } @else if (actions.length > 1) {
           <div class="row">
-            <button (click)="begin('edit', item)" [disabled]="loading() || !!pending()">
-              Editar <span class="sr-only">{{ item.name }}</span></button
-            ><button (click)="begin('relations', item)" [disabled]="loading() || !!pending()">
-              Alunos e encontros <span class="sr-only">de {{ item.name }}</span>
-            </button>
-            @if (manager() && item.state === 'active') {
-              <button (click)="begin('deactivate', item)" [disabled]="loading() || !!pending()">
-                Desativar <span class="sr-only">{{ item.name }}</span>
-              </button>
-            }
+            <button type="button" class="actions-trigger" [attr.popovertarget]="'lesson-actions-' + item.id"
+              [attr.aria-controls]="'lesson-actions-' + item.id" aria-haspopup="menu"
+              [attr.aria-expanded]="openActions() === item.id" [attr.aria-label]="'Ações para ' + actionLabel(item)"
+              [disabled]="loading() || modalLoading() || !!pending()">⋯</button>
+            <div popover="auto" class="actions-menu" role="menu" [id]="'lesson-actions-' + item.id"
+              [attr.aria-label]="'Ações para ' + actionLabel(item)" (toggle)="actionsToggle(item.id, $event)"
+              (keydown)="actionsKeydown($event)">
+              @for (action of actions; track action.mode) {
+                <button type="button" role="menuitem" [attr.autofocus]="$first ? '' : null"
+                  [class.danger]="action.mode === 'deactivate'" (click)="runAction(action.mode, item)">{{ action.label }}</button>
+              }
+            </div>
           </div>
         }
       </article>
@@ -165,7 +172,7 @@
                 </select>
                 @if (!manager()) {
                   <small
-                    >Responsável: {{ draft.teacherId || 'Perfil próprio indisponível' }}. A criação
+                    >Responsável: {{ draft.teacherId ? name(draft.teacherId) : 'Perfil próprio indisponível' }}. A criação
                     mantém sua própria atuação.</small
                   >
                 }
@@ -266,7 +273,7 @@
                 <span
                   >{{ name(id) }}<small>{{ id }}</small></span
                 ><button (click)="student(id, false)">
-                  Remover aluno <span class="sr-only">{{ id }}</span>
+                  Remover aluno <span class="sr-only">{{ name(id) }} · {{ id }}</span>
                 </button>
               </li>
             } @empty {
@@ -319,7 +326,7 @@
       @if (mode === 'deactivate') {
         <p>A desativação preserva os registros acadêmicos e as relações existentes.</p>
         <div class="actions">
-          <button (click)="close()">Cancelar</button
+          <button data-cancel-action (click)="close()">Cancelar</button
           ><button class="danger" (click)="deactivate()" [disabled]="locked() || !record">
             Confirmar desativação
           </button>
@@ -328,7 +335,7 @@
       @if (state() === 'verified' && pending()?.record) {
         <p class="banner">
           Base vigente: {{ pending()?.record?.name }} · Versão {{ pending()?.record?.version }} ·
-          Professor {{ pending()?.record?.teacherId }}
+          Professor {{ displayName(pending()?.record?.teacher) }} · {{ pending()?.record?.teacherId }}
         </p>
       }
       @if (

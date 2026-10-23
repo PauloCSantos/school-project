@@ -15,7 +15,12 @@ import { firstValueFrom, forkJoin, of, Observable } from 'rxjs';
 import { AuthService } from '../../core/services/auth.service';
 import { ApiError } from '../../core/interceptors/api-error.interceptor';
 import { AcademicApi, Subject } from '../academic-structure/academic-api.service';
-import { PeopleApi, Person, Profile, Membership } from '../users/data-access/people-api.service';
+import {
+  PeopleApi,
+  Profile,
+  Membership,
+  DisplayReference,
+} from '../users/data-access/people-api.service';
 import {
   Lesson,
   LessonWrite,
@@ -25,6 +30,7 @@ import {
   LessonsApi,
 } from './lessons-api.service';
 type Mode = 'create' | 'edit' | 'relations' | 'deactivate';
+type ListingAction = { mode: Exclude<Mode, 'create'>; label: string };
 type State = 'ready' | 'saving' | 'unknown' | 'checking' | 'conflict' | 'verified' | 'success';
 type Pending = {
   mode: Mode | 'student' | 'addMeeting' | 'removeMeeting';
@@ -67,13 +73,13 @@ export class LessonsComponent {
   readonly evaluations = signal<LessonEvaluation[]>([]);
   readonly subjects = signal<Subject[]>([]);
   readonly profiles = signal<Profile[]>([]);
-  readonly people = signal<Person[]>([]);
   readonly members = signal<Membership[]>([]);
   readonly loading = signal(false);
   readonly modalLoading = signal(false);
   readonly error = signal('');
   readonly message = signal('');
   readonly open = signal(false);
+  readonly openActions = signal<string | null>(null);
   readonly state = signal<State>('ready');
   readonly pending = signal<Pending | null>(null);
   readonly locked = computed(() => this.modalLoading() || this.state() !== 'ready');
@@ -101,6 +107,7 @@ export class LessonsComponent {
   private opener: HTMLElement | null = null;
   constructor() {
     this.auth.contextChanged.pipe(takeUntilDestroyed(inject(DestroyRef))).subscribe(() => {
+      this.closeActions();
       this.generation++;
       this.loadVersion++;
       this.modalVersion++;
@@ -108,7 +115,6 @@ export class LessonsComponent {
       this.evaluations.set([]);
       this.subjects.set([]);
       this.profiles.set([]);
-      this.people.set([]);
       this.members.set([]);
       this.open.set(false);
       this.pending.set(null);
@@ -138,9 +144,81 @@ export class LessonsComponent {
       [x.name, x.id].join(' ').toLocaleLowerCase().includes(this.search.toLocaleLowerCase()),
     );
   }
+  displayName(reference: DisplayReference | undefined) {
+    return reference?.displayName || 'Nome indisponível';
+  }
   name(id: string) {
-    const p = this.profiles().find((x) => x.id === id);
-    return this.people().find((x) => x.id === p?.personId)?.name.fullName || id;
+    const lesson =
+      this.record?.teacherId === id || this.record?.studentIds.includes(id)
+        ? this.record
+        : this.lessons().find((item) => item.teacherId === id || item.studentIds.includes(id));
+    if (lesson)
+      return this.displayName(
+        lesson.teacherId === id
+          ? lesson.teacher
+          : lesson.students.find((student) => student.id === id),
+      );
+    return this.displayName(this.profiles().find((profile) => profile.id === id)?.person);
+  }
+  availableActions(item: Lesson): ListingAction[] {
+    if (!this.writer()) return [];
+    return [
+      { mode: 'edit', label: 'Editar' },
+      { mode: 'relations', label: 'Alunos e encontros' },
+      ...(this.manager() && item.state === 'active'
+        ? [{ mode: 'deactivate' as const, label: 'Desativar' }]
+        : []),
+    ];
+  }
+  actionLabel(item: Lesson) {
+    return item.name + ' · ' + item.id;
+  }
+  actionsToggle(id: string, event: Event) {
+    if ((event.target as HTMLElement).matches(':popover-open')) this.openActions.set(id);
+    else if (this.openActions() === id) this.openActions.set(null);
+  }
+  private closeActions(returnFocus = false) {
+    const menu = this.element.nativeElement.querySelector<HTMLElement>('[popover]:popover-open');
+    menu?.hidePopover();
+    if (menu && returnFocus)
+      this.element.nativeElement
+        .querySelector<HTMLElement>(`[popovertarget="${menu.id}"]`)
+        ?.focus();
+    this.openActions.set(null);
+  }
+  actionsKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      this.closeActions(true);
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const buttons = [
+      ...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>(
+        'button:not(:disabled)',
+      ),
+    ];
+    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const index =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? buttons.length - 1
+          : (current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+    buttons[index]?.focus();
+  }
+  runAction(mode: ListingAction['mode'], item: Lesson) {
+    if (
+      this.pending() ||
+      this.loading() ||
+      this.modalLoading() ||
+      !this.availableActions(item).some((action) => action.mode === mode)
+    )
+      return;
+    this.closeActions(true);
+    void this.begin(mode, item);
   }
   subject(id: string) {
     return this.subjects().find((x) => x.id === id);
@@ -179,7 +257,6 @@ export class LessonsComponent {
           subjects: this.academic.all<Subject>('subjects'),
           teachers: manager || teacher ? this.peopleApi.profiles('teacher') : of([] as Profile[]),
           students: manager ? this.peopleApi.profiles('student') : of([] as Profile[]),
-          people: manager ? this.peopleApi.people() : of([] as Person[]),
           members: manager ? this.peopleApi.memberships() : of([] as Membership[]),
         }),
       );
@@ -187,7 +264,6 @@ export class LessonsComponent {
       this.lessons.set(data.lessons);
       this.subjects.set(data.subjects);
       this.profiles.set([...data.teachers, ...data.students]);
-      this.people.set(data.people);
       this.members.set(data.members);
     } catch (e) {
       if (generation === this.generation && version === this.loadVersion) {
@@ -195,7 +271,6 @@ export class LessonsComponent {
         this.evaluations.set([]);
         this.subjects.set([]);
         this.profiles.set([]);
-        this.people.set([]);
         this.members.set([]);
         this.error.set(this.errorText(e));
       }
@@ -208,7 +283,8 @@ export class LessonsComponent {
       !this.writer() ||
       (mode === 'deactivate' && !this.manager()) ||
       this.pending() ||
-      this.loading()
+      this.loading() ||
+      this.modalLoading()
     )
       return;
     const generation = this.generation,
@@ -572,7 +648,8 @@ export class LessonsComponent {
     }
   }
   @HostListener('document:keydown.escape') escape() {
-    if (this.open()) this.close();
+    if (this.element.nativeElement.querySelector('[popover]:popover-open')) this.closeActions(true);
+    else if (this.open()) this.close();
   }
   ngAfterViewChecked() {
     const dialog = this.element.nativeElement.querySelector<HTMLElement>('[role="dialog"]');
@@ -580,13 +657,14 @@ export class LessonsComponent {
       this.opener = document.activeElement as HTMLElement;
       this.dialog = dialog;
       (
+        dialog.querySelector<HTMLElement>('[data-cancel-action]') ??
         dialog.querySelector<HTMLElement>('input:not(:disabled),select:not(:disabled)') ??
         dialog.querySelector<HTMLElement>('button:not(:disabled)') ??
         dialog
       ).focus({ preventScroll: true });
     } else if (!dialog && this.dialog) {
       this.dialog = null;
-      (this.opener?.isConnected
+      (this.opener?.isConnected && !this.opener.matches(':disabled')
         ? this.opener
         : this.element.nativeElement.querySelector<HTMLElement>('.refresh')
       )?.focus({ preventScroll: true });

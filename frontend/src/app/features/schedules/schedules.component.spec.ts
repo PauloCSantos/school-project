@@ -28,6 +28,8 @@ const lesson: Lesson = {
   name: 'Aula',
   subjectId: 'subject',
   teacherId: 'teacher',
+  teacher: { id: 'teacher', displayName: null },
+  students: ['student'].map((id) => ({ id, displayName: null })),
   semester: 2,
   durationMinutes: 50,
   meetings: [{ id: 'meeting', weekday: 'monday', startTime: '08:00' }],

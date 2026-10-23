@@ -89,4 +89,44 @@ describe('FEAT-005 canonical transport', () => {
       .flush([{ id: 'last' }]);
     expect(count).toBe(101);
   });
+  it('FR015 REGRESSION strips derived labels, state, versions and meeting IDs from enriched writes', () => {
+    const enriched: Lesson = {
+      id: '11111111-1111-4111-8111-111111111111',
+      name: 'Aula',
+      durationMinutes: 50,
+      semester: 1,
+      subjectId: '22222222-2222-4222-8222-222222222222',
+      teacherId: '33333333-3333-4333-8333-333333333333',
+      teacher: { id: '33333333-3333-4333-8333-333333333333', displayName: 'Ana' },
+      studentIds: [],
+      students: [],
+      state: 'active',
+      version: 1,
+      meetings: [
+        { id: '44444444-4444-4444-8444-444444444444', weekday: 'monday', startTime: '08:00' },
+      ],
+    };
+    api.create(enriched, '11111111-1111-4111-8111-111111111111').subscribe();
+    const create = http.expectOne('http://api/api/v1/lessons');
+    expect(create.request.body).toEqual({
+      name: 'Aula',
+      durationMinutes: 50,
+      semester: 1,
+      subjectId: enriched.subjectId,
+      teacherId: enriched.teacherId,
+      studentIds: [],
+      meetings: [{ weekday: 'monday', startTime: '08:00' }],
+    });
+    create.flush({ data: enriched, meta: { version: 1 } }, { status: 201, statusText: 'Created' });
+    api.patch(enriched.id, enriched, 1).subscribe();
+    const patch = http.expectOne('http://api/api/v1/lessons/' + enriched.id);
+    expect(patch.request.body).toEqual({
+      name: 'Aula',
+      durationMinutes: 50,
+      semester: 1,
+      subjectId: enriched.subjectId,
+      teacherId: enriched.teacherId,
+    });
+    patch.flush({ data: enriched, meta: { version: 1 } });
+  });
 });
