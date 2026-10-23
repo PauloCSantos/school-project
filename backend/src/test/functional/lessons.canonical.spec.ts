@@ -108,6 +108,167 @@ describe('FEAT-005 canonical lessons through app.ts', () => {
     expect(s.status).toBe(201);
     subjectId = s.body.data.id;
   });
+  // REGRESSION FR-015: use the canonical HTTP composition, not a directory mock.
+  it('AC-FR-015-01/02/04: create/detail/update project exact authorized profile names and refuse derived writes', async () => {
+    const secondStudent = await registration('second-student@example.test', 'student');
+    const created = await post('lessons', {
+      ...payload(),
+      studentIds: [secondStudent, studentId],
+    });
+    expect(created.status).toBe(201);
+    const id = created.body.data.id;
+    const references = [secondStudent, studentId].map(id => ({
+      id,
+      displayName: 'Ana Martins',
+    }));
+    expect(created.body.data.teacher).toEqual({
+      id: teacherId,
+      displayName: 'Ana Martins',
+    });
+    expect(created.body.data.students).toEqual(references);
+    expect(created.body.data.name).toBe('Matemática');
+    expect((await get('lessons/' + id)).body).toEqual(created.body);
+    const teacherView = await get('lessons/' + id, teacherToken);
+    expect(teacherView.body.data.students).toEqual(references);
+    const studentView = await get('lessons/' + id, studentToken);
+    expect(studentView.body.data.studentIds).toEqual([studentId]);
+    expect(studentView.body.data.students).toEqual([
+      { id: studentId, displayName: 'Ana Martins' },
+    ]);
+    expect(studentView.body.data.teacher).toEqual(created.body.data.teacher);
+    expect((await get('lessons', otherTeacherToken)).body.data).toEqual([]);
+    for (const access of [teacherToken, studentToken]) {
+      const directory = await get('people', access);
+      expect(directory.status).toBe(200);
+      expect(directory.body.data).toHaveLength(1);
+    }
+    for (const derived of [
+      { teacher: created.body.data.teacher },
+      { students: references },
+    ]) {
+      expect((await post('lessons', { ...payload(), ...derived })).status).toBe(400);
+      expect((await patch(id, derived)).status).toBe(400);
+    }
+    const changed = await patch(id, { teacherId: otherTeacherId });
+    expect(changed.status).toBe(200);
+    expect(changed.body.data.teacher).toEqual({
+      id: otherTeacherId,
+      displayName: 'Ana Martins',
+    });
+    expect(changed.body.data.students).toEqual(references);
+    expect(JSON.stringify(changed.body)).not.toMatch(
+      /email|birthday|salary|address|password/
+    );
+  });
+
+  it('AC-FR-015-04/05: list pagination retains homonyms, current/long/null/inactive names and exact IDs', async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const created = await post('lessons', { ...payload(), name: 'Aula ' + i });
+      expect(created.status).toBe(201);
+      ids.push(created.body.data.id);
+    }
+    const profiles = (await get('profiles/teacher')).body.data as Array<{
+      id: string;
+      personId: string;
+    }>;
+    const teacherPerson = profiles.find(p => p.id === teacherId)!.personId;
+    const students = (await get('profiles/student')).body.data as Array<{
+      id: string;
+      personId: string;
+    }>;
+    const studentPerson = students.find(p => p.id === studentId)!.personId;
+    // Controlled database boundary represents a retained relation with an unavailable name.
+    const longName = 'Ána ' + 'Maria '.repeat(30) + '<Escola> & Martins';
+    await a.database.write(async () => {
+      const people = a.database.collection(
+        'people',
+        () => new Map<string, { name?: { fullName?: string } }>()
+      );
+      people.get(teacherPerson)!.name = { fullName: longName };
+      people.get(studentPerson)!.name = undefined;
+    });
+    const memberships = (await get('memberships')).body.data as Array<{
+      id: string;
+      email: string;
+      version: number;
+    }>;
+    const membership = memberships.find(m => m.email === 'teacher@example.test')!;
+    const inactive = await request(server())
+      .patch('/api/v1/memberships/' + membership.id)
+      .set('Authorization', 'Bearer ' + token)
+      .set('Content-Type', 'application/merge-patch+json')
+      .set('If-Match', '"' + membership.version + '"')
+      .send({ state: 'inactive', reason: 'Revisão institucional' });
+    expect(inactive.status).toBe(200);
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = await get(
+        'lessons?page[size]=1' +
+          (cursor ? '&page[after]=' + encodeURIComponent(cursor) : '')
+      );
+      expect(page.status).toBe(200);
+      for (const lesson of page.body.data) {
+        expect(lesson.teacher).toEqual({ id: teacherId, displayName: longName });
+        expect(lesson.students).toEqual([{ id: studentId, displayName: null }]);
+        expect(lesson.studentIds).toEqual([studentId]);
+        seen.push(lesson.id);
+      }
+      cursor = page.body.page.next;
+    } while (cursor);
+    expect(seen.sort()).toEqual(ids.sort());
+    expect((await get('lessons/' + ids[0])).body.data.teacher.displayName).toBe(longName);
+  });
+
+  it('AC-FR-015-02/04: multipapel resolves through profile identity and foreign tenant names never leak', async () => {
+    const linked = await post('people/registrations', {
+      mode: 'complete',
+      role: 'student',
+      credential: { email: 'teacher@example.test' },
+      person,
+      profile: { paymentYear: 1200 },
+    });
+    expect(linked.status).toBe(201);
+    const linkedStudent = linked.body.data.profileId;
+    expect(linkedStudent).not.toBe(teacherId);
+    const r = await post('lessons', {
+      ...payload(),
+      studentIds: [linkedStudent, studentId],
+    });
+    expect(r.status).toBe(201);
+    expect(r.body.data.teacher).toEqual({ id: teacherId, displayName: 'Ana Martins' });
+    expect(r.body.data.students).toEqual([
+      { id: linkedStudent, displayName: 'Ana Martins' },
+      { id: studentId, displayName: 'Ana Martins' },
+    ]);
+    const foreign = await request(server()).post('/registerTenant').send({
+      email: 'foreign@example.test',
+      password,
+      role: 'master',
+      cnpj: '12345678000122',
+    });
+    expect(foreign.status).toBe(201);
+    const foreignToken = await login(
+      'foreign@example.test',
+      'master',
+      foreign.body.masterId
+    );
+    expect((await get('lessons/' + r.body.data.id, foreignToken)).status).toBe(404);
+    expect((await get('lessons', foreignToken)).body.data).toEqual([]);
+    // Same profile UUID in another tenant must not change local identity resolution.
+    await a.database.write(async () => {
+      const foreignPerson = randomUUID();
+      a.database
+        .collection('people', () => new Map())
+        .set(foreignPerson, { name: { fullName: 'Nome externo' } });
+      a.database
+        .collection('teacherProfiles', () => new Map())
+        .set(foreign.body.masterId, new Map([[teacherId, { userId: foreignPerson }]]));
+    });
+    expect((await get('lessons/' + r.body.data.id)).body).toEqual(r.body);
+  });
+
   it('AC-FR-007-01/03 D-035: explicit pairs survive create/read and removal targets one meetingId', async () => {
     const r = await post('lessons', payload());
     expect(r.status).toBe(201);

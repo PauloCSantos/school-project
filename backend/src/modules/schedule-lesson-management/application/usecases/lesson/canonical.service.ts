@@ -1,3 +1,7 @@
+import {
+  DisplayReference,
+  DisplayReferenceService,
+} from '@/modules/@shared/application/services/display-reference.service';
 import { createHmac, randomBytes, randomUUID } from 'crypto';
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
@@ -5,6 +9,7 @@ import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import {
   FunctionCalledEnum as Action,
   ModulesNameEnum as Module,
+  RoleUsersEnum,
 } from '@/modules/@shared/enums/enums';
 import { validId } from '@/modules/@shared/utils/validations';
 import Lesson, {
@@ -52,9 +57,11 @@ type Data = {
   name: string;
   durationMinutes: number;
   teacherId: string;
+  teacher: DisplayReference;
   subjectId: string;
   semester: 1 | 2;
   studentIds: string[];
+  students: DisplayReference[];
   meetings: LessonMeeting[];
   state: string;
   version: number;
@@ -70,7 +77,8 @@ export class CanonicalLessonService {
     private readonly database: MemoryDatabase,
     private readonly lessons: MemoryLessonRepository,
     private readonly policies: PoliciesService,
-    private readonly coordinator?: LessonTeacherCoordinator
+    private readonly coordinator?: LessonTeacherCoordinator,
+    private readonly display = new DisplayReferenceService(database)
   ) {}
   private async authorize(
     t: TokenData,
@@ -86,7 +94,7 @@ export class CanonicalLessonService {
     if (!validId(id)) bad();
     return (await this.lessons.find(t.masterId, id)) ?? missing();
   }
-  private data(t: TokenData, e: Lesson): Data {
+  private data(t: TokenData, e: Lesson): Omit<Data, 'teacher' | 'students'> {
     return {
       id: e.id.value,
       name: e.name,
@@ -108,7 +116,14 @@ export class CanonicalLessonService {
     );
     const { studentsList, ...rest } = data;
     return {
-      data: { ...rest, studentIds: studentsList },
+      data: {
+        ...rest,
+        studentIds: studentsList,
+        teacher: this.display.profiles(t.masterId, RoleUsersEnum.TEACHER, [
+          rest.teacherId,
+        ])[0],
+        students: this.display.profiles(t.masterId, RoleUsersEnum.STUDENT, studentsList),
+      },
       meta: { version: rest.version },
     };
   }
