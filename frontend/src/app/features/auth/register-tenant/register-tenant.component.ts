@@ -56,7 +56,12 @@ export class RegisterTenantComponent {
 
     if (this.form.invalid) {
       this.form.markAllAsTouched();
-      this.element.nativeElement.querySelector<HTMLInputElement>('input.ng-invalid')?.focus();
+      const invalidInput =
+        this.element.nativeElement.querySelector<HTMLInputElement>('input.ng-invalid') ??
+        (this.form.errors?.['passwordsDontMatch']
+          ? this.element.nativeElement.querySelector<HTMLInputElement>('#confirmPassword')
+          : null);
+      invalidInput?.focus();
       return;
     }
 
