@@ -1,10 +1,15 @@
 import { createHmac, randomBytes } from 'crypto';
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
+import {
+  DisplayReference,
+  DisplayReferenceService,
+} from '@/modules/@shared/application/services/display-reference.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import {
   FunctionCalledEnum as Action,
   ModulesNameEnum as Module,
+  RoleUsersEnum,
 } from '@/modules/@shared/enums/enums';
 import { validId } from '@/modules/@shared/utils/validations';
 import Schedule from '../../../domain/entity/schedule.entity';
@@ -42,6 +47,7 @@ const ineligible = (): never => {
 type Data = {
   id: string;
   studentId: string;
+  student: DisplayReference;
   curriculumId: string;
   lessonIds: string[];
   state: string;
@@ -61,7 +67,8 @@ export class CanonicalScheduleService {
     private readonly curricula: CurriculumGateway,
     private readonly subjects: SubjectGateway,
     private readonly policies: PoliciesService,
-    private readonly clock: () => Date = () => new Date()
+    private readonly clock: () => Date = () => new Date(),
+    private readonly display = new DisplayReferenceService(database)
   ) {}
   private id(value: unknown): string {
     if (typeof value !== 'string' || !validId(value)) return bad();
@@ -114,6 +121,7 @@ export class CanonicalScheduleService {
       data: {
         id: e.id.value,
         studentId: e.student,
+        student: this.display.profiles(t.masterId, RoleUsersEnum.STUDENT, [e.student])[0],
         curriculumId: e.curriculum,
         lessonIds: scoped.lessonsList,
         state: e.state,
@@ -287,17 +295,28 @@ export class CanonicalScheduleService {
           (await this.eligible(t, e, l, period.semester))
         )
           eligible.push(l);
-      const data = eligible.map(l => ({
-        id: l.id.value,
-        name: l.name,
-        subjectId: l.subject,
-        teacherId: l.teacher,
-        semester: l.semester,
-        durationMinutes: l.duration,
-        meetings: l.meetings,
-      }));
+      const page = this.paginate(
+        t,
+        query,
+        eligible.map(l => ({
+          id: l.id.value,
+          name: l.name,
+          subjectId: l.subject,
+          teacherId: l.teacher,
+          semester: l.semester,
+          durationMinutes: l.duration,
+          meetings: l.meetings,
+        })),
+        ['eligible', id, e.curriculum, period]
+      );
+      const teachers = this.display.profiles(
+        t.masterId,
+        RoleUsersEnum.TEACHER,
+        page.data.map(l => l.teacherId)
+      );
       return {
-        ...this.paginate(t, query, data, ['eligible', id, e.curriculum, period]),
+        ...page,
+        data: page.data.map((l, index) => ({ ...l, teacher: teachers[index] })),
         period,
       };
     });

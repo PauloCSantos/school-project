@@ -141,6 +141,184 @@ describe('FEAT-006 canonical schedules through app.ts', () => {
       .set('Content-Type', 'application/merge-patch+json')
       .set('If-Match', '"' + version + '"')
       .send(body);
+  // REGRESSION FR-015: HTTP composition with the shared database boundary.
+  it('AC-FR-015-01/02/04/06: schedule create/detail/update identify the student and reject derived writes', async () => {
+    const reference = { id: studentId, displayName: 'Ana Martins' };
+    const created = await grade();
+    expect(created.status).toBe(201);
+    expect(created.body.data.student).toEqual(reference);
+    const id = created.body.data.id;
+    for (const access of [token, studentToken]) {
+      const read = await get('schedules/' + id, access);
+      expect(read.status).toBe(200);
+      expect(read.body.data.student).toEqual(reference);
+      expect(JSON.stringify(read.body)).not.toMatch(
+        /email|birthday|salary|address|password/
+      );
+    }
+    const changed = await patchGrade(id, { curriculumId });
+    expect(changed.status).toBe(200);
+    expect(changed.body.data.student).toEqual(reference);
+    expect((await grade({ student: reference })).status).toBe(400);
+    expect((await patchGrade(id, { curriculumId, student: reference })).status).toBe(400);
+    expect((await get('schedules/' + id)).body).toEqual(created.body);
+  });
+
+  it('AC-FR-015-02/04/05: paged schedules/catalog retain exact homonym IDs, current/null/inactive names and no roster', async () => {
+    const secondStudent = await registration('second-student@example.test', 'student');
+    const first = await grade();
+    const second = await grade({ studentId: secondStudent });
+    const lessons = [];
+    for (let i = 0; i < 3; i++) {
+      const created = await lesson({ teacherId: i === 1 ? otherTeacherId : teacherId });
+      expect(created.status).toBe(201);
+      lessons.push(created.body.data);
+    }
+    const profiles = (await get('profiles/student')).body.data as Array<{
+      id: string;
+      personId: string;
+    }>;
+    const teachers = (await get('profiles/teacher')).body.data as Array<{
+      id: string;
+      personId: string;
+    }>;
+    const longName = 'Ana ' + 'Maria'.repeat(8) + ' Martins';
+    await a.database.write(async () => {
+      const people = a.database.collection(
+        'people',
+        () => new Map<string, { name?: { fullName?: string } }>()
+      );
+      people.get(profiles.find(p => p.id === studentId)!.personId)!.name = {
+        fullName: longName,
+      };
+      people.get(teachers.find(p => p.id === teacherId)!.personId)!.name = undefined;
+    });
+    const memberships = (await get('memberships')).body.data as Array<{
+      id: string;
+      email: string;
+      version: number;
+    }>;
+    const membership = memberships.find(m => m.email === 'second-student@example.test')!;
+    expect(
+      (
+        await request(server())
+          .patch('/api/v1/memberships/' + membership.id)
+          .set('Authorization', 'Bearer ' + token)
+          .set('Content-Type', 'application/merge-patch+json')
+          .set('If-Match', '"' + membership.version + '"')
+          .send({ state: 'inactive', reason: 'Revisão institucional' })
+      ).status
+    ).toBe(200);
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = await get(
+        'schedules?page[size]=1' +
+          (cursor ? '&page[after]=' + encodeURIComponent(cursor) : '')
+      );
+      expect(page.status).toBe(200);
+      for (const row of page.body.data) {
+        expect(row.student).toEqual({
+          id: row.studentId,
+          displayName: row.studentId === studentId ? longName : 'Ana Martins',
+        });
+        seen.push(row.id);
+      }
+      cursor = page.body.page.next;
+    } while (cursor);
+    expect(seen.sort()).toEqual([first.body.data.id, second.body.data.id].sort());
+    const eligible: string[] = [];
+    cursor = null;
+    do {
+      const page = await get(
+        'schedules/' +
+          first.body.data.id +
+          '/eligible-lessons?page[size]=1' +
+          (cursor ? '&page[after]=' + encodeURIComponent(cursor) : ''),
+        studentToken
+      );
+      expect(page.body.error).toBeUndefined();
+      expect(page.status).toBe(200);
+      for (const row of page.body.data) {
+        expect(row.teacher).toEqual({
+          id: row.teacherId,
+          displayName: row.teacherId === teacherId ? null : 'Ana Martins',
+        });
+        expect(Object.keys(row).sort()).toEqual(
+          [
+            'id',
+            'name',
+            'subjectId',
+            'teacherId',
+            'teacher',
+            'semester',
+            'durationMinutes',
+            'meetings',
+          ].sort()
+        );
+        eligible.push(row.id);
+      }
+      cursor = page.body.page.next;
+    } while (cursor);
+    expect(eligible.sort()).toEqual(lessons.map(l => l.id).sort());
+    expect(
+      (await get('schedules/' + first.body.data.id, studentToken)).body.data.student
+        .displayName
+    ).toBe(longName);
+  });
+
+  it('AC-FR-015-02/04/06: multipapel resolves profile identity within tenant; student reads only own labels', async () => {
+    const linked = await post('people/registrations', {
+      mode: 'complete',
+      role: 'student',
+      credential: { email: 'teacher@example.test' },
+      person,
+      profile: { paymentYear: 1200 },
+    });
+    expect(linked.status).toBe(201);
+    const linkedId = linked.body.data.profileId;
+    expect(linkedId).not.toBe(teacherId);
+    const g = await grade({ studentId: linkedId });
+    expect(g.status).toBe(201);
+    expect(g.body.data.student).toEqual({ id: linkedId, displayName: 'Ana Martins' });
+    const own = await grade();
+    const l = await lesson({ studentIds: [studentId, linkedId] });
+    expect((await association(own.body.data.id, l.body.data.id)).status).toBe(204);
+    const view = await get('lessons/' + l.body.data.id, studentToken);
+    expect(view.body.data.students).toEqual([
+      { id: studentId, displayName: 'Ana Martins' },
+    ]);
+    expect((await get('schedules/' + g.body.data.id, studentToken)).status).toBe(404);
+    const foreign = await request(server()).post('/registerTenant').send({
+      email: 'foreign@example.test',
+      password,
+      role: 'master',
+      cnpj: '12345678000122',
+    });
+    expect(foreign.status).toBe(201);
+    const foreignToken = await login(
+      'foreign@example.test',
+      'master',
+      foreign.body.masterId
+    );
+    expect((await get('schedules/' + g.body.data.id, foreignToken)).status).toBe(404);
+    expect(
+      (await get('schedules/' + own.body.data.id + '/eligible-lessons', foreignToken))
+        .status
+    ).toBe(404);
+    expect((await get('schedules', foreignToken)).body.data).toEqual([]);
+    await a.database.write(async () => {
+      const foreignPerson = randomUUID();
+      a.database
+        .collection('people', () => new Map())
+        .set(foreignPerson, { name: { fullName: 'Nome externo' } });
+      a.database
+        .collection('studentProfiles', () => new Map())
+        .set(foreign.body.masterId, new Map([[linkedId, { userId: foreignPerson }]]));
+    });
+    expect((await get('schedules/' + g.body.data.id)).body).toEqual(g.body);
+  });
+
   it('AC-FR-008-01/02/04 D-037: student enrolls without previous participation, repeat is idempotent, versions change only for modifications', async () => {
     const l = await lesson();
     const g = await grade();
