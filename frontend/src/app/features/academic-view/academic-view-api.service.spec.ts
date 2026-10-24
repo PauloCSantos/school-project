@@ -7,20 +7,21 @@ import {
   InvalidAcademicResponse,
 } from './academic-view-api.service';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const period = { dateFrom: '2026-10-01', dateTo: '2026-10-17' };
 const valid = () => ({
   data: [
     {
       rowId: 'l:a:e',
       lesson: {
-        id: 'l',
+        id: id(1),
         name: 'Aula',
         semester: 2,
-        meetings: [{ id: 'm', weekday: 'monday', startTime: '08:00' }],
+        meetings: [{ id: id(5), weekday: 'monday', startTime: '08:00' }],
       },
-      student: { id: 'a', displayName: 'Aluno' },
-      evaluation: { id: 'e', type: 'Prova', maxScore: 5 },
-      grade: { id: 'g', score: 0 },
+      student: { id: id(2), displayName: 'Aluno' },
+      evaluation: { id: id(3), type: 'Prova', maxScore: 5 },
+      grade: { id: id(4), score: 0 },
       attendance: { occurrenceCount: 1, presentCount: 1 },
     },
   ],
@@ -72,8 +73,8 @@ describe('FEAT-008 canonical transport and response mapper', () => {
   it('D-042 rejects invalid relationships, scores, duplicate identities and attendance counts', () => {
     const source = valid();
     for (const patch of [
-      { grade: { id: 'g', score: -1 } },
-      { grade: { id: 'g', score: 6 } },
+      { grade: { id: id(4), score: -1 } },
+      { grade: { id: id(4), score: 6 } },
       { evaluation: null },
       { student: null },
       { attendance: { occurrenceCount: 1, presentCount: 2 } },
@@ -93,7 +94,18 @@ describe('FEAT-008 canonical transport and response mapper', () => {
     expect(academicPage(source, period).data[0].grade?.score).toBe(0);
     expect(
       academicPage(
-        { ...source, data: [{ ...source.data[0], student: null, evaluation: null, grade: null }] },
+        {
+          ...source,
+          data: [
+            {
+              ...source.data[0],
+              student: null,
+              evaluation: null,
+              grade: null,
+              attendance: { occurrenceCount: 1, presentCount: 0 },
+            },
+          ],
+        },
         period,
       ).data[0].grade,
     ).toBeNull();

@@ -25,6 +25,9 @@ export type AcademicPage = {
 export class InvalidAcademicResponse extends Error {}
 const object = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null;
 const text = (x: unknown): x is string => typeof x === 'string' && x.length > 0;
+const uuid = (x: unknown): x is string =>
+  typeof x === 'string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
 const number = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 const count = (x: unknown): x is number => number(x) && Number.isInteger(x) && x >= 0;
 export function civilDate(value: string): boolean {
@@ -41,7 +44,7 @@ function row(value: unknown): value is AcademicRow {
     attendance = value['attendance'];
   return (
     object(lesson) &&
-    text(lesson['id']) &&
+    uuid(lesson['id']) &&
     text(lesson['name']) &&
     [1, 2].includes(Number(lesson['semester'])) &&
     typeof lesson['semester'] === 'number' &&
@@ -49,7 +52,7 @@ function row(value: unknown): value is AcademicRow {
     lesson['meetings'].every(
       (meeting: unknown) =>
         object(meeting) &&
-        text(meeting['id']) &&
+        uuid(meeting['id']) &&
         ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'].includes(
           String(meeting['weekday']),
         ) &&
@@ -57,16 +60,16 @@ function row(value: unknown): value is AcademicRow {
         /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(meeting['startTime']),
     ) &&
     (student === null ||
-      (object(student) && text(student['id']) && text(student['displayName']))) &&
+      (object(student) && uuid(student['id']) && text(student['displayName']))) &&
     (evaluation === null ||
       (object(evaluation) &&
-        text(evaluation['id']) &&
+        uuid(evaluation['id']) &&
         text(evaluation['type']) &&
         number(evaluation['maxScore']) &&
         evaluation['maxScore'] > 0)) &&
     (grade === null ||
       (object(grade) &&
-        text(grade['id']) &&
+        uuid(grade['id']) &&
         number(grade['score']) &&
         grade['score'] >= 0 &&
         object(evaluation) &&
@@ -76,7 +79,8 @@ function row(value: unknown): value is AcademicRow {
     object(attendance) &&
     count(attendance['occurrenceCount']) &&
     count(attendance['presentCount']) &&
-    attendance['presentCount'] <= attendance['occurrenceCount']
+    attendance['presentCount'] <= attendance['occurrenceCount'] &&
+    (student !== null || attendance['presentCount'] === 0)
   );
 }
 export function academicPage(value: unknown, period: AcademicPeriod): AcademicPage {
