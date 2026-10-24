@@ -68,4 +68,22 @@ describe('FEAT-006 canonical schedules transport', () => {
     expect(r.request.headers.get('Content-Type')).toBe('application/merge-patch+json');
     r.flush({});
   });
+  it('AC-FR-015-06 REGRESSION: strips read-only labels from an enriched creation resource', () => {
+    const body = {
+      studentId: 'student',
+      curriculumId: 'curriculum',
+      lessonIds: [],
+      student: { id: 'student', displayName: 'Ana' },
+      id: 'grade',
+      version: 1,
+    };
+    api.create(body, 'same-key').subscribe();
+    const req = http.expectOne('http://api/api/v1/schedules');
+    expect(req.request.body).toEqual({
+      studentId: 'student',
+      curriculumId: 'curriculum',
+      lessonIds: [],
+    });
+    req.flush({});
+  });
 });

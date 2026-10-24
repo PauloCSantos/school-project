@@ -60,44 +60,33 @@
       <article class="card">
         <div class="list-head">
           <div>
-            <h3>{{ student() ? 'Minha grade' : 'Grade de ' + name(schedule.studentId) }}</h3>
+            <h3>{{ 'Grade de ' + displayName(schedule.student) }}</h3>
             <p class="muted">
               Currículo: {{ curriculum(schedule.curriculumId)?.name || schedule.curriculumId }} ·
               {{ schedule.state === 'active' ? 'Ativa' : 'Inativa' }}
             </p>
-            <small class="muted">Grade {{ schedule.id }}</small>
+            <small class="muted">Aluno {{ schedule.studentId }} · Grade {{ schedule.id }}</small>
           </div>
-          @if (schedule.state === 'active') {
-            @if (student()) {
-              <button
-                type="button"
-                class="primary"
-                (click)="begin('enroll', schedule)"
-                [disabled]="!!pending()"
-              >
-                Ver aulas disponíveis
-              </button>
-            }
-            @if (manager()) {
-              <div class="row">
-                <button type="button" (click)="begin('edit', schedule)" [disabled]="!!pending()">
-                  Editar grade</button
-                ><button
-                  type="button"
-                  (click)="begin('compose', schedule)"
-                  [disabled]="!!pending()"
-                >
-                  Compor aulas</button
-                ><button
-                  type="button"
-                  class="danger"
-                  (click)="begin('deactivate', schedule)"
-                  [disabled]="!!pending()"
-                >
-                  Inativar grade
-                </button>
+          @let actions = availableActions(schedule);
+          @if (actions.length === 1) {
+            <button type="button" (click)="runAction(actions[0].mode, schedule)"
+              [attr.aria-label]="actions[0].label + ': ' + actionLabel(schedule)"
+              [disabled]="loading() || modalLoading() || !!pending()">{{ actions[0].label }}</button>
+          } @else if (actions.length > 1) {
+            <div class="row">
+              <button type="button" class="actions-trigger" [attr.popovertarget]="'schedule-actions-' + schedule.id"
+                [attr.aria-controls]="'schedule-actions-' + schedule.id" aria-haspopup="menu"
+                [attr.aria-expanded]="openActions() === schedule.id" [attr.aria-label]="'Ações para ' + actionLabel(schedule)"
+                [disabled]="loading() || modalLoading() || !!pending()">⋯</button>
+              <div popover="auto" class="actions-menu" role="menu" [id]="'schedule-actions-' + schedule.id"
+                [attr.aria-label]="'Ações para ' + actionLabel(schedule)" (toggle)="actionsToggle(schedule.id, $event)"
+                (keydown)="actionsKeydown($event)">
+                @for (action of actions; track action.mode) {
+                  <button type="button" role="menuitem" [attr.autofocus]="$first ? '' : null"
+                    [class.danger]="action.mode === 'deactivate'" (click)="runAction(action.mode, schedule)">{{ action.label }}</button>
+                }
               </div>
-            }
+            </div>
           }
         </div>
         @if (!schedule.lessonIds.length) {
@@ -128,7 +117,7 @@
                       }
                     </td>
                     <td>{{ lesson(id) ? subject(lesson(id)!.subjectId) : 'Consulta restrita' }}</td>
-                    <td>{{ lesson(id)?.teacherId || 'Consulta restrita' }}</td>
+                    <td>@if (lesson(id); as item) { {{ displayName(item.teacher) }}<small>{{ item.teacherId }}</small> } @else { Consulta restrita }</td>
                     <td>
                       @for (meeting of lesson(id)?.meetings || []; track meeting.id) {
                         <span class="meeting"
@@ -192,7 +181,7 @@
     </p>
     @if (record) {
       <p class="context-pill">
-        Currículo: {{ curriculum(record.curriculumId)?.name || record.curriculumId }} · Grade
+        Aluno: {{ displayName(record.student) }} · Currículo: {{ curriculum(record.curriculumId)?.name || record.curriculumId }} · Grade
         {{ record.id }}
       </p>
     }
@@ -217,7 +206,7 @@
     }
     @if (mode === 'enroll') {
       <div [attr.aria-busy]="modalLoading() || state() === 'saving'">
-        @if (!options().length && !modalLoading()) {
+        @if (record && !options().length && !modalLoading() && !catalogError()) {
           <p class="empty">Nenhuma aula elegível disponível para este currículo e semestre.</p>
         }
         @if (options().length) {
@@ -241,7 +230,7 @@
                       <strong>{{ item.name }}</strong
                       ><small>{{ subject(item.subjectId) }} · {{ item.durationMinutes }} min</small>
                     </td>
-                    <td>{{ item.teacherId }}</td>
+                    <td>{{ displayName(item.teacher) }}<small>{{ item.teacherId }}</small></td>
                     <td>
                       @for (meeting of item.meetings; track meeting.id) {
                         <span class="meeting"
@@ -254,6 +243,7 @@
                       <button
                         type="button"
                         class="primary"
+                        [attr.aria-label]="'Matricular-me: ' + item.name + ' · ' + item.id"
                         (click)="enroll(item)"
                         [disabled]="locked()"
                       >
@@ -377,6 +367,7 @@
       </div>
     } @else if (mode === 'deactivate') {
       <p>Confirme a inativação desta grade. Esta ação é reservada à gestão.</p>
+      <button type="button" data-cancel-action (click)="close()">Cancelar</button>
       <button type="button" class="danger" (click)="deactivate()" [disabled]="locked()">
         Confirmar inativação
       </button>

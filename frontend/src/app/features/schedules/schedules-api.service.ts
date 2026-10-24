@@ -2,10 +2,12 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { EMPTY, expand, reduce } from 'rxjs';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
+import { DisplayReference } from '../users/data-access/people-api.service';
 import { Meeting } from '../lessons/lessons-api.service';
 export type Schedule = {
   id: string;
   studentId: string;
+  student: DisplayReference;
   curriculumId: string;
   lessonIds: string[];
   state: 'active' | 'inactive';
@@ -19,6 +21,7 @@ export type EligibleLesson = {
   name: string;
   subjectId: string;
   teacherId: string;
+  teacher: DisplayReference;
   semester: number;
   durationMinutes: number;
   meetings: Meeting[];
@@ -42,9 +45,17 @@ export class SchedulesApi {
     return this.http.get<Envelope<Schedule>>(this.base + '/' + id);
   }
   create(body: ScheduleWrite, key: string) {
-    return this.http.post<Envelope<Schedule>>(this.base, body, {
-      headers: { 'Idempotency-Key': key },
-    });
+    return this.http.post<Envelope<Schedule>>(
+      this.base,
+      {
+        studentId: body.studentId,
+        curriculumId: body.curriculumId,
+        ...(body.lessonIds !== undefined ? { lessonIds: body.lessonIds } : {}),
+      },
+      {
+        headers: { 'Idempotency-Key': key },
+      },
+    );
   }
   patch(id: string, curriculumId: string, version: number) {
     return this.http.patch<Envelope<Schedule>>(

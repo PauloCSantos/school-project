@@ -1,10 +1,22 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideRouter } from '@angular/router';
+import { routes } from '../../app.routes';
+import { apiErrorInterceptor } from '../../core/interceptors/api-error.interceptor';
+import { authInterceptor } from '../../core/interceptors/auth.interceptor';
+import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
 import { of, Subject as Stream, throwError } from 'rxjs';
 import { Router } from '@angular/router';
 import { SchedulesComponent } from './schedules.component';
-import { Schedule, SchedulesApi, Envelope, EligiblePage } from './schedules-api.service';
+import {
+  Schedule,
+  SchedulesApi,
+  Envelope,
+  EligiblePage,
+  EligibleLesson,
+} from './schedules-api.service';
 import {
   AcademicApi,
   Curriculum,
@@ -18,6 +30,7 @@ import { AuthService } from '../../core/services/auth.service';
 const grade: Schedule = {
   id: 'grade',
   studentId: 'student',
+  student: { id: 'student', displayName: null },
   curriculumId: 'curriculum',
   lessonIds: [],
   state: 'active',
@@ -371,5 +384,431 @@ describe('FEAT-006 schedules interface', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('dialog')).toBeNull();
     expect(document.activeElement).toBe(opener);
+  });
+});
+
+// PRD/REGRESSION FR-015: real components, services, router and HTTP; only API simulated.
+describe('FEAT-006 HTTP integration, names and listing actions', () => {
+  const origin = 'http://schedule-api.test';
+  const id = (n: number) => `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`;
+  const studentRef = { id: id(2), displayName: 'Ana <img src=x> ' + 'Martins '.repeat(20) };
+  const teacherRef = { id: id(3), displayName: 'Professor Silva' };
+  const row: Schedule = {
+    ...grade,
+    id: id(1),
+    studentId: studentRef.id,
+    student: studentRef,
+    curriculumId: id(4),
+    lessonIds: [id(5)],
+  };
+  const lessonRow: Lesson = {
+    ...lesson,
+    id: id(5),
+    teacherId: teacherRef.id,
+    teacher: teacherRef,
+    subjectId: id(6),
+    studentIds: [studentRef.id],
+    students: [studentRef],
+    meetings: [{ id: id(7), weekday: 'monday', startTime: '08:00' }],
+  };
+  const option: EligibleLesson = {
+    id: id(8),
+    name: 'Aula elegível',
+    teacherId: teacherRef.id,
+    teacher: teacherRef,
+    subjectId: lessonRow.subjectId,
+    semester: 2,
+    durationMinutes: 50,
+    meetings: lessonRow.meetings,
+  };
+  const profile: Profile = {
+    id: studentRef.id,
+    personId: id(9),
+    person: { id: id(9), displayName: 'Nome antigo do perfil' },
+    role: 'student',
+    paymentYear: 1200,
+    state: 'active',
+    version: 1,
+  };
+  const member: Membership = {
+    id: id(10),
+    personId: profile.personId,
+    person: profile.person,
+    email: 'student@example.test',
+    role: 'student',
+    state: 'active',
+    effectiveAt: '2026-10-24T00:00:00Z',
+    endedAt: null,
+    version: 1,
+  };
+  let http: HttpTestingController, auth: AuthService;
+  const envelope = (data: Schedule) => ({ data, meta: { version: data.version } });
+  const catalog = (data = [option], next: string | null = null) => ({
+    data,
+    page: { next },
+    period: { year: 2026, semester: 2 },
+  });
+  const api = (path: string) => origin + '/api/v1/' + path;
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
+      imports: [SchedulesComponent],
+      providers: [
+        provideRouter(routes),
+        provideHttpClient(withInterceptors([apiErrorInterceptor, authInterceptor])),
+        provideHttpClientTesting(),
+        { provide: API_BASE_URL, useValue: origin },
+      ],
+    }).compileComponents();
+    http = TestBed.inject(HttpTestingController);
+    auth = TestBed.inject(AuthService);
+    session('master');
+  });
+  afterEach(() => http.verify());
+  function session(role: 'master' | 'administrator' | 'teacher' | 'student' | 'worker') {
+    auth.setSession({
+      accessToken: 'synthetic-token',
+      expiresIn: 900,
+      context: { organizationId: id(99), role },
+    });
+  }
+  async function stable(f: ComponentFixture<SchedulesComponent>) {
+    await f.whenStable();
+    f.detectChanges();
+  }
+  function lists(rows = [row]) {
+    const paths: [string, unknown[]][] = [
+      ['schedules', rows],
+      ['curricula', [{ ...curriculum, id: row.curriculumId, subjectIds: [lessonRow.subjectId] }]],
+      ['subjects', [{ ...subject, id: lessonRow.subjectId }]],
+      ['lessons', [lessonRow]],
+    ];
+    if (['master', 'administrator'].includes(auth.context()?.role ?? ''))
+      paths.push(['profiles/student', [profile]], ['memberships', [member]]);
+    for (const [path, data] of paths) {
+      const r = http.expectOne((req) => req.url === api(path));
+      expect(r.request.method).toBe('GET');
+      expect(r.request.headers.get('Authorization')).toBe('Bearer synthetic-token');
+      expect(r.request.params.get('page[size]')).toBe('100');
+      r.flush({ data, page: { next: null } });
+    }
+    http.expectNone(api('people'));
+  }
+  async function load(rows = [row]) {
+    const f = TestBed.createComponent(SchedulesComponent);
+    f.detectChanges();
+    lists(rows);
+    await stable(f);
+    return f;
+  }
+  function button(root: HTMLElement, label: string) {
+    return [...root.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === label,
+    )!;
+  }
+  async function begin(
+    f: ComponentFixture<SchedulesComponent>,
+    mode: 'enroll' | 'edit' | 'compose' | 'deactivate',
+    current = row,
+  ) {
+    const work = f.componentInstance.begin(mode, current);
+    f.detectChanges();
+    http.expectOne(api('schedules/' + current.id)).flush(envelope(current));
+    await stable(f);
+    if (mode === 'enroll') {
+      const req = http.expectOne(
+        (r) => r.url === api('schedules/' + current.id + '/eligible-lessons'),
+      );
+      expect(req.request.params.keys()).toEqual(['page[size]']);
+      expect(req.request.params.get('page[size]')).toBe('5');
+      req.flush(catalog());
+    }
+    await work;
+    await stable(f);
+  }
+  it('AC-FR-015-03/04/05: names are primary text with secondary identity, no directory, current detail overrides stale profile', async () => {
+    const f = await load();
+    const root = f.nativeElement as HTMLElement;
+    expect(root.querySelector('article h3')!.textContent).toContain(studentRef.displayName);
+    expect(root.querySelector('article')!.textContent).toContain(row.studentId);
+    expect(root.querySelector('article td:nth-child(3)')!.textContent).toContain(
+      teacherRef.displayName,
+    );
+    expect(root.querySelector('article img')).toBeNull();
+    await begin(f, 'edit', { ...row, student: { id: studentRef.id, displayName: null } });
+    expect((root.querySelector('dialog input[readonly]') as HTMLInputElement).value).toBe(
+      'Nome indisponível',
+    );
+    expect(root.querySelector('dialog')!.textContent).not.toContain('Nome antigo do perfil');
+    f.destroy();
+  });
+  it('AC-FR-015-05: follows schedule and profile pages, preserving homonyms and null labels', async () => {
+    const f = TestBed.createComponent(SchedulesComponent);
+    f.detectChanges();
+    http
+      .expectOne((r) => r.url === api('schedules'))
+      .flush({ data: [row], page: { next: 'schedule+cursor' } });
+    http
+      .expectOne((r) => r.params.get('page[after]') === 'schedule+cursor')
+      .flush({
+        data: [
+          {
+            ...row,
+            id: id(11),
+            studentId: id(12),
+            student: { id: id(12), displayName: studentRef.displayName },
+          },
+        ],
+        page: { next: null },
+      });
+    http
+      .expectOne((r) => r.url === api('profiles/student'))
+      .flush({ data: [profile], page: { next: 'profile-cursor' } });
+    http
+      .expectOne((r) => r.params.get('page[after]') === 'profile-cursor')
+      .flush({
+        data: [
+          { ...profile, id: id(12), personId: id(13), person: { id: id(13), displayName: null } },
+        ],
+        page: { next: null },
+      });
+    for (const [path, data] of [
+      ['curricula', []],
+      ['subjects', []],
+      ['lessons', []],
+      ['memberships', [member]],
+    ] as [string, unknown[]][])
+      http.expectOne((r) => r.url === api(path)).flush({ data, page: { next: null } });
+    await stable(f);
+    expect(f.nativeElement.querySelectorAll('article')).toHaveSize(2);
+    expect(f.componentInstance.profiles()).toHaveSize(2);
+    expect(f.nativeElement.textContent).toContain(id(12));
+    http.expectNone(api('people'));
+    f.destroy();
+  });
+  it('listing-actions/D046: manager menu, keyboard Escape and modal return focus, neutral single action and no empty menu', async () => {
+    const f = await load();
+    const root = f.nativeElement as HTMLElement;
+    expect(button(root, 'Criar grade').classList.contains('primary')).toBeTrue();
+    const trigger = root.querySelector<HTMLButtonElement>('.actions-trigger')!;
+    expect(trigger.getAttribute('aria-label')).toContain(studentRef.displayName);
+    trigger.focus();
+    trigger.click();
+    await stable(f);
+    let menu = root.querySelector<HTMLElement>('[popover]')!;
+    expect(menu.matches(':popover-open')).toBeTrue();
+    expect(menu.querySelectorAll('button')).toHaveSize(3);
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    expect(document.activeElement).toBe(button(menu, 'Inativar grade'));
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await stable(f);
+    expect(menu.matches(':popover-open')).toBeFalse();
+    expect(document.activeElement).toBe(trigger);
+    trigger.click();
+    await stable(f);
+    button(menu, 'Editar grade').click();
+    await stable(f);
+    http.expectOne(api('schedules/' + row.id)).flush(envelope(row));
+    await stable(f);
+    expect(root.querySelector('dialog')?.hasAttribute('open')).toBeTrue();
+    button(root.querySelector('dialog')!, 'Fechar').click();
+    await stable(f);
+    expect(document.activeElement).toBe(trigger);
+    session('student');
+    await stable(f);
+    const work = f.componentInstance.load();
+    lists();
+    await work;
+    await stable(f);
+    expect(root.querySelector('[popover]')).toBeNull();
+    expect(button(root, 'Ver aulas disponíveis').classList.contains('primary')).toBeFalse();
+    session('teacher');
+    await stable(f);
+    const teacherLoad = f.componentInstance.load();
+    lists();
+    await teacherLoad;
+    await stable(f);
+    expect(root.querySelector('article button')).toBeNull();
+    session('master');
+    await stable(f);
+    const inactive = f.componentInstance.load();
+    lists([{ ...row, state: 'inactive' }]);
+    await inactive;
+    await stable(f);
+    expect(root.querySelector('article button')).toBeNull();
+    f.destroy();
+  });
+  it('AC-FR-008/D038/FR-015: eligible pages use names and enroll with IDs, confirm both resources and keep modal feedback', async () => {
+    session('student');
+    const f = await load();
+    await begin(f, 'enroll');
+    const root = f.nativeElement as HTMLElement;
+    expect(root.querySelector('dialog td:nth-child(2)')!.textContent).toContain(
+      teacherRef.displayName,
+    );
+    const nextPage = f.componentInstance.catalog(0);
+    http
+      .expectOne((r) => r.url.endsWith('/eligible-lessons'))
+      .flush(catalog([option], 'opaque+/='));
+    await nextPage;
+    await stable(f);
+    const paging = f.componentInstance.page(1);
+    const req = http.expectOne((r) => r.url.endsWith('/eligible-lessons'));
+    expect(req.request.params.get('page[after]')).toBe('opaque+/=');
+    req.flush(catalog([{ ...option, teacher: { id: teacherRef.id, displayName: null } }]));
+    await paging;
+    await stable(f);
+    expect(root.querySelector('dialog td:nth-child(2)')!.textContent).toContain(
+      'Nome indisponível',
+    );
+    const work = f.componentInstance.enroll(option);
+    const put = http.expectOne(api('schedules/' + row.id + '/lessons/' + option.id));
+    expect(put.request.method).toBe('PUT');
+    expect(put.request.body).toEqual({});
+    expect(put.request.headers.get('If-Match')).toBe('"1"');
+    await f.componentInstance.enroll(option);
+    put.flush(null, { status: 204, statusText: 'No Content' });
+    await stable(f);
+    const current = { ...row, version: 2, lessonIds: [...row.lessonIds, option.id] };
+    http.expectOne(api('schedules/' + row.id)).flush(envelope(current));
+    await stable(f);
+    http
+      .expectOne(api('lessons/' + option.id))
+      .flush({ data: { ...lessonRow, id: option.id }, meta: { version: 1 } });
+    await stable(f);
+    lists([current]);
+    await stable(f);
+    http.expectOne((r) => r.url.endsWith('/eligible-lessons')).flush(catalog([]));
+    await stable(f);
+    http.expectOne((r) => r.url.endsWith('/eligible-lessons')).flush(catalog([]));
+    await work;
+    await stable(f);
+    expect(f.componentInstance.pageIndex()).toBe(0);
+    expect(root.querySelector('dialog')?.hasAttribute('open')).toBeTrue();
+    expect(root.querySelector('dialog .banner')!.textContent).toContain('Matrícula efetivada');
+    f.destroy();
+  });
+  it('AC-FR-015-04/D038: catalog error differs from empty and context expiry discards delayed labels', async () => {
+    session('student');
+    const f = await load();
+    await begin(f, 'enroll');
+    const work = f.componentInstance.catalog(0);
+    http
+      .expectOne((r) => r.url.endsWith('/eligible-lessons'))
+      .flush(
+        { error: { code: 'INTERNAL_ERROR', message: 'Falha', requestId: id(98) } },
+        { status: 500, statusText: 'Error' },
+      );
+    await work;
+    await stable(f);
+    expect(f.nativeElement.querySelector('dialog .banner.error')).not.toBeNull();
+    expect(f.nativeElement.querySelector('dialog .empty')).toBeNull();
+    const delayed = f.componentInstance.catalog(0);
+    const req = http.expectOne((r) => r.url.endsWith('/eligible-lessons'));
+    auth.expire();
+    expect(req.cancelled).toBeTrue();
+    await delayed;
+    await stable(f);
+    expect(f.componentInstance.options()).toEqual([]);
+    expect(f.componentInstance.schedules()).toEqual([]);
+    expect(f.nativeElement.querySelector('dialog')).toBeNull();
+    f.destroy();
+  });
+  it('D038 REGRESSION: detail refusal or failure never announces an empty eligible catalog', async () => {
+    session('student');
+    for (const status of [403, 404, 500]) {
+      const f = await load();
+      const work = f.componentInstance.begin('enroll', row);
+      http
+        .expectOne(api('schedules/' + row.id))
+        .flush(
+          {
+            error: {
+              code: status === 500 ? 'INTERNAL_ERROR' : status === 404 ? 'NOT_FOUND' : 'FORBIDDEN',
+              message: 'Consulta indisponível',
+              requestId: id(98),
+            },
+          },
+          { status, statusText: 'Error' },
+        );
+      await work;
+      await stable(f);
+      expect(f.nativeElement.querySelector('dialog .banner.error')).not.toBeNull();
+      expect(f.nativeElement.querySelector('dialog .empty')).toBeNull();
+      http.expectNone((r) => r.url.endsWith('/eligible-lessons'));
+      expect(f.componentInstance.open()).toBeTrue();
+      f.destroy();
+    }
+  });
+
+  it('D046/FR-015: creates and edits with ID-only DTOs, preserves feedback and confirms manager operations', async () => {
+    const f = await load();
+    await f.componentInstance.begin('create');
+    await stable(f);
+    f.componentInstance.draft = {
+      studentId: studentRef.id,
+      curriculumId: row.curriculumId,
+      lessonIds: [],
+    };
+    await stable(f);
+    const work = f.componentInstance.submit(f.nativeElement.querySelector('form'));
+    const req = http.expectOne(api('schedules'));
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual({
+      studentId: studentRef.id,
+      curriculumId: row.curriculumId,
+      lessonIds: [],
+    });
+    expect(req.request.headers.get('Idempotency-Key')).toMatch(/^[a-f0-9-]{36}$/);
+    const created = { ...row, lessonIds: [] };
+    req.flush(envelope(created), { status: 201, statusText: 'Created' });
+    await stable(f);
+    http.expectOne(api('schedules/' + row.id)).flush(envelope(created));
+    await stable(f);
+    lists([created]);
+    await work;
+    await stable(f);
+    expect(f.componentInstance.open()).toBeTrue();
+    expect(f.componentInstance.state()).toBe('success');
+    f.componentInstance.close();
+    await stable(f);
+    await begin(f, 'edit');
+    const alternate = { ...curriculum, id: id(14), subjectIds: [lessonRow.subjectId] };
+    f.componentInstance.curricula.update((rows) => [...rows, alternate]);
+    f.componentInstance.draft.curriculumId = alternate.id;
+    await stable(f);
+    const editing = f.componentInstance.submit(f.nativeElement.querySelector('form'));
+    const patch = http.expectOne(api('schedules/' + row.id));
+    expect(patch.request.method).toBe('PATCH');
+    expect(patch.request.body).toEqual({ curriculumId: alternate.id });
+    expect(patch.request.headers.get('Content-Type')).toBe('application/merge-patch+json');
+    expect(patch.request.headers.get('If-Match')).toBe('"1"');
+    const edited = { ...row, curriculumId: alternate.id, version: 2 };
+    patch.flush(envelope(edited));
+    await stable(f);
+    http.expectOne(api('schedules/' + row.id)).flush(envelope(edited));
+    await stable(f);
+    lists([edited]);
+    await editing;
+    await stable(f);
+    expect(f.componentInstance.open()).toBeTrue();
+    f.componentInstance.close();
+    await stable(f);
+    await begin(f, 'deactivate');
+    expect(document.activeElement).toBe(f.nativeElement.querySelector('[data-cancel-action]'));
+    const removing = f.componentInstance.deactivate();
+    const del = http.expectOne(api('schedules/' + row.id));
+    expect(del.request.method).toBe('DELETE');
+    expect(del.request.headers.get('If-Match')).toBe('"1"');
+    del.flush(null, { status: 204, statusText: 'No Content' });
+    await stable(f);
+    const inactive = { ...row, state: 'inactive' as const, version: 2 };
+    http.expectOne(api('schedules/' + row.id)).flush(envelope(inactive));
+    await stable(f);
+    lists([inactive]);
+    await removing;
+    await stable(f);
+    expect(f.componentInstance.open()).toBeTrue();
+    expect(f.componentInstance.state()).toBe('success');
+    f.destroy();
   });
 });

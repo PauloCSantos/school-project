@@ -8,7 +8,12 @@ import { AuthService } from '../../core/services/auth.service';
 import { ApiError } from '../../core/interceptors/api-error.interceptor';
 import { AcademicApi, Curriculum, Subject } from '../academic-structure/academic-api.service';
 import { LessonsApi, Lesson } from '../lessons/lessons-api.service';
-import { PeopleApi, Person, Profile, Membership } from '../users/data-access/people-api.service';
+import {
+  PeopleApi,
+  DisplayReference,
+  Profile,
+  Membership,
+} from '../users/data-access/people-api.service';
 import {
   SchedulesApi,
   Schedule,
@@ -17,6 +22,7 @@ import {
   EligiblePage,
 } from './schedules-api.service';
 type Mode = 'create' | 'edit' | 'compose' | 'deactivate' | 'enroll';
+type ListingAction = { mode: Exclude<Mode, 'create'>; label: string };
 type State = 'ready' | 'saving' | 'unknown' | 'conflict' | 'checking' | 'verified' | 'success';
 type Pending = {
   mode: Mode;
@@ -55,7 +61,8 @@ export class SchedulesComponent {
   readonly subjects = signal<Subject[]>([]);
   readonly lessons = signal<Lesson[]>([]);
   readonly profiles = signal<Profile[]>([]);
-  readonly people = signal<Person[]>([]);
+  readonly openActions = signal<string | null>(null);
+  readonly catalogError = signal(false);
   readonly members = signal<Membership[]>([]);
   readonly loading = signal(false);
   readonly modalLoading = signal(false);
@@ -124,7 +131,8 @@ export class SchedulesComponent {
     this.subjects.set([]);
     this.lessons.set([]);
     this.profiles.set([]);
-    this.people.set([]);
+    this.closeActions();
+    this.catalogError.set(false);
     this.members.set([]);
     this.options.set([]);
     this.period.set(null);
@@ -154,7 +162,6 @@ export class SchedulesComponent {
           subjects: this.academic.all<Subject>('subjects'),
           lessons: this.lessonsApi.all(),
           profiles: manager ? this.peopleApi.profiles('student') : of([] as Profile[]),
-          people: manager ? this.peopleApi.people() : of([] as Person[]),
           members: manager ? this.peopleApi.memberships() : of([] as Membership[]),
         }),
       );
@@ -164,7 +171,6 @@ export class SchedulesComponent {
       this.subjects.set(data.subjects);
       this.lessons.set(data.lessons);
       this.profiles.set(data.profiles);
-      this.people.set(data.people);
       this.members.set(data.members);
     } catch (e) {
       if (generation === this.generation && version === this.loadVersion) {
@@ -173,7 +179,6 @@ export class SchedulesComponent {
         this.subjects.set([]);
         this.lessons.set([]);
         this.profiles.set([]);
-        this.people.set([]);
         this.members.set([]);
         this.error.set(this.errorText(e));
       }
@@ -190,9 +195,78 @@ export class SchedulesComponent {
   subject(id: string) {
     return this.subjects().find((x) => x.id === id)?.name || id;
   }
+  displayName(reference: DisplayReference | undefined) {
+    return reference?.displayName || 'Nome indisponível';
+  }
   name(id: string) {
-    const profile = this.profiles().find((x) => x.id === id);
-    return this.people().find((x) => x.id === profile?.personId)?.name.fullName || id;
+    const schedule =
+      this.record?.studentId === id
+        ? this.record
+        : this.schedules().find((x) => x.studentId === id);
+    return this.displayName(
+      schedule ? schedule.student : this.profiles().find((x) => x.id === id)?.person,
+    );
+  }
+  availableActions(item: Schedule): ListingAction[] {
+    if (item.state !== 'active') return [];
+    if (this.student()) return [{ mode: 'enroll', label: 'Ver aulas disponíveis' }];
+    if (!this.manager()) return [];
+    return [
+      { mode: 'edit', label: 'Editar grade' },
+      { mode: 'compose', label: 'Compor aulas' },
+      { mode: 'deactivate', label: 'Inativar grade' },
+    ];
+  }
+  actionLabel(item: Schedule) {
+    return this.displayName(item.student) + ' · ' + item.id;
+  }
+
+  actionsToggle(id: string, event: Event) {
+    if ((event.target as HTMLElement).matches(':popover-open')) this.openActions.set(id);
+    else if (this.openActions() === id) this.openActions.set(null);
+  }
+  private closeActions(returnFocus = false) {
+    const menu = this.element.nativeElement.querySelector<HTMLElement>('[popover]:popover-open');
+    menu?.hidePopover();
+    if (menu && returnFocus)
+      this.element.nativeElement
+        .querySelector<HTMLElement>(`[popovertarget="${menu.id}"]`)
+        ?.focus();
+    this.openActions.set(null);
+  }
+  actionsKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      this.closeActions(true);
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const buttons = [
+      ...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>(
+        'button:not(:disabled)',
+      ),
+    ];
+    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const index =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? buttons.length - 1
+          : (current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+    buttons[index]?.focus();
+  }
+  runAction(mode: ListingAction['mode'], item: Schedule) {
+    if (
+      this.pending() ||
+      this.loading() ||
+      this.modalLoading() ||
+      !this.availableActions(item).some((action) => action.mode === mode)
+    )
+      return;
+    this.closeActions(true);
+    void this.begin(mode, item);
   }
   students() {
     return this.profiles().filter(
@@ -233,6 +307,8 @@ export class SchedulesComponent {
       return;
     const generation = this.generation,
       modal = ++this.modalVersion;
+    this.closeActions();
+    this.catalogError.set(false);
     this.mode = mode;
     this.record = null;
     this.draft = blank();
@@ -275,6 +351,7 @@ export class SchedulesComponent {
       request = ++this.catalogVersion,
       id = this.record.id;
     this.modalLoading.set(true);
+    this.catalogError.set(false);
     try {
       let target = index;
       let page = await firstValueFrom(this.api.eligible(id, this.cursors[target]));
@@ -302,6 +379,7 @@ export class SchedulesComponent {
       ) {
         this.options.set([]);
         this.next.set(null);
+        this.catalogError.set(true);
         this.say('Não foi possível consultar as aulas. ' + this.errorText(e), 'error');
       }
     } finally {
@@ -578,10 +656,12 @@ export class SchedulesComponent {
     if (node && node !== this.dialog) {
       this.dialog = node;
       node.showModal();
-      (this.mode === 'enroll'
-        ? node.querySelector<HTMLElement>('.close-modal')
-        : node.querySelector<HTMLElement>('select:not(:disabled),input:not(:disabled)') ||
-          node.querySelector<HTMLElement>('.close-modal')
+      (this.mode === 'deactivate'
+        ? node.querySelector<HTMLElement>('[data-cancel-action]')
+        : this.mode === 'enroll'
+          ? node.querySelector<HTMLElement>('.close-modal')
+          : node.querySelector<HTMLElement>('select:not(:disabled),input:not(:disabled)') ||
+            node.querySelector<HTMLElement>('.close-modal')
       )?.focus({ preventScroll: true });
     } else if (!node && this.dialog) {
       this.dialog = null;
