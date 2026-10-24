@@ -56,4 +56,56 @@ describe('FEAT-007 canonical records transport', () => {
     expect(remove.request.headers.get('If-Match')).toBe('"3"');
     remove.flush(null);
   });
+  it('FR015 strips response projections and fields outside each write operation', () => {
+    const enriched = {
+      id: 'resource',
+      version: 9,
+      state: 'active',
+      teacherId: 't',
+      lessonId: 'l',
+      type: 'Prova',
+      maxScore: 5,
+      evaluationId: 'e',
+      studentId: 'a',
+      score: 0,
+      reason: 'Correção',
+      occurredOn: '2026-10-19',
+      weekday: 'monday',
+      startTime: '08:00',
+      presentStudentIds: ['a'],
+      teacher: { id: 't', displayName: 'Professor' },
+      student: { id: 'a', displayName: 'Aluno' },
+      presentStudents: [{ id: 'a', displayName: 'Aluno' }],
+    };
+    for (const [kind, create, expected] of [
+      ['evaluations', true, { teacherId: 't', lessonId: 'l', type: 'Prova', maxScore: 5 }],
+      ['evaluations', false, { teacherId: 't', lessonId: 'l', type: 'Prova', maxScore: 5 }],
+      ['grades', true, { evaluationId: 'e', studentId: 'a', score: 0 }],
+      ['grades', false, { score: 0, reason: 'Correção' }],
+      [
+        'attendance-occurrences',
+        true,
+        {
+          lessonId: 'l',
+          occurredOn: '2026-10-19',
+          weekday: 'monday',
+          startTime: '08:00',
+          presentStudentIds: ['a'],
+        },
+      ],
+      [
+        'attendance-occurrences',
+        false,
+        { occurredOn: '2026-10-19', weekday: 'monday', startTime: '08:00' },
+      ],
+    ] as const) {
+      (create
+        ? api.create(kind, enriched, 'key')
+        : api.patch(kind, 'resource', enriched, 9)
+      ).subscribe();
+      const r = http.expectOne('/api/v1/' + kind + (create ? '' : '/resource'));
+      expect(r.request.body).toEqual(expected);
+      r.flush({ data: enriched, meta: { version: 9 } });
+    }
+  });
 });

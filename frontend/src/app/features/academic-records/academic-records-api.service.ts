@@ -2,6 +2,7 @@ import { inject, Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { EMPTY, expand, reduce } from 'rxjs';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
+import { DisplayReference } from '../users/data-access/people-api.service';
 export type Kind = 'evaluations' | 'grades' | 'attendance-occurrences';
 export type RecordData = {
   id: string;
@@ -18,8 +19,13 @@ export type RecordData = {
   weekday?: string;
   startTime?: string;
   presentStudentIds?: string[];
+  teacher?: DisplayReference;
+  student?: DisplayReference;
+  presentStudents?: DisplayReference[];
 };
-export type RecordWrite = Partial<Omit<RecordData, 'id' | 'version' | 'state'>> & {
+export type RecordWrite = Partial<
+  Omit<RecordData, 'id' | 'version' | 'state' | 'teacher' | 'student' | 'presentStudents'>
+> & {
   reason?: string;
 };
 export type Envelope = { data: RecordData; meta: { version: number } };
@@ -42,14 +48,29 @@ export class AcademicRecordsApi {
     return this.http.get<Envelope>(this.base + kind + '/' + id);
   }
   create(kind: Kind, body: RecordWrite, key: string) {
-    return this.http.post<Envelope>(this.base + kind, body, {
+    return this.http.post<Envelope>(this.base + kind, this.writeBody(kind, body, true), {
       headers: { 'Idempotency-Key': key },
     });
   }
   patch(kind: Kind, id: string, body: RecordWrite, version: number) {
-    return this.http.patch<Envelope>(this.base + kind + '/' + id, body, {
+    return this.http.patch<Envelope>(this.base + kind + '/' + id, this.writeBody(kind, body), {
       headers: { 'If-Match': '"' + version + '"', 'Content-Type': 'application/merge-patch+json' },
     });
+  }
+  private writeBody(kind: Kind, body: RecordWrite, create = false): RecordWrite {
+    const fields: (keyof RecordWrite)[] =
+      kind === 'evaluations'
+        ? ['teacherId', 'lessonId', 'type', 'maxScore']
+        : kind === 'grades'
+          ? create
+            ? ['evaluationId', 'studentId', 'score']
+            : ['score', 'reason']
+          : create
+            ? ['lessonId', 'occurredOn', 'weekday', 'startTime', 'presentStudentIds']
+            : ['occurredOn', 'weekday', 'startTime'];
+    return Object.fromEntries(
+      fields.filter((key) => body[key] !== undefined).map((key) => [key, body[key]]),
+    );
   }
   deactivate(kind: Exclude<Kind, 'attendance-occurrences'>, id: string, version: number) {
     return this.http.delete<void>(this.base + kind + '/' + id, {

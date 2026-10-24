@@ -66,11 +66,11 @@
                 <p>
                   {{ lesson(item.lessonId)?.name || item.lessonId }} · Máximo {{ item.maxScore }}
                 </p>
-                <p class="muted">Professor: {{ name(item.teacherId) }}</p>
+                <p class="muted">Professor: {{ displayName(item.teacher) }} <small>{{ item.teacherId }}</small></p>
               } @else if (kind === 'grades') {
                 <strong>{{ evaluation(item.evaluationId)?.type || item.evaluationId }}</strong>
                 <p>
-                  {{ name(item.studentId) }} · Nota {{ item.score }} /
+                  {{ displayName(item.student) }} <small>{{ item.studentId }}</small> · Nota {{ item.score }} /
                   {{ evaluation(item.evaluationId)?.maxScore }}
                 </p>
               } @else {
@@ -81,8 +81,8 @@
                 <p>{{ lesson(item.lessonId)?.name || item.lessonId }}</p>
                 <p class="muted">
                   Presentes:
-                  @for (id of item.presentStudentIds || []; track id) {
-                    <span>{{ name(id) }} </span>
+                  @for (person of item.presentStudents || []; track person.id) {
+                    <span>{{ displayName(person) }} <small>{{ person.id }}</small> </span>
                   } @empty {
                     Nenhum aluno presente neste recorte.
                   }
@@ -92,33 +92,25 @@
                 >{{ item.id }} · {{ item.state === 'active' ? 'Ativo' : 'Inativo' }}</small
               >
             </div>
-            @if (writer() && item.state === 'active') {
-              <div class="row">
-                <button (click)="begin($any(kind), 'edit', item)" [disabled]="!!pending()">
-                  {{
-                    kind === 'evaluations'
-                      ? 'Editar avaliação'
-                      : kind === 'grades'
-                        ? 'Corrigir nota'
-                        : 'Corrigir ocorrência'
-                  }}
-                </button>
-                @if (kind === 'attendance-occurrences') {
-                  <button
-                    (click)="begin('attendance-occurrences', 'entries', item)"
-                    [disabled]="!!pending()"
-                  >
-                    Gerenciar presentes
-                  </button>
-                } @else {
-                  <button
-                    class="danger"
-                    (click)="begin($any(kind), 'deactivate', item)"
-                    [disabled]="!!pending()"
-                  >
-                    Inativar {{ kind === 'evaluations' ? 'avaliação' : 'nota' }}
-                  </button>
-                }
+            @let actions = availableActions($any(kind), item);
+            @if (actions.length === 1) {
+              <button type="button" (click)="runAction($any(kind), actions[0].mode, item)"
+                [attr.aria-label]="actions[0].label + ': ' + actionLabel($any(kind), item)"
+                [disabled]="loading() || modalLoading() || !!pending()">{{ actions[0].label }}</button>
+            } @else if (actions.length > 1) {
+              <div class="listing-actions">
+                <button type="button" class="actions-trigger" [attr.popovertarget]="'record-actions-' + item.id"
+                  [attr.aria-controls]="'record-actions-' + item.id" aria-haspopup="menu"
+                  [attr.aria-expanded]="openActions() === item.id" [attr.aria-label]="'Ações para ' + actionLabel($any(kind), item)"
+                  [disabled]="loading() || modalLoading() || !!pending()">⋯</button>
+                <div popover="auto" class="actions-menu" role="menu" [id]="'record-actions-' + item.id"
+                  [attr.aria-label]="'Ações para ' + actionLabel($any(kind), item)" (toggle)="actionsToggle(item.id, $event)"
+                  (keydown)="actionsKeydown($event)">
+                  @for (action of actions; track action.mode) {
+                    <button type="button" role="menuitem" [attr.autofocus]="$first ? '' : null"
+                      [class.danger]="action.mode === 'deactivate'" (click)="runAction($any(kind), action.mode, item)">{{ action.label }}</button>
+                  }
+                </div>
               </div>
             }
           </div>
@@ -169,7 +161,7 @@
     </div>
     <p id="modal-description" class="muted">
       {{ auth.context()?.organizationId }} ·
-      {{ record ? 'Registro ' + record.id : 'Novo registro no contexto selecionado' }}
+      {{ record ? actionLabel(kind, record) : 'Novo registro no contexto selecionado' }}
     </p>
     @if (message()) {
       <p
@@ -213,8 +205,8 @@
                 >Professor responsável<input
                   name="teacherId"
                   readonly
-                  [value]="name(selectedLesson()?.teacherId)"
-                /><small>Derivado da aula consultada.</small></label
+                  [value]="displayName(selectedLesson()?.teacher)"
+                /><small>{{ selectedLesson()?.teacherId }} · Derivado da aula consultada.</small></label
               >
               <label class="field"
                 >Tipo de avaliação<input
@@ -260,11 +252,11 @@
                 >
                   <option value="">Selecione o aluno</option>
                   @for (id of students(); track id) {
-                    <option [value]="id">{{ name(id) }} · {{ id }}</option>
+                    <option [value]="id">{{ studentName(id) }} · {{ id }}</option>
                   }
                   @if (mode === 'edit' && !students().includes(draft.studentId)) {
                     <option [value]="draft.studentId">
-                      {{ name(draft.studentId) }} · {{ draft.studentId }}
+                      {{ studentName(draft.studentId) }} · {{ draft.studentId }}
                     </option>
                   }
                 </select></label
@@ -317,7 +309,7 @@
                       type="checkbox"
                       [checked]="draft.presentStudentIds.includes(id)"
                       (change)="toggle(id, $any($event.target).checked)"
-                    />{{ name(id) }} · {{ id }}</label
+                    />{{ studentName(id) }} · {{ id }}</label
                   >
                 } @empty {
                   <p>Selecione uma aula com alunos relacionados.</p>
@@ -352,7 +344,7 @@
       <div class="options">
         @for (id of students(); track id) {
           <div class="item">
-            <span>{{ name(id) }} · {{ id }}</span
+            <span>{{ studentName(id) }} · {{ id }}</span
             ><button
               (click)="entry(id, !record.presentStudentIds?.includes(id))"
               [disabled]="locked()"
@@ -365,13 +357,14 @@
       @for (id of record.presentStudentIds || []; track id) {
         @if (!students().includes(id)) {
           <div class="item">
-            <span>{{ name(id) }} · {{ id }} (histórico)</span
+            <span>{{ studentName(id) }} · {{ id }} (histórico)</span
             ><button (click)="entry(id, false)" [disabled]="locked()">Remover presença</button>
           </div>
         }
       }
     } @else {
-      <p>Confirme a inativação de {{ title() }}.</p>
+      <p>Confirme a inativação de {{ title() }}: {{ record ? actionLabel(kind, record) : '' }}.</p>
+      <button type="button" data-cancel-action (click)="close()">Cancelar</button>
       <button class="danger" (click)="deactivate()" [disabled]="locked()">
         Confirmar inativação
       </button>
