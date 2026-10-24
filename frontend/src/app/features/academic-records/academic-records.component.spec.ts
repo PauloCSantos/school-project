@@ -1,6 +1,12 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideRouter } from '@angular/router';
+import { routes } from '../../app.routes';
+import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
+import { apiErrorInterceptor } from '../../core/interceptors/api-error.interceptor';
+import { authInterceptor } from '../../core/interceptors/auth.interceptor';
 import { of, Subject, throwError } from 'rxjs';
 import { Router } from '@angular/router';
 import { AcademicRecordsComponent } from './academic-records.component';
@@ -355,5 +361,530 @@ describe('FEAT-007 contextual academic records', () => {
     await c.deactivate();
     expect(api.deactivate).toHaveBeenCalledWith('evaluations', 'e', 1);
     expect(c.state()).toBe('success');
+  });
+});
+
+// PRD / REGRESSION FR-015 and listing actions: real frontend, only the API is simulated.
+describe('FEAT-007 HTTP integration, projected names and contextual actions', () => {
+  const origin = 'http://academic-api.test';
+  const id = (n: number) => `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`;
+  const teacher = { id: id(1), displayName: 'Professor <img src=x> ' + 'Silva '.repeat(20) };
+  const student = { id: id(2), displayName: 'Ana Martins' };
+  const other = { id: id(3), displayName: 'Ana Martins' };
+  const l: Lesson = {
+    ...lesson,
+    id: id(4),
+    teacherId: teacher.id,
+    teacher,
+    studentIds: [student.id, other.id],
+    students: [student, other],
+    subjectId: id(5),
+    meetings: [{ id: id(6), weekday: 'monday', startTime: '08:00' }],
+  };
+  const e: RecordData = {
+    ...evaluation,
+    id: id(7),
+    lessonId: l.id,
+    teacherId: teacher.id,
+    teacher,
+  };
+  const g: RecordData = { ...grade, id: id(8), evaluationId: e.id, studentId: student.id, student };
+  const o: RecordData = {
+    ...occurrence,
+    id: id(9),
+    lessonId: l.id,
+    presentStudentIds: [student.id],
+    presentStudents: [student],
+  };
+  let http: HttpTestingController, auth: AuthService;
+  const url = (path: string) => origin + '/api/v1/' + path;
+  const env = (data: RecordData | Lesson) => ({ data, meta: { version: data.version } });
+  const page = (data: unknown[]) => ({ data, page: { next: null } });
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
+      imports: [AcademicRecordsComponent],
+      providers: [
+        provideRouter(routes),
+        provideHttpClient(withInterceptors([apiErrorInterceptor, authInterceptor])),
+        provideHttpClientTesting(),
+        { provide: API_BASE_URL, useValue: origin },
+      ],
+    }).compileComponents();
+    http = TestBed.inject(HttpTestingController);
+    auth = TestBed.inject(AuthService);
+    session('master');
+  });
+  afterEach(() => http.verify());
+  function session(role: 'master' | 'administrator' | 'teacher' | 'student' | 'worker') {
+    auth.setSession({
+      accessToken: 'synthetic-token',
+      expiresIn: 900,
+      context: { organizationId: id(99), role },
+    });
+  }
+  async function stable(f: ComponentFixture<AcademicRecordsComponent>) {
+    await f.whenStable();
+    f.detectChanges();
+  }
+  function lists(es = [e], gs = [g], os = [o]) {
+    for (const [path, data] of [
+      ['lessons', [l]],
+      ['evaluations', es],
+      ['grades', gs],
+      ['attendance-occurrences', os],
+    ] as [string, unknown[]][]) {
+      const r = http.expectOne((req) => req.url === url(path));
+      expect(r.request.method).toBe('GET');
+      expect(r.request.params.get('page[size]')).toBe('100');
+      expect(r.request.headers.get('Authorization')).toBe('Bearer synthetic-token');
+      r.flush(page(data));
+    }
+    http.expectNone((r) => /\/people|\/profiles\//.test(r.url));
+  }
+  async function load() {
+    const f = TestBed.createComponent(AcademicRecordsComponent);
+    f.detectChanges();
+    lists();
+    await stable(f);
+    return f;
+  }
+  async function begin(
+    f: ComponentFixture<AcademicRecordsComponent>,
+    kind: 'evaluations' | 'grades' | 'attendance-occurrences',
+    mode: 'create' | 'edit' | 'deactivate' | 'entries',
+    record: RecordData | null = null,
+  ) {
+    const work = f.componentInstance.begin(kind, mode, record);
+    f.detectChanges();
+    http.expectOne((r) => r.url === url('lessons')).flush(page([l]));
+    await stable(f);
+    if (record) http.expectOne(url(kind + '/' + record.id)).flush(env(record));
+    await work;
+    await stable(f);
+  }
+  function button(root: HTMLElement, text: string) {
+    return [...root.querySelectorAll<HTMLButtonElement>('button')].find(
+      (x) => x.textContent?.trim() === text,
+    )!;
+  }
+  function error(path: string, status: number) {
+    http
+      .expectOne((r) => r.url === url(path))
+      .flush(
+        {
+          error: {
+            code: status === 409 ? 'CONFLICT' : status === 403 ? 'FORBIDDEN' : 'INTERNAL_ERROR',
+            message: 'Operação recusada',
+            requestId: id(98),
+          },
+        },
+        { status, statusText: 'Error' },
+      );
+  }
+  it('AC-FR-015-03/04/05 uses resource names, null detail and historical labels without a directory or HTML injection', async () => {
+    session('teacher');
+    const f = await load(),
+      root = f.nativeElement as HTMLElement;
+    expect(root.textContent).toContain(teacher.displayName);
+    expect(root.textContent).toContain(student.displayName);
+    expect(root.textContent).toContain(student.id);
+    expect(root.querySelector('img')).toBeNull();
+    await begin(f, 'grades', 'edit', { ...g, student: { id: student.id, displayName: null } });
+    expect(root.querySelector('dialog')!.textContent).toContain('Nome indisponível');
+    expect(
+      (root.querySelector('dialog select[name="studentId"]') as HTMLSelectElement)
+        .selectedOptions[0].textContent,
+    ).toContain('Nome indisponível');
+    f.componentInstance.close();
+    await stable(f);
+    const historical = { id: id(10), displayName: 'Aluno histórico' };
+    await begin(f, 'attendance-occurrences', 'entries', {
+      ...o,
+      presentStudentIds: [historical.id],
+      presentStudents: [historical],
+    });
+    expect(root.querySelector('dialog')!.textContent).toContain('Aluno histórico');
+    expect(root.querySelector('dialog')!.textContent).toContain('(histórico)');
+    f.destroy();
+  });
+  it('AC-FR-015-05 follows opaque pages and keeps homonymous IDs and unavailable labels distinct', async () => {
+    const f = TestBed.createComponent(AcademicRecordsComponent);
+    f.detectChanges();
+    http
+      .expectOne((r) => r.url === url('grades'))
+      .flush({ data: [g], page: { next: 'opaque+/=' } });
+    const next = http.expectOne(
+      (r) => r.url === url('grades') && r.params.get('page[after]') === 'opaque+/=',
+    );
+    next.flush(
+      page([
+        { ...g, id: id(11), studentId: other.id, student: other },
+        { ...g, id: id(12), studentId: id(13), student: { id: id(13), displayName: null } },
+      ]),
+    );
+    http.expectOne((r) => r.url === url('lessons')).flush(page([l]));
+    http.expectOne((r) => r.url === url('evaluations')).flush(page([e]));
+    http.expectOne((r) => r.url === url('attendance-occurrences')).flush(page([o]));
+    await stable(f);
+    expect(f.componentInstance.grades()).toHaveSize(3);
+    const root = f.nativeElement as HTMLElement;
+    expect(root.textContent).toContain(other.id);
+    expect(root.textContent).toContain(id(13));
+    expect(root.textContent).toContain('Nome indisponível');
+    http.expectNone((r) => /\/people|\/profiles\//.test(r.url));
+    f.destroy();
+  });
+  it('listing-actions/D046 groups writer actions, supports keyboard and restores focus from edit and destructive confirmation', async () => {
+    const f = await load(),
+      root = f.nativeElement as HTMLElement;
+    expect(button(root, 'Criar avaliação').classList.contains('primary')).toBeTrue();
+    const trigger = root.querySelector<HTMLButtonElement>('.actions-trigger')!;
+    expect(trigger.getAttribute('aria-label')).toContain(teacher.displayName);
+    trigger.focus();
+    trigger.click();
+    await stable(f);
+    const menu = root.querySelector<HTMLElement>('[popover]')!;
+    expect(menu.matches(':popover-open')).toBeTrue();
+    expect(menu.querySelectorAll('button')).toHaveSize(2);
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    expect(document.activeElement).toBe(button(menu, 'Inativar avaliação'));
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    expect(document.activeElement).toBe(button(menu, 'Editar avaliação'));
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await stable(f);
+    expect(menu.matches(':popover-open')).toBeFalse();
+    expect(document.activeElement).toBe(trigger);
+    trigger.click();
+    await stable(f);
+    button(menu, 'Editar avaliação').click();
+    http.expectOne((r) => r.url === url('lessons')).flush(page([l]));
+    await stable(f);
+    http.expectOne(url('evaluations/' + e.id)).flush(env(e));
+    await stable(f);
+    const dialog = root.querySelector<HTMLDialogElement>('dialog')!;
+    expect(dialog.open).toBeTrue();
+    dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+    await stable(f);
+    expect(document.activeElement).toBe(trigger);
+    trigger.click();
+    await stable(f);
+    button(menu, 'Inativar avaliação').click();
+    http.expectOne((r) => r.url === url('lessons')).flush(page([l]));
+    await stable(f);
+    http.expectOne(url('evaluations/' + e.id)).flush(env(e));
+    await stable(f);
+    expect(document.activeElement).toBe(root.querySelector('[data-cancel-action]'));
+    expect(root.querySelector('dialog')!.textContent).toContain(e.id);
+    button(root.querySelector('dialog')!, 'Cancelar').click();
+    await stable(f);
+    expect(document.activeElement).toBe(trigger);
+    session('student');
+    await stable(f);
+    const reload = f.componentInstance.load();
+    lists();
+    await reload;
+    await stable(f);
+    expect(root.querySelector('[popover]')).toBeNull();
+    expect(root.querySelector('.list-head button')).toBeNull();
+    session('master');
+    await stable(f);
+    const inactive = f.componentInstance.load();
+    lists(
+      [{ ...e, state: 'inactive' }],
+      [{ ...g, state: 'inactive' }],
+      [{ ...o, state: 'inactive' }],
+    );
+    await inactive;
+    await stable(f);
+    expect(root.querySelector('[popover]')).toBeNull();
+    f.destroy();
+  });
+  it('D030/FR015 creates with IDs, consults current teacher relation and retains success inside the modal', async () => {
+    const f = await load(),
+      c = f.componentInstance;
+    await begin(f, 'evaluations', 'create');
+    c.draft.lessonId = l.id;
+    const selecting = c.selectLesson();
+    http.expectOne(url('lessons/' + l.id)).flush(env(l));
+    await selecting;
+    c.draft.type = 'Prova';
+    c.draft.maxScore = 20;
+    c.draft.teacherId = 'forged';
+    await stable(f);
+    expect(
+      (f.nativeElement.querySelector('input[name="teacherId"]') as HTMLInputElement).value,
+    ).toBe(teacher.displayName);
+    const work = c.submit(f.nativeElement.querySelector('form'));
+    const request = http.expectOne(url('evaluations'));
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body).toEqual({
+      teacherId: teacher.id,
+      lessonId: l.id,
+      type: 'Prova',
+      maxScore: 20,
+    });
+    expect(request.request.headers.get('Idempotency-Key')).toMatch(/^[\da-f-]{36}$/);
+    const created = { ...e, maxScore: 20 };
+    request.flush(env(created), { status: 201, statusText: 'Created' });
+    await stable(f);
+    http.expectOne(url('evaluations/' + e.id)).flush(env(created));
+    await stable(f);
+    http.expectOne(url('lessons/' + l.id)).flush(env(l));
+    await stable(f);
+    lists([created]);
+    await work;
+    await stable(f);
+    expect(c.state()).toBe('success');
+    expect(f.nativeElement.querySelector('dialog').open).toBeTrue();
+    expect(f.nativeElement.querySelector('dialog [role="status"]').textContent).toContain(
+      'Operação confirmada',
+    );
+    f.destroy();
+  });
+  it('D028/D046 corrects grade identity with merge patch and keeps refused drafts until a current consultation', async () => {
+    const f = await load(),
+      c = f.componentInstance;
+    await begin(f, 'grades', 'edit', g);
+    c.draft.score = 5;
+    c.draft.reason = 'Correção';
+    await stable(f);
+    const write = c.submit(f.nativeElement.querySelector('form'));
+    const r = http.expectOne(url('grades/' + g.id));
+    expect(r.request.method).toBe('PATCH');
+    expect(r.request.headers.get('If-Match')).toBe('"1"');
+    expect(r.request.headers.get('Content-Type')).toBe('application/merge-patch+json');
+    expect(r.request.body).toEqual({ score: 5, reason: 'Correção' });
+    r.flush(
+      { error: { code: 'CONFLICT', message: 'Versão obsoleta', requestId: id(98) } },
+      { status: 409, statusText: 'Conflict' },
+    );
+    await write;
+    expect(c.state()).toBe('conflict');
+    expect(c.draft.score).toBe(5);
+    await c.submit(f.nativeElement.querySelector('form'));
+    http.expectNone(url('grades/' + g.id));
+    const checking = c.check();
+    const current = { ...g, version: 3, score: 2 };
+    http.expectOne(url('grades/' + g.id)).flush(env(current));
+    await stable(f);
+    lists([e], [current]);
+    await checking;
+    await c.review();
+    expect(c.record?.version).toBe(3);
+    expect(c.draft.score).toBe(5);
+    expect(c.open()).toBeTrue();
+    f.destroy();
+  });
+  it('D039/D040 validates meetings and treats equivalent replay as one occurrence; temporal correction excludes roster', async () => {
+    const f = await load(),
+      c = f.componentInstance;
+    await begin(f, 'attendance-occurrences', 'create');
+    c.draft.lessonId = l.id;
+    c.draft.meeting = 'monday|08:00';
+    c.draft.occurredOn = '2026-10-20';
+    await c.submit(form);
+    http.expectNone(url('attendance-occurrences'));
+    c.draft.occurredOn = '2026-10-19';
+    c.draft.presentStudentIds = [student.id];
+    const write = c.submit(form);
+    const r = http.expectOne(url('attendance-occurrences'));
+    expect(r.request.body).toEqual({
+      lessonId: l.id,
+      occurredOn: o.occurredOn,
+      weekday: 'monday',
+      startTime: '08:00',
+      presentStudentIds: [student.id],
+    });
+    r.flush(env(o), { status: 201, statusText: 'Created' });
+    await stable(f);
+    http.expectOne(url('attendance-occurrences/' + o.id)).flush(env(o));
+    await stable(f);
+    lists();
+    await write;
+    expect(c.occurrences()).toHaveSize(1);
+    expect(c.record?.id).toBe(o.id);
+    c.close();
+    await stable(f);
+    await begin(f, 'attendance-occurrences', 'edit', o);
+    c.draft.occurredOn = '2026-10-26';
+    const corrected = { ...o, occurredOn: '2026-10-26', version: 2 };
+    const patch = c.submit(form);
+    const pr = http.expectOne(url('attendance-occurrences/' + o.id));
+    expect(pr.request.body).toEqual({ occurredOn: '2026-10-26' });
+    expect(pr.request.headers.get('If-Match')).toBe('"1"');
+    pr.flush(env(corrected));
+    await stable(f);
+    http.expectOne(url('attendance-occurrences/' + o.id)).flush(env(corrected));
+    await stable(f);
+    lists([e], [g], [corrected]);
+    await patch;
+    expect(c.record?.id).toBe(o.id);
+    expect(c.record?.presentStudentIds).toEqual([student.id]);
+    f.destroy();
+  });
+  it('D040 marks individual present/absent entries with versions, queries identity and preserves unrelated students', async () => {
+    const f = await load(),
+      c = f.componentInstance;
+    await begin(f, 'attendance-occurrences', 'entries', o);
+    const write = c.entry(other.id, true),
+      path = 'attendance-occurrences/' + o.id + '/entries/' + other.id;
+    const r = http.expectOne(url(path));
+    expect(r.request.method).toBe('PUT');
+    expect(r.request.body).toEqual({});
+    expect(r.request.headers.get('If-Match')).toBe('"1"');
+    const current = {
+      ...o,
+      version: 2,
+      presentStudentIds: [student.id, other.id],
+      presentStudents: [student, other],
+    };
+    r.flush(null, { status: 204, statusText: 'No Content' });
+    await stable(f);
+    http.expectOne(url('attendance-occurrences/' + o.id)).flush(env(current));
+    await stable(f);
+    lists([e], [g], [current]);
+    await write;
+    expect(c.record?.presentStudentIds).toEqual([student.id, other.id]);
+    c.close();
+    await stable(f);
+    await begin(f, 'attendance-occurrences', 'entries', current);
+    const remove = c.entry(other.id, false);
+    const del = http.expectOne(url(path));
+    expect(del.request.method).toBe('DELETE');
+    expect(del.request.headers.get('If-Match')).toBe('"2"');
+    const remaining = { ...o, version: 3 };
+    del.flush(null, { status: 204, statusText: 'No Content' });
+    await stable(f);
+    http.expectOne(url('attendance-occurrences/' + o.id)).flush(env(remaining));
+    await stable(f);
+    lists([e], [g], [remaining]);
+    await remove;
+    expect(c.record?.presentStudentIds).toEqual([student.id]);
+    f.destroy();
+  });
+  it('D046 unknown creation cannot repeat before consultation and expiry cancels transport and clears projected labels', async () => {
+    const f = await load(),
+      c = f.componentInstance;
+    await begin(f, 'grades', 'create');
+    c.draft.evaluationId = e.id;
+    c.draft.studentId = student.id;
+    c.draft.score = 0;
+    const write = c.submit(form);
+    http.expectOne(url('grades')).error(new ProgressEvent('network'));
+    await write;
+    const key = c.pending()!.key;
+    expect(c.state()).toBe('unknown');
+    c.close();
+    await stable(f);
+    expect(c.pending()!.key).toBe(key);
+    c.resume();
+    await stable(f);
+    await c.submit(form);
+    http.expectNone(url('grades'));
+    const checking = c.check();
+    http.expectOne((r) => r.url === url('grades')).flush(page([g]));
+    await stable(f);
+    lists();
+    await checking;
+    expect(c.state()).toBe('verified');
+    const retry = c.review();
+    const r = http.expectOne(url('grades'));
+    expect(r.request.headers.get('Idempotency-Key')).toBe(key);
+    auth.expire();
+    expect(r.cancelled).toBeTrue();
+    await retry;
+    await stable(f);
+    expect(c.pending()).toBeNull();
+    expect(c.grades()).toEqual([]);
+    expect(c.lessons()).toEqual([]);
+    expect(f.nativeElement.querySelector('dialog')).toBeNull();
+    expect(f.nativeElement.textContent).not.toContain(student.displayName);
+    f.destroy();
+  });
+  it('AC-FR-015-04 distinguishes failed queries from empty collections and ignores expired detail labels', async () => {
+    const f = await load(),
+      c = f.componentInstance;
+    const loading = c.load();
+    error('evaluations', 500);
+    http.match((r) =>
+      ['lessons', 'grades', 'attendance-occurrences'].some((p) => r.url === url(p)),
+    );
+    await loading;
+    await stable(f);
+    expect(f.nativeElement.querySelector('[role="alert"]')).not.toBeNull();
+    expect(f.nativeElement.querySelector('.empty')).toBeNull();
+    const opening = c.begin('grades', 'edit', g);
+    http.expectOne((r) => r.url === url('lessons')).flush(page([l]));
+    await stable(f);
+    const detail = http.expectOne(url('grades/' + g.id));
+    auth.expire();
+    expect(detail.cancelled).toBeTrue();
+    await opening;
+    await stable(f);
+    expect(c.record).toBeNull();
+    expect(c.open()).toBeFalse();
+    f.destroy();
+  });
+  it('FR009/FR010/D046 confirms evaluation patch, grade creation and inactivation through canonical HTTP operations', async () => {
+    const f = await load(),
+      c = f.componentInstance;
+    await begin(f, 'evaluations', 'edit', e);
+    c.draft.type = 'Trabalho';
+    const changed = { ...e, type: 'Trabalho', version: 2 };
+    const patch = c.submit(form),
+      pr = http.expectOne(url('evaluations/' + e.id));
+    expect(pr.request.method).toBe('PATCH');
+    expect(pr.request.body).toEqual({ type: 'Trabalho' });
+    expect(pr.request.headers.get('If-Match')).toBe('"1"');
+    pr.flush(env(changed));
+    await stable(f);
+    http.expectOne(url('evaluations/' + e.id)).flush(env(changed));
+    await stable(f);
+    http.expectOne(url('lessons/' + l.id)).flush(env(l));
+    await stable(f);
+    lists([changed]);
+    await patch;
+    expect(c.state()).toBe('success');
+    c.close();
+    await stable(f);
+    await begin(f, 'grades', 'create');
+    c.draft.evaluationId = e.id;
+    c.draft.studentId = student.id;
+    c.draft.score = 0;
+    const creating = c.submit(form),
+      post = http.expectOne(url('grades'));
+    expect(post.request.body).toEqual({ evaluationId: e.id, studentId: student.id, score: 0 });
+    expect(post.request.headers.get('Idempotency-Key')).toBeTruthy();
+    post.flush(env(g), { status: 201, statusText: 'Created' });
+    await stable(f);
+    http.expectOne(url('grades/' + g.id)).flush(env(g));
+    await stable(f);
+    lists();
+    await creating;
+    expect(c.state()).toBe('success');
+    c.close();
+    await stable(f);
+    for (const [kind, row] of [
+      ['evaluations', e],
+      ['grades', g],
+    ] as const) {
+      await begin(f, kind, 'deactivate', row);
+      const removing = c.deactivate(),
+        del = http.expectOne(url(kind + '/' + row.id));
+      expect(del.request.method).toBe('DELETE');
+      expect(del.request.headers.get('If-Match')).toBe('"1"');
+      del.flush(null, { status: 204, statusText: 'No Content' });
+      await stable(f);
+      lists(
+        kind === 'evaluations' ? [{ ...e, state: 'inactive' }] : [e],
+        kind === 'grades' ? [{ ...g, state: 'inactive' }] : [g],
+      );
+      await removing;
+      expect(c.state()).toBe('success');
+      expect(c.open()).toBeTrue();
+      c.close();
+      await stable(f);
+    }
+    f.destroy();
   });
 });

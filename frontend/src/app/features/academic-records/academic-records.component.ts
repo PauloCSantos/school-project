@@ -2,13 +2,14 @@ import { Component, DestroyRef, ElementRef, computed, inject, signal } from '@an
 import { FormsModule } from '@angular/forms';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
-import { firstValueFrom, forkJoin, of } from 'rxjs';
+import { firstValueFrom, forkJoin } from 'rxjs';
 import { AuthService } from '../../core/services/auth.service';
 import { ApiError } from '../../core/interceptors/api-error.interceptor';
 import { LessonsApi, Lesson } from '../lessons/lessons-api.service';
-import { PeopleApi, Person, Profile } from '../users/data-access/people-api.service';
+import { DisplayReference } from '../users/data-access/people-api.service';
 import { AcademicRecordsApi, Kind, RecordData, RecordWrite } from './academic-records-api.service';
 type Mode = 'create' | 'edit' | 'deactivate' | 'entries';
+type ListingAction = { mode: Exclude<Mode, 'create'>; label: string };
 type State = 'ready' | 'saving' | 'checking' | 'unknown' | 'conflict' | 'verified' | 'success';
 type Pending = {
   kind: Kind;
@@ -44,7 +45,6 @@ const blank = () => ({
 export class AcademicRecordsComponent {
   readonly api = inject(AcademicRecordsApi);
   private readonly lessonApi = inject(LessonsApi);
-  private readonly peopleApi = inject(PeopleApi);
   readonly auth = inject(AuthService);
   private readonly router = inject(Router);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -59,8 +59,7 @@ export class AcademicRecordsComponent {
   readonly evaluations = signal<RecordData[]>([]);
   readonly grades = signal<RecordData[]>([]);
   readonly occurrences = signal<RecordData[]>([]);
-  readonly profiles = signal<Profile[]>([]);
-  readonly people = signal<Person[]>([]);
+  readonly openActions = signal<string | null>(null);
   readonly loading = signal(false);
   readonly modalLoading = signal(false);
   readonly error = signal('');
@@ -95,6 +94,7 @@ export class AcademicRecordsComponent {
       this.generation++;
       this.loadVersion++;
       this.modalVersion++;
+      this.closeActions();
       this.dialog?.close();
       this.open.set(false);
       this.pending.set(null);
@@ -105,8 +105,6 @@ export class AcademicRecordsComponent {
       this.evaluations.set([]);
       this.grades.set([]);
       this.occurrences.set([]);
-      this.people.set([]);
-      this.profiles.set([]);
       this.loading.set(false);
       this.modalLoading.set(false);
       this.state.set('ready');
@@ -127,9 +125,92 @@ export class AcademicRecordsComponent {
   evaluation(id?: string) {
     return this.evaluations().find((x) => x.id === id);
   }
-  name(id?: string) {
-    const p = this.profiles().find((x) => x.id === id);
-    return this.people().find((x) => x.id === p?.personId)?.name.fullName || id || '';
+  displayName(reference: DisplayReference | undefined) {
+    return reference?.displayName || 'Nome indisponível';
+  }
+  studentName(id: string) {
+    const current = this.record;
+    if (this.kind === 'grades' && current?.studentId === id)
+      return this.displayName(current.student);
+    if (this.kind === 'attendance-occurrences' && current?.presentStudentIds?.includes(id))
+      return this.displayName(current.presentStudents?.find((item) => item.id === id));
+    return this.displayName(this.selectedLesson()?.students.find((item) => item.id === id));
+  }
+  availableActions(kind: Kind, item: RecordData): ListingAction[] {
+    if (!this.writer() || item.state !== 'active') return [];
+    return [
+      {
+        mode: 'edit',
+        label:
+          kind === 'evaluations'
+            ? 'Editar avaliação'
+            : kind === 'grades'
+              ? 'Corrigir nota'
+              : 'Corrigir ocorrência',
+      },
+      kind === 'attendance-occurrences'
+        ? { mode: 'entries', label: 'Gerenciar presentes' }
+        : {
+            mode: 'deactivate',
+            label: 'Inativar ' + (kind === 'evaluations' ? 'avaliação' : 'nota'),
+          },
+    ];
+  }
+  actionLabel(kind: Kind, item: RecordData) {
+    const label =
+      kind === 'evaluations'
+        ? item.type + ' · ' + this.displayName(item.teacher)
+        : kind === 'grades'
+          ? this.displayName(item.student)
+          : item.occurredOn + ' · ' + item.startTime;
+    return label + ' · ' + item.id;
+  }
+  actionsToggle(id: string, event: Event) {
+    if ((event.target as HTMLElement).matches(':popover-open')) this.openActions.set(id);
+    else if (this.openActions() === id) this.openActions.set(null);
+  }
+  private closeActions(returnFocus = false) {
+    const menu = this.element.nativeElement.querySelector<HTMLElement>('[popover]:popover-open');
+    menu?.hidePopover();
+    if (menu && returnFocus)
+      this.element.nativeElement
+        .querySelector<HTMLElement>(`[popovertarget="${menu.id}"]`)
+        ?.focus();
+    this.openActions.set(null);
+  }
+  actionsKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      this.closeActions(true);
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const buttons = [
+      ...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>(
+        'button:not(:disabled)',
+      ),
+    ];
+    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const index =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? buttons.length - 1
+          : (current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+    buttons[index]?.focus();
+  }
+  runAction(kind: Kind, mode: ListingAction['mode'], item: RecordData) {
+    if (
+      this.pending() ||
+      this.loading() ||
+      this.modalLoading() ||
+      !this.availableActions(kind, item).some((action) => action.mode === mode)
+    )
+      return;
+    this.closeActions(true);
+    void this.begin(kind, mode, item);
   }
   list(kind: Kind) {
     return kind === 'evaluations'
@@ -176,9 +257,6 @@ export class AcademicRecordsComponent {
           evaluations: this.api.all('evaluations'),
           grades: this.api.all('grades'),
           occurrences: this.api.all('attendance-occurrences'),
-          people: this.manager() ? this.peopleApi.people() : of([] as Person[]),
-          students: this.manager() ? this.peopleApi.profiles('student') : of([] as Profile[]),
-          teachers: this.manager() ? this.peopleApi.profiles('teacher') : of([] as Profile[]),
         }),
       );
       if (generation !== this.generation || version !== this.loadVersion) return;
@@ -186,16 +264,12 @@ export class AcademicRecordsComponent {
       this.evaluations.set(result.evaluations);
       this.grades.set(result.grades);
       this.occurrences.set(result.occurrences);
-      this.people.set(result.people);
-      this.profiles.set([...result.students, ...result.teachers]);
     } catch (e) {
       if (generation === this.generation && version === this.loadVersion) {
         this.lessons.set([]);
         this.evaluations.set([]);
         this.grades.set([]);
         this.occurrences.set([]);
-        this.people.set([]);
-        this.profiles.set([]);
         this.error.set(this.errorText(e));
       }
     } finally {
@@ -203,7 +277,9 @@ export class AcademicRecordsComponent {
     }
   }
   async begin(kind: Kind, mode: Mode, record: RecordData | null = null) {
-    if (!this.writer() || this.pending() || this.loading()) return;
+    if (!this.writer() || this.pending() || this.loading() || (record && record.state !== 'active'))
+      return;
+    this.closeActions();
     const generation = this.generation,
       version = ++this.modalVersion;
     this.opener = document.activeElement as HTMLElement;
@@ -603,6 +679,7 @@ export class AcademicRecordsComponent {
       this.dialog = node;
       node.showModal();
       (
+        node.querySelector<HTMLElement>('[data-cancel-action]') ||
         node.querySelector<HTMLElement>('input:not(:disabled),select:not(:disabled)') ||
         node.querySelector<HTMLElement>('.close-modal')
       )?.focus({ preventScroll: true });

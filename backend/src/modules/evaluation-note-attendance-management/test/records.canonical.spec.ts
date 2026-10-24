@@ -99,6 +99,230 @@ describe('FEAT-007 canonical records through app.ts', () => {
     expect(s.status).toBe(201);
     subjectId = s.body.data.id;
   });
+  // REGRESSION FR-015: authorized resource projections through the real HTTP composition.
+  it('AC-FR-015-01/02/04/06: create/detail/list/update return exact read-only profile labels', async () => {
+    const l = (await post('lessons', payload())).body.data;
+    const eb = { lessonId: l.id, teacherId, type: 'Prova', maxScore: 20 };
+    const evaluation = await post('evaluations', eb);
+    const gb = { evaluationId: evaluation.body.data.id, studentId, score: 5 };
+    const grade = await post('grades', gb);
+    const ab = {
+      lessonId: l.id,
+      occurredOn: '2026-10-19',
+      weekday: 'monday',
+      startTime: '08:00',
+      presentStudentIds: [studentId],
+    };
+    const attendance = await post('attendance-occurrences', ab);
+    const cases = [
+      {
+        path: 'evaluations',
+        created: evaluation,
+        body: eb,
+        field: 'teacher',
+        expected: { id: teacherId, displayName: 'Ana Martins' },
+        patch: { type: 'Quiz' },
+      },
+      {
+        path: 'grades',
+        created: grade,
+        body: gb,
+        field: 'student',
+        expected: { id: studentId, displayName: 'Ana Martins' },
+        patch: { score: 4 },
+      },
+      {
+        path: 'attendance-occurrences',
+        created: attendance,
+        body: ab,
+        field: 'presentStudents',
+        expected: [{ id: studentId, displayName: 'Ana Martins' }],
+        patch: { startTime: '10:00' },
+      },
+    ];
+    const teacher = await login('teacher@example.test', 'teacher');
+    for (const row of cases) {
+      expect(row.created.status).toBe(201);
+      expect(row.created.body.data[row.field]).toEqual(row.expected);
+      const id = row.created.body.data.id;
+      for (const access of [token, studentToken, teacher]) {
+        const detail = await get(row.path + '/' + id, access);
+        expect(detail.status).toBe(200);
+        expect(detail.body.data[row.field]).toEqual(row.expected);
+        const list = await get(row.path, access);
+        expect(list.status).toBe(200);
+        expect(list.body.data[0][row.field]).toEqual(row.expected);
+        expect(JSON.stringify(detail.body)).not.toMatch(
+          /email|address|salary|birthday|password/
+        );
+      }
+      const updated = await edit(row.path + '/' + id, row.patch);
+      expect(updated.status).toBe(200);
+      expect(updated.body.data[row.field]).toEqual(row.expected);
+      expect(updated.body.meta.version).toBe(2);
+      expect(
+        (await post(row.path, { ...row.body, [row.field]: row.expected })).status
+      ).toBe(400);
+      expect(
+        (await edit(row.path + '/' + id, { ...row.patch, [row.field]: row.expected }, 2))
+          .status
+      ).toBe(400);
+      expect((await get(row.path + '/' + id)).body).toEqual(updated.body);
+      expect((await get(row.path + '/' + id, otherTeacherToken)).status).toBe(404);
+    }
+  });
+
+  it('AC-FR-015-02/04/05/06: pages, homonyms, multipapel, current/null/inactive names and scoped attendance', async () => {
+    const second = await registration('second@example.test', 'student');
+    const linked = await post('people/registrations', {
+      mode: 'complete',
+      role: 'student',
+      credential: { email: 'teacher@example.test' },
+      person,
+      profile: { paymentYear: 1200 },
+    });
+    expect(linked.status).toBe(201);
+    const linkedId = linked.body.data.profileId as string;
+    expect(linkedId).not.toBe(teacherId);
+    const ids = [second, studentId, linkedId];
+    const l = (await post('lessons', { ...payload(), studentIds: ids })).body.data;
+    const e = (
+      await post('evaluations', { lessonId: l.id, teacherId, type: 'P', maxScore: 5 })
+    ).body.data;
+    for (const id of ids)
+      expect(
+        (await post('grades', { evaluationId: e.id, studentId: id, score: 3 })).status
+      ).toBe(201);
+    const b = {
+      lessonId: l.id,
+      occurredOn: '2026-10-19',
+      weekday: 'monday',
+      startTime: '08:00',
+      presentStudentIds: ids,
+    };
+    const attendance = await post('attendance-occurrences', b);
+    expect(attendance.status).toBe(201);
+    const initial = attendance.body.data;
+    expect(initial.presentStudents).toEqual(
+      ids.map(id => ({ id, displayName: 'Ana Martins' }))
+    );
+    const profiles = (await get('profiles/student')).body.data as Array<{
+      id: string;
+      personId: string;
+    }>;
+    const longName = 'Ana ' + 'Maria'.repeat(8) + ' Martins';
+    await a.database.write(async () => {
+      const people = a.database.collection(
+        'people',
+        () => new Map<string, { name?: { fullName?: string } }>()
+      );
+      people.get(profiles.find(p => p.id === studentId)!.personId)!.name = {
+        fullName: longName,
+      };
+      people.get(profiles.find(p => p.id === linkedId)!.personId)!.name = undefined;
+    });
+    const memberships = (await get('memberships')).body.data as Array<{
+      id: string;
+      email: string;
+      version: number;
+    }>;
+    const membership = memberships.find(m => m.email === 'second@example.test')!;
+    expect(
+      (
+        await edit(
+          'memberships/' + membership.id,
+          { state: 'inactive', reason: 'Revisão' },
+          membership.version
+        )
+      ).status
+    ).toBe(200);
+    const expected = (id: string) => ({
+      id,
+      displayName:
+        id === studentId
+          ? longName
+          : id === linkedId || id === teacherId
+            ? null
+            : 'Ana Martins',
+    });
+    let cursor: string | null = null;
+    const seen: string[] = [];
+    do {
+      const page = await get(
+        'grades?page[size]=1' +
+          (cursor ? '&page[after]=' + encodeURIComponent(cursor) : '')
+      );
+      expect(page.status).toBe(200);
+      expect(page.body.data).toHaveLength(1);
+      const row = page.body.data[0];
+      expect(row.student).toEqual(expected(row.studentId));
+      seen.push(row.studentId);
+      cursor = page.body.page.next;
+    } while (cursor);
+    expect(seen.sort()).toEqual([...ids].sort());
+    expect((await get('evaluations/' + e.id)).body.data.teacher).toEqual(
+      expected(teacherId)
+    );
+    expect(
+      (await get('attendance-occurrences/' + initial.id)).body.data.presentStudents
+    ).toEqual(ids.map(expected));
+    const own = await get('attendance-occurrences/' + initial.id, studentToken);
+    expect(own.body).toEqual(expect.objectContaining({ data: expect.any(Object) }));
+    expect(own.body.data.presentStudentIds).toEqual([studentId]);
+    expect(own.body.data.presentStudents).toEqual([expected(studentId)]);
+    expect(
+      (await get('attendance-occurrences', studentToken)).body.data[0].presentStudents
+    ).toEqual([expected(studentId)]);
+    expect(
+      (await get('grades', studentToken)).body.data.map(
+        (g: { studentId: string }) => g.studentId
+      )
+    ).toEqual([studentId]);
+    const empty = await post('attendance-occurrences', {
+      ...b,
+      startTime: '10:00',
+      presentStudentIds: [],
+    });
+    expect(empty.body.data.presentStudents).toEqual([]);
+    const foreign = await request(server()).post('/registerTenant').send({
+      email: 'foreign@example.test',
+      password,
+      role: 'master',
+      cnpj: '98765432000199',
+    });
+    const foreignToken = await login(
+      'foreign@example.test',
+      'master',
+      foreign.body.masterId
+    );
+    for (const [path, id] of [
+      ['evaluations', e.id],
+      ['attendance-occurrences', initial.id],
+    ]) {
+      expect((await get(path + '/' + id, foreignToken)).status).toBe(404);
+      expect((await get(path, foreignToken)).body.data).toEqual([]);
+    }
+    await a.database.write(async () => {
+      const foreignPerson = randomUUID();
+      a.database
+        .collection('people', () => new Map())
+        .set(foreignPerson, { name: { fullName: 'Nome externo' } });
+      for (const [role, id] of [
+        ['teacher', teacherId],
+        ['student', studentId],
+      ])
+        a.database
+          .collection(role + 'Profiles', () => new Map())
+          .set(foreign.body.masterId, new Map([[id, { userId: foreignPerson }]]));
+    });
+    expect((await get('evaluations/' + e.id)).body.data.teacher).toEqual(
+      expected(teacherId)
+    );
+    expect(
+      (await get('attendance-occurrences/' + initial.id, studentToken)).body
+    ).toEqual(own.body);
+  });
+
   it('D-028/030 REGRESSION: canonical evaluations accept max 20 and grade 0/20, refuse duplicate and invalid numeric payloads without mutation', async () => {
     const lesson = await post('lessons', payload());
     const base = { lessonId: lesson.body.data.id, teacherId, type: 'P', maxScore: 20 };
@@ -260,14 +484,12 @@ describe('FEAT-007 canonical records through app.ts', () => {
     expect((await edit('grades/' + g.id, { studentId: outsider, score: 4 })).status).toBe(
       400
     );
-    const b = await request(server())
-      .post('/registerTenant')
-      .send({
-        email: 'b@example.test',
-        password,
-        role: 'master',
-        cnpj: '98765432000199',
-      });
+    const b = await request(server()).post('/registerTenant').send({
+      email: 'b@example.test',
+      password,
+      role: 'master',
+      cnpj: '98765432000199',
+    });
     const bt = await login('b@example.test', 'master', b.body.masterId);
     expect((await get('grades/' + g.id, bt)).status).toBe(404);
     expect(
@@ -464,6 +686,8 @@ describe('FEAT-007 canonical records through app.ts', () => {
       'evaluations?page[size]=10&page[after]=' + encodeURIComponent(page.body.page.next)
     );
     expect(after.body.data).toHaveLength(2);
+    for (const row of [...page.body.data, ...after.body.data])
+      expect(row.teacher).toEqual({ id: teacherId, displayName: 'Ana Martins' });
     expect(
       new Set([...page.body.data, ...after.body.data].map((e: { id: string }) => e.id))
         .size

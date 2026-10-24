@@ -1,10 +1,15 @@
 import { createHmac, randomBytes } from 'crypto';
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
+import {
+  DisplayReference,
+  DisplayReferenceService,
+} from '@/modules/@shared/application/services/display-reference.service';
 import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import {
   FunctionCalledEnum as Action,
   ModulesNameEnum as Module,
+  RoleUsersEnum,
 } from '@/modules/@shared/enums/enums';
 import { validId } from '@/modules/@shared/utils/validations';
 import Evaluation from '../../domain/entity/evaluation.entity';
@@ -21,16 +26,19 @@ type Data = {
   version: number;
   state: string;
   teacherId?: string;
+  teacher?: DisplayReference;
   lessonId?: string;
   type?: string;
   maxScore?: number;
   evaluationId?: string;
   studentId?: string;
+  student?: DisplayReference;
   score?: number;
   occurredOn?: string;
   weekday?: string;
   startTime?: string;
   presentStudentIds?: string[];
+  presentStudents?: DisplayReference[];
 };
 type Envelope = { data: Data; meta: { version: number } };
 export class RecordsHttpError extends Error {
@@ -83,7 +91,8 @@ export class AcademicRecordsService {
     private readonly notes: MemoryNoteRepository,
     private readonly attendances: MemoryAttendanceRepository,
     private readonly lessons: MemoryLessonRepository,
-    private readonly policies: PoliciesService
+    private readonly policies: PoliciesService,
+    private readonly display = new DisplayReferenceService(database)
   ) {}
   private repo(k: RecordKind) {
     return k === 'evaluation'
@@ -106,7 +115,38 @@ export class AcademicRecordsService {
     if (!validId(id)) bad();
     return (await this.repo(k).find(t.masterId, id)) ?? missing();
   }
-  private async envelope(k: RecordKind, t: TokenData, e: Entity): Promise<Envelope> {
+  private project(k: RecordKind, t: TokenData, rows: Data[]): Data[] {
+    const ids = rows.flatMap(row =>
+      k === 'evaluation'
+        ? [row.teacherId!]
+        : k === 'note'
+          ? [row.studentId!]
+          : row.presentStudentIds!
+    );
+    const labels = new Map(
+      this.display
+        .profiles(
+          t.masterId,
+          k === 'evaluation' ? RoleUsersEnum.TEACHER : RoleUsersEnum.STUDENT,
+          [...new Set(ids)]
+        )
+        .map(reference => [reference.id, reference])
+    );
+    return rows.map(row => ({
+      ...row,
+      ...(k === 'evaluation'
+        ? { teacher: labels.get(row.teacherId!)! }
+        : k === 'note'
+          ? { student: labels.get(row.studentId!)! }
+          : { presentStudents: row.presentStudentIds!.map(id => labels.get(id)!) }),
+    }));
+  }
+  private async envelope(
+    k: RecordKind,
+    t: TokenData,
+    e: Entity,
+    project = true
+  ): Promise<Envelope> {
     const version = this.repo(k).version(t.masterId, e.id.value);
     const base = { id: e.id.value, state: e.state, version };
     let data: Data;
@@ -135,7 +175,7 @@ export class AcademicRecordsService {
         presentStudentIds: scoped.studentsPresent,
       };
     }
-    return { data, meta: { version } };
+    return { data: project ? this.project(k, t, [data])[0] : data, meta: { version } };
   }
   private input(k: RecordKind, raw: unknown, patch = false): Record<string, unknown> {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) bad();
@@ -527,7 +567,7 @@ export class AcademicRecordsService {
         await this.repo(k).findAll(t.masterId, Number.MAX_SAFE_INTEGER, 0),
         t
       );
-      const data = await Promise.all(all.map(e => this.envelope(k, t, e)));
+      const data = await Promise.all(all.map(e => this.envelope(k, t, e, false)));
       const filtered = data
         .map(e => e.data)
         .filter(d =>
@@ -555,7 +595,7 @@ export class AcademicRecordsService {
           '.' +
           createHmac('sha256', this.cursorSecret).update(payload).digest('base64url');
       }
-      return { data: page, page: { next } };
+      return { data: this.project(k, t, page), page: { next } };
     });
   }
 }
