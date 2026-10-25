@@ -1,0 +1,369 @@
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import {
+  HttpTestingController,
+  provideHttpClientTesting,
+  TestRequest,
+} from '@angular/common/http/testing';
+import { provideRouter, Router } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
+import { AcademicViewComponent } from './academic-view.component';
+import { AcademicRow } from './academic-view-api.service';
+import { AuthService } from '../../core/services/auth.service';
+import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
+import { authInterceptor } from '../../core/interceptors/auth.interceptor';
+import { apiErrorInterceptor } from '../../core/interceptors/api-error.interceptor';
+import { baseUrlInterceptor } from '../../core/interceptors/base-url.interceptor';
+import { routes } from '../../app.routes';
+
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const period = { dateFrom: '2026-10-05', dateTo: '2026-10-12' };
+const row = (n = 1): AcademicRow => ({
+  rowId: `${id(n)}/${id(90)}/${id(1000 + n)}`,
+  lesson: {
+    id: id(n),
+    name: `Aula ${n}`,
+    semester: 2,
+    meetings: [{ id: id(70), weekday: 'monday', startTime: '08:00' }],
+  },
+  student: { id: id(90), displayName: 'Aluno sintético' },
+  evaluation: { id: id(1000 + n), type: 'Prova vigente', maxScore: 10 },
+  grade: { id: id(2000 + n), score: 0 },
+  attendance: { occurrenceCount: 2, presentCount: 1 },
+});
+const page = (data: AcademicRow[] = [row()], next: string | null = null) => ({
+  data,
+  page: { next },
+  period: { ...period, scope: 'attendance-only' },
+});
+
+describe('FEAT-008 integration: real component, form, API, auth and HTTP boundary', () => {
+  let http: HttpTestingController, auth: AuthService;
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
+      imports: [AcademicViewComponent],
+      providers: [
+        provideRouter(routes),
+        provideHttpClient(
+          withInterceptors([baseUrlInterceptor, apiErrorInterceptor, authInterceptor]),
+        ),
+        provideHttpClientTesting(),
+        { provide: API_BASE_URL, useValue: '' },
+      ],
+    }).compileComponents();
+    http = TestBed.inject(HttpTestingController);
+    auth = TestBed.inject(AuthService);
+    session();
+  });
+  afterEach(() => http.verify());
+  function session(
+    role: 'master' | 'administrator' | 'teacher' | 'student' | 'worker' = 'master',
+    organizationId = id(99),
+  ) {
+    auth.setSession({
+      accessToken: 'synthetic-access',
+      expiresIn: 900,
+      context: { organizationId, role },
+    });
+  }
+  async function stable(f: ComponentFixture<AcademicViewComponent>) {
+    await f.whenStable();
+    f.detectChanges();
+  }
+  async function create() {
+    const f = TestBed.createComponent(AcademicViewComponent);
+    f.detectChanges();
+    await stable(f);
+    await dates(f);
+    return f;
+  }
+  async function dates(
+    f: ComponentFixture<AcademicViewComponent>,
+    from = period.dateFrom,
+    to = period.dateTo,
+  ) {
+    for (const [name, value] of [
+      ['dateFrom', from],
+      ['dateTo', to],
+    ]) {
+      const input = (f.nativeElement as HTMLElement).querySelector<HTMLInputElement>(
+        `[name="${name}"]`,
+      )!;
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    await stable(f);
+  }
+  function submit(f: ComponentFixture<AcademicViewComponent>) {
+    f.nativeElement
+      .querySelector('form')
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    f.detectChanges();
+  }
+  function request(cursor?: string): TestRequest {
+    const r = http.expectOne((q) => q.url === '/api/v1/academic-view');
+    expect(r.request.method).toBe('GET');
+    expect(r.request.headers.get('Authorization')).toBe('Bearer synthetic-access');
+    expect(r.request.body).toBeNull();
+    expect(r.request.withCredentials).toBeFalse();
+    expect(r.request.params.keys().sort()).toEqual([
+      'dateFrom',
+      'dateTo',
+      ...(cursor ? ['page[after]'] : []),
+      'page[size]',
+    ]);
+    expect(r.request.params.get('page[size]')).toBe('25');
+    expect(r.request.params.get('page[after]')).toBe(cursor ?? null);
+    return r;
+  }
+  function error(r: TestRequest, status: number) {
+    r.flush(
+      { error: { code: 'QUERY_ERROR', message: 'Pedido recusado.', requestId: id(500) } },
+      { status, statusText: 'Error' },
+    );
+  }
+
+  // PRD: API mocks mirror getAcademicView. Authority and aggregation are tested separately by B1.
+  it('AC-FR-012-01/02 D041/D042 reads 26 rows across opaque pages with exact interval/auth, no directory calls or mixed pages', async () => {
+    for (const role of ['master', 'administrator', 'teacher', 'student'] as const) {
+      session(role);
+      const f = await create();
+      submit(f);
+      expect(f.componentInstance.state()).toBe('loading');
+      const first = request();
+      expect(first.request.params.get('dateFrom')).toBe(period.dateFrom);
+      expect(first.request.params.get('dateTo')).toBe(period.dateTo);
+      first.flush(
+        page(
+          Array.from({ length: 25 }, (_, n) => row(n + 1)),
+          'opaque +/=',
+        ),
+      );
+      await stable(f);
+      expect(f.nativeElement.querySelectorAll('tbody tr')).toHaveSize(25);
+      const firstIds = f.componentInstance.rows().map((x) => x.rowId);
+      expect(f.nativeElement.textContent).toContain('0 / 10');
+      expect(f.nativeElement.textContent).toContain('somente as presenças');
+      const next = [...f.nativeElement.querySelectorAll('button')].find(
+        (b: unknown) => (b as HTMLButtonElement).textContent?.includes('Próxima página'),
+      ) as HTMLButtonElement;
+      next.focus();
+      expect(document.activeElement).toBe(next);
+      next.click();
+      f.detectChanges();
+      expect(f.nativeElement.querySelectorAll('tbody tr')).toHaveSize(0);
+      const second = request('opaque +/=');
+      expect(second.request.params.get('dateFrom')).toBe(period.dateFrom);
+      expect(second.request.params.get('dateTo')).toBe(period.dateTo);
+      second.flush(page([row(26)]));
+      await stable(f);
+      expect(f.componentInstance.rows().map((x) => x.lesson.id)).toEqual([id(26)]);
+      expect(new Set([...firstIds, ...f.componentInstance.rows().map((x) => x.rowId)]).size).toBe(
+        26,
+      );
+      expect(f.nativeElement.querySelectorAll('tbody tr')).toHaveSize(1);
+      expect(next.disabled).toBeTrue();
+      http.expectNone((r) => /\/people|\/profiles|\/event/.test(r.url));
+      f.destroy();
+    }
+  });
+
+  it('AC-FR-012-03 distinguishes null/zero, no occurrences, no student and repeated attendance by evaluation', async () => {
+    const f = await create();
+    submit(f);
+    request().flush(
+      page([
+        row(),
+        {
+          ...row(),
+          rowId: `${id(1)}/${id(90)}/${id(81)}`,
+          evaluation: { id: id(81), type: 'Trabalho', maxScore: 20 },
+          grade: null,
+        },
+        {
+          ...row(2),
+          rowId: `${id(2)}/${id(90)}/~no-evaluation`,
+          attendance: { occurrenceCount: 0, presentCount: 0 },
+          evaluation: null,
+          grade: null,
+        },
+        {
+          ...row(3),
+          rowId: `${id(3)}/~no-student/${id(1003)}`,
+          student: null,
+          grade: null,
+          attendance: { occurrenceCount: 2, presentCount: 0 },
+        },
+      ]),
+    );
+    await stable(f);
+    const text = f.nativeElement.textContent;
+    for (const label of [
+      '0 / 10',
+      'Sem nota',
+      'Sem avaliação',
+      'Sem aluno vinculado',
+      'Sem ocorrências no período',
+      'situação vigente',
+      'não devem ser somados',
+    ])
+      expect(text).toContain(label);
+    expect(f.nativeElement.querySelectorAll('tbody tr')).toHaveSize(4);
+    expect(f.nativeElement.querySelectorAll('th[scope="col"]')).toHaveSize(4);
+    expect(f.nativeElement.querySelector('[role="status"]').getAttribute('aria-live')).toBe(
+      'polite',
+    );
+    f.destroy();
+  });
+
+  it('AC-FR-012-04 keeps empty, refusal, conflict, transport failure and invalid successful body distinct, clearing prior rows', async () => {
+    const f = await create();
+    for (const status of [403, 404, 409, 422, 500, 0, -1, 200]) {
+      submit(f);
+      request().flush(page([row()], 'next'));
+      f.componentInstance.nextPage();
+      const next = request('next');
+      if (status === 0) next.error(new ProgressEvent('error'));
+      else if (status === -1) next.flush({ ...page(), period: { ...period, scope: 'all' } });
+      else if (status === 200) next.flush(page([]));
+      else error(next, status);
+      await stable(f);
+      expect(f.componentInstance.state()).toBe(
+        status === 200
+          ? 'empty'
+          : status === -1
+            ? 'unknown'
+            : status === 403 || status === 404
+              ? 'denied'
+              : status === 409
+                ? 'conflict'
+                : 'error',
+      );
+      expect(f.componentInstance.rows()).toEqual([]);
+      expect(f.componentInstance.next()).toBeNull();
+      f.componentInstance.nextPage();
+      http.expectNone('/api/v1/academic-view');
+    }
+    submit(f);
+    const restarted = request();
+    expect(restarted.request.params.has('page[after]')).toBeFalse();
+    restarted.flush(page());
+    f.destroy();
+  });
+
+  it('AC-FR-012-04 filter and context changes cancel real pending transport and clear former rows/cursor', async () => {
+    const f = await create();
+    submit(f);
+    const initial = request();
+    await dates(f, '2026-10-06');
+    expect(initial.cancelled).toBeTrue();
+    expect(f.componentInstance.rows()).toEqual([]);
+    submit(f);
+    const changed = request();
+    expect(changed.request.params.get('dateFrom')).toBe('2026-10-06');
+    session('student', id(98));
+    expect(changed.cancelled).toBeTrue();
+    await stable(f);
+    expect(f.componentInstance.rows()).toEqual([]);
+    expect(f.componentInstance.next()).toBeNull();
+    expect(f.componentInstance.dateFrom).toBe('');
+    expect(f.componentInstance.dateTo).toBe('');
+    expect(f.nativeElement.textContent).toContain(id(98));
+    expect(f.nativeElement.textContent).not.toContain(id(99));
+    f.destroy();
+  });
+
+  it('AC-FR-012-04 refresh failure expires real session, cancels state and never turns expired access into empty', async () => {
+    const f = await create();
+    submit(f);
+    request().flush(page([row()], 'next'));
+    f.componentInstance.nextPage();
+    error(request('next'), 401);
+    const refresh = http.expectOne('/api/v1/auth/sessions/refresh');
+    expect(refresh.request.method).toBe('POST');
+    expect(refresh.request.withCredentials).toBeTrue();
+    error(refresh, 401);
+    await stable(f);
+    expect(auth.context()).toBeNull();
+    expect(f.componentInstance.rows()).toEqual([]);
+    expect(f.componentInstance.next()).toBeNull();
+    expect(f.componentInstance.state()).toBe('expired');
+    expect(f.nativeElement.querySelector('form')).toBeNull();
+    f.destroy();
+  });
+
+  it('AC-FR-012-04 rejects invalid dates locally and permits single-day civil query', async () => {
+    const f = await create();
+    for (const [from, to] of [
+      ['', period.dateTo],
+      ['2026-02-30', period.dateTo],
+      ['2026-10-13', period.dateTo],
+    ]) {
+      // Direct assignment reaches impossible civil values that the browser date input normalizes to empty.
+      f.componentInstance.dateFrom = from;
+      f.componentInstance.dateTo = to;
+      submit(f);
+      expect(f.componentInstance.state()).toBe('invalid');
+      http.expectNone('/api/v1/academic-view');
+    }
+    await dates(f, period.dateFrom, period.dateFrom);
+    submit(f);
+    const single = request();
+    expect(single.request.params.get('dateTo')).toBe(period.dateFrom);
+    single.flush({
+      ...page(),
+      period: { dateFrom: period.dateFrom, dateTo: period.dateFrom, scope: 'attendance-only' },
+    });
+    await stable(f);
+    expect(f.componentInstance.state()).toBe('result');
+    f.destroy();
+  });
+
+  it('AC-FR-012-01/04 integrates lazy route, session guard and sidebar for readers and denies collaborator without API request', async () => {
+    const harness = await RouterTestingHarness.create();
+    for (const role of ['master', 'administrator', 'teacher', 'student', 'worker'] as const) {
+      session(role);
+      await TestBed.inject(Router).navigateByUrl('/consulta-academica');
+      harness.detectChanges();
+      const root = harness.routeNativeElement!;
+      expect(root.querySelector('app-academic-view')).not.toBeNull();
+      expect(root.querySelector('[href="/consulta-academica"]') !== null).toBe(role !== 'worker');
+      expect(root.querySelector('form') !== null).toBe(role !== 'worker');
+      for (const destination of [
+        'profile',
+        ...(role === 'worker'
+          ? []
+          : ['academic-records', 'schedules', 'lessons', 'academic-structure']),
+      ]) {
+        expect(root.querySelector(`[href="/${destination}"]`)).not.toBeNull();
+      }
+      http.expectNone('/api/v1/academic-view');
+    }
+  });
+
+  // REGRESSION: runtime mapper must reject malformed identity/presence before showing success.
+  it('AC-FR-012-04 rejects malformed UUIDs and impossible presence without student over real HTTP', async () => {
+    const f = await create();
+    for (const data of [
+      { ...row(), lesson: { ...row().lesson, id: 'not-a-uuid' } },
+      { ...row(), student: { id: 'student', displayName: 'Aluno' } },
+      { ...row(), evaluation: { id: 'evaluation', type: 'Prova', maxScore: 10 } },
+      { ...row(), grade: { id: 'grade', score: 0 } },
+      {
+        ...row(),
+        lesson: {
+          ...row().lesson,
+          meetings: [{ id: 'meeting', weekday: 'monday', startTime: '08:00' }],
+        },
+      },
+      { ...row(), student: null, grade: null, attendance: { occurrenceCount: 1, presentCount: 1 } },
+    ]) {
+      submit(f);
+      request().flush(page([data]));
+      await stable(f);
+      expect(f.componentInstance.state()).toBe('unknown');
+      expect(f.componentInstance.rows()).toEqual([]);
+    }
+    f.destroy();
+  });
+});
