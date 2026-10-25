@@ -1,5 +1,6 @@
 import request from 'supertest';
 import { randomUUID } from 'crypto';
+import { DisplayReferenceService } from '@/modules/@shared/application/services/display-reference.service';
 import type { createApplication as Factory } from '@/main/app';
 process.env.JWT_SECRET = 'events-test-secret';
 process.env.ENVIRONMENT = 'development';
@@ -49,6 +50,10 @@ describe('FEAT-009 B1 real app institutional events', () => {
       .get('/api/v1/events')
       .set('Authorization', 'Bearer ' + token)
       .query(query);
+  const detail = (id: string, token = master) =>
+    request(server())
+      .get('/api/v1/events/' + id)
+      .set('Authorization', 'Bearer ' + token);
   const patch = (id: string, body: object, token = master, version = '"1"') =>
     request(server())
       .patch('/api/v1/events/' + id)
@@ -127,11 +132,65 @@ describe('FEAT-009 B1 real app institutional events', () => {
     expect(r.body.data.creatorId).toBe(
       members.body.data.find((m: any) => m.role === 'master').personId
     );
+    // REGRESSION AC-FR-015-01/04: incomplete master has an explicit missing name.
+    expect(r.body.data.creator).toEqual({
+      id: r.body.data.creatorId,
+      displayName: null,
+    });
     expect((await post({ ...event, creatorId: r.body.data.creatorId })).status).toBe(400);
     expect(
       (await patch(r.body.data.id, { creatorId: r.body.data.creatorId })).status
     ).toBe(400);
     expect((await post()).body.data.id).not.toBe(r.body.data.id);
+  });
+  it('REGRESSION AC-FR-015-01/02/06 creator projection covers writes and authorized reads without exposing the directory', async () => {
+    const created = await post(event, teacher);
+    expect(created.status).toBe(201);
+    const creator = { id: created.body.data.creatorId, displayName: 'Ana Martins' };
+    expect(created.body.data.creator).toEqual(creator);
+    const updated = await patch(
+      created.body.data.id,
+      { name: 'Feira atualizada' },
+      teacher
+    );
+    expect(updated.status).toBe(200);
+    expect(updated.body.data.creator).toEqual(creator);
+    for (const token of [master, admin, teacher, other, student, worker]) {
+      const page = await get(token);
+      const found = await detail(created.body.data.id, token);
+      expect(page.status).toBe(200);
+      expect(found.status).toBe(200);
+      expect(page.body.data).toEqual([updated.body.data]);
+      expect(found.body).toEqual(updated.body);
+      expect(Object.keys(found.body.data).sort()).toEqual(
+        [
+          'creator',
+          'creatorId',
+          'id',
+          'name',
+          'occurredOn',
+          'place',
+          'startTime',
+          'state',
+          'type',
+          'version',
+          'weekday',
+        ].sort()
+      );
+      expect(found.headers['cache-control']).toBe('no-store');
+      expect(found.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/);
+    }
+    for (const token of [other, student, worker]) {
+      const directory = await request(server())
+        .get('/api/v1/people/' + creator.id)
+        .set('Authorization', 'Bearer ' + token);
+      expect([403, 404]).toContain(directory.status);
+    }
+    expect((await post({ ...event, creator })).status).toBe(400);
+    expect((await patch(created.body.data.id, { creator }, master, '"2"')).status).toBe(
+      400
+    );
+    expect((await detail(created.body.data.id)).body).toEqual(updated.body);
   });
   it('AC-FR-013-02/03 D-045 role and author authority; all roles read institutionally', async () => {
     const r = await post(event, teacher);
@@ -234,8 +293,17 @@ describe('FEAT-009 B1 real app institutional events', () => {
     expect((await post({ ...event, name: 'Divergente' }, master, key)).status).toBe(409);
   });
   it('tenant-safe detail and bounded cursor with >25 records and inclusive filters', async () => {
-    for (let i = 0; i < 28; i++)
-      expect((await post({ ...event, name: 'Evento ' + i })).status).toBe(201);
+    // REGRESSION AC-FR-015-04/05: homonyms retain their own IDs on every page.
+    const expectedCreators = new Map<string, string>();
+    for (let i = 0; i < 28; i++) {
+      const created = await post(
+        { ...event, name: 'Evento ' + i },
+        i % 2 ? teacher : other
+      );
+      expect(created.status).toBe(201);
+      expectedCreators.set(created.body.data.id, created.body.data.creatorId);
+    }
+    expect(new Set(expectedCreators.values()).size).toBe(2);
     const future = await post({ ...event, occurredOn: '2026-10-18', weekday: 'sunday' });
     expect(future.status).toBe(201);
     const seen = new Set<string>();
@@ -248,7 +316,12 @@ describe('FEAT-009 B1 real app institutional events', () => {
         ...(cursor ? { 'page[after]': cursor } : {}),
       });
       expect(r.status).toBe(200);
-      r.body.data.forEach((e: any) => seen.add(e.id));
+      r.body.data.forEach((e: { id: string; creatorId: string; creator: unknown }) => {
+        expect(seen.has(e.id)).toBe(false);
+        expect(e.creatorId).toBe(expectedCreators.get(e.id));
+        expect(e.creator).toEqual({ id: e.creatorId, displayName: 'Ana Martins' });
+        seen.add(e.id);
+      });
       cursor = r.body.page.next;
     } while (cursor);
     expect(seen.size).toBe(28);
@@ -278,6 +351,16 @@ describe('FEAT-009 B1 real app institutional events', () => {
     expect((await patch(future.body.data.id, { name: 'Ataque' }, outside)).status).toBe(
       404
     );
+    const outsideCreated = await post(event, outside);
+    expect(outsideCreated.status).toBe(201);
+    expect((await detail(outsideCreated.body.data.id, student)).status).toBe(404);
+    const ownPage = await get(master, { 'page[size]': '100' });
+    expect(ownPage.body.data).toHaveLength(29);
+    expect(
+      ownPage.body.data.some(
+        (row: { id: string }) => row.id === outsideCreated.body.data.id
+      )
+    ).toBe(false);
   });
   it('D-043 legacy bridge matches canonical identity and shares records, refuses transfer', async () => {
     const canonical = await post(event, teacher);
@@ -342,11 +425,21 @@ describe('FEAT-009 B1 real app institutional events', () => {
       .set('Content-Type', 'application/merge-patch+json')
       .set('Authorization', 'Bearer ' + master)
       .set('If-Match', '"' + before.body.meta.version + '"')
-      .send({ email: 'renamed@events.test' });
+      .send({
+        email: 'renamed@events.test',
+        name: { firstName: 'Ána' + 'm'.repeat(40), lastName: 'Ávila' + 's'.repeat(40) },
+      });
     expect(renamed.status).toBe(200);
+    const renamedCreator = { id: personId, displayName: renamed.body.data.name.fullName };
+    expect((await detail(id, student)).body.data.creator).toEqual(renamedCreator);
+    expect((await get(worker)).body.data[0].creator).toEqual(renamedCreator);
     const renamedToken = await login('renamed@events.test', 'teacher');
-    expect((await patch(id, { name: 'Renomeado' }, renamedToken)).status).toBe(200);
-    expect((await post(event, renamedToken)).body.data.creatorId).toBe(personId);
+    const updated = await patch(id, { name: 'Renomeado' }, renamedToken);
+    expect(updated.status).toBe(200);
+    expect(updated.body.data.creator).toEqual(renamedCreator);
+    const next = await post(event, renamedToken);
+    expect(next.body.data.creatorId).toBe(personId);
+    expect(next.body.data.creator).toEqual(renamedCreator);
     const list = await request(server())
       .get('/api/v1/memberships')
       .set('Authorization', 'Bearer ' + master);
@@ -361,6 +454,71 @@ describe('FEAT-009 B1 real app institutional events', () => {
       .send({ state: 'inactive', reason: 'Inativação para regressão' });
     expect(revoke.status).toBe(200);
     expect((await get(renamedToken)).status).toBe(401);
+    // REGRESSION AC-FR-015-04: historical creator remains readable after revocation.
+    expect((await detail(id, student)).body.data.creator).toEqual(renamedCreator);
+  });
+  it('EDGE CASES AC-FR-015-04 missing creator name preserves the authorized historical event', async () => {
+    const created = await post(event, teacher);
+    const id = created.body.data.id;
+    const unusualName = '<script> & D’Ávila ' + 'Nome'.repeat(45);
+    await app.database.write(async () => {
+      const people = app.database.collection<Map<string, { name: { fullName: string } }>>(
+        'people',
+        () => new Map()
+      );
+      const stored = people.get(created.body.data.creatorId)!;
+      people.set(created.body.data.creatorId, {
+        ...stored,
+        name: { ...stored.name, fullName: unusualName },
+      });
+    });
+    expect((await detail(id, student)).body.data.creator).toEqual({
+      id: created.body.data.creatorId,
+      displayName: unusualName,
+    });
+    // Controlled external storage boundary: historical relation with no person record.
+    await app.database.write(async () => {
+      app.database
+        .collection<Map<string, unknown>>('people', () => new Map())
+        .delete(created.body.data.creatorId);
+    });
+    const expected = { id: created.body.data.creatorId, displayName: null };
+    expect((await detail(id, student)).body.data).toEqual({
+      ...created.body.data,
+      creator: expected,
+    });
+    expect((await get(worker)).body.data).toEqual([
+      { ...created.body.data, creator: expected },
+    ]);
+    expect((await patch(id, { place: 'Auditório' })).body.data.creator).toEqual(expected);
+  });
+  it('REGRESSION AC-FR-015-02 resolver runs only for the authorized page and failures stay distinct from missing names', async () => {
+    const created = await post(event, teacher);
+    const second = await post(event, teacher);
+    const resolve = jest.spyOn(DisplayReferenceService.prototype, 'people');
+    try {
+      const page = await get(student, { 'page[size]': '1' });
+      expect(page.status).toBe(200);
+      expect(page.body.data).toHaveLength(1);
+      expect(resolve).toHaveBeenCalledTimes(1);
+      expect(resolve).toHaveBeenLastCalledWith([created.body.data.creatorId]);
+      resolve.mockClear();
+      expect((await detail(randomUUID(), student)).status).toBe(404);
+      expect(resolve).not.toHaveBeenCalled();
+      resolve.mockImplementation(() => {
+        throw new Error('Private resolver failure');
+      });
+      const failed = await detail(second.body.data.id, student);
+      expect(failed.status).toBe(500);
+      expect(failed.body.error.code).toBe('INTERNAL_ERROR');
+      expect(JSON.stringify(failed.body)).not.toContain('Private resolver failure');
+      expect(failed.body).not.toHaveProperty('data');
+      const previous = app.eventRepository.records(org);
+      expect((await post(event, master)).status).toBe(500);
+      expect(app.eventRepository.records(org)).toEqual(previous);
+    } finally {
+      resolve.mockRestore();
+    }
   });
   it('D-043 replay revalidates active membership and canonical boundaries', async () => {
     const key: string = randomUUID();
@@ -385,6 +543,68 @@ describe('FEAT-009 B1 real app institutional events', () => {
     expect((await get(master, { 'page[after]': 'a'.repeat(513) })).status).toBe(400);
     expect((await request(server()).get('/api/v1/events')).status).toBe(401);
   });
+  it('REGRESSION AC-FR-013-03 malformed EventId is 400 while absent UUID is a safe 404 without mutation', async () => {
+    const created = await post();
+    const previous = app.eventRepository.records(org);
+    for (const [id, status] of [
+      ['invalid-event-id', 400],
+      [randomUUID(), 404],
+    ] as const) {
+      expect((await detail(id)).status).toBe(status);
+      expect((await patch(id, { name: 'Recusado' })).status).toBe(status);
+      expect(
+        (
+          await request(server())
+            .delete('/api/v1/events/' + id)
+            .set('Authorization', 'Bearer ' + master)
+            .set('If-Match', '"1"')
+        ).status
+      ).toBe(status);
+    }
+    expect(app.eventRepository.records(org)).toEqual(previous);
+    expect((await detail(created.body.data.id)).body).toEqual(created.body);
+    expect((await request(server()).get('/api/v1/events/invalid-event-id')).status).toBe(
+      401
+    );
+  });
+  it.each(['post', 'patch'] as const)(
+    'REGRESSION AC-FR-013-03/NFR-004 malformed JSON in %s returns a safe canonical envelope without mutation',
+    async method => {
+      const created = await post();
+      const previous = app.eventRepository.records(org);
+      const response = await request(server())
+        [method](
+          '/api/v1/events' + (method === 'patch' ? '/' + created.body.data.id : '')
+        )
+        .set('Authorization', 'Bearer ' + master)
+        .set(
+          'Content-Type',
+          method === 'patch' ? 'application/merge-patch+json' : 'application/json'
+        )
+        .set('If-Match', '"1"')
+        .set('Idempotency-Key', randomUUID())
+        .send('{"name":');
+      expect(response.status).toBe(400);
+      expect(response.headers['content-type']).toContain('application/json');
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(response.headers['x-request-id']).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+      );
+      expect(response.body).toEqual({
+        error: {
+          code: 'BAD_REQUEST',
+          message: 'Pedido inválido.',
+          requestId: response.headers['x-request-id'],
+        },
+      });
+      expect(response.text).not.toMatch(
+        /stack|SyntaxError|node_modules|<html|at\s+\S+\s*\(/i
+      );
+      expect(app.eventRepository.records(org)).toEqual(previous);
+      expect(app.eventRepository.version(org, created.body.data.id)).toBe(1);
+      expect((await detail(created.body.data.id)).body).toEqual(created.body);
+    }
+  );
   it('failed publication leaves event and versions untouched', async () => {
     const r = await post();
     const previous = app.eventRepository.records(org);

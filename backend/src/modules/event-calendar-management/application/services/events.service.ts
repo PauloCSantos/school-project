@@ -4,6 +4,8 @@ import { PeopleService } from '@/modules/user-management/application/services/pe
 import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
 import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
 import { FunctionCalled, TokenData } from '@/modules/@shared/type/sharedTypes';
+import { DisplayReferenceService } from '@/modules/@shared/application/services/display-reference.service';
+import { validId } from '@/modules/@shared/utils/validations';
 import MemoryEventRepository from '../../infrastructure/repositories/memory-repository/event.repository';
 import { EventMapperProps } from '../../infrastructure/mapper/event.mapper';
 
@@ -45,7 +47,8 @@ export class EventsService {
     readonly repository: MemoryEventRepository,
     private readonly people: PeopleService,
     private readonly policies: PoliciesService,
-    private readonly clock = () => new Date()
+    private readonly clock = () => new Date(),
+    private readonly display = new DisplayReferenceService(database)
   ) {}
   private async actor(raw: string, action: FunctionCalled) {
     const actor = await this.people.resolveAuthenticatedPerson(raw);
@@ -71,10 +74,15 @@ export class EventsService {
     };
   }
   private find(token: TokenData, id: string) {
+    if (!validId(id)) bad();
     return (
       this.repository.records(token.masterId).find(r => r.id === id) ??
       fail(404, 'NOT_FOUND', 'Recurso não encontrado.')
     );
+  }
+  private present(rows: ReturnType<EventsService['view']>[]) {
+    const creators = this.display.people(rows.map(row => row.creatorId));
+    return rows.map((row, index) => ({ ...row, creator: creators[index] }));
   }
   private date(value: unknown, write = false): string {
     if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return bad();
@@ -151,7 +159,7 @@ export class EventsService {
   async get(raw: string, id: string) {
     return this.database.read(async () => {
       const { token } = await this.actor(raw, FunctionCalledEnum.FIND);
-      const data = this.view(token, this.find(token, id));
+      const data = this.present([this.view(token, this.find(token, id))])[0];
       return { data, meta: { version: data.version } };
     });
   }
@@ -173,7 +181,7 @@ export class EventsService {
             {
               digest: string;
               result: {
-                data: ReturnType<EventsService['view']>;
+                data: ReturnType<EventsService['present']>[number];
                 meta: { version: number };
               };
               expires: number;
@@ -200,7 +208,7 @@ export class EventsService {
         state: 'active',
       };
       this.repository.saveRecord(token.masterId, record);
-      const data = this.view(token, record);
+      const data = this.present([this.view(token, record)])[0];
       const result = { data, meta: { version: data.version } };
       replays.set(replayKey, {
         digest,
@@ -238,7 +246,7 @@ export class EventsService {
         day: next.weekday,
         hour: next.startTime,
       });
-      const data = this.view(token, this.find(token, id));
+      const data = this.present([this.view(token, this.find(token, id))])[0];
       return { data, meta: { version: data.version } };
     });
   }
@@ -310,7 +318,7 @@ export class EventsService {
             r.id > after
         )
         .sort((a, b) => (a.id < b.id ? -1 : 1));
-      const data = all.slice(0, size);
+      const data = this.present(all.slice(0, size));
       let next: string | null = null;
       if (all.length > size) {
         const payload = Buffer.from(
