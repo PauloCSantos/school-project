@@ -146,15 +146,32 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
       f.destroy();
     }
   });
-  it('AC-FR-013-02 groups multiple manager actions and exposes a direct detail action for readers', async () => {
+  it('AC-FR-013-02 groups only management actions and keeps event-name details available to readers', async () => {
     const { f } = await create();
     expect(f.nativeElement.querySelector('[popovertarget]')).not.toBeNull();
     expect(button(f, 'Editar')?.closest('[popover]')).not.toBeNull();
+    expect(f.nativeElement.querySelectorAll('[role=menuitem]')).toHaveSize(2);
+    expect(button(f, 'Ver detalhes')).toBeUndefined();
     f.destroy();
     session('student');
     const { f: reader } = await create();
     expect(reader.nativeElement.querySelector('[popovertarget]')).toBeNull();
-    expect(button(reader, 'Ver detalhes').getAttribute('aria-label')).toContain('Mostra 1');
+    const title = button(reader, 'Mostra 1');
+    expect(title.getAttribute('aria-label')).toBe('Ver detalhes de Mostra 1 · ' + id(1));
+    title.focus();
+    title.click();
+    const detail = request('GET', '/api/v1/events/' + id(1));
+    expect(detail.request.params.keys()).toEqual([]);
+    expect(detail.request.body).toBeNull();
+    detail.flush(envelope());
+    await stable(reader);
+    expect(
+      reader.nativeElement.querySelector('[aria-label="Detalhes do evento"]').textContent,
+    ).toContain('Ana Martins');
+    button(reader, 'Fechar detalhes').click();
+    await stable(reader);
+    expect(reader.componentInstance.detail()).toBeNull();
+    expect(document.activeElement).toBe(title);
     reader.destroy();
   });
   function fill(f: ComponentFixture<EventsComponent>, name: string, value: string) {
@@ -250,8 +267,21 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
     const { f } = await create([event(), other]);
     const c = f.componentInstance;
     const rows = f.nativeElement.querySelectorAll('tbody tr');
-    expect(rows[0].querySelector('[popovertarget]')).not.toBeNull();
+    expect(rows[0].querySelector('[popovertarget]')).toBeNull();
+    const editOwn = rows[0].querySelector('td:last-child button') as HTMLButtonElement;
+    expect(editOwn.textContent?.trim()).toBe('Editar');
+    expect(editOwn.getAttribute('aria-label')).toContain('Mostra 1');
+    editOwn.focus();
+    editOwn.click();
+    request('GET', '/api/v1/events/' + id(1)).flush(envelope());
+    await stable(f);
+    expect(f.nativeElement.querySelector('#event-modal').open).toBeTrue();
+    f.nativeElement.querySelector('#close-event-modal').click();
+    await stable(f);
+    expect(document.activeElement).toBe(editOwn);
     expect(rows[1].querySelector('[popovertarget]')).toBeNull();
+    expect(rows[1].querySelector('td:last-child button')).toBeNull();
+    expect(rows[1].querySelector('.event-name')?.textContent?.trim()).toBe('Mostra 2');
     expect(rows[0].textContent).not.toContain('Inativar');
     await c.openEditor(other);
     expect(f.nativeElement.querySelector('#event-modal').open).toBeFalse();
@@ -264,6 +294,8 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
       const { f: reader } = await create();
       expect(reader.nativeElement.querySelector('#create-event')).toBeNull();
       expect(reader.componentInstance.canEdit(event())).toBeFalse();
+      expect(reader.nativeElement.querySelector('tbody td:last-child button')).toBeNull();
+      expect(button(reader, 'Mostra 1')).toBeDefined();
       reader.destroy();
     }
   });
@@ -499,7 +531,7 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
     await stable(f);
     const menu = (f.nativeElement as HTMLElement).querySelector<HTMLElement>('[popover]')!;
     expect(menu.matches(':popover-open')).toBeTrue();
-    expect(document.activeElement!.textContent?.trim()).toBe('Ver detalhes');
+    expect(document.activeElement!.textContent?.trim()).toBe('Editar');
     menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
     expect(document.activeElement!.textContent?.trim()).toBe('Inativar');
     menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));

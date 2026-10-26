@@ -140,7 +140,6 @@ export class EventsComponent {
   }
   availableActions(event: SchoolEvent) {
     return [
-      { mode: 'detail' as const, label: 'Ver detalhes' },
       ...(this.canEdit(event) ? [{ mode: 'edit' as const, label: 'Editar' }] : []),
       ...(this.manager() ? [{ mode: 'deactivate' as const, label: 'Inativar' }] : []),
     ];
@@ -183,16 +182,15 @@ export class EventsComponent {
           : (current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
     buttons[index]?.focus();
   }
-  runAction(mode: 'detail' | 'edit' | 'deactivate', event: SchoolEvent) {
+  runAction(mode: 'edit' | 'deactivate', event: SchoolEvent) {
     if (
       this.busy() ||
-      (mode !== 'detail' && this.blocked()) ||
+      this.blocked() ||
       !this.availableActions(event).some((action) => action.mode === mode)
     )
       return;
     this.closeActions(true);
-    if (mode === 'detail') void this.showDetail(event);
-    else if (mode === 'edit') void this.openEditor(event);
+    if (mode === 'edit') void this.openEditor(event);
     else this.askDeactivate(event);
   }
   canEdit(event: SchoolEvent) {
