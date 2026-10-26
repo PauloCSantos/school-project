@@ -38,7 +38,7 @@ export class ExpressAdapter implements HttpServer {
       if (
         !this.isSessionOperation(req) &&
         !this.isPeopleOperation(req) &&
-        !/^\/api\/v1\/(subjects|curricula|lessons|schedules|evaluations|grades|attendance-occurrences)(?:\/|$)/i.test(
+        !/^\/api\/v1\/(subjects|curricula|lessons|schedules|evaluations|grades|attendance-occurrences|events)(?:\/|$)/i.test(
           req.path
         )
       )

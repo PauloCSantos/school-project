@@ -2,7 +2,7 @@
   <span class="context-pill"
     >{{ auth.context()?.organizationId }} · {{ auth.context()?.role }}</span
   >
-  <h2>Eventos institucionais</h2>
+  <h2 tabindex="-1">Eventos institucionais</h2>
   <p>Consulte os eventos da sua organização. O criador é registrado automaticamente.</p>
 </section>
 <form class="card filters" (ngSubmit)="consult()">
@@ -57,36 +57,61 @@
             <td>
               {{ event.name }}<small>{{ event.type }}</small>
             </td>
-            <td>{{ creator(event.creatorId) }}</td>
+            <td>
+              {{ creator(event) }}<small>{{ event.creatorId }}</small>
+            </td>
             <td>
               {{ event.occurredOn }}<small>{{ labels[event.weekday] }}</small>
             </td>
             <td>{{ event.startTime }}</td>
             <td>{{ event.place }}</td>
             <td>
-              <div class="row-actions">
-                <button type="button" (click)="showDetail(event)" [disabled]="busy()">
-                  Ver detalhes
+              @let actions = availableActions(event);
+              @if (actions.length === 1) {
+                <button
+                  type="button"
+                  (click)="runAction(actions[0].mode, event)"
+                  [attr.aria-label]="actions[0].label + ': ' + event.name + ' · ' + event.id"
+                  [disabled]="busy()"
+                >
+                  {{ actions[0].label }}
                 </button>
-                @if (canEdit(event)) {
-                  <button
-                    type="button"
-                    (click)="openEditor(event)"
-                    [disabled]="busy() || blocked()"
-                  >
-                    Editar
-                  </button>
-                }
-                @if (manager()) {
-                  <button
-                    type="button"
-                    (click)="askDeactivate(event)"
-                    [disabled]="busy() || blocked()"
-                  >
-                    Inativar
-                  </button>
-                }
-              </div>
+              } @else if (actions.length > 1) {
+                <button
+                  type="button"
+                  class="actions-trigger"
+                  [attr.popovertarget]="'event-actions-' + event.id"
+                  [attr.aria-controls]="'event-actions-' + event.id"
+                  aria-haspopup="menu"
+                  [attr.aria-expanded]="openActions() === event.id"
+                  [attr.aria-label]="'Ações para ' + event.name + ' · ' + event.id"
+                  [disabled]="busy()"
+                >
+                  ⋯
+                </button>
+                <div
+                  popover="auto"
+                  class="actions-menu"
+                  role="menu"
+                  [id]="'event-actions-' + event.id"
+                  [attr.aria-label]="'Ações para ' + event.name + ' · ' + event.id"
+                  (toggle)="actionsToggle(event.id, $event)"
+                  (keydown)="actionsKeydown($event)"
+                >
+                  @for (action of actions; track action.mode) {
+                    <button
+                      type="button"
+                      role="menuitem"
+                      [attr.autofocus]="$first ? '' : null"
+                      [class.danger]="action.mode === 'deactivate'"
+                      [disabled]="busy() || (action.mode !== 'detail' && blocked())"
+                      (click)="runAction(action.mode, event)"
+                    >
+                      {{ action.label }}
+                    </button>
+                  }
+                </div>
+              }
             </td>
           </tr>
         }
@@ -115,7 +140,9 @@
     <h3>{{ event.name }}</h3>
     <dl>
       <dt>Criador</dt>
-      <dd>{{ creator(event.creatorId) }}</dd>
+      <dd>
+        {{ creator(event) }}<small>{{ event.creatorId }}</small>
+      </dd>
       <dt>Data e dia</dt>
       <dd>{{ event.occurredOn }} · {{ labels[event.weekday] }}</dd>
       <dt>Horário</dt>
@@ -125,7 +152,7 @@
       <dt>Local</dt>
       <dd>{{ event.place }}</dd>
     </dl>
-    <button type="button" (click)="detail.set(null)">Fechar detalhes</button>
+    <button type="button" (click)="closeDetail()">Fechar detalhes</button>
   </section>
 }
 <dialog
@@ -172,7 +199,7 @@
         ><label
           >Criador — definido automaticamente<input
             name="creator"
-            [value]="creator(selected()?.creatorId || identity())"
+            [value]="creator(selected())"
             readonly /></label
         ><label
           >Data<input
@@ -252,7 +279,9 @@
       [disabled]="busy() || blocked()"
     >
       Inativar</button
-    ><button type="button" (click)="closeConfirmation()">Cancelar</button>
+    ><button id="cancel-inactivate" type="button" autofocus (click)="closeConfirmation()">
+      Cancelar
+    </button>
     @if (blocked()) {
       <button type="button" (click)="recover()" [disabled]="busy()">
         Consultar situação vigente

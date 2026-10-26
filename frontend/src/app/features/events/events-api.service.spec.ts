@@ -11,8 +11,9 @@ import {
 } from './events-api.service';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
 export const sampleEvent = (): SchoolEvent => ({
-  id: 'e1',
-  creatorId: 'p1',
+  id: '00000000-0000-4000-8000-000000000001',
+  creatorId: '00000000-0000-4000-8000-000000000090',
+  creator: { id: '00000000-0000-4000-8000-000000000090', displayName: 'Ana Martins' },
   name: 'Mostra',
   occurredOn: '2099-12-01',
   weekday: weekday('2099-12-01'),
@@ -48,19 +49,19 @@ describe('FEAT-009 canonical transport — AC-FR-013-01/03', () => {
     const e = sampleEvent();
     const { name, occurredOn, weekday, startTime, type, place } = e;
     const input = { name, occurredOn, weekday, startTime, type, place };
-    api.create(input, 'same-key').subscribe();
+    api.create(input, 'synthetic-idempotency-key').subscribe();
     const post = http.expectOne('/api/v1/events');
-    expect(post.request.headers.get('Idempotency-Key')).toBe('same-key');
+    expect(post.request.headers.get('Idempotency-Key')).toBe('synthetic-idempotency-key');
     expect(post.request.body.creatorId).toBeUndefined();
-    post.flush({ data: e, meta: { version: 1 } });
+    post.flush({ data: e, meta: { version: 1 } }, { status: 201, statusText: 'Created' });
     api.patch(e, { name: 'Novo' }).subscribe();
-    const patch = http.expectOne('/api/v1/events/e1');
+    const patch = http.expectOne('/api/v1/events/00000000-0000-4000-8000-000000000001');
     expect(patch.request.headers.get('If-Match')).toBe('"1"');
     expect(patch.request.headers.get('Content-Type')).toBe('application/merge-patch+json');
     expect(patch.request.body).toEqual({ name: 'Novo' });
     patch.flush({ data: e, meta: { version: 1 } });
     api.deactivate(e).subscribe();
-    const del = http.expectOne('/api/v1/events/e1');
+    const del = http.expectOne('/api/v1/events/00000000-0000-4000-8000-000000000001');
     expect(del.request.method).toBe('DELETE');
     expect(del.request.headers.get('If-Match')).toBe('"1"');
     del.flush(null, { status: 204, statusText: 'No Content' });
