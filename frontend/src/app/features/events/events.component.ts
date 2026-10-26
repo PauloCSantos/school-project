@@ -1,5 +1,7 @@
 import {
   Component,
+  Injector,
+  afterNextRender,
   DestroyRef,
   ElementRef,
   computed,
@@ -13,7 +15,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom, forkJoin } from 'rxjs';
 import { AuthService } from '../../core/services/auth.service';
 import { ApiError } from '../../core/interceptors/api-error.interceptor';
-import { PeopleApi, Membership, Person } from '../users/data-access/people-api.service';
+import { PeopleApi, Membership, DisplayReference } from '../users/data-access/people-api.service';
 import {
   EventsApi,
   SchoolEvent,
@@ -41,6 +43,7 @@ export class EventsComponent {
   private readonly api = inject(EventsApi);
   private readonly peopleApi = inject(PeopleApi);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
   readonly modal = viewChild<ElementRef<HTMLDialogElement>>('modal');
   readonly confirmation = viewChild<ElementRef<HTMLDialogElement>>('confirmation');
   readonly manager = computed(() =>
@@ -54,7 +57,8 @@ export class EventsComponent {
   readonly state = signal('loading');
   readonly modalState = signal('ready');
   readonly identity = signal('');
-  readonly people = signal<Person[]>([]);
+  readonly ownCreator = signal<DisplayReference | null>(null);
+  readonly openActions = signal<string | null>(null);
   readonly busy = signal(false);
   readonly blocked = signal(false);
   readonly saved = signal(false);
@@ -70,6 +74,8 @@ export class EventsComponent {
   private pending: Pending | null = null;
   private opener: HTMLElement | null = null;
   private deleteOpener: HTMLElement | null = null;
+  private detailOpener: HTMLElement | null = null;
+  private detailRevision = 0;
   private revision = 0;
   private cursors: (string | undefined)[] = [undefined];
   page = 0;
@@ -88,7 +94,8 @@ export class EventsComponent {
     this.auth.contextChanged.pipe(takeUntilDestroyed(destroy)).subscribe(() => {
       this.revision++;
       this.rows.set([]);
-      this.people.set([]);
+      this.ownCreator.set(null);
+      this.closeActions();
       this.identity.set('');
       this.next.set(null);
       this.detail.set(null);
@@ -104,6 +111,7 @@ export class EventsComponent {
       this.message.set('O contexto foi encerrado. Consulte novamente no contexto atual.');
     });
     destroy.onDestroy(() => {
+      this.closeActions();
       this.revision++;
     });
   }
@@ -127,8 +135,65 @@ export class EventsComponent {
   private current(revision: number, generation: number) {
     return revision === this.revision && generation === this.auth.generation;
   }
-  creator(id: string) {
-    return this.people().find((p) => p.id === id)?.name.fullName || id;
+  creator(event: SchoolEvent | null) {
+    return (event?.creator ?? this.ownCreator())?.displayName || 'Nome indisponível';
+  }
+  availableActions(event: SchoolEvent) {
+    return [
+      { mode: 'detail' as const, label: 'Ver detalhes' },
+      ...(this.canEdit(event) ? [{ mode: 'edit' as const, label: 'Editar' }] : []),
+      ...(this.manager() ? [{ mode: 'deactivate' as const, label: 'Inativar' }] : []),
+    ];
+  }
+  actionsToggle(id: string, event: Event) {
+    if ((event.target as HTMLElement).matches(':popover-open')) this.openActions.set(id);
+    else if (this.openActions() === id) this.openActions.set(null);
+  }
+  private closeActions(restore = false) {
+    const menu = this.host.nativeElement.querySelector<HTMLElement>('[popover]:popover-open');
+    menu?.hidePopover();
+    if (menu && restore)
+      this.host.nativeElement.querySelector<HTMLElement>(`[popovertarget="${menu.id}"]`)?.focus();
+    this.openActions.set(null);
+  }
+  actionsKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      this.closeActions(true);
+      return;
+    }
+    if (event.key === 'Tab') {
+      this.closeActions(true);
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const buttons = [
+      ...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>(
+        'button:not(:disabled)',
+      ),
+    ];
+    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const index =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? buttons.length - 1
+          : (current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+    buttons[index]?.focus();
+  }
+  runAction(mode: 'detail' | 'edit' | 'deactivate', event: SchoolEvent) {
+    if (
+      this.busy() ||
+      (mode !== 'detail' && this.blocked()) ||
+      !this.availableActions(event).some((action) => action.mode === mode)
+    )
+      return;
+    this.closeActions(true);
+    if (mode === 'detail') void this.showDetail(event);
+    else if (mode === 'edit') void this.openEditor(event);
+    else this.askDeactivate(event);
   }
   canEdit(event: SchoolEvent) {
     return (
@@ -168,7 +233,7 @@ export class EventsComponent {
     const candidates = memberships.filter(
       (m) => m.role === role && m.state === 'active' && m.email.toLowerCase() === email,
     );
-    return candidates.length === 1 ? candidates[0].personId : '';
+    return candidates.length === 1 ? candidates[0] : null;
   }
   async consult(cursor?: string, navigation = false) {
     if (this.busy()) return;
@@ -196,7 +261,10 @@ export class EventsComponent {
     }
     const revision = ++this.revision,
       generation = this.auth.generation;
+    this.closeActions();
     this.rows.set([]);
+    this.identity.set('');
+    this.ownCreator.set(null);
     this.next.set(null);
     this.detail.set(null);
     this.state.set('loading');
@@ -206,12 +274,12 @@ export class EventsComponent {
         forkJoin({
           page: this.api.list(this.filters, cursor),
           memberships: this.peopleApi.memberships(),
-          people: this.peopleApi.people(),
         }),
       );
       if (!this.current(revision, generation)) return;
-      this.identity.set(this.resolveIdentity(data.memberships));
-      this.people.set(data.people);
+      const own = this.resolveIdentity(data.memberships);
+      this.identity.set(own?.personId ?? '');
+      this.ownCreator.set(own?.person?.id === own?.personId ? own?.person ?? null : null);
       this.rows.set(data.page.data);
       this.next.set(data.page.page.next);
       this.state.set(data.page.data.length ? 'result' : 'empty');
@@ -237,15 +305,27 @@ export class EventsComponent {
     this.cursors.pop();
     await this.consult(this.cursors[this.page], true);
   }
+  closeDetail() {
+    this.detailRevision++;
+    this.detail.set(null);
+    this.returnFocus(this.detailOpener);
+    this.detailOpener = null;
+  }
   async showDetail(event: SchoolEvent) {
     if (this.busy()) return;
+    const detailRevision = ++this.detailRevision;
+    this.detailOpener =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const revision = this.revision,
       generation = this.auth.generation;
     try {
       const result = await firstValueFrom(this.api.get(event.id));
-      if (this.current(revision, generation)) this.detail.set(result);
+      if (this.current(revision, generation) && detailRevision === this.detailRevision) {
+        this.detail.set(result);
+      }
     } catch (error) {
-      if (this.current(revision, generation)) this.failure(error, false);
+      if (this.current(revision, generation) && detailRevision === this.detailRevision)
+        this.failure(error, false);
     }
   }
   async openEditor(event: SchoolEvent | null = null) {
@@ -316,12 +396,18 @@ export class EventsComponent {
     this.opener = null;
   }
   private returnFocus(target: HTMLElement | null) {
-    setTimeout(() => {
-      (target?.isConnected
-        ? target
-        : this.host.nativeElement.querySelector<HTMLElement>('#consult-events')
-      )?.focus();
-    });
+    afterNextRender(
+      () => {
+        const candidate =
+          target?.isConnected && !target.matches(':disabled')
+            ? target
+            : this.host.nativeElement.querySelector<HTMLElement>(
+                '#consult-events:not(:disabled)',
+              ) ?? this.host.nativeElement.querySelector<HTMLElement>('.top h2');
+        candidate?.focus();
+      },
+      { injector: this.injector },
+    );
   }
   async save() {
     if (
@@ -411,14 +497,18 @@ export class EventsComponent {
       this.modalState.set('success');
       this.modalMessage.set('Evento salvo. Feche a modal para voltar à lista.');
       if (command.kind === 'delete') {
-        this.closeConfirmation();
         this.message.set('Evento inativado. O histórico foi preservado.');
       } else if (result) this.selected.set(result);
       await this.refreshRows(revision, generation);
+      if (this.current(revision, generation) && command.kind === 'delete') {
+        this.busy.set(false);
+        this.closeConfirmation();
+      }
       if (this.current(revision, generation) && command.kind !== 'delete')
-        setTimeout(
-          () => this.host.nativeElement.querySelector<HTMLElement>('#event-modal-message')?.focus(),
-        );
+        setTimeout(() => {
+          if (this.modal()?.nativeElement.open)
+            this.host.nativeElement.querySelector<HTMLElement>('#event-modal-message')?.focus();
+        });
     } catch (error) {
       if (!this.current(revision, generation)) return;
       const status = this.status(error);
@@ -439,7 +529,8 @@ export class EventsComponent {
       } else {
         this.pending = null;
         this.replaying.set(false);
-        this.failure(error, command.kind !== 'delete');
+        this.blocked.set(false);
+        this.failure(error, command.kind !== 'delete' && !!this.modal()?.nativeElement.open);
         if (command.kind === 'delete') this.closeConfirmation();
       }
     } finally {
@@ -600,7 +691,8 @@ export class EventsComponent {
       this.rows.set([]);
       this.detail.set(null);
       this.identity.set('');
-      this.people.set([]);
+      this.ownCreator.set(null);
+      this.closeActions();
       this.pending = null;
       this.replaying.set(false);
       this.blocked.set(false);

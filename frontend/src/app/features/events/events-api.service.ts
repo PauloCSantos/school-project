@@ -1,6 +1,7 @@
 import { inject, Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { map } from 'rxjs';
+import type { DisplayReference } from '../users/data-access/people-api.service';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
 export const weekdays = [
   'sunday',
@@ -22,13 +23,18 @@ export type EventWrite = {
 export type SchoolEvent = EventWrite & {
   id: string;
   creatorId: string;
+  creator: DisplayReference;
   version: number;
   state: string;
 };
 export type EventPage = { data: SchoolEvent[]; page: { next: string | null } };
 export class InvalidEventResponse extends Error {}
-const object = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null;
+const object = (x: unknown): x is Record<string, unknown> =>
+  typeof x === 'object' && x !== null && !Array.isArray(x);
 const text = (x: unknown): x is string => typeof x === 'string' && x.trim().length > 0;
+const uuid = (x: unknown): x is string =>
+  typeof x === 'string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
 export function civilDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false;
   const date = new Date(value + 'T00:00:00Z');
@@ -59,6 +65,16 @@ export function eventRecord(value: unknown): SchoolEvent {
       'place',
       'state',
     ].every((k) => text(value[k])) ||
+    !uuid(value['id']) ||
+    !uuid(value['creatorId']) ||
+    !object(value['creator']) ||
+    value['creator']['id'] !== value['creatorId'] ||
+    !Object.keys(value['creator']).every((key) => ['id', 'displayName'].includes(key)) ||
+    !(value['creator']['displayName'] === null || text(value['creator']['displayName'])) ||
+    !['pending', 'active', 'inactive'].includes(String(value['state'])) ||
+    String(value['name']).length > 160 ||
+    String(value['type']).length > 100 ||
+    String(value['place']).length > 300 ||
     !Number.isInteger(value['version']) ||
     Number(value['version']) < 1 ||
     !civilDate(String(value['occurredOn'])) ||
@@ -79,7 +95,10 @@ export function eventPage(value: unknown): EventPage {
     !object(value) ||
     !Array.isArray(value['data']) ||
     !object(value['page']) ||
-    !(value['page']['next'] === null || text(value['page']['next']))
+    !(
+      value['page']['next'] === null ||
+      (text(value['page']['next']) && value['page']['next'].length <= 512)
+    )
   )
     throw new InvalidEventResponse();
   const data = value['data'].map(eventRecord);
@@ -102,7 +121,13 @@ export class EventsApi {
       .pipe(map(eventPage));
   }
   get(id: string) {
-    return this.http.get<unknown>(this.url + '/' + encodeURIComponent(id)).pipe(map(eventEnvelope));
+    return this.http.get<unknown>(this.url + '/' + encodeURIComponent(id)).pipe(
+      map(eventEnvelope),
+      map((event) => {
+        if (event.id !== id) throw new InvalidEventResponse();
+        return event;
+      }),
+    );
   }
   create(input: EventWrite, key: string) {
     return this.http
@@ -120,8 +145,16 @@ export class EventsApi {
       .pipe(map(eventEnvelope));
   }
   deactivate(event: SchoolEvent) {
-    return this.http.delete<void>(this.url + '/' + encodeURIComponent(event.id), {
-      headers: { 'If-Match': '"' + event.version + '"' },
-    });
+    return this.http
+      .delete<unknown>(this.url + '/' + encodeURIComponent(event.id), {
+        headers: { 'If-Match': '"' + event.version + '"' },
+        observe: 'response',
+      })
+      .pipe(
+        map((response) => {
+          if (response.status !== 204) throw new InvalidEventResponse();
+          return undefined;
+        }),
+      );
   }
 }

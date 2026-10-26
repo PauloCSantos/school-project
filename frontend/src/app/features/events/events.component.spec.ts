@@ -7,8 +7,9 @@ import { EventsApi, SchoolEvent } from './events-api.service';
 import { AuthService } from '../../core/services/auth.service';
 import { PeopleApi } from '../users/data-access/people-api.service';
 const sample = (): SchoolEvent => ({
-  id: 'e1',
-  creatorId: 'p1',
+  id: '00000000-0000-4000-8000-000000000001',
+  creatorId: '00000000-0000-4000-8000-000000000090',
+  creator: { id: '00000000-0000-4000-8000-000000000090', displayName: 'Ana Martins' },
   name: 'Mostra',
   occurredOn: '2099-12-01',
   weekday: 'tuesday',
@@ -36,7 +37,14 @@ describe('FEAT-009 interface — AC-FR-013-01/02/03 and D-043/044/045/046', () =
     api.create.and.returnValue(of(sample()));
     api.patch.and.returnValue(of({ ...sample(), version: 2 }));
     api.deactivate.and.returnValue(of(undefined));
-    const members = [{ personId: 'p1', role: 'master', state: 'active', email: 'a@example.test' }];
+    const members = [
+      {
+        personId: '00000000-0000-4000-8000-000000000090',
+        role: 'master',
+        state: 'active',
+        email: 'a@example.test',
+      },
+    ];
     await TestBed.configureTestingModule({
       imports: [EventsComponent],
       providers: [
