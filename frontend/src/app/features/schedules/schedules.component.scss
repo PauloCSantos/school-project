@@ -327,6 +327,10 @@ input[readonly] {
   }
 }
 @media (max-width: 600px) {
+  .top {
+    flex-direction: column;
+    align-items: stretch;
+  }
   .grid {
     grid-template-columns: 1fr;
     gap: 0;
