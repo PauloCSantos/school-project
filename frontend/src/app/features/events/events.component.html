@@ -55,7 +55,16 @@
         @for (event of rows(); track event.id) {
           <tr>
             <td>
-              {{ event.name }}<small>{{ event.type }}</small>
+              <button
+                type="button"
+                class="event-name"
+                [attr.aria-label]="'Ver detalhes de ' + event.name + ' · ' + event.id"
+                [disabled]="busy()"
+                (click)="showDetail(event)"
+              >
+                {{ event.name }}
+              </button>
+              <small>{{ event.type }}</small>
             </td>
             <td>
               {{ creator(event) }}<small>{{ event.creatorId }}</small>
@@ -104,7 +113,7 @@
                       role="menuitem"
                       [attr.autofocus]="$first ? '' : null"
                       [class.danger]="action.mode === 'deactivate'"
-                      [disabled]="busy() || (action.mode !== 'detail' && blocked())"
+                      [disabled]="busy() || blocked()"
                       (click)="runAction(action.mode, event)"
                     >
                       {{ action.label }}
