@@ -24,7 +24,7 @@ describe('Testing validation functions', () => {
     it('should return false for empty string', () => {
       expect(isNotEmpty('')).toBe(false);
       expect(isNotEmpty(' ')).toBe(true);
-      //@ts-expect-error
+      // @ts-expect-error Deliberately invalid runtime input exercises validation.
       expect(isNotEmpty(undefined)).toBe(false);
     });
     it('should return true for non-empty string', () => {
@@ -35,7 +35,7 @@ describe('Testing validation functions', () => {
   describe('Testing isAlpha', () => {
     it('should return false for non-alphabetic', () => {
       expect(isAlpha('123')).toBe(false);
-      //@ts-expect-error
+      // @ts-expect-error Deliberately invalid runtime input exercises validation.
       expect(isAlpha(undefined)).toBe(false);
     });
     it('should return true for alphabetic', () => {
@@ -64,7 +64,7 @@ describe('Testing validation functions', () => {
 
   describe('Testing isNumeric', () => {
     it('should return false for non-numbers', () => {
-      //@ts-expect-error
+      // @ts-expect-error Deliberately invalid runtime input exercises validation.
       expect(isNumeric('abc')).toBe(false);
     });
     it('should return true for numbers', () => {
@@ -84,7 +84,7 @@ describe('Testing validation functions', () => {
 
   describe('Testing validCurrency', () => {
     it('should return false for invalid currency', () => {
-      //@ts-expect-error
+      // @ts-expect-error Deliberately invalid runtime input exercises validation.
       expect(validCurrency('YEN')).toBe(false);
     });
     it('should return true for valid currency', () => {
@@ -120,7 +120,7 @@ describe('Testing validation functions', () => {
       expect(validDate(new Date('2020-01-01'))).toBe(true);
     });
     it('should return false for invalid Date objects', () => {
-      //@ts-expect-error
+      // @ts-expect-error Deliberately invalid runtime input exercises validation.
       expect(validDate('not-a-date')).toBe(false);
     });
   });
@@ -140,7 +140,7 @@ describe('Testing validation functions', () => {
   describe('Testing validId', () => {
     it('should return false for invalid id', () => {
       expect(validId('invalidID')).toBe(false);
-      //@ts-expect-error
+      // @ts-expect-error Deliberately invalid runtime input exercises validation.
       expect(validId(123)).toBe(false);
     });
     it('should return true for valid UUID', () => {
@@ -169,11 +169,11 @@ describe('Testing validation functions', () => {
   describe('Testing validDay', () => {
     it('should return false for invalid day', () => {
       expect(validDay('sunday')).toBe(false);
-      //@ts-expect-error
+      // @ts-expect-error Deliberately invalid runtime input exercises validation.
       expect(validDay(1)).toBe(false);
-      //@ts-expect-error
+      // @ts-expect-error Deliberately invalid runtime input exercises validation.
       expect(validDay(false)).toBe(false);
-      //@ts-expect-error
+      // @ts-expect-error Deliberately invalid runtime input exercises validation.
       expect(validDay(undefined)).toBe(false);
     });
     it('should return true for valid short days', () => {
@@ -185,7 +185,7 @@ describe('Testing validation functions', () => {
     it('should return false for out-of-range or invalid types', () => {
       expect(validNote(11)).toBe(false);
       expect(validNote(-1)).toBe(false);
-      //@ts-expect-error
+      // @ts-expect-error Deliberately invalid runtime input exercises validation.
       expect(validNote('asd')).toBe(false);
     });
     it('should return true for valid note', () => {
@@ -195,13 +195,13 @@ describe('Testing validation functions', () => {
 
   describe('Testing isString', () => {
     it('should return false for non-strings', () => {
-      //@ts-expect-error
+      // @ts-expect-error Deliberately invalid runtime input exercises validation.
       expect(isString(123)).toBe(false);
-      //@ts-expect-error
+      // @ts-expect-error Deliberately invalid runtime input exercises validation.
       expect(isString(undefined)).toBe(false);
-      //@ts-expect-error
+      // @ts-expect-error Deliberately invalid runtime input exercises validation.
       expect(isString(true)).toBe(false);
-      //@ts-expect-error
+      // @ts-expect-error Deliberately invalid runtime input exercises validation.
       expect(isString(new Date())).toBe(false);
     });
     it('should return true for strings', () => {
@@ -212,11 +212,11 @@ describe('Testing validation functions', () => {
 
   describe('Testing validRole', () => {
     it('should return false for invalid roles', () => {
-      //@ts-expect-error
+      // @ts-expect-error Deliberately invalid runtime input exercises validation.
       expect(validRole(123)).toBe(false);
-      //@ts-expect-error
+      // @ts-expect-error Deliberately invalid runtime input exercises validation.
       expect(validRole(undefined)).toBe(false);
-      //@ts-expect-error
+      // @ts-expect-error Deliberately invalid runtime input exercises validation.
       expect(validRole(true)).toBe(false);
       expect(validRole('')).toBe(false);
       expect(validRole('Student')).toBe(false);

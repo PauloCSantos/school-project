@@ -1,0 +1,30 @@
+import { TokenData } from '@/modules/@shared/type/sharedTypes';
+
+export type Weekday =
+  | 'monday'
+  | 'tuesday'
+  | 'wednesday'
+  | 'thursday'
+  | 'friday'
+  | 'saturday'
+  | 'sunday';
+export type LessonMeeting = { id: string; weekday: Weekday; startTime: string };
+export type LessonContext = {
+  id: string;
+  version: number;
+  state: string;
+  teacherId: string;
+  studentIds: string[];
+  meetings: LessonMeeting[];
+};
+/** Complete authorized read set, not an implicit first page. Implemented by the owning B1. */
+export interface AcademicStructureFacade {
+  getLesson(context: TokenData, id: string): Promise<LessonContext>;
+  listLessons(context: TokenData): Promise<LessonContext[]>;
+  changeTeacher(
+    context: TokenData,
+    input: { lessonId: string; teacherId: string; version: number }
+  ): Promise<LessonContext>;
+}
+export type { default as LegacyLessonFacade } from '../facade/interface/lesson.interface';
+export type { default as LegacyScheduleFacade } from '../facade/interface/schedule.interface';

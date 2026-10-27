@@ -1,3 +1,6 @@
+import { ExistingPeopleIdentityFacade } from '@/modules/user-management/application/public';
+import { MemoryUnitOfWork } from '@/modules/@shared/infraestructure/memory/memory-unit-of-work';
+import { allowedSessionOrigins } from './config/http';
 import { DisplayReferenceService } from '@/modules/@shared/application/services/display-reference.service';
 import initializeAcademicView from './setups/academic-view/academic-view.setup';
 import MemoryNoteRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/note.repository';
@@ -51,7 +54,17 @@ import MemoryTenantRepository from '@/modules/authentication-authorization-manag
 export function createApplication(options: { clock?: () => Date } = {}) {
   const appCfg = config;
   const database = new MemoryDatabase();
-  const expressHttp = new ExpressAdapter(database);
+  const unitOfWork = new MemoryUnitOfWork(database);
+  const expressHttp = new ExpressAdapter(unitOfWork, {
+    allowedOrigins: allowedSessionOrigins(),
+    // Transitional HTTP refusal handling preserves existing known-error no-mutation.
+    // B1 moves complete preflight to its coordinator. Unexpected failure promises no rollback.
+    publicRegistration: work =>
+      database.publishInOrder(
+        work,
+        response => response.statusCode < 400 || response.statusCode >= 500
+      ),
+  });
   const tokenService = tokenInstance(appCfg.jwt.secret);
 
   const authUserService = new AuthUserService();
@@ -305,6 +318,8 @@ export function createApplication(options: { clock?: () => Date } = {}) {
 
   return {
     http: expressHttp,
+    unitOfWork,
+    peopleFacade: new ExistingPeopleIdentityFacade(people),
     database,
     authUserRepository,
     tenantRepository,

@@ -12,6 +12,12 @@ export function mapErrorToHttp(error: unknown): HttpResponseData {
 
   if (isAppError(error)) {
     const status = kindToStatus(error.kind);
+    if (status === HttpStatus.INTERNAL_SERVER_ERROR) {
+      return {
+        statusCode: status,
+        body: { code: 'INTERNAL_ERROR', message: 'Internal server error' },
+      };
+    }
 
     return {
       statusCode: status,
@@ -24,8 +30,8 @@ export function mapErrorToHttp(error: unknown): HttpResponseData {
   }
 
   return {
-    statusCode: HttpStatus.BAD_REQUEST,
-    body: { code: 'BAD_REQUEST', message: error.message },
+    statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+    body: { code: 'INTERNAL_ERROR', message: 'Internal server error' },
   };
 }
 
@@ -42,7 +48,7 @@ function kindToStatus(kind: string): HttpStatus {
     case 'UNAUTHORIZED':
       return HttpStatus.UNAUTHORIZED;
     case 'INTEGRATION':
-      return HttpStatus.SERVICE_UNAVAILABLE;
+      return HttpStatus.INTERNAL_SERVER_ERROR;
     case 'BAD_REQUEST':
     case 'INVALID_ROLE':
       return HttpStatus.BAD_REQUEST;

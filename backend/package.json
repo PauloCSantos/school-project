@@ -8,7 +8,9 @@
     "test": "jest",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
-    "build": "npx swc ./src -d dist --config-file .swcrc"
+    "build": "npx swc ./src -d dist --config-file .swcrc",
+    "lint": "eslint --ext .ts --no-error-on-unmatched-pattern",
+    "typecheck": "tsc --noEmit"
   },
   "keywords": [],
   "author": "",

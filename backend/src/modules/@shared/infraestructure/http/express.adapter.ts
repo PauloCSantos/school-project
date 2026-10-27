@@ -1,17 +1,11 @@
-import { MemoryDatabase } from '../memory/memory-database';
+import { UnitOfWork } from '../../application/unit-of-work';
+import { mapErrorToHttp } from './error.mapper';
 import express, { Application, Request, Response, NextFunction } from 'express';
 import { randomUUID } from 'crypto';
 import cors, { CorsOptions } from 'cors';
-import { sessionOrigins } from '@/modules/authentication-authorization-management/interface/route/session.route';
-import {
-  HttpServer,
-  HttpRequest,
-  HttpResponseData,
-  HttpMiddleware,
-} from './http.interface';
+import { HttpServer, HttpRequest, HttpResponseData } from './http.interface';
 
 const corsOptions: CorsOptions = {
-  origin: sessionOrigins(),
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'If-Match', 'Idempotency-Key'],
   exposedHeaders: ['ETag', 'X-Request-Id'],
@@ -25,11 +19,23 @@ const corsOptions: CorsOptions = {
 export class ExpressAdapter implements HttpServer {
   private readonly app: Application;
 
-  constructor(private readonly database?: MemoryDatabase) {
+  constructor(
+    private readonly unitOfWork?: UnitOfWork,
+    private readonly options: {
+      allowedOrigins?: string[];
+      publicRegistration?: (
+        work: () => Promise<HttpResponseData>
+      ) => Promise<HttpResponseData>;
+    } = {}
+  ) {
     this.app = express();
     this.app.set('query parser', 'simple');
-    this.app.use(cors(corsOptions));
-    this.app.options('*', cors(corsOptions));
+    const optionsCors = {
+      ...corsOptions,
+      origin: options.allowedOrigins ?? [],
+    };
+    this.app.use(cors(optionsCors));
+    this.app.options('*', cors(optionsCors));
 
     this.app.use(
       express.json({ type: ['application/json', 'application/merge-patch+json'] })
@@ -90,16 +96,16 @@ export class ExpressAdapter implements HttpServer {
 
   get(
     path: string,
-    handler: (req: HttpRequest<any, any, any, any>) => Promise<HttpResponseData>,
-    middlewares: HttpMiddleware<any, any, any, any>[]
+    handler: Parameters<HttpServer['post']>[1],
+    middlewares: Parameters<HttpServer['post']>[2]
   ): void {
     this.app.get(path, this.handleRequest(handler, middlewares));
   }
 
   post(
     path: string,
-    handler: (req: HttpRequest<any, any, any, any>) => Promise<HttpResponseData>,
-    middlewares: HttpMiddleware<any, any, any, any>[]
+    handler: Parameters<HttpServer['post']>[1],
+    middlewares: Parameters<HttpServer['post']>[2]
   ): void {
     this.app.post(path, this.handleRequest(handler, middlewares));
   }
@@ -114,23 +120,23 @@ export class ExpressAdapter implements HttpServer {
 
   patch(
     path: string,
-    handler: (req: HttpRequest<any, any, any, any>) => Promise<HttpResponseData>,
-    middlewares: HttpMiddleware<any, any, any, any>[]
+    handler: Parameters<HttpServer['post']>[1],
+    middlewares: Parameters<HttpServer['post']>[2]
   ): void {
     this.app.patch(path, this.handleRequest(handler, middlewares));
   }
 
   delete(
     path: string,
-    handler: (req: HttpRequest<any, any, any, any>) => Promise<HttpResponseData>,
-    middlewares: HttpMiddleware<any, any, any, any>[]
+    handler: Parameters<HttpServer['post']>[1],
+    middlewares: Parameters<HttpServer['post']>[2]
   ): void {
     this.app.delete(path, this.handleRequest(handler, middlewares));
   }
 
   private handleRequest(
-    handler: (req: HttpRequest<any, any, any, any>) => Promise<HttpResponseData>,
-    middlewares: HttpMiddleware<any, any, any, any>[]
+    handler: Parameters<HttpServer['post']>[1],
+    middlewares: Parameters<HttpServer['post']>[2]
   ) {
     return (req: Request, res: Response): void => {
       const httpReq: HttpRequest = {
@@ -151,9 +157,23 @@ export class ExpressAdapter implements HttpServer {
         return handler(httpReq);
       };
 
-      (this.database
-        ? this.database.write(runner, response => response.statusCode < 400)
-        : runner()
+      const publicRegistration =
+        req.method === 'POST' &&
+        req.path.replace(/\/$/, '').toLowerCase() === '/registertenant';
+      (publicRegistration
+        ? this.options.publicRegistration?.(runner) ?? runner()
+        : this.unitOfWork
+          ? this.unitOfWork
+              .write(async () => {
+                const response = await runner();
+                if (response.statusCode >= 400) throw new RejectedResponse(response);
+                return response;
+              })
+              .catch((error: unknown) => {
+                if (error instanceof RejectedResponse) return error.response;
+                throw error;
+              })
+          : runner()
       )
         .then(response => {
           if (response.headers) res.set(response.headers);
@@ -163,7 +183,10 @@ export class ExpressAdapter implements HttpServer {
         .catch(() => {
           if (this.isSessionOperation(req) || this.isPeopleOperation(req))
             this.sessionFailure(res, 500);
-          else res.status(500).json({ message: 'Internal server error' });
+          else {
+            const failure = mapErrorToHttp(undefined);
+            res.status(failure.statusCode).json(failure.body);
+          }
         });
     };
   }
@@ -180,5 +203,12 @@ export class ExpressAdapter implements HttpServer {
    */
   public listen(port: number, cb?: () => void): void {
     this.app.listen(port, cb);
+  }
+}
+
+/** Internal control flow: an HTTP refusal must discard the active write candidate. */
+class RejectedResponse extends Error {
+  constructor(readonly response: HttpResponseData) {
+    super('Request refused');
   }
 }

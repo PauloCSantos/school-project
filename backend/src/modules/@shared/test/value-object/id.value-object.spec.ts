@@ -1,6 +1,4 @@
-import Id, {
-  InvalidIdError,
-} from '../../../@shared/domain/value-object/id.value-object';
+import Id, { InvalidIdError } from '../../../@shared/domain/value-object/id.value-object';
 import * as validations from '../../../@shared/utils/validations';
 import { randomUUID } from 'crypto';
 
@@ -43,17 +41,15 @@ describe('Id Value Object', () => {
     });
 
     it('should throw an error when ID is not a string', () => {
-      // @ts-expect-error
+      // @ts-expect-error Deliberately invalid runtime input exercises validation.
       expect(() => new Id(123)).toThrow(InvalidIdError);
-      expect(() => new Id(123 as unknown as string)).toThrow(
-        'ID must be a string'
-      );
+      expect(() => new Id(123 as unknown as string)).toThrow('ID must be a string');
     });
 
     it('should be immutable', () => {
       const id = new Id(mockUuid);
       expect(() => {
-        // @ts-expect-error
+        // @ts-expect-error Deliberately invalid runtime input exercises validation.
         id._value = 'something-else';
       }).toThrow(TypeError);
     });
@@ -114,11 +110,11 @@ describe('Id Value Object', () => {
     });
 
     it('should return false for non-string values', () => {
-      // @ts-expect-error
+      // @ts-expect-error Deliberately invalid runtime input exercises validation.
       expect(Id.isValid(123)).toBe(false);
-      // @ts-expect-error
+      // @ts-expect-error Deliberately invalid runtime input exercises validation.
       expect(Id.isValid(null)).toBe(false);
-      // @ts-expect-error
+      // @ts-expect-error Deliberately invalid runtime input exercises validation.
       expect(Id.isValid(undefined)).toBe(false);
     });
   });

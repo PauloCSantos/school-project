@@ -1,0 +1,41 @@
+import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
+import CreateAuthUser from '../usecases/authUser/create-user.usecase';
+
+/** Public onboarding input has no trusted session context and always requests master. */
+export type PublicOrganizationRegistration = {
+  email: string;
+  password: string;
+  role: RoleUsersEnum.MASTER;
+  cnpj: string;
+};
+export type OrganizationRegistrationResult = { email: string; masterId: string };
+export interface OrganizationRegistrationFacade {
+  register(
+    input: PublicOrganizationRegistration
+  ): Promise<OrganizationRegistrationResult>;
+}
+/** Transitional adapter: delegates the approved order/guarantees to the existing operation. */
+export class ExistingOrganizationRegistrationFacade
+  implements OrganizationRegistrationFacade
+{
+  constructor(private readonly operation: Pick<CreateAuthUser, 'execute'>) {}
+  register(
+    input: PublicOrganizationRegistration
+  ): Promise<OrganizationRegistrationResult> {
+    return this.operation.execute(input);
+  }
+}
+
+/** Opaque prepared capability: consumers cannot inspect a password, hash or entity. */
+declare const preparedCredential: unique symbol;
+export type PreparedCredential = { readonly [preparedCredential]: true };
+export type CredentialReference = { email: string };
+/** Producer is supplied by Identity's B1; no credential secret is returned cross-context. */
+export interface IdentityCredentialsFacade {
+  verifyExisting(input: {
+    email: string;
+    password: string;
+  }): Promise<CredentialReference | null>;
+  prepareNew(input: { email: string; password: string }): Promise<PreparedCredential>;
+  publish(prepared: PreparedCredential): Promise<CredentialReference>;
+}
