@@ -41,7 +41,9 @@ export class ExpressAdapter implements HttpServer {
       express.json({ type: ['application/json', 'application/merge-patch+json'] })
     );
     this.app.use((error: unknown, req: Request, res: Response, next: NextFunction) => {
+      const publicRegistration = this.isPublicRegistration(req);
       if (
+        !publicRegistration &&
         !this.isSessionOperation(req) &&
         !this.isPeopleOperation(req) &&
         !/^\/api\/v1\/(subjects|curricula|lessons|schedules|evaluations|grades|attendance-occurrences|events)(?:\/|$)/i.test(
@@ -57,8 +59,20 @@ export class ExpressAdapter implements HttpServer {
           typeof error.status === 'number' &&
           error.status >= 400 &&
           error.status < 500);
-      this.sessionFailure(res, badRequest ? 400 : 500);
+      if (publicRegistration) {
+        const failure = badRequest
+          ? { statusCode: 400, body: { code: 'BAD_REQUEST', message: 'Invalid request' } }
+          : mapErrorToHttp(undefined);
+        res.status(failure.statusCode).json(failure.body);
+      } else this.sessionFailure(res, badRequest ? 400 : 500);
     });
+  }
+
+  private isPublicRegistration(req: Request): boolean {
+    return (
+      req.method === 'POST' &&
+      req.path.replace(/\/$/, '').toLowerCase() === '/registertenant'
+    );
   }
 
   private isSessionOperation(req: Request): boolean {
@@ -157,9 +171,7 @@ export class ExpressAdapter implements HttpServer {
         return handler(httpReq);
       };
 
-      const publicRegistration =
-        req.method === 'POST' &&
-        req.path.replace(/\/$/, '').toLowerCase() === '/registertenant';
+      const publicRegistration = this.isPublicRegistration(req);
       (publicRegistration
         ? this.options.publicRegistration?.(runner) ?? runner()
         : this.unitOfWork

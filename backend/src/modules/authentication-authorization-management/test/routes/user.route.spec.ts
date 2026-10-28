@@ -1,3 +1,5 @@
+import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
+import { HttpMiddleware } from '@/modules/@shared/infraestructure/http/http.interface';
 import supertest from 'supertest';
 import { ExpressAdapter } from '@/modules/@shared/infraestructure/http/express.adapter';
 import AuthUserRoute from '../../interface/route/user.route';
@@ -7,7 +9,7 @@ import { RoleUsers } from '@/modules/@shared/type/sharedTypes';
 
 describe('AuthUserRoute with ExpressAdapter', () => {
   let http: ExpressAdapter;
-  let app: any;
+  let app: ReturnType<ExpressAdapter['getNativeServer']>;
   let controller: jest.Mocked<AuthUserController>;
   let middleware: AuthUserMiddleware;
 
@@ -26,10 +28,13 @@ describe('AuthUserRoute with ExpressAdapter', () => {
     } as unknown as jest.Mocked<AuthUserController>;
 
     middleware = {
-      handle: jest.fn((_request: any, next: any) => {
+      handle: jest.fn<
+        ReturnType<HttpMiddleware['handle']>,
+        Parameters<HttpMiddleware['handle']>
+      >((_request, next) => {
         _request.tokenData = {
           email: 'user@example.com',
-          role: 'administrator',
+          role: RoleUsersEnum.ADMINISTRATOR,
           masterId: 'validId',
         };
         return next();
@@ -55,7 +60,7 @@ describe('AuthUserRoute with ExpressAdapter', () => {
       const response = await supertest(app).post('/register').send({
         email: 'user@example.com',
         password: '123456',
-        role: 'administrator',
+        role: RoleUsersEnum.ADMINISTRATOR,
       });
 
       expect(response.statusCode).toBe(201);
@@ -63,7 +68,7 @@ describe('AuthUserRoute with ExpressAdapter', () => {
         {
           email: 'user@example.com',
           password: '123456',
-          role: 'administrator',
+          role: RoleUsersEnum.ADMINISTRATOR,
         },
         expect.objectContaining({
           email: expect.any(String),
@@ -83,14 +88,14 @@ describe('AuthUserRoute with ExpressAdapter', () => {
       const response = await supertest(app).post('/login').send({
         email: 'user@example.com',
         password: '123456',
-        role: 'administrator',
+        role: RoleUsersEnum.ADMINISTRATOR,
       });
 
       expect(response.statusCode).toBe(200);
       expect(controller.login).toHaveBeenCalledWith({
         email: 'user@example.com',
         password: '123456',
-        role: 'administrator',
+        role: RoleUsersEnum.ADMINISTRATOR,
       });
       expect(response.body).toEqual({ token: 'valid-token-123' });
     });
@@ -192,7 +197,7 @@ describe('AuthUserRoute with ExpressAdapter', () => {
         .set('Authorization', 'Bearer teste-token')
         .send({
           email: 'user@example.com',
-          role: 'administrator',
+          role: RoleUsersEnum.ADMINISTRATOR,
         });
 
       expect(response.statusCode).toBe(204);
@@ -290,7 +295,7 @@ describe('AuthUserRoute with ExpressAdapter', () => {
     });
 
     it('should return 404 when user is not found on find', async () => {
-      controller.find.mockResolvedValue(null as any);
+      controller.find.mockResolvedValue(null);
 
       const response = await supertest(app).get('/authUser/user@example.com');
 

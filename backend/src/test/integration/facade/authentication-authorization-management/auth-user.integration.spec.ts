@@ -1,3 +1,4 @@
+import { composeRegistration } from '@/test/support/onboarding';
 import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 import { RoleUsers, TokenData } from '@/modules/@shared/type/sharedTypes';
@@ -56,7 +57,14 @@ describe('AuthUser facade integration test', () => {
       tenantRepository,
       tenantService,
       tokenService,
-      policiesService
+      policiesService,
+      composeRegistration(
+        authUserRepository,
+        tenantRepository,
+        authUserService,
+        tenantService,
+        policiesService
+      )
     );
     const result = await facade.createTenant({
       email: 'teste3@teste.com.br',
@@ -75,7 +83,14 @@ describe('AuthUser facade integration test', () => {
       tenantRepository,
       tenantService,
       tokenService,
-      policiesService
+      policiesService,
+      composeRegistration(
+        authUserRepository,
+        tenantRepository,
+        authUserService,
+        tenantService,
+        policiesService
+      )
     );
     const result = await facade.create(input, token);
 
@@ -88,7 +103,14 @@ describe('AuthUser facade integration test', () => {
       tenantRepository,
       tenantService,
       tokenService,
-      policiesService
+      policiesService,
+      composeRegistration(
+        authUserRepository,
+        tenantRepository,
+        authUserService,
+        tenantService,
+        policiesService
+      )
     );
     const result = await facade.create(input, token);
     const AuthUser = await facade.find(result, token);
@@ -101,7 +123,14 @@ describe('AuthUser facade integration test', () => {
       tenantRepository,
       tenantService,
       tokenService,
-      policiesService
+      policiesService,
+      composeRegistration(
+        authUserRepository,
+        tenantRepository,
+        authUserService,
+        tenantService,
+        policiesService
+      )
     );
     await facade.create(input, token);
     const response = await facade.create(input2, token);
@@ -117,7 +146,14 @@ describe('AuthUser facade integration test', () => {
       tenantRepository,
       tenantService,
       tokenService,
-      policiesService
+      policiesService,
+      composeRegistration(
+        authUserRepository,
+        tenantRepository,
+        authUserService,
+        tenantService,
+        policiesService
+      )
     );
     const response = await facade.create(input, token);
 

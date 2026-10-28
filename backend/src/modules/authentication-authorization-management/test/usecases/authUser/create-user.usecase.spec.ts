@@ -1,150 +1,125 @@
-import CreateAuthUser from '@/modules/authentication-authorization-management/application/usecases/authUser/create-user.usecase';
-import AuthUserGateway from '@/modules/authentication-authorization-management/application/gateway/user.gateway';
-import TenantGateway from '@/modules/authentication-authorization-management/application/gateway/tenant.gateway';
-import { CreateAuthUserInputDto } from '@/modules/authentication-authorization-management/application/dto/user-usecase.dto';
-import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
+import { composeRegistration } from '@/test/support/onboarding';
 import { AuthUserServiceInterface } from '@/modules/authentication-authorization-management/domain/service/interface/user-entity-service.interface';
-import { TenantServiceInterface } from '@/modules/authentication-authorization-management/domain/service/tenant.service';
-import {
-  FunctionCalledEnum,
-  ModulesNameEnum,
-  RoleUsersEnum,
-} from '@/modules/@shared/enums/enums';
-import Tenant from '@/modules/authentication-authorization-management/domain/entity/tenant.entity';
+import { IdentityCredentials } from '@/modules/authentication-authorization-management/application/services/identity-credentials.facade';
+import type { PreparedCredential } from '@/modules/authentication-authorization-management/application/public';
+import { OrganizationMemberships } from '@/modules/user-management/application/services/organization-registration.facade';
+import type { PreparedMembership } from '@/modules/user-management/application/public';
+import { TenantService } from '@/modules/user-management/application/services/tenant.service';
+import MemoryAuthUserRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/user.repository';
+import MemoryTenantRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/tenant.repository';
+import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
+import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 
-describe('CreateAuthUser Use Case', () => {
-  let repository: jest.Mocked<AuthUserGateway>;
-  let tenantRepository: jest.Mocked<TenantGateway>;
-  let authUserService: jest.Mocked<AuthUserServiceInterface>;
-  let tenantService: jest.Mocked<TenantServiceInterface>;
-  let policiesService: jest.Mocked<PoliciesServiceInterface>;
-  let usecase: CreateAuthUser;
-  let input: CreateAuthUserInputDto;
-
-  const makeDefaultInput = (): CreateAuthUserInputDto => ({
-    email: 'test@domain.com',
-    password: 'Pass123!',
-    role: RoleUsersEnum.MASTER,
-    cnpj: '12345678000195',
-  });
-
-  const MockRepository = (): jest.Mocked<AuthUserGateway> => ({
-    find: jest.fn(),
-    create: jest.fn(async authUser => ({
-      email: authUser.email,
-    })),
-    update: jest.fn(),
-    delete: jest.fn(),
-    verify: jest.fn(),
-  });
-
-  const MockTenantRepository = (): jest.Mocked<TenantGateway> => ({
-    create: jest.fn(),
-    update: jest.fn(),
-    find: jest.fn(),
-    findByEmail: jest.fn(),
-    delete: jest.fn(),
-  });
-
-  const MockPolicyService = (): jest.Mocked<PoliciesServiceInterface> => ({
-    verifyPolicies: jest.fn(),
-  });
-
-  const MockAuthUserService = (): jest.Mocked<AuthUserServiceInterface> => ({
-    generateHash: jest.fn(async password => `hashed_${password}`),
+const input = {
+  email: 'test@domain.com',
+  password: 'Pass123!',
+  role: RoleUsersEnum.MASTER,
+  cnpj: '12345678000195',
+};
+function fixture() {
+  // Only password hashing, an external cryptographic boundary, is simulated.
+  const passwords: jest.Mocked<AuthUserServiceInterface> = {
+    generateHash: jest.fn(async value => `hashed_${value}`),
     comparePassword: jest.fn(async (plain, hash) => `hashed_${plain}` === hash),
-  });
+  };
+  const users = new MemoryAuthUserRepository(passwords);
+  const organizations = new MemoryTenantRepository();
+  const assignments = new TenantService(organizations);
+  const policies = new PoliciesService();
+  return {
+    passwords,
+    users,
+    organizations,
+    assignments,
+    policies,
+    operation: composeRegistration(
+      users,
+      organizations,
+      passwords,
+      assignments,
+      policies
+    ),
+  };
+}
 
-  const MockTenantService = (): jest.Mocked<TenantServiceInterface> => ({
-    manageUserRoleAssignmentInTenant: jest.fn(),
-    changeUserRoleInTenant: jest.fn(),
-    getAvailableTenantsAndRoles: jest.fn(),
-    getTenant: jest.fn(),
-    verifyTenantRole: jest.fn(),
-  });
-
-  beforeEach(() => {
-    repository = MockRepository();
-    tenantRepository = MockTenantRepository();
-    authUserService = MockAuthUserService();
-    tenantService = MockTenantService();
-    policiesService = MockPolicyService();
-    usecase = new CreateAuthUser(
-      repository,
-      tenantRepository,
-      authUserService,
-      tenantService,
-      policiesService
-    );
-    input = makeDefaultInput();
-  });
-
-  afterEach(() => {
-    jest.clearAllMocks();
-  });
-
-  it('should throw access denied if policy denies', async () => {
-    policiesService.verifyPolicies.mockRejectedValueOnce(
-      new Error('User does not have access permission')
-    );
-    input.role = RoleUsersEnum.ADMINISTRATOR;
-    await expect(usecase.execute(input)).rejects.toThrow(
-      'User does not have access permission'
-    );
-
-    expect(policiesService.verifyPolicies).toHaveBeenCalledWith(
-      ModulesNameEnum.AUTHUSER,
-      FunctionCalledEnum.CREATE,
-      undefined,
-      { targetRole: input.role }
-    );
-  });
-
-  it('should create a user and return the result when permitted', async () => {
-    repository.find.mockResolvedValueOnce(null);
-    tenantService.manageUserRoleAssignmentInTenant.mockResolvedValueOnce({
-      tenant: { id: 'tenant-id' } as Tenant,
-      isNew: true,
+describe('PRD — onboarding application composition', () => {
+  it('uses the same coordinator through the compatibility entry and publishes credential before organization', async () => {
+    const f = fixture();
+    const publication: string[] = [];
+    const createUser = f.users.create.bind(f.users);
+    const createOrganization = f.organizations.create.bind(f.organizations);
+    jest.spyOn(f.users, 'create').mockImplementation(async user => {
+      publication.push('credential');
+      return createUser(user);
     });
-
-    const output = await usecase.execute(input);
-
-    expect(authUserService.generateHash).toHaveBeenCalledWith(input.password);
-    expect(repository.create).toHaveBeenCalled();
-
-    expect(tenantService.manageUserRoleAssignmentInTenant).toHaveBeenCalledWith({
-      masterId: undefined,
-      email: input.email,
-      role: input.role,
-      cnpj: input.cnpj,
+    jest.spyOn(f.organizations, 'create').mockImplementation(async organization => {
+      publication.push('organization');
+      return createOrganization(organization);
     });
-    expect(tenantRepository.create).toHaveBeenCalledWith({ id: 'tenant-id' });
-    expect(output.email).toBe(input.email);
-    expect(output.masterId).toBe('tenant-id');
+    const result = await f.operation.execute(input);
+    expect(result).toEqual({ email: input.email, masterId: expect.any(String) });
+    expect(publication).toEqual(['credential', 'organization']);
+    expect(f.passwords.generateHash).toHaveBeenCalledWith(input.password);
   });
-
-  it('should throw if user already exists', async () => {
-    repository.find.mockResolvedValueOnce({
-      email: input.email,
-      comparePassword: jest.fn().mockReturnValueOnce(false),
-    } as any);
-
-    await expect(usecase.execute(input)).rejects.toThrow('E-mail in use');
-
-    expect(repository.create).not.toHaveBeenCalled();
-    expect(tenantService.manageUserRoleAssignmentInTenant).not.toHaveBeenCalled();
+});
+describe('EDGE CASES — unpublished capabilities and failures', () => {
+  it('propagates denied policy before preparing or publishing credentials', async () => {
+    const f = fixture();
+    jest
+      .spyOn(f.policies, 'verifyPolicies')
+      .mockRejectedValueOnce(new Error('policy unavailable'));
+    await expect(f.operation.execute(input)).rejects.toThrow('policy unavailable');
+    expect(f.passwords.generateHash).not.toHaveBeenCalled();
+    expect(await f.users.find(input.email)).toBeNull();
   });
-
-  it('should propagate hash errors and not call create', async () => {
-    repository.find.mockResolvedValueOnce(null);
-    authUserService.generateHash.mockRejectedValueOnce(
-      new Error('User does not have access permission')
+  it('propagates a failed password hash without publishing either resource', async () => {
+    const f = fixture();
+    f.passwords.generateHash.mockRejectedValueOnce(new Error('hash unavailable'));
+    await expect(f.operation.execute(input)).rejects.toThrow('hash unavailable');
+    expect(await f.users.find(input.email)).toBeNull();
+    expect(await f.organizations.findByEmail(input.email)).toEqual([]);
+  });
+  it('does not add rollback after an unexpected organization publication failure', async () => {
+    const f = fixture();
+    jest
+      .spyOn(f.organizations, 'create')
+      .mockRejectedValueOnce(new Error('repository unavailable'));
+    await expect(f.operation.execute(input)).rejects.toThrow('repository unavailable');
+    expect(await f.users.find(input.email)).not.toBeNull();
+    expect(await f.organizations.findByEmail(input.email)).toEqual([]);
+  });
+  it('retains credentials only inside the producer and rejects forged or reused preparation capabilities', async () => {
+    const f = fixture();
+    const credentials = new IdentityCredentials(f.users, f.passwords);
+    const prepared = await credentials.prepareNew(input);
+    expect(Object.keys(prepared)).toEqual([]);
+    expect(await f.users.find(input.email)).toBeNull();
+    await expect(credentials.publish({} as PreparedCredential)).rejects.toThrow(
+      'Internal server error'
     );
-
-    await expect(usecase.execute(input)).rejects.toThrow(
-      'User does not have access permission'
+    await expect(credentials.publish(prepared)).resolves.toEqual({ email: input.email });
+    await expect(credentials.publish(prepared)).rejects.toThrow('Internal server error');
+    const memberships = new OrganizationMemberships(f.organizations, f.assignments);
+    const member = await memberships.prepare(input);
+    expect(Object.keys(member)).toEqual([]);
+    expect(await f.organizations.findByEmail(input.email)).toEqual([]);
+    await expect(memberships.publish({} as PreparedMembership)).rejects.toThrow(
+      'Internal server error'
     );
-    expect(repository.create).not.toHaveBeenCalled();
-    expect(tenantService.manageUserRoleAssignmentInTenant).not.toHaveBeenCalled();
+    await memberships.publish(member);
+    await expect(memberships.publish(member)).rejects.toThrow('Internal server error');
+  });
+});
+describe('REGRESSION — known refusal before ordered publication', () => {
+  it('checks canonical CNPJ before publishing a new credential even without an HTTP rollback wrapper', async () => {
+    const f = fixture();
+    await f.operation.execute(input);
+    const other = 'other@domain.com';
+    await expect(
+      f.operation.execute({ ...input, email: other, cnpj: '12.345.678/0001-95' })
+    ).rejects.toThrow('CNPJ already in use');
+    expect(await f.users.find(other)).toBeNull();
+    expect(await f.organizations.findByEmail(other)).toEqual([]);
+    expect(await f.organizations.findByEmail(input.email)).toHaveLength(1);
   });
 });

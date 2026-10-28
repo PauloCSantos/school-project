@@ -1,3 +1,4 @@
+import { composeRegistration } from '@/test/support/onboarding';
 import { RoleUsers, TokenData } from '@/modules/@shared/type/sharedTypes';
 
 import MemoryAuthUserRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/user.repository';
@@ -31,7 +32,6 @@ import {
   TenantService,
   TenantServiceInterface,
 } from '@/modules/authentication-authorization-management/domain/service/tenant.service';
-import TenantGateway from '@/modules/authentication-authorization-management/application/gateway/tenant.gateway';
 import AuthUserGateway from '@/modules/authentication-authorization-management/application/gateway/user.gateway';
 import UserAdministratorGateway from '@/modules/user-management/application/gateway/administrator.gateway';
 import UserGateway from '@/modules/user-management/application/gateway/user.gateway';
@@ -46,7 +46,7 @@ import { CreateUserAdministratorInputDto } from '@/modules/user-management/appli
 
 describe('User Administrator facade integration test', () => {
   let authUserRepository: AuthUserGateway;
-  let tenantRepository: TenantGateway;
+  let tenantRepository: MemoryTenantRepository;
   let administratorRepository: UserAdministratorGateway;
   let userRepository: UserGateway;
   let emailAuthValidator: EmailAuthValidatorService;
@@ -160,7 +160,7 @@ describe('User Administrator facade integration test', () => {
     userService = new UserService(userRepository);
 
     policiesService = new PoliciesService();
-    createAuthUser = new CreateAuthUser(
+    createAuthUser = composeRegistration(
       authUserRepository,
       tenantRepository,
       authUserService,

@@ -1,11 +1,12 @@
+import { composeRegistration } from '@/test/support/onboarding';
 import request from 'supertest';
 process.env.JWT_SECRET = 'synthetic-foundation-secret';
 process.env.ENVIRONMENT = 'development';
-const { createApplication } = require('@/main/app') as typeof import('@/main/app');
+const { createApplication } =
+  jest.requireActual<typeof import('@/main/app')>('@/main/app');
 import { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
 import { PublicOrganizationRegistration as RegistrationInput } from '@/modules/authentication-authorization-management/application/public';
 import { ExistingOrganizationRegistrationFacade } from '@/modules/authentication-authorization-management/application/public';
-import CreateAuthUser from '@/modules/authentication-authorization-management/application/usecases/authUser/create-user.usecase';
 import { AuthUserService } from '@/modules/authentication-authorization-management/infrastructure/services/user-entity.service';
 import { TenantService } from '@/modules/authentication-authorization-management/domain/service/tenant.service';
 import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
@@ -29,7 +30,7 @@ describe('PRD — AC-STD-001/003/004 shared foundation', () => {
   test('composes a public registration adapter over the existing operation without returning credential internals', async () => {
     const app = createApplication();
     const facade = new ExistingOrganizationRegistrationFacade(
-      new CreateAuthUser(
+      composeRegistration(
         app.authUserRepository,
         app.tenantRepository,
         new AuthUserService(),
@@ -185,4 +186,28 @@ describe('REGRESSION — ADR-0012 unknown Error must never become a 400 with raw
       app.database.collection('tenants', () => new Map<string, unknown>()).size
     ).toBe(0);
   });
+});
+
+describe('REGRESSION — onboarding parser uses its safe raw error contract', () => {
+  test.each(['/registerTenant', '/REGISTERTENANT/'])(
+    'malformed JSON on %s returns a JSON refusal without publishing or leaking parser details',
+    async path => {
+      const app = createApplication();
+      const email = 'private-synthetic@example.test';
+      const response = await request(app.http.getNativeServer())
+        .post(path)
+        .set('Content-Type', 'application/json')
+        .send(`{"email":"${email}",`);
+      expect(response.status).toBe(400);
+      expect(response.headers['content-type']).toMatch(/application\/json/);
+      expect(response.body).toEqual({ code: 'BAD_REQUEST', message: 'Invalid request' });
+      expect(response.text).not.toContain(email);
+      expect(response.text).not.toMatch(/SyntaxError|stack|body-parser|<html/i);
+      expect(response.headers['set-cookie']).toBeUndefined();
+      expect(await app.authUserRepository.find(email)).toBeNull();
+      expect(
+        app.database.collection('tenants', () => new Map<string, unknown>()).size
+      ).toBe(0);
+    }
+  );
 });

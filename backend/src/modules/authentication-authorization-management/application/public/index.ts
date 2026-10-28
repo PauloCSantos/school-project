@@ -1,5 +1,5 @@
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
-import CreateAuthUser from '../usecases/authUser/create-user.usecase';
+import type CreateAuthUser from '../usecases/authUser/create-user.usecase';
 
 /** Public onboarding input has no trusted session context and always requests master. */
 export type PublicOrganizationRegistration = {
@@ -39,3 +39,12 @@ export interface IdentityCredentialsFacade {
   prepareNew(input: { email: string; password: string }): Promise<PreparedCredential>;
   publish(prepared: PreparedCredential): Promise<CredentialReference>;
 }
+
+export interface RegistrationOperation {
+  execute(
+    input: import('../dto/user-usecase.dto').CreateAuthUserInputDto,
+    token?: import('@/modules/@shared/type/sharedTypes').TokenData
+  ): Promise<OrganizationRegistrationResult>;
+}
+
+export type { CreateAuthUserInputDto as RegistrationInput } from '../dto/user-usecase.dto';

@@ -82,6 +82,14 @@ export default class MemoryTenantRepository implements TenantGateway {
    * @param email - The email of the tenants to find
    * @returns Promise resolving to the array of found Tenants
    */
+  async findByCnpj(cnpj: string): Promise<Tenant | null> {
+    const canonical = cnpj.replace(/\D/g, '');
+    const row = [...this._tenants.values()].find(
+      tenant => tenant.cnpj.replace(/\D/g, '') === canonical
+    );
+    return row ? this.find(row.id) : null;
+  }
+
   async findByEmail(email: string): Promise<Tenant[]> {
     const tenantIds: string[] = [];
     for (const [tenantId, usersMap] of this._tenantsUsers.entries()) {

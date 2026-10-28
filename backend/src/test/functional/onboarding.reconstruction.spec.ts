@@ -2,7 +2,8 @@ import request from 'supertest';
 import { REFRESH_COOKIE } from '@/modules/authentication-authorization-management/interface/route/session.route';
 process.env.JWT_SECRET = 'synthetic-onboarding-test-secret';
 process.env.ENVIRONMENT = 'development';
-const { createApplication } = require('@/main/app') as typeof import('@/main/app');
+const { createApplication } =
+  jest.requireActual<typeof import('@/main/app')>('@/main/app');
 const email = 'master@onboarding.example';
 const password = 'Password123!';
 const input = { email, password, role: 'master', cnpj: '12.345.678/0001-90' };

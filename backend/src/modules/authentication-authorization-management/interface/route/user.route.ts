@@ -72,7 +72,12 @@ export default class AuthUserRoute {
   }
 
   private async registerTenant(
-    req: HttpRequest<{}, {}, CreateAuthUserInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      CreateAuthUserInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     // Public onboarding has its own DTO; authenticated creationMode is unrelated.
     for (const field of ['email', 'password', 'role', 'cnpj'] as const) {
@@ -99,7 +104,12 @@ export default class AuthUserRoute {
   }
 
   private async createAuthUser(
-    req: HttpRequest<{}, {}, CreateAuthUserInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      CreateAuthUserInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -114,7 +124,12 @@ export default class AuthUserRoute {
   }
 
   private async findAuthUser(
-    req: HttpRequest<FindAuthUserInputDto, {}, {}, {}>
+    req: HttpRequest<
+      FindAuthUserInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const email = req.params.email.trim().toLowerCase();
@@ -133,7 +148,12 @@ export default class AuthUserRoute {
   }
 
   private async updateAuthUser(
-    req: HttpRequest<{}, {}, UpdateAuthUserInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      UpdateAuthUserInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -154,7 +174,12 @@ export default class AuthUserRoute {
   }
 
   private async deleteAuthUser(
-    req: HttpRequest<FindAuthUserInputDto, {}, {}, {}>
+    req: HttpRequest<
+      FindAuthUserInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const email = req.params.email.trim().toLowerCase();
@@ -170,7 +195,12 @@ export default class AuthUserRoute {
   }
 
   private async loginAuthUser(
-    req: HttpRequest<{}, {}, LoginAuthUserInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      LoginAuthUserInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { email, password, role, masterId } = req.body;
@@ -190,7 +220,12 @@ export default class AuthUserRoute {
   }
 
   private async checkRegistration(
-    req: HttpRequest<{}, {}, {}, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const token = req.tokenData!;
@@ -205,7 +240,12 @@ export default class AuthUserRoute {
   }
 
   private async addRole(
-    req: HttpRequest<{}, {}, AddRoleInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      AddRoleInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;

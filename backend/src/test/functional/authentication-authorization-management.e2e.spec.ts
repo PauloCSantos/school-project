@@ -1,6 +1,8 @@
+import { UserCreationModeEnum } from '@/modules/user-management/domain/@shared/enums/creation-mode.enum';
+import { ICreateUserInput } from '@/modules/user-management/application/dto/base-user.dto';
+import { composeRegistration } from '@/test/support/onboarding';
 import { CredentialAuthorizationService } from '@/modules/authentication-authorization-management/application/services/credential-authorization.service';
 import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
-import CreateAuthUser from '@/modules/authentication-authorization-management/application/usecases/authUser/create-user.usecase';
 import DeleteAuthUser from '@/modules/authentication-authorization-management/application/usecases/authUser/delete-user.usecase';
 import FindAuthUser from '@/modules/authentication-authorization-management/application/usecases/authUser/find-user.usecase';
 import LoginAuthUser from '@/modules/authentication-authorization-management/application/usecases/authUser/login-user.usecase';
@@ -36,7 +38,10 @@ import MemoryUserTeacherRepository from '@/modules/user-management/infrastructur
 import MemoryUserStudentRepository from '@/modules/user-management/infrastructure/repositories/memory-repository/student.repository';
 import MemoryUserWorkerRepository from '@/modules/user-management/infrastructure/repositories/memory-repository/worker.repository';
 
-async function registerAndLoginUser(app: any, userDataOverride = {}) {
+async function registerAndLoginUser(
+  app: ReturnType<ExpressAdapter['getNativeServer']>,
+  userDataOverride = {}
+) {
   const defaultUserData = {
     email: 'teste@teste.com.br',
     password: 'XpA2Jjd4',
@@ -62,8 +67,27 @@ async function registerAndLoginUser(app: any, userDataOverride = {}) {
   };
 }
 
-async function registerNewUser(role: string, facade: any, masterId: any, email: string) {
-  const newUser: any = {
+type ProfileFixture = ICreateUserInput & {
+  creationMode: UserCreationModeEnum.FULL;
+  cnpj: string;
+  graduation: string;
+  academicDegrees: string;
+  salary: { salary: number; currency: 'R$' | '€' | '$' };
+  paymentYear: number;
+};
+async function registerNewUser(
+  role: string,
+  facade: { create(input: ProfileFixture, token: TokenData): Promise<unknown> },
+  masterId: string,
+  email: string
+) {
+  const newUser: ProfileFixture = {
+    creationMode: UserCreationModeEnum.FULL,
+    cnpj: '12345678000113',
+    graduation: '',
+    academicDegrees: '',
+    salary: { salary: 0, currency: 'R$' },
+    paymentYear: 0,
     name: { firstName: 'John', middleName: 'Marcos', lastName: 'Doe' },
     address: {
       street: 'Street A',
@@ -154,7 +178,7 @@ describe('Authentication authorization management module end to end test', () =>
     userService
   );
 
-  let app: any;
+  let app: ReturnType<ExpressAdapter['getNativeServer']>;
 
   beforeEach(() => {
     authUserRepository = new MemoryAuthUserRepository(authUserService);
@@ -237,7 +261,7 @@ describe('Authentication authorization management module end to end test', () =>
       userService
     );
 
-    const createAuthUserUsecase = new CreateAuthUser(
+    const createAuthUserUsecase = composeRegistration(
       authUserRepository,
       tenantRepository,
       authUserService,
@@ -301,17 +325,29 @@ describe('Authentication authorization management module end to end test', () =>
   });
 
   describe('PRD — FEAT-001 organization creation', () => {
-    const payload = { email: 'master@example.com', password: 'Password123', role: 'master', cnpj: '12345678000190' };
+    const payload = {
+      email: 'master@example.com',
+      password: 'Password123',
+      role: 'master',
+      cnpj: '12345678000190',
+    };
 
     it('AC-FR-016-01/02/05: creates active master without profile or session', async () => {
       const response = await supertest(app).post('/registerTenant').send(payload);
       expect(response.status).toBe(201);
-      expect(response.body).toEqual({ email: payload.email, masterId: expect.any(String) });
+      expect(response.body).toEqual({
+        email: payload.email,
+        masterId: expect.any(String),
+      });
       const tenant = await tenantRepository.find(response.body.masterId);
       expect(tenant?.tenantUserRolesMap.get(payload.email)?.[0].isActive).toBe(true);
-      expect(await masterRepository.find(response.body.masterId, payload.email)).toBeNull();
+      expect(
+        await masterRepository.find(response.body.masterId, payload.email)
+      ).toBeNull();
       expect(await userRepository.find(payload.email)).toBeNull();
-      const login = await supertest(app).post('/login').send({ ...payload, masterId: response.body.masterId });
+      const login = await supertest(app)
+        .post('/login')
+        .send({ ...payload, masterId: response.body.masterId });
       expect(login.status).toBe(200);
       expect(login.body.token).toEqual(expect.any(String));
     });
@@ -319,15 +355,21 @@ describe('Authentication authorization management module end to end test', () =>
     it('AC-FR-016-03/04: reuses a verified credential and refuses a wrong password without mutation', async () => {
       const first = await supertest(app).post('/registerTenant').send(payload);
       const passwordBefore = (await authUserRepository.find(payload.email))!.password;
-      const wrong = await supertest(app).post('/registerTenant').send({ ...payload, password: 'Different123', cnpj: '98765432000110' });
+      const wrong = await supertest(app)
+        .post('/registerTenant')
+        .send({ ...payload, password: 'Different123', cnpj: '98765432000110' });
       expect(wrong.status).toBe(409);
       expect(wrong.body.message).toBe('E-mail in use');
       expect(await tenantRepository.findByEmail(payload.email)).toHaveLength(1);
-      const second = await supertest(app).post('/registerTenant').send({ ...payload, cnpj: '98765432000110' });
+      const second = await supertest(app)
+        .post('/registerTenant')
+        .send({ ...payload, cnpj: '98765432000110' });
       expect(first.status).toBe(201);
       expect(second.status).toBe(201);
       expect(first.body.masterId).not.toBe(second.body.masterId);
-      expect((await authUserRepository.find(payload.email))!.password).toBe(passwordBefore);
+      expect((await authUserRepository.find(payload.email))!.password).toBe(
+        passwordBefore
+      );
       expect(await tenantRepository.findByEmail(payload.email)).toHaveLength(2);
     });
 
@@ -335,7 +377,9 @@ describe('Authentication authorization management module end to end test', () =>
       const first = await supertest(app).post('/registerTenant').send(payload);
       expect(first.status).toBe(201);
       for (const email of [payload.email, 'other@example.com']) {
-        const response = await supertest(app).post('/registerTenant').send({ ...payload, email, cnpj: '12.345.678/0001-90' });
+        const response = await supertest(app)
+          .post('/registerTenant')
+          .send({ ...payload, email, cnpj: '12.345.678/0001-90' });
         expect(response.status).toBe(409);
         expect(response.body.message).toBe('CNPJ already in use');
       }
@@ -346,19 +390,39 @@ describe('Authentication authorization management module end to end test', () =>
 
     it('ART-003:AC-FR-001-03: no master authority in another organization', async () => {
       const first = await supertest(app).post('/registerTenant').send(payload);
-      const second = await supertest(app).post('/registerTenant').send({ ...payload, email: 'other@example.com', cnpj: '98765432000110' });
+      const second = await supertest(app)
+        .post('/registerTenant')
+        .send({ ...payload, email: 'other@example.com', cnpj: '98765432000110' });
       expect(second.status).toBe(201);
-      const login = await supertest(app).post('/login').send({ ...payload, masterId: second.body.masterId });
+      const login = await supertest(app)
+        .post('/login')
+        .send({ ...payload, masterId: second.body.masterId });
       expect(login.status).not.toBe(200);
       expect(login.body.token).toBeUndefined();
-      expect((await tenantRepository.find(first.body.masterId))?.tenantUserRolesMap.has('other@example.com')).toBe(false);
+      expect(
+        (await tenantRepository.find(first.body.masterId))?.tenantUserRolesMap.has(
+          'other@example.com'
+        )
+      ).toBe(false);
     });
   });
 
   describe('EDGE CASES — FEAT-001 public contract', () => {
     it('AC-FR-016-08: rejects short/repeated CNPJ and empty password', async () => {
-      for (const change of [{ cnpj: '123' }, { cnpj: '11111111111111' }, { password: '' }]) {
-        const response = await supertest(app).post('/registerTenant').send({ email: 'master@example.com', password: 'Password123', role: 'master', cnpj: '12345678000190', ...change });
+      for (const change of [
+        { cnpj: '123' },
+        { cnpj: '11111111111111' },
+        { password: '' },
+      ]) {
+        const response = await supertest(app)
+          .post('/registerTenant')
+          .send({
+            email: 'master@example.com',
+            password: 'Password123',
+            role: 'master',
+            cnpj: '12345678000190',
+            ...change,
+          });
         expect(response.status).toBe(422);
         expect(response.body.masterId).toBeUndefined();
         expect(await tenantRepository.findByEmail('master@example.com')).toEqual([]);
@@ -366,7 +430,12 @@ describe('Authentication authorization management module end to end test', () =>
     });
 
     it('ART-003:BR-001: public creation grants no other role', async () => {
-      const response = await supertest(app).post('/registerTenant').send({ email: 'teacher@example.com', password: 'Password123', role: 'teacher', cnpj: '12345678000190' });
+      const response = await supertest(app).post('/registerTenant').send({
+        email: 'teacher@example.com',
+        password: 'Password123',
+        role: 'teacher',
+        cnpj: '12345678000190',
+      });
       expect(response.status).not.toBe(201);
       expect(await tenantRepository.findByEmail('teacher@example.com')).toEqual([]);
       expect(await authUserRepository.find('teacher@example.com')).toBeNull();

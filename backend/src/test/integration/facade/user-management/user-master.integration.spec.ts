@@ -1,3 +1,4 @@
+import { composeRegistration } from '@/test/support/onboarding';
 import { RoleUsers, TokenData } from '@/modules/@shared/type/sharedTypes';
 import MemoryAuthUserRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/user.repository';
 import MemoryMasterRepository from '@/modules/user-management/infrastructure/repositories/memory-repository/master.repository';
@@ -21,7 +22,6 @@ import {
 } from '@/modules/@shared/application/services/policies.service';
 import { AuthUserServiceInterface } from '@/modules/authentication-authorization-management/domain/service/interface/user-entity-service.interface';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
-import TenantGateway from '@/modules/authentication-authorization-management/application/gateway/tenant.gateway';
 import AuthUserGateway from '@/modules/authentication-authorization-management/application/gateway/user.gateway';
 import UserMasterGateway from '@/modules/user-management/application/gateway/master.gateway';
 import {
@@ -41,7 +41,7 @@ import { CreateUserMasterInputDto } from '@/modules/user-management/application/
 
 describe('User master facade integration test', () => {
   let authUserRepository: AuthUserGateway;
-  let tenantRepository: TenantGateway;
+  let tenantRepository: MemoryTenantRepository;
   let masterRepository: UserMasterGateway;
   let userRepository: UserGateway;
   let emailAuthValidator: EmailAuthValidatorService;
@@ -80,7 +80,7 @@ describe('User master facade integration test', () => {
     email: 'teste@teste.com',
     creationMode: UserCreationModeEnum.FULL,
   };
-  let token: TokenData = {
+  const token: TokenData = {
     email: 'teste@teste.com',
     masterId: 'validID',
     role: RoleUsersEnum.MASTER,
@@ -109,7 +109,7 @@ describe('User master facade integration test', () => {
     userService = new UserService(userRepository);
 
     policiesService = new PoliciesService();
-    createAuthUser = new CreateAuthUser(
+    createAuthUser = composeRegistration(
       authUserRepository,
       tenantRepository,
       authUserService,

@@ -107,7 +107,9 @@ export default class AuthUserController {
     return response;
   }
 
-  async checkUserRegistration(token: TokenData): Promise<Boolean> {
+  async checkUserRegistration(
+    token: TokenData
+  ): ReturnType<CheckRegistration['execute']> {
     const response = await this.checkRegistration.execute(token);
     return response;
   }

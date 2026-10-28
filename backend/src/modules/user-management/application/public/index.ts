@@ -42,3 +42,16 @@ export interface PeopleReferencesFacade {
     personIds: readonly string[]
   ): Promise<DisplayReference[]>;
 }
+
+/** Opaque capability retaining People-owned organization/membership candidates. */
+declare const preparedMembership: unique symbol;
+export type PreparedMembership = { readonly [preparedMembership]: true };
+export interface OrganizationMembershipFacade {
+  prepare(input: {
+    email: string;
+    role: import('@/modules/@shared/type/sharedTypes').RoleUsers;
+    organizationId?: string;
+    cnpj?: string;
+  }): Promise<PreparedMembership>;
+  publish(prepared: PreparedMembership): Promise<{ organizationId: string }>;
+}

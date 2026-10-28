@@ -1,3 +1,9 @@
+import { OnboardingCoordinator } from '@/application/coordination/onboarding.coordinator';
+import { IdentityCredentials } from '@/modules/authentication-authorization-management/application/services/identity-credentials.facade';
+import {
+  OrganizationMemberships,
+  RegistrationOrganizationsGateway,
+} from '@/modules/user-management/application/services/organization-registration.facade';
 import { CredentialAuthorizationService } from '@/modules/authentication-authorization-management/application/services/credential-authorization.service';
 import { ContextualSessionService } from '@/modules/authentication-authorization-management/application/services/contextual-session.service';
 import { SessionRoute } from '@/modules/authentication-authorization-management/interface/route/session.route';
@@ -24,12 +30,11 @@ import AdministratorFacadeInterface from '@/modules/user-management/application/
 import TeacherFacadeInterface from '@/modules/user-management/application/facade/interface/teacher-facade.interface';
 import StudentFacadeInterface from '@/modules/user-management/application/facade/interface/student-facade.interface';
 import WorkerFacadeInterface from '@/modules/user-management/application/facade/interface/worker-facade.interface';
-import TenantGateway from '@/modules/authentication-authorization-management/application/gateway/tenant.gateway';
 
 export default function initializeAuthUser(
   express: HttpServer,
   tokenService: TokenService,
-  tenantRepository: TenantGateway,
+  tenantRepository: RegistrationOrganizationsGateway,
   tenantService: TenantServiceInterface,
   authUserService: AuthUserService,
   policiesService: PoliciesService,
@@ -49,11 +54,11 @@ export default function initializeAuthUser(
   sessions.bind(tokenService);
   new SessionRoute(express, sessions).routes();
   const createAuthUser = new CreateAuthUser(
-    authUserRepository,
-    tenantRepository,
-    authUserService,
-    tenantService,
-    policiesService
+    new OnboardingCoordinator(
+      new IdentityCredentials(authUserRepository, authUserService),
+      new OrganizationMemberships(tenantRepository, tenantService),
+      policiesService
+    )
   );
   const updateAuthUser = new UpdateAuthUser(
     authUserRepository,

@@ -1,3 +1,4 @@
+import { composeRegistration } from '@/test/support/onboarding';
 import { RoleUsers, TokenData } from '@/modules/@shared/type/sharedTypes';
 
 import MemoryAuthUserRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/user.repository';
@@ -27,7 +28,6 @@ import {
 import { AuthUserServiceInterface } from '@/modules/authentication-authorization-management/domain/service/interface/user-entity-service.interface';
 import AuthUserGateway from '@/modules/authentication-authorization-management/application/gateway/user.gateway';
 import UserWorkerGateway from '@/modules/user-management/application/gateway/worker.gateway';
-import TenantGateway from '@/modules/authentication-authorization-management/application/gateway/tenant.gateway';
 import {
   TenantService,
   TenantServiceInterface,
@@ -46,7 +46,7 @@ import { CreateUserWorkerInputDto } from '@/modules/user-management/application/
 
 describe('User Worker facade integration test', () => {
   let authUserRepository: AuthUserGateway;
-  let tenantRepository: TenantGateway;
+  let tenantRepository: MemoryTenantRepository;
   let workerRepository: UserWorkerGateway;
   let userRepository: UserGateway;
   let emailAuthValidator: EmailAuthValidatorService;
@@ -159,7 +159,7 @@ describe('User Worker facade integration test', () => {
     userService = new UserService(userRepository);
 
     policiesService = new PoliciesService();
-    createAuthUser = new CreateAuthUser(
+    createAuthUser = composeRegistration(
       authUserRepository,
       tenantRepository,
       authUserService,

@@ -53,7 +53,6 @@ const mockaddNewRole: jest.Mocked<AddRole> = {
 
 describe('AuthUserController unit test', () => {
   let controller: AuthUserController;
-  let token: TokenData;
 
   const masterId = new Id().value;
   const email = 'test@example.com';
@@ -99,7 +98,7 @@ describe('AuthUserController unit test', () => {
     role: RoleUsersEnum.WORKER,
   };
 
-  token = {
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,

@@ -57,13 +57,8 @@ export function createApplication(options: { clock?: () => Date } = {}) {
   const unitOfWork = new MemoryUnitOfWork(database);
   const expressHttp = new ExpressAdapter(unitOfWork, {
     allowedOrigins: allowedSessionOrigins(),
-    // Transitional HTTP refusal handling preserves existing known-error no-mutation.
-    // B1 moves complete preflight to its coordinator. Unexpected failure promises no rollback.
-    publicRegistration: work =>
-      database.publishInOrder(
-        work,
-        response => response.statusCode < 400 || response.statusCode >= 500
-      ),
+    // Complete onboarding preflight precedes publication; unexpected failure has no rollback guarantee.
+    publicRegistration: work => database.publishInOrder(work),
   });
   const tokenService = tokenInstance(appCfg.jwt.secret);
 
