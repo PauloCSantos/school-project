@@ -1,4 +1,4 @@
-import { Component, DestroyRef, ElementRef, inject, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, computed, inject, signal } from '@angular/core';
 import {
   FormBuilder,
   Validators,
@@ -14,11 +14,15 @@ import { ApiError } from '../../../core/interceptors/api-error.interceptor';
 import { Router, RouterLink } from '@angular/router';
 import { TenantService } from './register-tenant.service';
 import { RegisterTenantResponse } from './register-tenant.response';
+import {
+  PresentationState,
+  StateBannerComponent,
+} from '../../../shared/ui/state-banner/state-banner.component';
 
 @Component({
   selector: 'app-register-tenant',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule, RouterLink],
+  imports: [CommonModule, ReactiveFormsModule, RouterLink, StateBannerComponent],
   templateUrl: './register-tenant.component.html',
   styleUrls: ['./register-tenant.component.scss'],
 })
@@ -26,33 +30,42 @@ export class RegisterTenantComponent {
   private readonly destroy = inject(DestroyRef);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly outcomeUnknown = signal(false);
-  loading = signal(false);
-  apiError = signal<string | null>(null);
-  apiSuccess = signal<string | null>(null);
-  form;
-
-  constructor(
-    private fb: FormBuilder,
-    private tenantService: TenantService,
-    private router: Router,
-  ) {
-    this.form = this.fb.group(
-      {
-        email: ['', [Validators.required, Validators.email]],
-        // valida 14 dígitos, mesmo com máscara
-        cnpj: ['', [Validators.required, cnpjValidator]],
-        password: ['', [Validators.required, Validators.minLength(8)]],
-        confirmPassword: ['', [Validators.required]],
-      },
-      { validators: [passwordsMatchValidator] },
-    );
-  }
+  readonly loading = signal(false);
+  readonly apiError = signal<string | null>(null);
+  private readonly conflict = signal(false);
+  readonly feedbackState = computed<PresentationState>(() =>
+    this.loading()
+      ? 'loading'
+      : this.outcomeUnknown()
+        ? 'unknown'
+        : this.conflict()
+          ? 'conflict'
+          : this.apiError()
+            ? 'error'
+            : 'ready',
+  );
+  readonly feedbackMessage = computed(() =>
+    this.loading() ? 'Cadastrando instituição…' : this.apiError() ?? '',
+  );
+  private readonly fb = inject(FormBuilder);
+  private readonly tenantService = inject(TenantService);
+  private readonly router = inject(Router);
+  readonly form = this.fb.nonNullable.group(
+    {
+      email: ['', [Validators.required, Validators.email]],
+      // valida 14 dígitos, mesmo com máscara
+      cnpj: ['', [Validators.required, cnpjValidator]],
+      password: ['', [Validators.required, Validators.minLength(8)]],
+      confirmPassword: ['', [Validators.required]],
+    },
+    { validators: [passwordsMatchValidator] },
+  );
 
   submit(): void {
     if (this.loading() || this.outcomeUnknown()) return;
 
     this.apiError.set(null);
-    this.apiSuccess.set(null);
+    this.conflict.set(false);
 
     if (this.form.invalid) {
       this.form.markAllAsTouched();
@@ -68,14 +81,14 @@ export class RegisterTenantComponent {
     const { email, password, cnpj } = this.form.getRawValue();
 
     // Envia só números para o backend
-    const cnpjDigits = (cnpj || '').replace(/\D/g, '');
+    const cnpjDigits = cnpj.replace(/\D/g, '');
 
     this.loading.set(true);
     this.tenantService
       .registerTenant({
-        email: email!.trim().toLowerCase(),
-        password: password!,
-        cnpj: cnpjDigits!,
+        email: email.trim().toLowerCase(),
+        password,
+        cnpj: cnpjDigits,
         role: 'master',
       })
       .pipe(
@@ -84,7 +97,7 @@ export class RegisterTenantComponent {
       )
       .subscribe({
         next: (res: RegisterTenantResponse) => {
-          this.router.navigate(['/login'], {
+          void this.router.navigate(['/login'], {
             state: {
               email: res.email,
               masterId: res.masterId,
@@ -92,7 +105,7 @@ export class RegisterTenantComponent {
             },
           });
         },
-        error: (err) => {
+        error: (err: unknown) => {
           const status =
             err instanceof ApiError
               ? err.envelope.statusCode
@@ -105,6 +118,7 @@ export class RegisterTenantComponent {
               'Não foi possível confirmar o resultado do cadastro. Antes de repetir, entre para conferir seus vínculos. O cadastro não será reenviado automaticamente.',
             );
           } else {
+            this.conflict.set(status === 409);
             this.apiError.set(
               extractHttpErrorMessage(err) ??
                 'Não foi possível cadastrar a instituição. Revise os dados.',
@@ -129,8 +143,7 @@ export class RegisterTenantComponent {
       .replace(/^(\d{2})\.(\d{3})\.(\d{3})\/(\d{4})(\d)/, '$1.$2.$3/$4-$5');
 
     el.value = masked;
-    this.form.get('cnpj')!.setValue(masked, { emitEvent: false });
-    this.form.get('cnpj')!.updateValueAndValidity({ onlySelf: true, emitEvent: false });
+    this.f.cnpj.setValue(masked, { emitEvent: false });
   }
 }
 

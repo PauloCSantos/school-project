@@ -24,12 +24,7 @@
         Se o e-mail já possui conta, use a senha atual. O cadastro cria o vínculo master sem iniciar
         sessão; o perfil pessoal será preenchido depois.
       </p>
-      @if (loading()) {
-        <p class="banner" role="status">Cadastrando instituição…</p>
-      }
-      @if (apiError()) {
-        <p class="banner error" role="alert" tabindex="-1">{{ apiError() }}</p>
-      }
+      <app-state-banner [state]="feedbackState()" [message]="feedbackMessage()" />
       <fieldset
         class="auth-fields"
         [disabled]="loading()"
