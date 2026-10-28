@@ -133,7 +133,14 @@ describe('REGRESSION — AC-FR-001-01 / AUD-001: public router', () => {
         status === 0 || status >= 500 ? 'Não foi possível confirmar' : 'Cadastro recusado',
       );
       expect(TestBed.inject(Router).url).toBe('/register');
-      expect(harness.routeNativeElement!.querySelector('[role="alert"]')!.textContent).toContain(component.apiError()!);
+      const expectedState =
+        status === 0 || status >= 500 ? 'unknown' : status === 409 ? 'conflict' : 'error';
+      const urgent = expectedState === 'error';
+      const feedback = harness.routeNativeElement!.querySelector('app-state-banner .notice')!;
+      expect(feedback.getAttribute('data-state')).toBe(expectedState);
+      expect(feedback.getAttribute('role')).toBe(urgent ? 'alert' : 'status');
+      expect(feedback.getAttribute('aria-live')).toBe(urgent ? 'assertive' : 'polite');
+      expect(feedback.textContent).toContain(component.apiError()!);
       expect(component.form.controls.email.value).toBe('new@example.com');
       if (component.outcomeUnknown()) {
         expect(harness.routeNativeElement!.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBeTrue();
