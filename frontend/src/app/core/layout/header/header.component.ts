@@ -1,22 +1,21 @@
-import { Component, HostListener, signal } from '@angular/core';
+import { Component, HostListener, inject, signal } from '@angular/core';
 import { Router, RouterModule } from '@angular/router';
 import { CommonModule } from '@angular/common';
+import { ContextBadgeComponent } from '../../../shared/ui/context-badge/context-badge.component';
 import { AuthService } from '../../services/auth.service';
 
 @Component({
   selector: 'app-header',
   standalone: true,
-  imports: [CommonModule, RouterModule],
+  imports: [CommonModule, RouterModule, ContextBadgeComponent],
   templateUrl: './header.component.html',
   styleUrls: ['./header.component.scss'],
 })
 export class HeaderComponent {
   menuOpen = signal(false);
 
-  constructor(
-    private router: Router,
-    public authService: AuthService,
-  ) {}
+  private readonly router = inject(Router);
+  readonly authService = inject(AuthService);
 
   toggleMenu() {
     this.menuOpen.update((v) => !v);

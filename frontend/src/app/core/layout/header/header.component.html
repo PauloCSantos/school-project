@@ -6,10 +6,10 @@
 
   <div class="header__right">
     @if (authService.context(); as context) {
-      <span class="context-badge">{{ context.organizationId }} · {{ context.role }}</span>
+      <app-context-badge [organization]="context.organizationId" [role]="context.role" />
     }
     <!-- User menu (ícone) -->
-    <div class="user-menu" (click)="$event.stopPropagation()">
+    <div class="user-menu">
       <button
         class="user-menu__btn"
         type="button"

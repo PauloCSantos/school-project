@@ -1,0 +1,466 @@
+import { Component, signal } from '@angular/core';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { FormControl, ReactiveFormsModule } from '@angular/forms';
+import { ContextBadgeComponent } from './context-badge/context-badge.component';
+import { ListFilterComponent } from './list-filter/list-filter.component';
+import { RecordActionsComponent, RecordAction } from './record-actions/record-actions.component';
+import { RecordListComponent } from './record-list/record-list.component';
+import {
+  ModalCloseOrigin,
+  ModalVariant,
+  RecordModalComponent,
+} from './record-modal/record-modal.component';
+import {
+  NoticeTone,
+  PresentationState,
+  StateBannerComponent,
+} from './state-banner/state-banner.component';
+
+@Component({
+  selector: 'app-foundation-consumer',
+  imports: [
+    ReactiveFormsModule,
+    ContextBadgeComponent,
+    ListFilterComponent,
+    RecordActionsComponent,
+    RecordListComponent,
+    RecordModalComponent,
+    StateBannerComponent,
+  ],
+  template: `
+    <app-context-badge organization="Escola sintética" role="master" />
+    <app-list-filter
+      [disabled]="filterDisabled()"
+      (filterSubmitted)="submitted = filter.value"
+      (clearRequested)="filter.setValue('')"
+    >
+      <label>Nome <input [formControl]="filter" /></label>
+    </app-list-filter>
+    <app-record-list label="Registros sintéticos" [state]="listState()">
+      <h2 listHeader>Registros</h2>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Nome</th>
+            <th scope="col">Ações</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Ana Martins</td>
+            <td>
+              <app-record-actions
+                identity="ana"
+                recordLabel="Ana Martins"
+                [actions]="actions()"
+                (actionSelected)="selected = $event"
+              />
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <span listState>{{
+        listState() === 'loading' ? 'Carregando registros.' : 'Sem registros disponíveis.'
+      }}</span>
+      <button listPagination type="button" (click)="page = page + 1">Próxima página</button>
+    </app-record-list>
+    <button class="opener" type="button" (click)="open.set(true)">Editar Ana</button>
+    <app-record-modal
+      identity="ana-edit"
+      title="Editar registro"
+      context="Escola sintética · Ana Martins"
+      [opened]="open()"
+      [variant]="variant()"
+      [state]="state()"
+      [tone]="tone()"
+      [message]="message()"
+      recoveryLabel="Consultar registro"
+      (recoveryRequested)="recoveries = recoveries + 1"
+      (closeRequested)="requestClose($event)"
+      (closed)="closedCount = closedCount + 1; draft.setValue('')"
+    >
+      <p modalSteps>Etapa 1 de 2</p>
+      <form class="form-grid" (submit)="$event.preventDefault()">
+        <label>Nome <input data-modal-initial-focus [formControl]="draft" /></label>
+        <label>Identidade <input value="ana" readonly /></label>
+      </form>
+      <button modalActions data-modal-cancel type="button" (click)="requestClose('button')">
+        Cancelar
+      </button>
+      <button
+        modalActions
+        type="button"
+        (click)="message.set('Registro salvo.'); state.set('ready'); tone.set('success')"
+      >
+        Salvar
+      </button>
+    </app-record-modal>
+    <app-state-banner
+      [state]="state()"
+      [message]="message()"
+      recoveryLabel="Consultar novamente"
+      (recoveryRequested)="recoveries = recoveries + 1"
+    />
+  `,
+})
+class FoundationConsumer {
+  readonly filter = new FormControl('', { nonNullable: true });
+  readonly draft = new FormControl('Ana Martins', { nonNullable: true });
+  readonly filterDisabled = signal(false);
+  readonly actions = signal<readonly RecordAction[]>([
+    { id: 'view', label: 'Consultar' },
+    { id: 'edit', label: 'Editar', disabled: true },
+    { id: 'delete', label: 'Remover', tone: 'danger' },
+  ]);
+  readonly open = signal(false);
+  readonly variant = signal<ModalVariant>('edit');
+  readonly state = signal<PresentationState>('ready');
+  readonly message = signal('');
+  readonly tone = signal<NoticeTone | undefined>(undefined);
+  readonly listState = signal<'ready' | 'loading' | 'empty' | 'error' | 'denied' | 'expired'>(
+    'ready',
+  );
+  submitted = '';
+  selected = '';
+  page = 0;
+  recoveries = 0;
+  closedCount = 0;
+  closeOrigin: ModalCloseOrigin | null = null;
+  requestClose(origin: ModalCloseOrigin): void {
+    this.closeOrigin = origin;
+    this.open.set(false);
+  }
+}
+
+describe('PRD — F0 real presentation components composed by a typed consumer', () => {
+  let fixture: ComponentFixture<FoundationConsumer>;
+  let host: FoundationConsumer;
+  const query = <T extends HTMLElement = HTMLElement>(selector: string): T =>
+    fixture.nativeElement.querySelector(selector) as T;
+  const all = <T extends HTMLElement = HTMLElement>(selector: string): T[] =>
+    Array.from(fixture.nativeElement.querySelectorAll(selector));
+  async function stable(): Promise<void> {
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await new Promise<void>((resolve) => setTimeout(resolve));
+    fixture.detectChanges();
+    await fixture.whenStable();
+  }
+  async function openModal(variant: ModalVariant = 'edit'): Promise<HTMLDialogElement> {
+    host.variant.set(variant);
+    await stable();
+    const opener = query<HTMLButtonElement>('.opener');
+    opener.focus();
+    opener.click();
+    await stable();
+    return query<HTMLDialogElement>('dialog');
+  }
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({ imports: [FoundationConsumer] }).compileComponents();
+    fixture = TestBed.createComponent(FoundationConsumer);
+    host = fixture.componentInstance;
+    await stable();
+  });
+  afterEach(() => {
+    fixture.destroy();
+  });
+
+  it('projects context, semantic records, pagination and typed filter controls', async () => {
+    expect(query('app-context-badge').textContent).toContain('Escola sintética · master');
+    expect(query('app-record-list th').textContent).toBe('Nome');
+    const input = query<HTMLInputElement>('app-list-filter input');
+    input.value = 'Ana';
+    input.dispatchEvent(new Event('input'));
+    await stable();
+    query<HTMLFormElement>('app-list-filter form').dispatchEvent(
+      new Event('submit', { cancelable: true }),
+    );
+    expect(host.submitted).toBe('Ana');
+    all<HTMLButtonElement>('app-list-filter button')[1].click();
+    expect(host.filter.value).toBe('');
+    query<HTMLButtonElement>('[listPagination]').click();
+    expect(host.page).toBe(1);
+  });
+  it('uses native modal layer, accessible title/context and initial field focus', async () => {
+    const dialog = await openModal();
+    expect(dialog.open).toBeTrue();
+    expect(dialog.matches(':modal')).toBeTrue();
+    expect(dialog.getAttribute('aria-labelledby')).toBe('ana-edit-title');
+    expect(dialog.getAttribute('aria-describedby')).toBe('ana-edit-context');
+    expect(document.activeElement).toBe(query('[data-modal-initial-focus]'));
+    expect(query('[modalSteps]').textContent).toBe('Etapa 1 de 2');
+  });
+  it('renders approved control boundaries and primary text in both themes', async () => {
+    const previousTheme = document.documentElement.getAttribute('data-theme');
+    await openModal();
+    try {
+      for (const [theme, controlBorder, divider, primary, onPrimary] of [
+        [
+          'light',
+          'rgb(123, 135, 158)',
+          'rgb(213, 221, 235)',
+          'rgb(40, 85, 217)',
+          'rgb(255, 255, 255)',
+        ],
+        [
+          'dark',
+          'rgb(135, 149, 173)',
+          'rgb(83, 100, 127)',
+          'rgb(151, 178, 255)',
+          'rgb(17, 24, 39)',
+        ],
+      ]) {
+        document.documentElement.setAttribute('data-theme', theme);
+        const filterInput = query<HTMLInputElement>('app-list-filter input');
+        const submit = getComputedStyle(query('app-list-filter button[type=submit]'));
+        expect(getComputedStyle(filterInput).borderTopColor).toBe(controlBorder);
+        expect(getComputedStyle(query('.close-button')).borderTopColor).toBe(controlBorder);
+        expect(getComputedStyle(query('.action-trigger')).borderTopColor).toBe(controlBorder);
+        expect(getComputedStyle(query('dialog input[readonly]')).borderTopColor).toBe(divider);
+        expect(submit.backgroundColor).toBe(primary);
+        expect(submit.borderTopColor).toBe(primary);
+        expect(submit.color).toBe(onPrimary);
+        host.filterDisabled.set(true);
+        await stable();
+        expect(getComputedStyle(filterInput).borderTopColor).toBe(divider);
+        host.filterDisabled.set(false);
+        await stable();
+      }
+    } finally {
+      if (previousTheme === null) document.documentElement.removeAttribute('data-theme');
+      else document.documentElement.setAttribute('data-theme', previousTheme);
+    }
+  });
+  it('retains modal/draft after success, error and unknown; emits recovery without changing business state', async () => {
+    const dialog = await openModal();
+    all<HTMLButtonElement>('[modalActions]')[1].click();
+    await stable();
+    expect(dialog.open).toBeTrue();
+    expect(host.draft.value).toBe('Ana Martins');
+    expect(query('dialog app-state-banner').textContent).toContain('Registro salvo.');
+    expect(query('dialog .notice').getAttribute('data-tone')).toBe('success');
+    host.tone.set(undefined);
+    host.state.set('error');
+    host.message.set('Falha ao salvar.');
+    await stable();
+    expect(dialog.open).toBeTrue();
+    expect(query('dialog [role=alert]').textContent).toContain('Falha ao salvar.');
+    host.state.set('unknown');
+    host.message.set('Resultado desconhecido. Consulte antes de repetir.');
+    await stable();
+    query<HTMLButtonElement>('dialog app-state-banner button').click();
+    expect(host.recoveries).toBe(1);
+    expect(dialog.open).toBeTrue();
+    expect(host.draft.value).toBe('Ana Martins');
+  });
+  it('requests Escape close, emits actual closure once and returns focus with consumer cleanup', async () => {
+    const dialog = await openModal();
+    const event = new Event('cancel', { cancelable: true });
+    const closed = new Promise<void>((resolve) =>
+      dialog.addEventListener('close', () => resolve(), { once: true }),
+    );
+    dialog.dispatchEvent(event);
+    await stable();
+    await closed;
+    await stable();
+    expect(event.defaultPrevented).toBeTrue();
+    expect(host.closeOrigin).toBe('escape');
+    expect(dialog.open).toBeFalse();
+    expect(host.closedCount).toBe(1);
+    expect(document.activeElement).toBe(query('.opener'));
+    expect(host.draft.value).toBe('');
+  });
+  it('does not dismiss on backdrop and permits explicit closure during loading', async () => {
+    const dialog = await openModal();
+    dialog.click();
+    await stable();
+    expect(dialog.open).toBeTrue();
+    host.state.set('loading');
+    await stable();
+    query<HTMLButtonElement>('.close-button').click();
+    await stable();
+    expect(host.closeOrigin).toBe('button');
+    expect(dialog.open).toBeFalse();
+    expect(document.activeElement).toBe(query('.opener'));
+  });
+  it('focuses Cancelar in confirmation and preserves create/edit/wizard variants', async () => {
+    const dialog = await openModal('confirmation');
+    expect(document.activeElement).toBe(query('[data-modal-cancel]'));
+    const style = getComputedStyle(dialog);
+    expect(parseFloat(style.width)).toBeCloseTo(Math.min(36 * 16, window.innerWidth - 32), 0);
+    expect(style.paddingTop).toBe('24px');
+    expect(style.borderTopLeftRadius).toBe('16px');
+    for (const variant of ['wizard', 'edit', 'create'] as const) {
+      host.variant.set(variant);
+      await stable();
+      expect(dialog.dataset['variant']).toBe(variant);
+      expect(dialog.open).toBeTrue();
+    }
+  });
+  it('keeps the action menu anchored when its list scrolls', async () => {
+    const trigger = query<HTMLButtonElement>('.action-trigger');
+    const rect = spyOn(trigger, 'getBoundingClientRect').and.returnValue(
+      new DOMRect(200, 50, 44, 44),
+    );
+    trigger.click();
+    await stable();
+    const menu = query<HTMLDivElement>('[role=menu]');
+    const before = parseFloat(menu.style.top);
+    rect.and.returnValue(new DOMRect(200, 90, 44, 44));
+    query('.record-scroll').dispatchEvent(new Event('scroll'));
+    expect(menu.matches(':popover-open')).toBeTrue();
+    expect(parseFloat(menu.style.top) - before).toBe(40);
+  });
+  it('renders zero, one direct, or several grouped already-authorized actions', async () => {
+    host.actions.set([]);
+    await stable();
+    expect(query('app-record-actions button')).toBeNull();
+    host.actions.set([{ id: 'view', label: 'Consultar' }]);
+    await stable();
+    const direct = query<HTMLButtonElement>('app-record-actions button');
+    expect(direct.textContent?.trim()).toBe('Consultar');
+    expect(direct.getAttribute('aria-label')).toBe('Consultar: Ana Martins');
+    expect(query('[aria-haspopup=menu]')).toBeNull();
+    direct.click();
+    expect(host.selected).toBe('view');
+    host.actions.set([
+      { id: 'view', label: 'Consultar' },
+      { id: 'delete', label: 'Remover', tone: 'danger' },
+    ]);
+    await stable();
+    expect(query('[aria-haspopup=menu]').getAttribute('aria-label')).toBe('Ações de Ana Martins');
+  });
+  it('opens a top-layer menu, skips disabled actions and supports arrows/Home/End/Escape with focus return', async () => {
+    const trigger = query<HTMLButtonElement>('.action-trigger');
+    trigger.focus();
+    trigger.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+    );
+    await stable();
+    const menu = query<HTMLDivElement>('[role=menu]');
+    const buttons = all<HTMLButtonElement>('[role=menuitem]');
+    expect(menu.matches(':popover-open')).toBeTrue();
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(buttons[0]);
+    for (const [key, index] of [
+      ['ArrowDown', 2],
+      ['Home', 0],
+      ['End', 2],
+    ] as const) {
+      menu.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      expect(document.activeElement).toBe(buttons[index]);
+    }
+    menu.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+    await stable();
+    expect(menu.matches(':popover-open')).toBeFalse();
+    expect(document.activeElement).toBe(trigger);
+  });
+  it('emits selected action identity and closes before consumer coordination', async () => {
+    query<HTMLButtonElement>('.action-trigger').click();
+    await stable();
+    all<HTMLButtonElement>('[role=menuitem]')[2].click();
+    await stable();
+    expect(host.selected).toBe('delete');
+    expect(query('[role=menu]').matches(':popover-open')).toBeFalse();
+    expect(document.activeElement).toBe(query('.action-trigger'));
+  });
+  it('withdraws list rows for loading/empty/denied/expired and preserves state projection', async () => {
+    for (const state of ['loading', 'empty', 'denied', 'expired'] as const) {
+      host.listState.set(state);
+      await stable();
+      expect(query('app-record-list table')).toBeNull();
+      expect(query('app-record-list [role=status]').textContent).toContain(
+        state === 'loading' ? 'Carregando' : 'Sem registros',
+      );
+      expect(query('app-record-list section').getAttribute('aria-busy')).toBe(
+        String(state === 'loading'),
+      );
+    }
+  });
+  it('presents approved states with text/live roles while leaving modal policy to the consumer', async () => {
+    await openModal();
+    for (const state of [
+      'ready',
+      'loading',
+      'empty',
+      'error',
+      'denied',
+      'conflict',
+      'unknown',
+      'partial',
+      'expired',
+    ] as const) {
+      host.state.set(state);
+      host.message.set(`Estado: ${state}`);
+      await stable();
+      const banner = query('dialog .notice');
+      expect(banner.textContent).toContain(`Estado: ${state}`);
+      expect(banner.getAttribute('role')).toBe(
+        ['error', 'denied', 'expired'].includes(state) ? 'alert' : 'status',
+      );
+      expect(query<HTMLDialogElement>('dialog').open).toBeTrue();
+    }
+  });
+  describe('EDGE CASES — presentation boundaries', () => {
+    it('does not steal focus when an already-closed modal is destroyed', async () => {
+      const dialog = await openModal();
+      const closed = new Promise<void>((resolve) =>
+        dialog.addEventListener('close', () => resolve(), { once: true }),
+      );
+      query<HTMLButtonElement>('.close-button').click();
+      await stable();
+      await closed;
+      const unrelated = document.createElement('button');
+      document.body.append(unrelated);
+      unrelated.focus();
+      try {
+        fixture.destroy();
+        expect(document.activeElement).toBe(unrelated);
+      } finally {
+        unrelated.remove();
+      }
+    });
+
+    it('does not submit disabled filters or emit disabled actions', async () => {
+      host.filterDisabled.set(true);
+      await stable();
+      expect(query<HTMLFieldSetElement>('fieldset').disabled).toBeTrue();
+      host.filter.setValue('não enviar');
+      query<HTMLFormElement>('app-list-filter form').dispatchEvent(
+        new Event('submit', { cancelable: true }),
+      );
+      expect(host.submitted).toBe('');
+      host.actions.set([{ id: 'blocked', label: 'Indisponível', disabled: true }]);
+      await stable();
+      query<HTMLButtonElement>('app-record-actions button').click();
+      expect(host.selected).toBe('');
+    });
+    it('closes the menu on Tab without trapping focus or choosing an action', async () => {
+      query<HTMLButtonElement>('.action-trigger').click();
+      await stable();
+      const event = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      query('[role=menu]').dispatchEvent(event);
+      await stable();
+      expect(event.defaultPrevented).toBeFalse();
+      expect(query('[role=menu]').matches(':popover-open')).toBeFalse();
+      expect(host.selected).toBe('');
+    });
+    it('removes the open menu when authorized actions disappear and reflects native dismissal', async () => {
+      const trigger = query<HTMLButtonElement>('.action-trigger');
+      trigger.click();
+      await stable();
+      const menu = query<HTMLDivElement>('[role=menu]');
+      menu.hidePopover();
+      await stable();
+      expect(trigger.getAttribute('aria-expanded')).toBe('false');
+      trigger.click();
+      await stable();
+      host.actions.set([]);
+      await stable();
+      expect(query('[role=menu]')).toBeNull();
+      expect(host.selected).toBe('');
+    });
+  });
+});

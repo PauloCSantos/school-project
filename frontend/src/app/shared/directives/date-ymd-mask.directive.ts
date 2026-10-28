@@ -1,4 +1,4 @@
-import { Directive, ElementRef, HostListener, Optional, Self } from '@angular/core';
+import { Directive, ElementRef, HostListener, inject } from '@angular/core';
 import { FormControl, NgControl } from '@angular/forms';
 
 @Directive({
@@ -6,10 +6,8 @@ import { FormControl, NgControl } from '@angular/forms';
   standalone: true,
 })
 export class DateYmdMaskDirective {
-  constructor(
-    private el: ElementRef<HTMLInputElement>,
-    @Optional() @Self() private ngControl?: NgControl
-  ) {}
+  private readonly el = inject<ElementRef<HTMLInputElement>>(ElementRef);
+  private readonly ngControl = inject(NgControl, { optional: true, self: true });
 
   @HostListener('input', ['$event'])
   onInput(_: Event) {
@@ -42,7 +40,9 @@ export class DateYmdMaskDirective {
         const len = out.length;
         try {
           input.setSelectionRange(len, len);
-        } catch {}
+        } catch {
+          // Native date inputs do not support selection ranges; keep the formatted value.
+        }
       }
     }
 
