@@ -1,20 +1,25 @@
-export function toIsoDate(d: Date | string): string {
-  if (!d) return '';
-  const date = typeof d === 'string' ? new Date(d) : d;
-  const pad = (n: number) => n.toString().padStart(2, '0');
+import { Salary } from '../../../../domain/users/profile.type';
+
+/** Civil dates supplied by a form are already normalized and must not shift timezone. */
+export function toIsoDate(value: Date | string): string {
+  if (!value) return '';
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const date = typeof value === 'string' ? new Date(value) : value;
+  const pad = (part: number) => part.toString().padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
-
-export function normalizeCurrency(currency?: 'R$' | '€' | '$'): 'R$' | '€' | '$' {
+export function normalizeCurrency(currency?: Salary['currency']): NonNullable<Salary['currency']> {
   return currency === '€' || currency === '$' ? currency : 'R$';
 }
-
-export function profileToRequest<
-  T extends { birthday?: any; salary?: { salary: number; currency?: any } }
->(input: T): any {
-  const payload: any = { ...input };
-  if (payload.birthday) payload.birthday = toIsoDate(payload.birthday);
-  if (payload.salary)
-    payload.salary = { ...payload.salary, currency: normalizeCurrency(payload.salary.currency) };
-  return payload;
+export function profileToRequest<T extends { birthday?: Date | string; salary?: Salary }>(
+  input: T,
+) {
+  const { birthday, salary, ...rest } = input;
+  return {
+    ...rest,
+    ...(birthday !== undefined ? { birthday: toIsoDate(birthday) } : {}),
+    ...(salary !== undefined
+      ? { salary: { ...salary, currency: normalizeCurrency(salary.currency) } }
+      : {}),
+  };
 }

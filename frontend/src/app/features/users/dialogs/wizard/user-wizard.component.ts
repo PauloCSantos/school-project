@@ -1,10 +1,9 @@
+import { LegacyProfileDraft } from '../../feature/wizard/core/legacy-profile-form';
 import {
   ChangeDetectionStrategy,
   Component,
   Injector,
   Input,
-  OnChanges,
-  SimpleChanges,
   computed,
   inject,
   signal,
@@ -30,10 +29,9 @@ import { Role } from '../../../../domain/users/role.type';
   styleUrls: ['./user-wizard.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class UserWizardComponent implements OnChanges {
+export class UserWizardComponent {
   private fb = inject(FormBuilder);
   private injector = inject(Injector);
-  private configs = inject(ROLE_WIZARD_REGISTRY, { optional: true }) ?? [];
 
   private registry = inject(ROLE_WIZARD_REGISTRY, { optional: true });
   private _role!: Role;
@@ -47,7 +45,7 @@ export class UserWizardComponent implements OnChanges {
 
   @Input() mode: 'create' | 'edit' = 'create';
   @Input() creationMode: 'full' | 'partial' = 'full';
-  @Input() initialValue: any = null;
+  @Input() initialValue: LegacyProfileDraft | null = null;
   @Input() id?: string;
 
   @Output() closed = new EventEmitter<boolean>();
@@ -79,7 +77,7 @@ export class UserWizardComponent implements OnChanges {
     const visible = stepDef.fields
       .map((k: string) => cfg.fields.find((f) => f.key === k)!)
       .filter(Boolean)
-      .filter((f: any) => (f.visibleWhen ? !!f.visibleWhen(raw) : true));
+      .filter((f) => (f.visibleWhen ? !!f.visibleWhen(raw) : true));
 
     for (const f of visible) {
       const ctrl = getControlByPath(form, f.key);
@@ -115,7 +113,7 @@ export class UserWizardComponent implements OnChanges {
     }
 
     if (this.creationMode === 'partial') {
-      const allowedFields = new Set<string>(this.steps.flatMap((s: any) => s.fields ?? []));
+      const allowedFields = new Set<string>(this.steps.flatMap((s) => s.fields ?? []));
       cfg.fields.forEach((field) => {
         if (!allowedFields.has(field.key)) {
           const ctrl = getControlByPath(nextForm, field.key);
@@ -154,8 +152,6 @@ export class UserWizardComponent implements OnChanges {
       subStatus.unsubscribe();
     });
   });
-
-  ngOnChanges(_: SimpleChanges): void {}
 
   get step() {
     return this.stepIndex();
@@ -207,23 +203,21 @@ export class UserWizardComponent implements OnChanges {
     }
 
     const fullPayload = cfg.toRequest(form.getRawValue());
-    let payload: any = fullPayload;
+    let payload: Record<string, unknown> = fullPayload;
 
     if (this.creationMode === 'partial') {
-      const allowedFields = new Set<string>((this.steps ?? []).flatMap((s: any) => s.fields ?? []));
+      const allowedFields = new Set<string>((this.steps ?? []).flatMap((s) => s.fields ?? []));
       allowedFields.add('email');
       payload = Object.fromEntries(
-        Object.entries(fullPayload).filter(([k]) => allowedFields.has(k))
+        Object.entries(fullPayload).filter(([k]) => allowedFields.has(k)),
       );
     }
 
     const service = this.injector.get(cfg.serviceToken);
-    (payload as any).creationMode = this.creationMode;
+    payload['creationMode'] = this.creationMode;
 
     const obs =
-      this.mode === 'create'
-        ? service.create(payload as any)
-        : service.update!(this.id!, payload as any);
+      this.mode === 'create' ? service.create(payload) : service.update!(this.id!, payload);
 
     obs.subscribe({
       next: () => this.closed.emit(true),
@@ -266,15 +260,17 @@ export class UserWizardComponent implements OnChanges {
   }
 
   private markDeepAsTouched(ctrl: AbstractControl | null | undefined) {
-    if (!ctrl) return;
-    (ctrl as any).markAsTouched?.();
-    const asAny = ctrl as any;
-    if (asAny.controls) {
-      Object.values(asAny.controls).forEach((c: any) => this.markDeepAsTouched(c));
-    }
+    ctrl?.markAllAsTouched();
   }
-
-  private getValueByPath(obj: any, path: string): any {
-    return path.split('.').reduce((acc, k) => (acc ? acc[k] : undefined), obj);
+  private getValueByPath(obj: unknown, path: string): unknown {
+    return path
+      .split('.')
+      .reduce<unknown>(
+        (value, key) =>
+          value && typeof value === 'object' && key in value
+            ? (value as Record<string, unknown>)[key]
+            : undefined,
+        obj,
+      );
   }
 }

@@ -1,3 +1,47 @@
-.grid { display: grid; gap: 6px; }
-.grid-3 { grid-template-columns: repeat(3, 1fr); gap: 6px; }
-input { padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 8px; }
+:host {
+  display: block;
+  min-width: 0;
+}
+.grid,
+.name-field {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.field {
+  display: grid;
+  gap: 0.4rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  min-width: 0;
+}
+input {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  min-height: 46px;
+  padding: 0.65rem 0.8rem;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radii-sm);
+  font: inherit;
+}
+input:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 3px;
+}
+input[readonly] {
+  background: var(--color-background);
+  border-style: dashed;
+}
+.error {
+  color: var(--color-error);
+  font-size: 0.8125rem;
+}
+@media (max-width: 600px) {
+  .grid,
+  .name-field {
+    grid-template-columns: 1fr;
+  }
+}

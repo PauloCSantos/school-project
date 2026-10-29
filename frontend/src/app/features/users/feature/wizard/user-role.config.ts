@@ -1,3 +1,8 @@
+import {
+  LegacyProfileDraft,
+  legacyBaseRequest,
+  legacySalaryRequest,
+} from './core/legacy-profile-form';
 import { FieldConfig, RoleWizardConfig } from './core/types';
 import {
   ADMIN_PROFILE_SERVICE,
@@ -11,19 +16,6 @@ import { TeacherProfileRequest } from '../../data-access/dto/teacher/teacher.req
 import { StudentProfileRequest } from '../../data-access/dto/student/student.request';
 import { WorkerProfileRequest } from '../../data-access/dto/worker/worker.request';
 import { MasterProfileRequest } from '../../data-access/dto/master/master.request';
-
-const toYMD = (d?: string | Date | null) => (d ? new Date(d).toISOString().slice(0, 10) : null);
-
-const toName = (n: any) => {
-  const first = n?.firstName?.trim?.() ?? '';
-  const last = n?.lastName?.trim?.() ?? '';
-  const middle = n?.middleName?.trim?.() ?? '';
-  return {
-    firstName: first,
-    lastName: last,
-    ...(middle ? { middleName: middle } : {}),
-  };
-};
 
 const COMMON_FIELDS: FieldConfig[] = [
   {
@@ -51,7 +43,7 @@ const COMMON_FIELDS: FieldConfig[] = [
 ];
 
 // ====== ADMIN ======
-export const ADMIN_CONFIG: RoleWizardConfig<any, AdministratorProfileRequest> = {
+export const ADMIN_CONFIG: RoleWizardConfig<LegacyProfileDraft, AdministratorProfileRequest> = {
   role: 'administrator',
   label: 'Administrador(a)',
   steps: [
@@ -74,18 +66,18 @@ export const ADMIN_CONFIG: RoleWizardConfig<any, AdministratorProfileRequest> = 
     graduation: '',
     salary: { salary: null, currency: 'R$' },
   },
-  toRequest: (v: any) => ({
+  toRequest: (v) => ({
     ...v,
-    name: toName(v?.name),
-    birthday: toYMD(v?.birthday),
-    salary: v?.salary ?? null,
+    ...legacyBaseRequest(v),
+    salary: legacySalaryRequest(v.salary),
+    graduation: v.graduation ?? '',
   }),
   serviceToken: ADMIN_PROFILE_SERVICE,
   capabilities: { canList: true, canEdit: true },
 };
 
 // ====== TEACHER ======
-export const TEACHER_CONFIG: RoleWizardConfig<any, TeacherProfileRequest> = {
+export const TEACHER_CONFIG: RoleWizardConfig<LegacyProfileDraft, TeacherProfileRequest> = {
   role: 'teacher',
   label: 'Professor(a)',
   steps: [
@@ -114,18 +106,19 @@ export const TEACHER_CONFIG: RoleWizardConfig<any, TeacherProfileRequest> = {
     academicDegrees: '',
     salary: { salary: null, currency: 'R$' },
   },
-  toRequest: (v: any) => ({
+  toRequest: (v) => ({
     ...v,
-    name: toName(v?.name),
-    birthday: toYMD(v?.birthday),
-    salary: v?.salary ?? null,
+    ...legacyBaseRequest(v),
+    salary: legacySalaryRequest(v.salary),
+    graduation: v.graduation ?? '',
+    academicDegrees: v.academicDegrees ?? '',
   }),
   serviceToken: TEACHER_PROFILE_SERVICE,
   capabilities: { canList: true, canEdit: true },
 };
 
 // ====== STUDENT ======
-export const STUDENT_CONFIG: RoleWizardConfig<any, StudentProfileRequest> = {
+export const STUDENT_CONFIG: RoleWizardConfig<LegacyProfileDraft, StudentProfileRequest> = {
   role: 'student',
   label: 'Aluno(a)',
   steps: [
@@ -138,17 +131,17 @@ export const STUDENT_CONFIG: RoleWizardConfig<any, StudentProfileRequest> = {
   defaults: {
     paymentYear: null,
   },
-  toRequest: (v: any) => ({
+  toRequest: (v) => ({
     ...v,
-    name: toName(v?.name),
-    birthday: toYMD(v?.birthday),
+    ...legacyBaseRequest(v),
+    paymentYear: v.paymentYear ?? 0,
   }),
   serviceToken: STUDENT_PROFILE_SERVICE,
   capabilities: { canList: true, canEdit: true },
 };
 
 // ====== WORKER ======
-export const WORKER_CONFIG: RoleWizardConfig<any, WorkerProfileRequest> = {
+export const WORKER_CONFIG: RoleWizardConfig<LegacyProfileDraft, WorkerProfileRequest> = {
   role: 'worker',
   label: 'Colaborador(a)',
   steps: [
@@ -169,17 +162,16 @@ export const WORKER_CONFIG: RoleWizardConfig<any, WorkerProfileRequest> = {
   defaults: {
     salary: { salary: null, currency: 'R$' },
   },
-  toRequest: (v: any) => ({
+  toRequest: (v) => ({
     ...v,
-    name: toName(v?.name),
-    birthday: toYMD(v?.birthday),
-    salary: v?.salary ?? null,
+    ...legacyBaseRequest(v),
+    salary: legacySalaryRequest(v.salary),
   }),
   serviceToken: WORKER_PROFILE_SERVICE,
   capabilities: { canList: true, canEdit: true },
 };
 
-export const MASTER_CONFIG: RoleWizardConfig<any, MasterProfileRequest> = {
+export const MASTER_CONFIG: RoleWizardConfig<LegacyProfileDraft, MasterProfileRequest> = {
   role: 'master',
   label: 'Master',
   steps: [
@@ -188,10 +180,10 @@ export const MASTER_CONFIG: RoleWizardConfig<any, MasterProfileRequest> = {
     { title: 'Endereço', fields: ['address'], showOn: ['full'] },
   ],
   fields: [...COMMON_FIELDS],
-  toRequest: (v: any) => ({
+  toRequest: (v) => ({
     ...v,
-    name: toName(v?.name),
-    birthday: toYMD(v?.birthday),
+    ...legacyBaseRequest(v),
+    cnpj: v.cnpj ?? '',
   }),
   serviceToken: MASTER_PROFILE_SERVICE,
   capabilities: { canList: false, canEdit: true },

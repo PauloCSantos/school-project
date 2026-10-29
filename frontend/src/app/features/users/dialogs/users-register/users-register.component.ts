@@ -1,3 +1,4 @@
+import { LegacyProfileDraft } from '../../feature/wizard/core/legacy-profile-form';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -8,6 +9,7 @@ import {
   OnChanges,
   SimpleChanges,
 } from '@angular/core';
+import { RecordModalComponent } from '../../../../shared/ui/record-modal/record-modal.component';
 import { CommonModule } from '@angular/common';
 import { CreationMode } from '../../feature/wizard/core/types';
 import { UserWizardComponent } from '../wizard/user-wizard.component';
@@ -16,7 +18,7 @@ import { Role } from '../../../../domain/users/role.type';
 @Component({
   selector: 'app-users-register',
   standalone: true,
-  imports: [CommonModule, UserWizardComponent],
+  imports: [CommonModule, UserWizardComponent, RecordModalComponent],
   templateUrl: './users-register.component.html',
   styleUrls: ['./users-register.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -31,7 +33,7 @@ export class UsersRegisterComponent implements OnChanges {
   selectedMode = signal<CreationMode>('full');
 
   mode: 'create' | 'edit' = 'create';
-  initialValue: any = null;
+  initialValue: LegacyProfileDraft | null = null;
   id?: string;
 
   ngOnChanges(changes: SimpleChanges): void {
@@ -58,11 +60,5 @@ export class UsersRegisterComponent implements OnChanges {
 
   close() {
     this.openChange.emit(false);
-  }
-
-  onBackdropClick(ev: MouseEvent) {
-    if ((ev.target as HTMLElement).classList.contains('backdrop')) {
-      this.close();
-    }
   }
 }

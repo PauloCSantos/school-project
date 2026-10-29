@@ -22,7 +22,7 @@ export function getControlByPath(group: FormGroup, path: string): AbstractContro
   let ctrl: AbstractControl | null = group;
   for (const p of parts) {
     if (!(ctrl instanceof FormGroup)) return null;
-    ctrl = (ctrl.controls as any)[p] ?? null;
+    ctrl = ctrl.controls[p] ?? null;
   }
   return ctrl;
 }
@@ -30,13 +30,13 @@ export function getControlByPath(group: FormGroup, path: string): AbstractContro
 export function setControlByPath(
   group: FormGroup,
   path: string,
-  control: FormControl | FormGroup
+  control: FormControl | FormGroup,
 ): void {
   const parts = path.split('.');
   const last = parts.pop() as string;
   let cursor: FormGroup = group;
   for (const p of parts) {
-    const next = (cursor.controls as any)[p];
+    const next = cursor.controls[p];
     if (!next) {
       const fg = new FormGroup({});
       cursor.addControl(p, fg);
@@ -65,22 +65,22 @@ const CUSTOM_VALIDATORS: Record<string, ValidatorFn> = {
 
 export function mapValidators(defs: ReadonlyArray<FieldValidator> = []): ValidatorFn[] {
   return defs.map((v) => {
-    switch (v.name) {
+    switch (v['name']) {
       case 'required':
         return Validators.required;
       case 'min':
-        return Validators.min(v.args as number);
+        return Validators.min(v['args'] as number);
       case 'max':
-        return Validators.max(v.args as number);
+        return Validators.max(v['args'] as number);
       case 'email':
         return Validators.email;
       case 'pattern':
-        return Validators.pattern(v.args as string | RegExp);
+        return Validators.pattern(v['args'] as string | RegExp);
       case 'custom': {
-        const key = String(v.args ?? '');
+        const key = String(v['args'] ?? '');
         const fn = CUSTOM_VALIDATORS[key];
         if (!fn) {
-          return () => ({ unknownCustomValidator: { key } } as ValidationErrors);
+          return () => ({ unknownCustomValidator: { key } }) as ValidationErrors;
         }
         return fn;
       }
@@ -96,7 +96,7 @@ export function mapValidators(defs: ReadonlyArray<FieldValidator> = []): Validat
 export function buildForm(
   fb: FormBuilder,
   fields: ReadonlyArray<FieldConfig>,
-  defaults: any = {}
+  defaults: object = {},
 ): FormGroup {
   const group = fb.group({}, { updateOn: 'change' });
 
@@ -106,48 +106,48 @@ export function buildForm(
 
     switch (f.type) {
       case 'address': {
-        const v = value || {};
+        const v = asRecord(value);
         const address = fb.group(
           {
-            street: [v.street ?? '', Validators.required],
-            avenue: [v.avenue ?? ''],
-            number: [v.number ?? null, [Validators.required, Validators.min(1)]],
-            city: [v.city ?? '', Validators.required],
-            state: [v.state ?? '', Validators.required],
-            zip: [v.zip ?? '', Validators.required],
+            street: [v['street'] ?? '', Validators.required],
+            avenue: [v['avenue'] ?? ''],
+            number: [v['number'] ?? null, [Validators.required, Validators.min(1)]],
+            city: [v['city'] ?? '', Validators.required],
+            state: [v['state'] ?? '', Validators.required],
+            zip: [v['zip'] ?? '', Validators.required],
           },
-          { updateOn: 'change' }
+          { updateOn: 'change' },
         );
         setControlByPath(group, f.key, address);
         break;
       }
 
       case 'salary': {
-        const v = value || {};
+        const v = asRecord(value);
         const fieldValidators = mapValidators(f.validators);
         const salary = fb.group(
           {
             salary: [
-              v.salary ?? null,
+              v['salary'] ?? null,
               [Validators.required, positiveMoneyValidator, ...fieldValidators],
             ],
-            currency: [v.currency ?? 'R$'],
+            currency: [v['currency'] ?? 'R$'],
           },
-          { updateOn: 'change' }
+          { updateOn: 'change' },
         );
         setControlByPath(group, f.key, salary);
         break;
       }
 
       case 'name': {
-        const v = value || {};
+        const v = asRecord(value);
         const name = fb.group(
           {
-            firstName: [v.firstName ?? '', Validators.required],
-            middleName: [v.middleName ?? ''],
-            lastName: [v.lastName ?? '', Validators.required],
+            firstName: [v['firstName'] ?? '', Validators.required],
+            middleName: [v['middleName'] ?? ''],
+            lastName: [v['lastName'] ?? '', Validators.required],
           },
-          { updateOn: 'change' }
+          { updateOn: 'change' },
         );
         setControlByPath(group, f.key, name);
         break;
@@ -163,12 +163,14 @@ export function buildForm(
   return group;
 }
 
-function pickValue(obj: any, path: string, fallback: any) {
-  const parts = path.split('.');
-  let cur = obj;
-  for (const p of parts) {
-    if (cur == null) return fallback;
-    cur = cur[p];
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+}
+function pickValue(obj: unknown, path: string, fallback: unknown): unknown {
+  let current = obj;
+  for (const part of path.split('.')) {
+    if (current == null) return fallback;
+    current = asRecord(current)[part];
   }
-  return cur ?? fallback;
+  return current ?? fallback;
 }

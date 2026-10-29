@@ -1,18 +1,31 @@
 import {
-  Component,
-  inject,
-  signal,
-  computed,
-  DestroyRef,
-  HostListener,
-  ElementRef,
-} from '@angular/core';
+  personFromDraft,
+  profileFromDraft,
+  registrationFromDraft,
+} from '../../data-access/mappers/people.mapper';
+import { Component, inject, signal, computed, DestroyRef, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
+import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { firstValueFrom, forkJoin } from 'rxjs';
 import { AuthService } from '../../../../core/services/auth.service';
+import {
+  createPeopleForm,
+  configurePeopleForm,
+  readDraft,
+  patchDraft,
+  blank,
+  Draft,
+} from '../../util/forms/people-form';
+import { NameFieldComponent } from '../../ui/name-field/name-field.component';
+import { AddressFieldComponent } from '../../ui/address-field/address-field.component';
+import { RecordModalComponent } from '../../../../shared/ui/record-modal/record-modal.component';
+import {
+  RecordActionsComponent,
+  RecordAction,
+} from '../../../../shared/ui/record-actions/record-actions.component';
+import { StateBannerComponent } from '../../../../shared/ui/state-banner/state-banner.component';
 import { Role } from '../../../../domain/users/role.type';
 import {
   PeopleApi,
@@ -31,52 +44,6 @@ import {
   errorStatus,
   uncertainResult,
 } from '../../data-access/people-edit.facade';
-type Draft = {
-  role: Role;
-  mode: 'complete' | 'partial';
-  credentialMode: 'new' | 'existing';
-  email: string;
-  initialPassword: string;
-  firstName: string;
-  middleName: string;
-  lastName: string;
-  birthday: string;
-  street: string;
-  avenue: string;
-  city: string;
-  zip: string;
-  number: number;
-  addressState: string;
-  graduation: string;
-  academicTitle: string;
-  salaryAmount: number;
-  currency: 'BRL' | 'EUR' | 'USD';
-  paymentYear: number;
-  cnpj: string;
-};
-const blank = (): Draft => ({
-  role: 'student',
-  mode: 'complete',
-  credentialMode: 'new',
-  email: '',
-  initialPassword: '',
-  firstName: '',
-  middleName: '',
-  lastName: '',
-  birthday: '',
-  street: '',
-  avenue: '',
-  city: '',
-  zip: '',
-  number: 0,
-  addressState: '',
-  graduation: '',
-  academicTitle: '',
-  salaryAmount: 0,
-  currency: 'BRL',
-  paymentYear: 0,
-  cnpj: '',
-});
 type ListingAction = { kind: 'complete' | 'edit' | 'change' | 'inactive'; label: string };
 type PendingWrite =
   | { kind: 'registration'; input: RegistrationInput; key: string }
@@ -92,20 +59,25 @@ const labels: Record<Role, string> = {
 @Component({
   selector: 'app-people',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [
+    CommonModule,
+    ReactiveFormsModule,
+    NameFieldComponent,
+    AddressFieldComponent,
+    RecordModalComponent,
+    RecordActionsComponent,
+    StateBannerComponent,
+  ],
   providers: [PeopleEditFacade],
   templateUrl: './people.component.html',
   styleUrl: './people.component.scss',
 })
-export class PeopleComponent {
+export class PeopleComponent implements OnInit {
   readonly api = inject(PeopleApi);
   readonly auth = inject(AuthService);
   readonly edit = inject(PeopleEditFacade);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
-  private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
-  private focusedDialog: HTMLElement | null = null;
-  private opener: HTMLElement | null = null;
   readonly own = this.route.snapshot.data['own'] === true;
   readonly manager = computed(() =>
     ['master', 'administrator'].includes(this.auth.context()?.role ?? ''),
@@ -115,8 +87,10 @@ export class PeopleComponent {
   readonly notice = signal('');
   readonly people = signal<Person[]>([]);
   readonly memberships = signal<Membership[]>([]);
-  readonly search = signal('');
-  readonly roleFilter = signal('');
+  readonly searchControl = new FormControl('', { nonNullable: true });
+  readonly roleFilterControl = new FormControl('', { nonNullable: true });
+  readonly search = toSignal(this.searchControl.valueChanges, { initialValue: '' });
+  readonly roleFilter = toSignal(this.roleFilterControl.valueChanges, { initialValue: '' });
   readonly next = signal('');
   readonly open = signal(false);
   readonly editing = signal(false);
@@ -144,15 +118,28 @@ export class PeopleComponent {
         this.edit.state(),
       ),
   );
-  password = '';
-  passwordConfirmation = '';
+  readonly passwordFields = new FormGroup({
+    password: new FormControl('', { nonNullable: true }),
+    confirmation: new FormControl('', { nonNullable: true }),
+  });
+  get password() {
+    return this.passwordFields.controls.password.value;
+  }
+  set password(value: string) {
+    this.passwordFields.controls.password.setValue(value);
+  }
+  get passwordConfirmation() {
+    return this.passwordFields.controls.confirmation.value;
+  }
+  set passwordConfirmation(value: string) {
+    this.passwordFields.controls.confirmation.setValue(value);
+  }
   readonly passwordBusy = signal(false);
   readonly passwordError = signal('');
   private pendingWrite: PendingWrite | null = null;
   private closedDraft: Draft | null = null;
   readonly step = signal(0);
   readonly action = signal<Membership | null>(null);
-  readonly openActions = signal<string | null>(null);
   readonly actionKind = signal<'inactive' | 'change'>('inactive');
   readonly labels = labels;
   readonly commonRoles: Exclude<Role, 'master'>[] = [
@@ -161,9 +148,36 @@ export class PeopleComponent {
     'worker',
     'administrator',
   ];
-  draft = blank();
-  reason = '';
-  newRole: Exclude<Role, 'master'> = 'student';
+  readonly form = createPeopleForm();
+  private readonly formValue = toSignal(this.form.valueChanges, { initialValue: this.form.value });
+  get draft(): Draft {
+    this.formValue();
+    return readDraft(this.form);
+  }
+  set draft(value: Draft) {
+    this.form.reset();
+    patchDraft(this.form, value);
+  }
+  patchDraft(value: Partial<Draft>) {
+    patchDraft(this.form, value);
+  }
+
+  readonly actionFields = new FormGroup({
+    reason: new FormControl('', { nonNullable: true }),
+    role: new FormControl<Exclude<Role, 'master'>>('student', { nonNullable: true }),
+  });
+  get reason() {
+    return this.actionFields.controls.reason.value;
+  }
+  set reason(value: string) {
+    this.actionFields.controls.reason.setValue(value);
+  }
+  get newRole() {
+    return this.actionFields.controls.role.value;
+  }
+  set newRole(value: Exclude<Role, 'master'>) {
+    this.actionFields.controls.role.setValue(value);
+  }
   private requestGeneration = 0;
   private key = crypto.randomUUID();
   private payload = '';
@@ -191,7 +205,7 @@ export class PeopleComponent {
       this.writeState() !== 'ready' ||
       !['ready', 'success'].includes(this.edit.state()),
   );
-  readonly steps = () =>
+  readonly steps = computed(() =>
     this.masterCompletion()
       ? ['Dados pessoais', 'Endereço', 'Revisão']
       : this.editing()
@@ -213,14 +227,18 @@ export class PeopleComponent {
                 'Endereço',
                 'Perfil de ' + labels[this.draft.role],
                 'Revisão',
-              ];
+              ],
+  );
   constructor() {
+    const updateForm = () =>
+      configurePeopleForm(this.form, this.editing(), this.masterCompletion());
+    this.form.valueChanges.pipe(takeUntilDestroyed(inject(DestroyRef))).subscribe(updateForm);
+    updateForm();
     this.auth.contextChanged.pipe(takeUntilDestroyed(inject(DestroyRef))).subscribe(() => {
-      this.closeActions();
       this.requestGeneration++;
       this.loadVersion++;
-      this.search.set('');
-      this.roleFilter.set('');
+      this.searchControl.setValue('');
+      this.roleFilterControl.setValue('');
       this.next.set('');
       this.notice.set('');
       this.error.set('');
@@ -247,7 +265,7 @@ export class PeopleComponent {
       this.reactivating.set(false);
       this.password = '';
       this.passwordConfirmation = '';
-      this.passwordBusy.set(false);
+      this.setPasswordBusy(false);
       this.passwordError.set('');
       this.busy.set(false);
       this.loading.set(false);
@@ -256,32 +274,6 @@ export class PeopleComponent {
   changeContext() {
     this.auth.logout().subscribe();
     void this.router.navigate(['/login'], { replaceUrl: true });
-  }
-  ngAfterViewChecked() {
-    const dialog = this.element.nativeElement.querySelector<HTMLElement>('[role=dialog]');
-    if (dialog && dialog !== this.focusedDialog) {
-      this.opener = document.activeElement as HTMLElement;
-      this.focusedDialog = dialog;
-      (
-        dialog.querySelector<HTMLElement>('[data-cancel-action]') ||
-        dialog.querySelector<HTMLElement>(
-          'input:not(:disabled),select:not(:disabled),textarea:not(:disabled)',
-        ) ||
-        dialog.querySelector<HTMLElement>('button:not(:disabled)')
-      )?.focus({ preventScroll: true });
-    } else if (!dialog && this.focusedDialog) {
-      this.focusedDialog = null;
-    }
-    if (!dialog && this.opener) {
-      const target = this.opener.isConnected
-        ? this.opener
-        : this.element.nativeElement.querySelector<HTMLElement>('.list-head button');
-      // A completed write may still be refreshing the row. Restore after it is enabled.
-      if (target && !target.matches(':disabled')) {
-        target.focus({ preventScroll: true });
-        this.opener = null;
-      }
-    }
   }
   ngOnInit() {
     void this.load();
@@ -336,46 +328,17 @@ export class PeopleComponent {
     }
     return actions;
   }
-  actionsToggle(member: Membership, event: Event) {
-    const menu = event.target as HTMLElement;
-    if (menu.matches(':popover-open')) this.openActions.set(member.id);
-    else if (this.openActions() === member.id) this.openActions.set(null);
+  recordActions(member: Membership): RecordAction[] {
+    return this.availableActions(member).map((action) => ({
+      id: action.kind,
+      label: action.label,
+      tone: action.kind === 'inactive' ? 'danger' : 'neutral',
+      disabled: this.loading() || this.pendingRecovery() || this.busy(),
+    }));
   }
-  private closeActions(returnFocus = false) {
-    const menu = this.element.nativeElement.querySelector?.<HTMLElement>('[popover]:popover-open');
-    if (!menu) {
-      this.openActions.set(null);
-      return;
-    }
-    menu.hidePopover();
-    if (returnFocus)
-      this.element.nativeElement
-        .querySelector<HTMLElement>(`[popovertarget="${menu.id}"]`)
-        ?.focus();
-    this.openActions.set(null);
-  }
-  actionsKeydown(event: KeyboardEvent) {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      this.closeActions(true);
-      return;
-    }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    const buttons = [
-      ...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>(
-        'button:not(:disabled)',
-      ),
-    ];
-    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    const index =
-      event.key === 'Home'
-        ? 0
-        : event.key === 'End'
-          ? buttons.length - 1
-          : (current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
-    buttons[index]?.focus();
+  selectAction(member: Membership, action: string) {
+    const selected = this.availableActions(member).find((item) => item.kind === action);
+    if (selected) this.runAction(member, selected.kind);
   }
   runAction(member: Membership, kind: ListingAction['kind']) {
     if (
@@ -385,7 +348,6 @@ export class PeopleComponent {
       !this.availableActions(member).some((action) => action.kind === kind)
     )
       return;
-    this.closeActions(true);
     if (kind === 'complete') void this.completeMember(member);
     else if (kind === 'edit') void this.editMember(member);
     else this.requestAction(member, kind);
@@ -424,10 +386,10 @@ export class PeopleComponent {
     this.reactivating.set(false);
     this.pendingWrite = null;
     this.closedDraft = null;
-    this.draft = blank();
     this.editing.set(false);
     this.completing.set(null);
     this.changing.set(null);
+    this.draft = blank();
     this.step.set(0);
     this.notice.set('');
     this.error.set('');
@@ -447,10 +409,10 @@ export class PeopleComponent {
     this.previousMembership = null;
     this.reactivating.set(member.state === 'inactive');
     this.completing.set(member);
-    this.draft.role = member.role;
-    this.draft.mode = 'complete';
-    this.draft.credentialMode = 'existing';
-    this.draft.email = member.email || this.person(member.personId)?.email || '';
+    this.patchDraft({ role: member.role });
+    this.patchDraft({ mode: 'complete' });
+    this.patchDraft({ credentialMode: 'existing' });
+    this.patchDraft({ email: member.email || this.person(member.personId)?.email || '' });
     this.open.set(true);
     if (member.state === 'inactive') {
       await this.sendWrite({
@@ -469,7 +431,7 @@ export class PeopleComponent {
       if (generation !== this.requestGeneration) return;
       const person = this.person(member.personId);
       if (person) this.fillPerson(person);
-      this.draft.email = member.email || person?.email || '';
+      this.patchDraft({ email: member.email || person?.email || '' });
       const profile = profiles.find((p) => p.personId === member.personId);
       if (profile) this.fillProfile(profile);
       this.completing.set(member);
@@ -521,9 +483,9 @@ export class PeopleComponent {
           this.resetModal();
           if (person) this.fillPerson(person);
           this.masterCompletion.set(true);
-          this.draft.role = 'master';
-          this.draft.credentialMode = 'existing';
-          this.draft.email = member.email || this.ownEmail();
+          this.patchDraft({ role: 'master' });
+          this.patchDraft({ credentialMode: 'existing' });
+          this.patchDraft({ email: member.email || this.ownEmail() });
           this.open.set(true);
         } else
           this.error.set('Cadastro ou perfil não encontrado. Use a conclusão do vínculo pendente.');
@@ -550,7 +512,7 @@ export class PeopleComponent {
   }
   private fillPerson(p: Person) {
     const parts = p.name.fullName.split(' ');
-    Object.assign(this.draft, {
+    this.patchDraft({
       email: p.email,
       firstName: parts[0],
       lastName: parts[parts.length - 1],
@@ -565,7 +527,7 @@ export class PeopleComponent {
     });
   }
   private fillProfile(p: Profile) {
-    Object.assign(this.draft, {
+    this.patchDraft({
       role: p.role,
       graduation: p.graduation ?? '',
       academicTitle: p.academicTitle ?? '',
@@ -575,39 +537,27 @@ export class PeopleComponent {
       cnpj: p.cnpj ?? '',
     });
   }
+  editorTitle(): string {
+    return this.masterCompletion()
+      ? 'Completar meu perfil'
+      : this.editing()
+        ? 'Editar perfil'
+        : this.reactivating()
+          ? 'Revisar reativação'
+          : this.completing()
+            ? 'Completar cadastro'
+            : 'Adicionar pessoa';
+  }
+  editorContext(): string {
+    return [this.auth.context()?.organizationId, labels[this.draft.role], this.draft.email]
+      .filter(Boolean)
+      .join(' · ');
+  }
   personInput(): PersonInput {
-    return {
-      name: {
-        firstName: this.draft.firstName,
-        ...(this.draft.middleName ? { middleName: this.draft.middleName } : {}),
-        lastName: this.draft.lastName,
-      },
-      address: {
-        street: this.draft.street,
-        avenue: this.draft.avenue,
-        city: this.draft.city,
-        zip: this.draft.zip,
-        number: Number(this.draft.number),
-        state: this.draft.addressState,
-      },
-      birthday: this.draft.birthday,
-    };
+    return personFromDraft(this.draft);
   }
   profileInput(): ProfileInput {
-    const d = this.draft,
-      salary = { amount: Number(d.salaryAmount), currency: d.currency };
-    switch (d.role) {
-      case 'master':
-        return { cnpj: d.cnpj };
-      case 'administrator':
-        return { graduation: d.graduation, salary };
-      case 'teacher':
-        return { graduation: d.graduation, academicTitle: d.academicTitle, salary };
-      case 'student':
-        return { paymentYear: Number(d.paymentYear) };
-      case 'worker':
-        return { salary };
-    }
+    return profileFromDraft(this.draft);
   }
   reviewEntries(): Array<{ label: string; value: string }> {
     if (this.editing() && this.edit.person && this.edit.profile) {
@@ -681,10 +631,10 @@ export class PeopleComponent {
   }
   roleOrModeChanged() {
     this.step.set(0);
-    this.draft.initialPassword = '';
+    this.patchDraft({ initialPassword: '' });
   }
   credentialChanged() {
-    if (this.draft.credentialMode === 'existing') this.draft.initialPassword = '';
+    if (this.draft.credentialMode === 'existing') this.patchDraft({ initialPassword: '' });
   }
   async submit() {
     if (this.busy() || this.locked()) return;
@@ -708,33 +658,23 @@ export class PeopleComponent {
     const completion = this.completing();
     if (completion) {
       if (!this.manager() || completion.role === 'master') return;
-      this.draft.role = completion.role;
-      this.draft.mode = 'complete';
-      this.draft.credentialMode = 'existing';
-      this.draft.initialPassword = '';
-      this.draft.email = completion.email || this.draft.email;
+      this.patchDraft({ role: completion.role });
+      this.patchDraft({ mode: 'complete' });
+      this.patchDraft({ credentialMode: 'existing' });
+      this.patchDraft({ initialPassword: '' });
+      this.patchDraft({ email: completion.email || this.draft.email });
       if (completion.state !== 'pending') return;
     }
     const previous = this.previousMembership;
     if (previous) {
       if (!this.manager() || previous.role === 'master' || !previous.email) return;
-      this.draft.email = previous.email;
-      this.draft.credentialMode = 'existing';
-      this.draft.initialPassword = '';
+      this.patchDraft({ email: previous.email });
+      this.patchDraft({ credentialMode: 'existing' });
+      this.patchDraft({ initialPassword: '' });
     }
-    const input: RegistrationInput = {
-      mode: this.draft.mode,
-      role: this.draft.role,
-      credential: {
-        email: this.draft.email.trim().toLowerCase(),
-        ...(this.draft.credentialMode === 'new'
-          ? { initialPassword: this.draft.initialPassword }
-          : {}),
-      },
-      ...(this.draft.mode === 'complete'
-        ? { person: this.personInput(), profile: this.profileInput() }
-        : {}),
-    };
+    const draft = this.draft;
+    if (draft.role === 'master') return;
+    const input = registrationFromDraft({ ...draft, role: draft.role });
     const payload = JSON.stringify(input);
     if (payload !== this.payload) {
       this.key = crypto.randomUUID();
@@ -812,7 +752,7 @@ export class PeopleComponent {
   }
   private async confirmWrite(operation: PendingWrite, observedState = '') {
     this.pendingWrite = null;
-    this.draft.initialPassword = '';
+    this.patchDraft({ initialPassword: '' });
     this.payload = '';
     this.writeState.set('success');
     const message =
@@ -951,6 +891,11 @@ export class PeopleComponent {
     if (this.closedDraft) this.draft = structuredClone(this.closedDraft);
     this.open.set(true);
   }
+  private setPasswordBusy(busy: boolean): void {
+    this.passwordBusy.set(busy);
+    if (busy) this.passwordFields.disable({ emitEvent: false });
+    else this.passwordFields.enable({ emitEvent: false });
+  }
   async changeOwnPassword(form: HTMLFormElement) {
     if (!this.own || this.passwordBusy() || !form.reportValidity()) return;
     if (this.password !== this.passwordConfirmation) {
@@ -958,7 +903,7 @@ export class PeopleComponent {
       return;
     }
     const generation = this.requestGeneration;
-    this.passwordBusy.set(true);
+    this.setPasswordBusy(true);
     this.passwordError.set('');
     try {
       await firstValueFrom(this.api.changePassword(this.ownEmail(), this.password));
@@ -977,7 +922,7 @@ export class PeopleComponent {
         );
       } else this.passwordError.set(errorMessage(error));
     } finally {
-      if (generation === this.requestGeneration) this.passwordBusy.set(false);
+      if (generation === this.requestGeneration) this.setPasswordBusy(false);
     }
   }
   private endPasswordSession(message: string) {
@@ -1002,7 +947,7 @@ export class PeopleComponent {
     this.edit.review();
     this.step.set(0);
   }
-  close(force = false) {
+  close() {
     this.open.set(false);
     if (
       this.pendingWrite ||
@@ -1021,33 +966,6 @@ export class PeopleComponent {
       this.previousMembership = null;
       this.requestAction(previous, 'inactive');
     }
-  }
-  trapFocus(event: Event) {
-    if (!(event instanceof KeyboardEvent) || event.key !== 'Tab') return;
-    const dialog = event.currentTarget as HTMLElement;
-    const focusable = Array.from(
-      dialog.querySelectorAll<HTMLElement>(
-        'button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href]',
-      ),
-    ).filter((e) => e.offsetParent !== null);
-    if (!focusable.length) return;
-    const first = focusable[0],
-      last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  }
-  @HostListener('document:keydown.escape') escape() {
-    if (this.element.nativeElement.querySelector?.('[popover]:popover-open')) {
-      this.closeActions(true);
-      return;
-    }
-    this.close();
-    this.action.set(null);
   }
   requestAction(member: Membership, kind: 'inactive' | 'change') {
     if (!this.manager() || member.role === 'master' || this.pendingRecovery()) return;
@@ -1074,10 +992,10 @@ export class PeopleComponent {
       this.create();
       this.previousMembership = member;
       this.changing.set(member);
-      this.draft.role = this.newRole;
-      this.draft.credentialMode = 'existing';
+      this.patchDraft({ role: this.newRole });
+      this.patchDraft({ credentialMode: 'existing' });
       if (person) this.fillPerson(person);
-      this.draft.email = member.email;
+      this.patchDraft({ email: member.email });
       this.notice.set(
         'Adicione o novo papel. A inativação do vínculo anterior exige confirmação separada.',
       );

@@ -170,7 +170,7 @@ describe('REGRESSION — FEAT-003 conclusion/reactivation', () => {
     } as Membership);
     expect(component.sharedPersonFixed()).toBeFalse();
     expect(component.draft.email).toBe('ana@example.test');
-    Object.assign(component.draft, {
+    component.patchDraft({
       email: person.email,
       firstName: 'Ana',
       lastName: 'Martins',
@@ -231,15 +231,15 @@ describe('REGRESSION — FEAT-003 conclusion/reactivation', () => {
     expect(component.notice()).toBe('');
   });
   it('AC-FR-003-01/03: context invalidation removes prior filters, notices and wizard selections', () => {
-    component.search.set('previous person');
-    component.roleFilter.set('teacher');
+    component.searchControl.setValue('previous person');
+    component.roleFilterControl.setValue('teacher');
     component.next.set('previous cursor');
     component.notice.set('previous success');
     component.error.set('previous error');
     component.step.set(3);
     component.editing.set(true);
     component.newRole = 'teacher';
-    component.draft.initialPassword = 'old-secret';
+    component.patchDraft({ initialPassword: 'old-secret' });
     changes.next();
     expect(component.search()).toBe('');
     expect(component.roleFilter()).toBe('');
@@ -261,10 +261,10 @@ describe('REGRESSION — FEAT-003 conclusion/reactivation', () => {
     component.newRole = 'worker';
     await component.performAction();
     expect(component.draft.email).toBe(member.email);
-    component.draft.mode = 'partial';
-    component.draft.email = 'third@example.test';
-    component.draft.credentialMode = 'new';
-    component.draft.initialPassword = 'Injected123!';
+    component.patchDraft({ mode: 'partial' });
+    component.patchDraft({ email: 'third@example.test' });
+    component.patchDraft({ credentialMode: 'new' });
+    component.patchDraft({ initialPassword: 'Injected123!' });
     api.register.and.returnValue(
       of({
         data: {
@@ -288,7 +288,7 @@ describe('REGRESSION — FEAT-003 conclusion/reactivation', () => {
     it(`F1-REV-002 / D-046: close during edit ${phase} preserves draft and operation against create/edit/complete resets`, async () => {
       await component.editMember({ ...member, state: 'active' });
       const response = new Subject<Envelope<Person>>();
-      component.draft.birthday = '1991-01-30';
+      component.patchDraft({ birthday: '1991-01-30' });
       let pending: Promise<void>;
       if (phase === 'saving') {
         api.patchPerson.and.returnValue(response);
@@ -320,7 +320,7 @@ describe('REGRESSION — FEAT-003 conclusion/reactivation', () => {
   }
   it('AC-FR-004-06/07: partial registration sends only role/credential and success stays open without duplicate submission', async () => {
     component.create();
-    Object.assign(component.draft, {
+    component.patchDraft({
       mode: 'partial',
       email: 'new@example.test',
       initialPassword: 'Secret123!',
@@ -354,7 +354,7 @@ describe('REGRESSION — FEAT-003 conclusion/reactivation', () => {
   for (const status of [0, 201, 500]) {
     it(`AC-FR-005-02/06/D-046: unknown creation (${status}) blocks repeat across close, queries and confirms without a new write`, async () => {
       component.create();
-      Object.assign(component.draft, {
+      component.patchDraft({
         mode: 'partial',
         credentialMode: 'existing',
         email: person.email,
@@ -379,7 +379,7 @@ describe('REGRESSION — FEAT-003 conclusion/reactivation', () => {
   }
   it('AC-FR-005-02/06: query proving missing registration allows only explicit retry with the same key and payload', async () => {
     component.create();
-    Object.assign(component.draft, {
+    component.patchDraft({
       mode: 'partial',
       email: 'new@example.test',
       initialPassword: 'Secret123!',
@@ -427,7 +427,7 @@ describe('REGRESSION — FEAT-003 conclusion/reactivation', () => {
     api.profiles.and.returnValue(of([]));
     await component.completeMember({ ...member, state: 'pending' });
     expect(component.draft.email).toBe(person.email);
-    component.draft.email = 'another@example.test';
+    component.patchDraft({ email: 'another@example.test' });
     await component.submit();
     expect(api.register.calls.mostRecent().args[0].credential).toEqual({ email: person.email });
   });
@@ -441,7 +441,7 @@ describe('REGRESSION — FEAT-003 conclusion/reactivation', () => {
     expect(component.items()).toEqual([ownMaster]);
     await component.editMember(ownMaster);
     expect(component.masterCompletion()).toBeTrue();
-    Object.assign(component.draft, {
+    component.patchDraft({
       firstName: 'Ana',
       lastName: 'Martins',
       birthday: person.birthday,
@@ -502,7 +502,7 @@ describe('REGRESSION — FEAT-003 conclusion/reactivation', () => {
   });
   it('AC-FR-004-03/D-046: confirmed refusal preserves draft; malformed success is unknown', async () => {
     component.create();
-    component.draft.email = person.email;
+    component.patchDraft({ email: person.email });
     api.register.and.returnValue(of({} as Envelope<Registration>));
     await component.submit();
     expect(component.writeState()).toBe('unknown');
@@ -535,7 +535,7 @@ describe('FEAT-003 approved record-modal DOM', () => {
       ],
     }).compileComponents();
   });
-  it('D-046: explicit open, trap Tab/ShiftTab, Escape close and focus return to opener', async () => {
+  it('D-046: shared native modal opens explicitly, focuses a field and returns focus after cancellation', async () => {
     const fixture = TestBed.createComponent(PeopleComponent);
     fixture.detectChanges();
     await fixture.whenStable();
@@ -544,26 +544,16 @@ describe('FEAT-003 approved record-modal DOM', () => {
     opener.focus();
     opener.click();
     fixture.detectChanges();
-    const dialog = fixture.nativeElement.querySelector('[role="dialog"]') as HTMLElement;
-    expect(dialog).not.toBeNull();
-    const buttons = [
-      ...dialog.querySelectorAll<HTMLElement>(
-        'button:not(:disabled),input:not(:disabled),select:not(:disabled)',
-      ),
-    ].filter((e) => e.offsetParent !== null);
+    await fixture.whenStable();
+    const dialog = fixture.nativeElement.querySelector('dialog') as HTMLDialogElement;
+    expect(dialog.open).toBeTrue();
+    expect(dialog.getAttribute('aria-labelledby')).toBe('people-editor-title');
     expect(document.activeElement).toBe(dialog.querySelector('select[name=role]'));
-    buttons[0].focus();
-    buttons[0].dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }),
-    );
-    expect(document.activeElement).toBe(buttons[buttons.length - 1]);
-    buttons[buttons.length - 1].dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
-    );
-    expect(document.activeElement).toBe(buttons[0]);
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    // The browser owns containment and Escape for showModal; cancel is its public event.
+    dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('[role="dialog"]')).toBeNull();
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('dialog')).toBeNull();
     expect(document.activeElement).toBe(opener);
   });
   it('AC-FR-004-05/07: role-specific fields and fixed existing credential never expose password in review', async () => {
@@ -578,7 +568,7 @@ describe('FEAT-003 approved record-modal DOM', () => {
       ['worker', ['salaryAmount', 'currency']],
       ['administrator', ['graduation', 'salaryAmount', 'currency']],
     ] as const) {
-      c.draft.role = role;
+      c.patchDraft({ role: role });
       c.step.set(4);
       fixture.detectChanges();
       const names = [
@@ -586,11 +576,11 @@ describe('FEAT-003 approved record-modal DOM', () => {
       ].map((e: unknown) => (e as HTMLInputElement).name);
       expect(names.sort()).toEqual([...fields].sort());
     }
-    c.draft.credentialMode = 'existing';
+    c.patchDraft({ credentialMode: 'existing' });
     c.step.set(1);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('input[type=password]')).toBeNull();
-    c.draft.initialPassword = 'Secret123!';
+    c.patchDraft({ initialPassword: 'Secret123!' });
     c.step.set(5);
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).not.toContain('Secret123!');
@@ -608,7 +598,7 @@ describe('FEAT-003 approved record-modal DOM', () => {
     await fixture.whenStable();
     await c.editMember(master);
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('[role="dialog"]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('dialog')).toBeNull();
     expect(fixture.nativeElement.querySelector('.own-editor')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('input[name=newPassword]')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('input[name=initialPassword]')).toBeNull();
@@ -676,7 +666,7 @@ describe('REGRESSION — FEAT-003 FR-015 and listing actions HTTP integration', 
     expect(row.querySelector('strong')?.textContent).toBe(name);
     expect(row.textContent).toContain(personId);
     expect(row.querySelector('img')).toBeNull();
-    fixture.componentInstance.search.set('nome completo longo');
+    fixture.componentInstance.searchControl.setValue('nome completo longo');
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelectorAll('.item').length).toBe(1);
     http.expectNone((r) => r.url.includes('/profiles/'));
@@ -702,8 +692,8 @@ describe('REGRESSION — FEAT-003 FR-015 and listing actions HTTP integration', 
       { ...participant, id: '33333333-3333-4333-8333-333333333333', role: 'master' },
     ]);
     let rows: HTMLElement[] = [...fixture.nativeElement.querySelectorAll('.item')];
-    expect(rows[0].querySelectorAll('.actions-trigger').length).toBe(1);
-    expect(rows[0].querySelectorAll('.row > button').length).toBe(1);
+    expect(rows[0].querySelectorAll('.action-trigger').length).toBe(1);
+    expect(rows[0].querySelectorAll('app-record-actions > button').length).toBe(1);
     expect(rows[1].querySelectorAll('button').length).toBe(0);
     auth.context.set({ role: 'master', organizationId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
     fixture.detectChanges();
@@ -714,7 +704,7 @@ describe('REGRESSION — FEAT-003 FR-015 and listing actions HTTP integration', 
   });
   it('listing-actions/D-046: disclosure supports keyboard, Escape, explicit confirmation and return to its trigger', async () => {
     const fixture = await load();
-    const trigger = fixture.nativeElement.querySelector('.actions-trigger') as HTMLButtonElement;
+    const trigger = fixture.nativeElement.querySelector('.action-trigger') as HTMLButtonElement;
     expect(trigger.getAttribute('aria-label')).toContain('Ana Martins');
     expect(trigger.getAttribute('aria-label')).toContain(personId);
     trigger.focus();
@@ -739,7 +729,7 @@ describe('REGRESSION — FEAT-003 FR-015 and listing actions HTTP integration', 
     options.find((b) => b.textContent?.includes('Inativar vínculo'))!.click();
     fixture.detectChanges();
     expect(menu.matches(':popover-open')).toBeFalse();
-    const dialog = fixture.nativeElement.querySelector('[role=dialog]') as HTMLElement;
+    const dialog = fixture.nativeElement.querySelector('dialog') as HTMLElement;
     expect(dialog.textContent).toContain('Ana Martins');
     expect(dialog.textContent).toContain(personId);
     expect(document.activeElement?.textContent).toContain('Cancelar');
@@ -765,7 +755,7 @@ describe('REGRESSION — FEAT-003 FR-015 and listing actions HTTP integration', 
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('[role=dialog]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('dialog')).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
   it('AC-FR-015-05: follows opaque cursors, keeps homonyms distinct and refreshes current names', async () => {
@@ -831,7 +821,7 @@ describe('REGRESSION — FEAT-003 FR-015 and listing actions HTTP integration', 
       .expectOne(origin + '/api/v1/profiles/teacher/' + enrichedProfile.id)
       .flush({ data: enrichedProfile, meta: { version: 1 } });
     await editing;
-    c.draft.academicTitle = 'Doutorado';
+    c.patchDraft({ academicTitle: 'Doutorado' });
     const saving = c.submit();
     const patch = http.expectOne(origin + '/api/v1/profiles/teacher/' + enrichedProfile.id);
     expect(patch.request.method).toBe('PATCH');
@@ -913,9 +903,130 @@ describe('REGRESSION — FEAT-003 FR-015 and listing actions HTTP integration', 
     expect(c.writeState()).toBe('success');
     expect(c.open()).toBeTrue();
   });
+  for (const mode of ['partial', 'complete'] as const) {
+    it(`AC-STD-004/AC-FR-004-05: typed ${mode} registration composes shared modal, local fields and real HTTP without closing on success`, async () => {
+      const fixture = await load();
+      const c = fixture.componentInstance;
+      (fixture.nativeElement.querySelector('.list-head button') as HTMLButtonElement).click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const dialog = fixture.nativeElement.querySelector('dialog') as HTMLDialogElement;
+      const set = (selector: string, value: string) => {
+        const control = dialog.querySelector<HTMLInputElement | HTMLSelectElement>(selector)!;
+        control.value = value;
+        control.dispatchEvent(
+          new Event(control instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }),
+        );
+        fixture.detectChanges();
+      };
+      const next = () => {
+        [...dialog.querySelectorAll<HTMLButtonElement>('button')]
+          .find((button) => button.textContent?.includes('Próxima etapa'))!
+          .click();
+        fixture.detectChanges();
+      };
+      set('select[name=role]', 'teacher');
+      set('select[name=mode]', mode);
+      next();
+      expect(c.step()).toBe(1);
+      set('input[name=email]', 'nova@example.test');
+      set('input[name=initialPassword]', 'Secret123!');
+      next();
+      if (mode === 'complete') {
+        expect(c.step()).toBe(2);
+        next();
+        expect(c.step()).toBe(2); // Required local name and date fields prevent progression.
+        set('input[name=firstName]', 'Beatriz');
+        set('input[name=lastName]', 'Silva');
+        set('input[name=birthday]', '1995-04-30');
+        expect(c.form.controls.name.controls.middleName.value).toBe('');
+        next();
+        for (const [name, value] of Object.entries({
+          street: 'Rua A',
+          avenue: 'Centro',
+          city: 'São Paulo',
+          zip: '01001000',
+          number: '5',
+          addressState: 'SP',
+        }))
+          set(`input[name=${name}]`, value);
+        next();
+        set('input[name=graduation]', 'Letras');
+        set('input[name=academicTitle]', 'Mestrado');
+        set('input[name=salaryAmount]', '4000.50');
+        next();
+      }
+      expect(c.step()).toBe(c.steps().length - 1);
+      expect(c.form.valid).toBeTrue();
+      expect(dialog.textContent).not.toContain('Secret123!');
+      const form = dialog.querySelector('form')!;
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      fixture.detectChanges();
+      const request = http.expectOne(origin + '/api/v1/people/registrations');
+      expect(request.request.method).toBe('POST');
+      expect(request.request.headers.get('Authorization')).toBe('Bearer ' + auth.getToken());
+      expect(request.request.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/);
+      expect(request.request.body).toEqual({
+        mode,
+        role: 'teacher',
+        credential: { email: 'nova@example.test', initialPassword: 'Secret123!' },
+        ...(mode === 'complete'
+          ? {
+              person: {
+                name: { firstName: 'Beatriz', lastName: 'Silva' },
+                birthday: '1995-04-30',
+                address: {
+                  street: 'Rua A',
+                  avenue: 'Centro',
+                  city: 'São Paulo',
+                  zip: '01001000',
+                  number: 5,
+                  state: 'SP',
+                },
+              },
+              profile: {
+                graduation: 'Letras',
+                academicTitle: 'Mestrado',
+                salary: { amount: 4000.5, currency: 'BRL' },
+              },
+            }
+          : {}),
+      });
+      request.flush(
+        {
+          data: {
+            personId,
+            membershipId,
+            role: 'teacher',
+            state: mode === 'partial' ? 'pending' : 'active',
+            profileId: mode === 'partial' ? null : '66666666-6666-4666-8666-666666666666',
+          },
+          meta: { version: 1 },
+        },
+        { status: 201, statusText: 'Created' },
+      );
+      await Promise.resolve();
+      http
+        .expectOne((r) => r.url === origin + '/api/v1/people')
+        .flush({ data: [completePerson], page: { next: null } });
+      http
+        .expectOne((r) => r.url === origin + '/api/v1/memberships')
+        .flush({ data: [participant], page: { next: null } });
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(c.writeState()).toBe('success');
+      expect(dialog.open).toBeTrue();
+      expect(c.draft.initialPassword).toBe('');
+      http.expectNone((r) => r.method === 'POST');
+      dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(c.open()).toBeFalse();
+    });
+  }
   it('AC-FR-015-06: context expiration clears names, closes menus and ignores responses from the prior context', async () => {
     const fixture = await load();
-    (fixture.nativeElement.querySelector('.actions-trigger') as HTMLButtonElement).click();
+    (fixture.nativeElement.querySelector('.action-trigger') as HTMLButtonElement).click();
     const reload = fixture.componentInstance.load();
     const peopleRequest = http.expectOne((r) => r.url === origin + '/api/v1/people');
     const membersRequest = http.expectOne((r) => r.url === origin + '/api/v1/memberships');

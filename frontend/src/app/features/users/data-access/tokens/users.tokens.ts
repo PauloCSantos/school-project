@@ -15,11 +15,16 @@ export interface Paginated<T> {
   offset?: number;
 }
 
-export interface UserRoleDataService<TItem = unknown, TCreate = unknown, TUpdate = unknown> {
+export interface UserRoleDataService<
+  TItem = unknown,
+  TCreate = unknown,
+  TUpdate = unknown,
+  TWriteResponse = TItem,
+> {
   list(params?: ListParams): Observable<Paginated<TItem> | TItem[]>;
   getById(id: string): Observable<TItem>;
-  create(payload: TCreate): Observable<TItem>;
-  update(id: string, payload: TUpdate): Observable<TItem>;
+  create(payload: TCreate): Observable<TWriteResponse>;
+  update(id: string, payload: TUpdate): Observable<TWriteResponse>;
   delete(id: string): Observable<void>;
 }
 

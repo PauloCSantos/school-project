@@ -3,70 +3,34 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable, expand, reduce, EMPTY } from 'rxjs';
 import { API_BASE_URL } from '../../../core/tokens/api-base-url.token';
 import { Role } from '../../../domain/users/role.type';
-export type NameInput = { firstName: string; middleName?: string; lastName: string };
-export type Address = {
-  street: string;
-  avenue: string;
-  city: string;
-  zip: string;
-  number: number;
-  state: string;
-};
-export type PersonInput = { name: NameInput; address: Address; birthday: string };
-export type PersonPatch = Partial<PersonInput> & { email?: string };
-export type Salary = { amount: number; currency: 'BRL' | 'EUR' | 'USD' };
-export type ProfileInput = {
-  graduation?: string;
-  academicTitle?: string;
-  salary?: Salary;
-  paymentYear?: number;
-  cnpj?: string;
-};
-export type Person = {
-  id: string;
-  name: { fullName: string; shortName: string };
-  address: Address;
-  email: string;
-  birthday: string;
-  state: string;
-  version: number;
-};
-export type DisplayReference = { id: string; displayName: string | null };
-export type Profile = ProfileInput & {
-  person: DisplayReference;
-  id: string;
-  personId: string;
-  role: Role;
-  state: string;
-  version: number;
-};
-export type Membership = {
-  person: DisplayReference;
-  email: string;
-  id: string;
-  personId: string;
-  role: Role;
-  state: string;
-  effectiveAt: string;
-  endedAt: string | null;
-  version: number;
-};
-export type Registration = {
-  personId: string;
-  membershipId: string;
-  profileId: string | null;
-  role: Exclude<Role, 'master'>;
-  state: string;
-};
-export type RegistrationInput = {
-  mode: 'partial' | 'complete';
-  role: Exclude<Role, 'master'>;
-  credential: { email: string; initialPassword?: string };
-  person?: PersonInput;
-  profile?: ProfileInput;
-};
-export type Envelope<T> = { data: T; meta: { version: number } };
-export type Page<T> = { data: T[]; page: { next: string | null } };
+import {
+  Person,
+  Membership,
+  Profile,
+  Page,
+  Envelope,
+  RegistrationInput,
+  Registration,
+  PersonPatch,
+  ProfileInput,
+  PersonInput,
+} from './dto/people.dto';
+export type {
+  NameInput,
+  Address,
+  PersonInput,
+  PersonPatch,
+  Salary,
+  ProfileInput,
+  Person,
+  DisplayReference,
+  Profile,
+  Membership,
+  Registration,
+  RegistrationInput,
+  Envelope,
+  Page,
+} from './dto/people.dto';
 @Injectable({ providedIn: 'root' })
 export class PeopleApi {
   private readonly http = inject(HttpClient);

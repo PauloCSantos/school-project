@@ -1,20 +1,25 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { TokenRoles, UsersFacade } from '../../data-access';
+import { UsersFacade } from '../../data-access';
 import { UsersRegisterComponent } from '../../dialogs/users-register';
 import { Role } from '../../../../domain/users/role.type';
 
-type BaseItem = {
-  id: string;
-  name: string;
-  email: string;
-};
-
-type ColumnDef = {
-  key: string;
-  label: string;
-  value?: (user: any) => unknown;
-};
+type ListItem = { id: string; name: { fullName: string }; email: string; graduation?: string };
+function isListItem(item: unknown): item is ListItem {
+  if (!item || typeof item !== 'object') return false;
+  return (
+    'id' in item &&
+    typeof item.id === 'string' &&
+    'email' in item &&
+    typeof item.email === 'string' &&
+    'name' in item &&
+    !!item.name &&
+    typeof item.name === 'object' &&
+    'fullName' in item.name &&
+    typeof item.name.fullName === 'string'
+  );
+}
+type ColumnDef = { key: keyof ListItem; label: string; value?: (user: ListItem) => unknown };
 
 type TableRoleKey = Exclude<Role, 'master'>;
 const COLUMNS_CONFIG: Record<TableRoleKey, ColumnDef[]> = {
@@ -45,7 +50,7 @@ const COLUMNS_CONFIG: Record<TableRoleKey, ColumnDef[]> = {
   templateUrl: './users-list.component.html',
   styleUrls: ['./users-list.component.scss'],
 })
-export class UsersListComponent {
+export class UsersListComponent implements OnInit {
   private facade = inject(UsersFacade);
 
   loading = signal(false);
@@ -55,7 +60,7 @@ export class UsersListComponent {
   quantity = signal<number>(20);
   offset = signal<number>(0);
 
-  items = signal<(BaseItem & Record<string, any>)[]>([]);
+  items = signal<ListItem[]>([]);
   total = signal<number | undefined>(undefined);
 
   registerOpen = signal(false);
@@ -94,9 +99,9 @@ export class UsersListComponent {
         offset: this.offset(),
       })
       .subscribe({
-        next: (res: any) => {
+        next: (res) => {
           const nextItems = Array.isArray(res) ? res : res?.items ?? [];
-          this.items.set(nextItems as any[]);
+          this.items.set(nextItems.filter(isListItem));
           this.total.set(Array.isArray(res) ? undefined : res?.total);
           this.loading.set(false);
         },
@@ -116,7 +121,7 @@ export class UsersListComponent {
     console.debug('remove clicked', id);
   }
 
-  getCellValue(user: any, column: ColumnDef): string {
+  getCellValue(user: ListItem, column: ColumnDef): string {
     let value: unknown;
 
     if (column.value) {
@@ -127,10 +132,6 @@ export class UsersListComponent {
 
     if (value == null || value === '') {
       return '—';
-    }
-
-    if (column.key === 'salary') {
-      return String(value);
     }
 
     return String(value);

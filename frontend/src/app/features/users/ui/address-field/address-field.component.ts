@@ -1,6 +1,6 @@
 import { Component, Input } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { FormGroup, ReactiveFormsModule } from '@angular/forms';
+import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { AddressFormControls } from '../../util/forms/user-form.types';
 
 @Component({
@@ -11,5 +11,10 @@ import { AddressFormControls } from '../../util/forms/user-form.types';
   styleUrls: ['./address-field.component.scss'],
 })
 export class AddressFieldComponent {
-  @Input({ required: true }) group!: FormGroup<AddressFormControls>;
+  @Input() readonly = false;
+  @Input({ required: true }) group!:
+    | FormGroup<AddressFormControls>
+    | FormGroup<{
+        [K in keyof AddressFormControls]: FormControl<K extends 'number' ? number : string>;
+      }>;
 }

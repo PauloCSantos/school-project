@@ -1,5 +1,5 @@
 import { Component, Input } from '@angular/core';
-import { FormGroup, ReactiveFormsModule } from '@angular/forms';
+import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { CommonModule } from '@angular/common';
 import { NameFormControls } from '../../util/forms/user-form.types';
 
@@ -11,5 +11,8 @@ import { NameFormControls } from '../../util/forms/user-form.types';
   styleUrls: ['./name-field.component.scss'],
 })
 export class NameFieldComponent {
-  @Input({ required: true }) group!: FormGroup<NameFormControls>;
+  @Input() readonly = false;
+  @Input({ required: true }) group!:
+    | FormGroup<NameFormControls>
+    | FormGroup<{ [K in keyof NameFormControls]: FormControl<string> }>;
 }

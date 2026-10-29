@@ -1,25 +1,36 @@
-import { Injectable } from '@angular/core';
+import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
+import { AdministratorProfileRequest } from '../dto/administrator/administrator.request';
+import { AdministratorItemResponseDto } from '../dto/administrator/list.response';
+import { AdministratorProfile } from '../../../../domain/users/profile.type';
 import { ListParams, UserRoleDataService } from '../tokens/users.tokens';
 import { AdministratorProfileService } from '../services/administrator-profile.service';
 
 @Injectable()
-export class AdministratorUsersAdapter implements UserRoleDataService<any, any, any> {
-  constructor(private svc: AdministratorProfileService) {}
+export class AdministratorUsersAdapter
+  implements
+    UserRoleDataService<
+      AdministratorItemResponseDto,
+      AdministratorProfileRequest,
+      Partial<AdministratorProfile>,
+      { id: string }
+    >
+{
+  private readonly svc = inject(AdministratorProfileService);
 
-  list(params?: ListParams): Observable<any[]> {
-    return this.svc.list(params as any);
+  list(params?: ListParams): Observable<AdministratorItemResponseDto[]> {
+    return this.svc.list(params);
   }
 
-  getById(id: string): Observable<any> {
+  getById(id: string): Observable<AdministratorItemResponseDto> {
     return this.svc.getById(id);
   }
 
-  create(payload: any): Observable<any> {
+  create(payload: AdministratorProfileRequest): Observable<{ id: string }> {
     return this.svc.create(payload);
   }
 
-  update(id: string, payload: any): Observable<any> {
+  update(id: string, payload: Partial<AdministratorProfile>): Observable<{ id: string }> {
     return this.svc.update(id, payload);
   }
 

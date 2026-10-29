@@ -1,3 +1,4 @@
+import { LegacyProfileDraft } from './legacy-profile-form';
 import { InjectionToken } from '@angular/core';
 import { IUserProfileService, RoleWizardConfig } from './types';
 
@@ -20,19 +21,19 @@ export const STUDENT_PROFILE_SERVICE = new InjectionToken<
 >('STUDENT_PROFILE_SERVICE');
 
 export const WORKER_PROFILE_SERVICE = new InjectionToken<IUserProfileService<WorkerProfileRequest>>(
-  'WORKER_PROFILE_SERVICE'
+  'WORKER_PROFILE_SERVICE',
 );
 
 export const MASTER_PROFILE_SERVICE = new InjectionToken<IUserProfileService<MasterProfileRequest>>(
-  'MASTER_PROFILE_SERVICE'
+  'MASTER_PROFILE_SERVICE',
 );
 
 export type RoleWizardRegistry = {
-  administrator: RoleWizardConfig<any, AdministratorProfileRequest>;
-  teacher: RoleWizardConfig<any, TeacherProfileRequest>;
-  student: RoleWizardConfig<any, StudentProfileRequest>;
-  worker: RoleWizardConfig<any, WorkerProfileRequest>;
-  master: RoleWizardConfig<any, MasterProfileRequest>;
+  administrator: RoleWizardConfig<LegacyProfileDraft, AdministratorProfileRequest>;
+  teacher: RoleWizardConfig<LegacyProfileDraft, TeacherProfileRequest>;
+  student: RoleWizardConfig<LegacyProfileDraft, StudentProfileRequest>;
+  worker: RoleWizardConfig<LegacyProfileDraft, WorkerProfileRequest>;
+  master: RoleWizardConfig<LegacyProfileDraft, MasterProfileRequest>;
 };
 
 export const ROLE_WIZARD_REGISTRY = new InjectionToken<RoleWizardRegistry>('ROLE_WIZARD_REGISTRY');

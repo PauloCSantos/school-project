@@ -1,3 +1,4 @@
+import { LegacyProfileDraft } from './legacy-profile-form';
 import { InjectionToken } from '@angular/core';
 import { Observable } from 'rxjs';
 import { Role } from '../../../../../domain/users/role.type';
@@ -60,7 +61,7 @@ export interface FieldOption<V extends string | number = string | number> {
 export interface FieldConfig<
   TForm = unknown,
   V extends string | number = string | number,
-  K extends string = string
+  K extends string = string,
 > {
   key: K;
   label: string;
@@ -88,8 +89,8 @@ export interface IUserProfileService<TRequest, TResponse = unknown> {
 }
 
 export interface RoleWizardConfig<
-  TForm = unknown,
-  TRequest extends Record<string, unknown> = Record<string, unknown>
+  TForm = LegacyProfileDraft,
+  TRequest extends Record<string, unknown> = Record<string, unknown>,
 > {
   role: Role;
   label: string;

@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, Input, computed, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { FieldConfig } from '../../feature/wizard/core/types';
@@ -24,7 +24,7 @@ import { DateYmdMaskDirective } from '../../../../shared/directives/date-ymd-mas
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class DynamicFieldComponent {
-  form = input.required<FormGroup<any>>();
+  form = input.required<FormGroup>();
   field = input.required<FieldConfig>();
 
   ctrl = computed<FormControl>(() => {
@@ -35,12 +35,12 @@ export class DynamicFieldComponent {
     return c as FormControl;
   });
 
-  group = computed<FormGroup<any>>(() => {
+  group = computed<FormGroup>(() => {
     const form = this.form();
     const field = this.field();
     const c = getControlByPath(form, field.key);
     if (!c) throw new Error(`Form group "${field.key}" não encontrado.`);
     if (!(c instanceof FormGroup)) throw new Error(`"${field.key}" não é um FormGroup.`);
-    return c as FormGroup<any>;
+    return c as FormGroup;
   });
 }

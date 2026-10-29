@@ -1,6 +1,8 @@
-import { Injectable } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
+import { AdministratorItemResponseDto } from '../dto/administrator/list.response';
+import { ListParams } from '../tokens/users.tokens';
 import { AdministratorProfileRequest } from '../dto';
 import { profileToRequest } from '../mappers/profile.mapper';
 import { AdministratorProfile } from '../../../../domain/users/profile.type';
@@ -9,27 +11,29 @@ import { AdministratorProfile } from '../../../../domain/users/profile.type';
 export class AdministratorProfileService {
   private readonly endpoint = '/user-administrator';
   private readonly endpointAll = '/users-administrator';
-  constructor(private http: HttpClient) {}
+  private readonly http = inject(HttpClient);
 
-  create(payload: AdministratorProfileRequest): Observable<any> {
-    const body = profileToRequest(payload as AdministratorProfileRequest);
-    return this.http.post(this.endpoint, body);
+  create(payload: AdministratorProfileRequest): Observable<{ id: string }> {
+    const body = profileToRequest(payload);
+    return this.http.post<{ id: string }>(this.endpoint, body);
   }
 
-  getById(id: string): Observable<any> {
-    return this.http.get(`${this.endpoint}/${id}`);
+  getById(id: string): Observable<AdministratorItemResponseDto> {
+    return this.http.get<AdministratorItemResponseDto>(`${this.endpoint}/${id}`);
   }
 
-  update(id: string, payload: Partial<AdministratorProfile>): Observable<any> {
-    const body = profileToRequest(payload as any);
-    return this.http.patch(`${this.endpoint}/${id}`, body);
+  update(id: string, payload: Partial<AdministratorProfile>): Observable<{ id: string }> {
+    const body = profileToRequest(payload);
+    return this.http.patch<{ id: string }>(`${this.endpoint}/${id}`, body);
   }
 
   delete(id: string): Observable<void> {
     return this.http.delete<void>(`${this.endpoint}/${id}`);
   }
 
-  list(params?: Record<string, any>): Observable<any[]> {
-    return this.http.get<any[]>(this.endpointAll, { params });
+  list(params?: ListParams): Observable<AdministratorItemResponseDto[]> {
+    return this.http.get<AdministratorItemResponseDto[]>(this.endpointAll, {
+      params: new HttpParams({ fromObject: { ...params } }),
+    });
   }
 }
