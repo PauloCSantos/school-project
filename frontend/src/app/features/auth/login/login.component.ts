@@ -1,23 +1,35 @@
-import { Component, DestroyRef, ElementRef, inject, signal } from '@angular/core';
+import {
+  AfterViewChecked,
+  Component,
+  DestroyRef,
+  ElementRef,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { finalize, takeUntil } from 'rxjs';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { LoginService } from './login.service';
 import { TenantOption } from './login.response';
 import { AuthService } from '../../../core/services/auth.service';
 import { ApiError } from '../../../core/interceptors/api-error.interceptor';
 import { Role } from '../../../domain/users/role.type';
+import {
+  PresentationState,
+  StateBannerComponent,
+} from '../../../shared/ui/state-banner/state-banner.component';
 
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule, RouterLink],
+  imports: [CommonModule, ReactiveFormsModule, RouterLink, StateBannerComponent],
   templateUrl: './login.component.html',
   styleUrls: ['./login.component.scss'],
 })
-export class LoginComponent {
+export class LoginComponent implements AfterViewChecked {
   readonly auth = inject(AuthService);
   private readonly service = inject(LoginService);
   private readonly router = inject(Router);
@@ -30,7 +42,6 @@ export class LoginComponent {
   readonly error = signal<string | null>(null);
   readonly outcomeUnknown = signal(false);
   readonly options = signal<ReadonlyArray<TenantOption>>([]);
-  readonly roles = signal<Role[]>([]);
   readonly roleLabels: Record<Role, string> = {
     master: 'Master',
     administrator: 'Administrador',
@@ -40,6 +51,23 @@ export class LoginComponent {
   };
   private creating = false;
   private preferredId: string | null = null;
+  private attemptedContext: { organizationId: string; role: Role } | null = null;
+  readonly feedbackState = computed<PresentationState>(() =>
+    this.loading()
+      ? 'loading'
+      : this.outcomeUnknown()
+        ? 'unknown'
+        : this.error()
+          ? 'error'
+          : 'ready',
+  );
+  readonly feedbackMessage = computed(() =>
+    this.loading()
+      ? this.step() === 'credentials'
+        ? 'Entrando…'
+        : 'Iniciando sessão…'
+      : this.error() ?? '',
+  );
   readonly credentials = this.fb.nonNullable.group({
     email: ['', [Validators.required, Validators.email, Validators.maxLength(254)]],
     password: ['', [Validators.required, Validators.minLength(8), Validators.maxLength(128)]],
@@ -48,6 +76,15 @@ export class LoginComponent {
     organizationId: ['', Validators.required],
     role: ['' as Role | '', Validators.required],
   });
+  private readonly selectedOrganization = toSignal(
+    this.contextForm.controls.organizationId.valueChanges,
+    { initialValue: '' },
+  );
+  readonly roles = computed(
+    () =>
+      this.options().find((option) => option.organizationId === this.selectedOrganization())
+        ?.roles ?? [],
+  );
   constructor() {
     const state = this.router.currentNavigation()?.extras.state ?? history.state;
     if (state?.email) this.credentials.patchValue({ email: state.email });
@@ -56,9 +93,23 @@ export class LoginComponent {
       .pipe(takeUntilDestroyed(this.destroy))
       .subscribe((id) => {
         const roles = this.options().find((o) => o.organizationId === id)?.roles ?? [];
-        this.roles.set(roles);
         this.contextForm.patchValue({ role: roles[0] ?? '' });
       });
+    this.auth.contextChanged
+      .pipe(takeUntilDestroyed(this.destroy))
+      .subscribe(() => this.clearDraft());
+    this.destroy.onDestroy(() => this.clearDraft());
+  }
+  private clearDraft(): void {
+    this.credentials.reset();
+    this.contextForm.reset();
+    this.options.set([]);
+    this.step.set('credentials');
+    this.error.set(null);
+    this.outcomeUnknown.set(false);
+    this.attemptedContext = null;
+    this.preferredId = null;
+    this.pendingFocus = '#email';
   }
   ngAfterViewChecked(): void {
     if (!this.pendingFocus || this.loading()) return;
@@ -123,6 +174,7 @@ export class LoginComponent {
       this.create(organizationId, role);
   }
   private create(organizationId: string, role: Role): void {
+    this.attemptedContext = { organizationId, role };
     this.creating = true;
     this.loading.set(true);
     this.error.set(null);
@@ -159,18 +211,15 @@ export class LoginComponent {
   }
   private enter(session: import('../../../core/services/auth.service').SessionResponse): void {
     this.auth.setSession(session);
-    this.credentials.reset();
-    this.contextForm.reset();
-    this.options.set([]);
-    this.roles.set([]);
-    this.outcomeUnknown.set(false);
+    this.clearDraft();
     void this.router.navigate(
       [['master', 'administrator'].includes(session.context.role) ? '/users' : '/profile'],
       { replaceUrl: true },
     );
   }
   checkSession(): void {
-    if (this.loading() || !this.outcomeUnknown()) return;
+    if (this.loading() || !this.outcomeUnknown() || !this.attemptedContext) return;
+    const expectedContext = this.attemptedContext;
     this.loading.set(true);
     this.auth
       .checkSession()
@@ -180,22 +229,16 @@ export class LoginComponent {
       )
       .subscribe({
         next: (session) => {
-          const selected = this.contextForm.getRawValue();
-          const only =
-            this.options().length === 1 && this.options()[0].roles.length === 1
-              ? {
-                  organizationId: this.options()[0].organizationId,
-                  role: this.options()[0].roles[0],
-                }
-              : selected;
           if (
-            session.context.organizationId !== only.organizationId ||
-            session.context.role !== only.role
+            session.context.organizationId !== expectedContext.organizationId ||
+            session.context.role !== expectedContext.role
           ) {
+            const logout = this.auth.logout();
             this.error.set(
               'A sessão encontrada pertence a outro contexto. Encerre o acesso antes de tentar novamente.',
             );
-            const logout = this.auth.logout();
+            this.attemptedContext = expectedContext;
+            this.outcomeUnknown.set(true);
             const generation = this.auth.generation;
             logout.pipe(takeUntilDestroyed(this.destroy)).subscribe((confirmed) => {
               if (generation !== this.auth.generation) return;
@@ -214,8 +257,12 @@ export class LoginComponent {
           if (error instanceof ApiError && error.envelope.statusCode === 401) {
             this.outcomeUnknown.set(false);
             this.error.set('Nenhuma sessão ativa confirmada. Você pode tentar entrar novamente.');
-          } else
+          } else {
+            // A failed refresh may clear local state, but cannot prove that creation failed remotely.
+            this.attemptedContext = expectedContext;
+            this.outcomeUnknown.set(true);
             this.error.set('A conferência falhou. Confira novamente antes de repetir a entrada.');
+          }
         },
       });
   }
@@ -223,7 +270,6 @@ export class LoginComponent {
     if (this.loading() || this.outcomeUnknown()) return;
     this.step.set('credentials');
     this.options.set([]);
-    this.roles.set([]);
     this.error.set(null);
     this.credentials.controls.password.reset();
     this.contextForm.reset();

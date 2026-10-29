@@ -158,6 +158,63 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
     http.expectNone(base + '/api/v1/auth/sessions');
   });
 
+  for (const pendingCreation of [false, true]) {
+    it(`REGRESSION AC-FR-003-01/03: context invalidation clears login credentials and choices with pending creation=${pendingCreation}`, async () => {
+      const { component, request } = await start();
+      request.flush({ data: [{ organizationId: orgA, roles: ['master', 'teacher'] }] });
+      harness.detectChanges();
+      if (pendingCreation) submit();
+      const creation = pendingCreation ? http.expectOne(base + '/api/v1/auth/sessions') : null;
+      auth.clearToken();
+      harness.detectChanges();
+      expect(creation?.cancelled ?? true).toBeTrue();
+      expect(component.credentials.getRawValue()).toEqual({ email: '', password: '' });
+      expect(component.contextForm.getRawValue()).toEqual({ organizationId: '', role: '' });
+      expect(component.options()).toEqual([]);
+      expect(component.roles()).toEqual([]);
+      expect(component.step()).toBe('credentials');
+      expect(root().querySelector('#password')).not.toBeNull();
+      expect(root().querySelector('#organization')).toBeNull();
+      expect(component.loading()).toBeFalse();
+      http.expectNone(base + '/api/v1/auth/sessions/refresh');
+    });
+  }
+
+  it('PRD AC-FR-002-01/03: shared feedback keeps an uncertain creation blocked through failed verification without replay', async () => {
+    const { component, request } = await start();
+    request.flush({ data: [{ organizationId: orgA, roles: ['master'] }] });
+    http.expectOne(base + '/api/v1/auth/sessions').error(new ProgressEvent('error'));
+    harness.detectChanges();
+    const feedback = () => root().querySelector('app-state-banner [data-state="unknown"]')!;
+    expect(feedback().getAttribute('role')).toBe('status');
+    expect(feedback().getAttribute('aria-live')).toBe('polite');
+    expect(root().querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBeTrue();
+    Array.from(root().querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent?.trim() === 'Conferir sessão')!
+      .click();
+    const refresh = http.expectOne(base + '/api/v1/auth/sessions/refresh');
+    expect(refresh.request.method).toBe('POST');
+    expect(refresh.request.body).toEqual({});
+    expect(refresh.request.withCredentials).toBeTrue();
+    expect(refresh.request.headers.has('Authorization')).toBeFalse();
+    refresh.flush({}, { status: 503, statusText: 'Unavailable' });
+    harness.detectChanges();
+    expect(feedback().textContent).toContain('A conferência falhou');
+    expect(component.credentials.controls.password.value).toBe('');
+    expect(component.outcomeUnknown()).toBeTrue();
+    component.discover();
+    http.expectNone(base + '/api/v1/auth/context-options');
+    http.expectNone(base + '/api/v1/auth/sessions');
+    component.checkSession();
+    http.expectOne(base + '/api/v1/auth/sessions/refresh').flush(error('Sessão ausente.'), {
+      status: 401,
+      statusText: 'Unauthorized',
+    });
+    harness.detectChanges();
+    expect(component.outcomeUnknown()).toBeFalse();
+    expect(root().querySelector('[role="alert"]')!.textContent).toContain('Nenhuma sessão ativa');
+  });
+
   for (const status of [400, 401, 429]) {
     it(`D-031 / AC-FR-002-03: discovery HTTP ${status} displays the canonical error without session restoration`, async () => {
       const { request } = await start();

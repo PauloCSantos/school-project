@@ -1,4 +1,4 @@
-import { Component, EventEmitter, Input, Output, signal } from '@angular/core';
+import { Component, EventEmitter, Input, Output, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ReactiveFormsModule, FormBuilder, Validators } from '@angular/forms';
 
@@ -25,17 +25,16 @@ export class RegisterModalComponent {
 
   loading = signal(false);
   apiError = signal<string | null>(null);
-  form;
+  private readonly fb = inject(FormBuilder);
+  private readonly registerService = inject(RegisterService);
 
   readonly roles: Exclude<Role, 'master'>[] = ['administrator', 'teacher', 'student', 'worker'];
 
-  constructor(private fb: FormBuilder, private registerService: RegisterService) {
-    this.form = this.fb.group({
-      email: ['', [Validators.required, Validators.email]],
-      password: ['', [Validators.required, Validators.minLength(6)]],
-      role: ['administrator', [Validators.required]],
-    });
-  }
+  readonly form = this.fb.group({
+    email: ['', [Validators.required, Validators.email]],
+    password: ['', [Validators.required, Validators.minLength(6)]],
+    role: ['administrator', [Validators.required]],
+  });
 
   close() {
     this.openChange.emit(false);

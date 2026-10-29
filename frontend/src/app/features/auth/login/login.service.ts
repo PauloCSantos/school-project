@@ -1,4 +1,4 @@
-import { Injectable } from '@angular/core';
+import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpContext } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { LoginDiscoverRequest, LoginSessionRequest } from './login.request';
@@ -7,8 +7,8 @@ import { SKIP_AUTH } from '../../../core/interceptors/auth.interceptor';
 
 @Injectable({ providedIn: 'root' })
 export class LoginService {
-  private path = '/api/v1/auth';
-  constructor(private http: HttpClient) {}
+  private readonly path = '/api/v1/auth';
+  private readonly http = inject(HttpClient);
 
   discoverTenants(payload: LoginDiscoverRequest): Observable<LoginDiscoverResponse> {
     return this.http.post<LoginDiscoverResponse>(this.path + '/context-options', payload, {

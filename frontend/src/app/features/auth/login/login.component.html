@@ -31,14 +31,9 @@
           Entre para acompanhar pessoas, aulas e a rotina da sua instituição.
         </p>
         @if (auth.message()) {
-          <p class="banner" role="status">{{ auth.message() }}</p>
+          <app-state-banner [message]="auth.message() ?? ''" />
         }
-        @if (error()) {
-          <p class="banner error" role="alert">{{ error() }}</p>
-        }
-        @if (loading()) {
-          <p class="banner" role="status">Entrando…</p>
-        }
+        <app-state-banner [state]="feedbackState()" [message]="feedbackMessage()" />
         @if (outcomeUnknown()) {
           <button type="button" (click)="checkSession()" [disabled]="loading()">
             Conferir sessão
@@ -108,12 +103,7 @@
       (ngSubmit)="confirm()"
       [attr.aria-busy]="loading()"
     >
-      @if (error()) {
-        <p class="banner error" role="alert">{{ error() }}</p>
-      }
-      @if (loading()) {
-        <p class="banner" role="status">Iniciando sessão…</p>
-      }
+      <app-state-banner [state]="feedbackState()" [message]="feedbackMessage()" />
       @if (outcomeUnknown()) {
         <button type="button" (click)="checkSession()" [disabled]="loading()">
           Conferir sessão
