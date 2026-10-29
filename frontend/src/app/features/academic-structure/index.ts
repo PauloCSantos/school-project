@@ -1,0 +1,13 @@
+/** Public selection/data contracts for subsequent academic feature consumers. */
+export { AcademicApi } from './academic-api.service';
+export { AcademicStructureComponent } from './academic-structure.component';
+export type {
+  Subject,
+  Curriculum,
+  RecordData,
+  Kind,
+  SubjectWrite,
+  SubjectPatch,
+  CurriculumWrite,
+  CurriculumPatch,
+} from './academic.models';

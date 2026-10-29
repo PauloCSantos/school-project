@@ -1,48 +1,379 @@
-<header class="top"><div><span class="context-pill">{{auth.context()?.organizationId}} · {{auth.context()?.role}}</span><h2>Disciplinas e currículos</h2><p class="muted">Organize as disciplinas e acompanhe as relações dos currículos.</p></div><div class="row"><button (click)="changeContext()">Trocar contexto / Sair</button><button class="refresh" (click)="load()" [disabled]="loading() || !allowed()">Atualizar</button></div></header>
-@if (!allowed()) {<p class="banner error" role="alert">Seu papel não permite consultar a estrutura acadêmica.</p>}
-@else {
-@if (pending() && !open()) {<div class="banner" role="status">Existe uma operação pendente de confirmação.<button (click)="resume()">Retomar operação</button></div>}
-@if (message() && !open() && !pending()) {<p class="banner" role="status">{{message()}}</p>}
-@if (error()) {<p class="banner error" role="alert">{{error()}} <button (click)="load()">Tentar consulta novamente</button></p>}
-@if (loading()) {<p class="banner" role="status">Carregando disciplinas e currículos…</p>}
-<div class="toolbar"><label class="field">Buscar por nome ou ID<input [(ngModel)]="search" placeholder="Buscar na organização"></label><label class="field">Estado<select [(ngModel)]="lifecycle"><option value="">Todos os estados</option><option value="active">Ativos</option><option value="inactive">Inativos</option></select></label></div>
-<section class="card"><div class="list-head"><h3>Disciplinas <small>({{visibleSubjects.length}})</small></h3>@if(manager()) {<button class="primary" (click)="begin('subjects','create')" [disabled]="!!pending() || loading()">Criar disciplina</button>}</div>
-@if (!loading() && !visibleSubjects.length) {<p class="muted">Nenhuma disciplina encontrada.</p>}
-@for (item of visibleSubjects; track item.id) {<article class="item"><div><strong>{{item.name}}</strong><p>{{item.description}}</p><small class="muted">{{item.id}} · {{item.state === 'active' ? 'Ativa' : 'Inativa'}}</small></div>@let actions = availableActions('subjects', item);
-@if(actions.length === 1) {<div class="row"><button type="button" (click)="runAction('subjects',actions[0].mode,item)" [attr.aria-label]="actions[0].label + ': ' + actionLabel(item)" [disabled]="!!pending() || loading() || modalLoading()">{{actions[0].label}}</button></div>}
-@else if(actions.length > 1) {<div class="row"><button type="button" class="actions-trigger" [attr.popovertarget]="'actions-subjects-' + item.id" [attr.aria-controls]="'actions-subjects-' + item.id" aria-haspopup="menu" [attr.aria-expanded]="openActions() === 'subjects-' + item.id" [attr.aria-label]="'Ações para ' + actionLabel(item)" [disabled]="!!pending() || loading() || modalLoading()">⋯</button>
-<div popover="auto" class="actions-menu" role="menu" [id]="'actions-subjects-' + item.id" [attr.aria-label]="'Ações para ' + actionLabel(item)" (toggle)="actionsToggle('subjects-' + item.id,$event)" (keydown)="actionsKeydown($event)">
-@for(action of actions;track action.mode) {<button type="button" role="menuitem" [attr.autofocus]="$first ? '' : null" [class.danger]="action.mode === 'deactivate'" (click)="runAction('subjects',action.mode,item)">{{action.label}}</button>}
-</div></div>}
-</article>}
-</section>
-<section class="card"><div class="list-head"><h3>Currículos <small>({{visibleCurricula.length}})</small></h3>@if(manager()) {<button class="primary" (click)="begin('curricula','create')" [disabled]="!!pending() || loading()">Criar currículo</button>}</div>
-@if (!loading() && !visibleCurricula.length) {<p class="muted">Nenhum currículo encontrado.</p>}
-@for(item of visibleCurricula; track item.id) {<article class="item"><div><strong>{{item.name}}</strong><p>{{item.yearsToComplete}} ano(s) · {{item.state === 'active' ? 'Ativo' : 'Inativo'}}</p><small class="muted">{{item.id}}</small><ul class="relations">@for(id of item.subjectIds;track id) {<li>{{subject(id)?.name || id}} · {{subject(id)?.state === 'active' ? 'Ativa' : subject(id)?.state === 'inactive' ? 'Inativa · relação preservada' : 'Identificação indisponível'}} <small>{{id}}</small></li>} @empty {<li>Nenhuma disciplina associada.</li>}</ul></div>@let actions = availableActions('curricula', item);
-@if(actions.length === 1) {<div class="row"><button type="button" (click)="runAction('curricula',actions[0].mode,item)" [attr.aria-label]="actions[0].label + ': ' + actionLabel(item)" [disabled]="!!pending() || loading() || modalLoading()">{{actions[0].label}}</button></div>}
-@else if(actions.length > 1) {<div class="row"><button type="button" class="actions-trigger" [attr.popovertarget]="'actions-curricula-' + item.id" [attr.aria-controls]="'actions-curricula-' + item.id" aria-haspopup="menu" [attr.aria-expanded]="openActions() === 'curricula-' + item.id" [attr.aria-label]="'Ações para ' + actionLabel(item)" [disabled]="!!pending() || loading() || modalLoading()">⋯</button>
-<div popover="auto" class="actions-menu" role="menu" [id]="'actions-curricula-' + item.id" [attr.aria-label]="'Ações para ' + actionLabel(item)" (toggle)="actionsToggle('curricula-' + item.id,$event)" (keydown)="actionsKeydown($event)">
-@for(action of actions;track action.mode) {<button type="button" role="menuitem" [attr.autofocus]="$first ? '' : null" [class.danger]="action.mode === 'deactivate'" (click)="runAction('curricula',action.mode,item)">{{action.label}}</button>}
-</div></div>}
-</article>}
-</section>
+<header class="top">
+  <div>
+    <app-context-badge
+      [organization]="auth.context()?.organizationId ?? ''"
+      [role]="auth.context()?.role ?? ''"
+    />
+    <h2>Disciplinas e currículos</h2>
+    <p class="muted">Organize as disciplinas e acompanhe as relações dos currículos.</p>
+  </div>
+  <div class="row">
+    <button (click)="changeContext()">Trocar contexto / Sair</button
+    ><button class="refresh" (click)="load()" [disabled]="loading() || !allowed()">
+      Atualizar
+    </button>
+  </div>
+</header>
+@if (!allowed()) {
+  <app-state-banner
+    state="denied"
+    message="Seu papel não permite consultar a estrutura acadêmica."
+  />
+} @else {
+  @if (pending() && !open()) {
+    <app-state-banner
+      state="unknown"
+      message="Existe uma operação pendente de confirmação."
+      recoveryLabel="Retomar operação"
+      (recoveryRequested)="resume()"
+    />
+  }
+  @if (message() && !open() && !pending()) {
+    <app-state-banner [message]="message()" />
+  }
+  @if (error()) {
+    <app-state-banner
+      state="error"
+      [message]="error()"
+      recoveryLabel="Tentar consulta novamente"
+      (recoveryRequested)="load()"
+    />
+  }
+  <app-list-filter (clearRequested)="clearFilters()">
+    <label class="field"
+      >Buscar por nome ou ID<input
+        [formControl]="filters.controls.search"
+        placeholder="Buscar na organização"
+    /></label>
+    <label class="field"
+      >Estado<select [formControl]="filters.controls.lifecycle">
+        <option value="">Todos os estados</option>
+        <option value="active">Ativos</option>
+        <option value="inactive">Inativos</option>
+        <option value="pending">Pendentes</option>
+      </select></label
+    >
+  </app-list-filter>
+  <app-record-list
+    label="Disciplinas"
+    [state]="loading() ? 'loading' : visibleSubjects().length ? 'ready' : 'empty'"
+  >
+    <div listHeader class="list-head">
+      <h3>
+        Disciplinas <small>({{ visibleSubjects().length }})</small>
+      </h3>
+      @if (manager()) {
+        <button
+          class="primary"
+          (click)="begin('subjects', 'create')"
+          [disabled]="!!pending() || loading()"
+        >
+          Criar disciplina
+        </button>
+      }
+    </div>
+    <p listState class="muted">
+      {{ loading() ? 'Carregando disciplinas…' : 'Nenhuma disciplina encontrada.' }}
+    </p>
+    @for (item of visibleSubjects(); track item.id) {
+      <article class="item">
+        <div>
+          <strong>{{ item.name }}</strong>
+          <p>{{ item.description }}</p>
+          <small class="muted"
+            >{{ item.id }} ·
+            {{
+              item.state === 'active' ? 'Ativa' : item.state === 'inactive' ? 'Inativa' : 'Pendente'
+            }}</small
+          >
+        </div>
+        <app-record-actions
+          [identity]="'actions-subjects-' + item.id"
+          [recordLabel]="actionLabel(item)"
+          [actions]="availableActions('subjects', item)"
+          (actionSelected)="runAction('subjects', $event, item)"
+        />
+      </article>
+    }
+  </app-record-list>
+  <app-record-list
+    label="Currículos"
+    [state]="loading() ? 'loading' : visibleCurricula().length ? 'ready' : 'empty'"
+  >
+    <div listHeader class="list-head">
+      <h3>
+        Currículos <small>({{ visibleCurricula().length }})</small>
+      </h3>
+      @if (manager()) {
+        <button
+          class="primary"
+          (click)="begin('curricula', 'create')"
+          [disabled]="!!pending() || loading()"
+        >
+          Criar currículo
+        </button>
+      }
+    </div>
+    <p listState class="muted">
+      {{ loading() ? 'Carregando currículos…' : 'Nenhum currículo encontrado.' }}
+    </p>
+    @for (item of visibleCurricula(); track item.id) {
+      <article class="item">
+        <div>
+          <strong>{{ item.name }}</strong>
+          <p>
+            {{ item.yearsToComplete }} ano(s) ·
+            {{
+              item.state === 'active' ? 'Ativo' : item.state === 'inactive' ? 'Inativo' : 'Pendente'
+            }}
+          </p>
+          <small class="muted">{{ item.id }}</small>
+          <ul class="relations">
+            @for (id of item.subjectIds; track id) {
+              <li>
+                {{ subject(id)?.name || id }} ·
+                {{
+                  subject(id)?.state === 'active'
+                    ? 'Ativa'
+                    : subject(id)?.state === 'inactive'
+                      ? 'Inativa · relação preservada'
+                      : subject(id)?.state === 'pending'
+                        ? 'Pendente · relação preservada'
+                        : 'Identificação indisponível'
+                }}
+                <small>{{ id }}</small>
+              </li>
+            } @empty {
+              <li>Nenhuma disciplina associada.</li>
+            }
+          </ul>
+        </div>
+        <app-record-actions
+          [identity]="'actions-curricula-' + item.id"
+          [recordLabel]="actionLabel(item)"
+          [actions]="availableActions('curricula', item)"
+          (actionSelected)="runAction('curricula', $event, item)"
+        />
+      </article>
+    }
+  </app-record-list>
 }
-@if(open()) {
-<div class="modal-back"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="academic-title" aria-describedby="academic-context" (keydown)="trap($event)">
-<div class="modal-heading"><h3 id="academic-title">{{title()}}</h3><button (click)="close()">Fechar</button></div><p id="academic-context" class="muted">{{record?.name || 'Novo cadastro'}} · {{record?.id || 'Organização atual'}}@if(record){ · {{record.state === 'active' ? 'Ativo' : 'Inativo'}}}</p>
-@if(modalLoading()) {<p role="status" class="banner">Consultando registro vigente…</p>}
-@if(message()) {<p class="banner" [class.error]="state() === 'conflict' || state() === 'unknown'" [class.success]="state() === 'success'" role="status" aria-live="polite">{{message()}}</p>}
-@if(mode === 'create' || mode === 'edit') {
-<form #editor (submit)="$event.preventDefault();submit(editor)"><fieldset [disabled]="locked()"><div class="grid"><label class="field">Nome<input name="name" [(ngModel)]="draft.name" required maxlength="160"></label>@if(kind === 'subjects'){<label class="field">Descrição<textarea name="description" [(ngModel)]="draft.description" maxlength="1000"></textarea></label>}@else {<label class="field">Anos para conclusão<input name="years" type="number" [(ngModel)]="draft.yearsToComplete" min="1" max="20" step="1" required></label>}</div>
-@if(kind === 'curricula' && mode === 'create') {<fieldset class="selection"><legend>Disciplinas ativas</legend><p class="muted">Seleção por ID, incluindo registros de todas as páginas.</p><div class="options">@for(item of activeSubjects();track item.id){<label><input type="checkbox" [checked]="selected.includes(item.id)" (change)="toggle(item.id,$any($event.target).checked)"><span>{{item.name}}<small>{{item.id}}</small></span></label>}@empty{<p>Nenhuma disciplina ativa disponível.</p>}</div><p>{{selected.length}} selecionada(s)</p></fieldset>}
-</fieldset><div class="actions"><button type="button" (click)="close()">Cancelar</button><button type="submit" class="primary" [disabled]="locked() || (mode === 'edit' && !record)">{{mode === 'create' ? 'Criar' : 'Salvar alterações'}}</button></div></form>
-}
-@if(mode === 'deactivate') {<p>A desativação preserva as relações existentes e não desativa registros relacionados. Novas associações exigem registros ativos.</p><div class="actions"><button data-cancel-action (click)="close()">Cancelar</button><button class="danger" (click)="deactivate()" [disabled]="locked() || !record">Confirmar desativação</button></div>}
-@if(mode === 'relations' && record) {
-<ul class="relations">@for(id of relations();track id) {<li><div>{{subject(id)?.name || id}} · {{subject(id)?.state === 'active' ? 'Ativa' : 'Inativa · relação preservada'}}<small>{{id}}</small></div><button (click)="relation(id,false)" [disabled]="locked()">Remover <span class="sr-only">{{subject(id)?.name || id}}</span></button></li>}@empty{<li>Nenhuma disciplina associada.</li>}</ul>
-@if(record.state === 'active') {<label class="field">Adicionar disciplina ativa<select [(ngModel)]="relationSubject" [disabled]="locked()"><option value="">Selecione uma disciplina</option>@for(item of activeSubjects();track item.id) {@if(!relations().includes(item.id)){<option [value]="item.id">{{item.name}} · {{item.id}}</option>}}</select></label><button class="primary" (click)="relation(relationSubject,true)" [disabled]="locked() || !relationSubject">Associar disciplina</button>}@else{<p class="banner">Currículo inativo: relações existentes podem ser removidas. Novas associações estão indisponíveis.</p>}
-}
-@if(state() === 'verified' && pending()?.record){<div class="banner"><strong>Base vigente</strong><span>{{pending()?.record?.name}} · Versão {{pending()?.record?.version}} · {{pending()?.record?.state}}</span></div>}
-@if(pending() && (state() === 'unknown' || state() === 'conflict' || state() === 'verified')) {<div class="actions"><button (click)="check()">Consultar situação vigente</button>@if(state() === 'verified'){<button (click)="review()">{{pending()?.mode === 'create' ? 'Retomar criação com segurança' : 'Revisar operação'}}</button>}</div>}
-</section></div>
+@if (open()) {
+  <app-record-modal
+    identity="academic-editor"
+    [opened]="true"
+    [title]="title()"
+    [context]="modalContext()"
+    [variant]="mode === 'deactivate' ? 'confirmation' : mode === 'create' ? 'create' : 'edit'"
+    [state]="presentation()"
+    [message]="modalLoading() ? 'Consultando registro vigente…' : message()"
+    [tone]="state() === 'success' ? 'success' : undefined"
+    (closeRequested)="close()"
+  >
+    @if (mode === 'create' || mode === 'edit') {
+      @if (kind === 'subjects') {
+        <form id="academic-subject-form" [formGroup]="subjectForm" (ngSubmit)="submit()" novalidate>
+          <fieldset [disabled]="locked()">
+            <div class="grid">
+              <label class="field"
+                >Nome<input
+                  name="name"
+                  formControlName="name"
+                  data-modal-initial-focus
+                  required
+                  maxlength="160"
+                  [attr.aria-invalid]="
+                    subjectForm.controls.name.touched && subjectForm.controls.name.invalid
+                  "
+                />
+                @if (subjectForm.controls.name.touched && subjectForm.controls.name.invalid) {
+                  <small class="field-error">Informe um nome com até 160 caracteres.</small>
+                }
+              </label>
+              <label class="field"
+                >Descrição<textarea
+                  name="description"
+                  formControlName="description"
+                  maxlength="1000"
+                  [attr.aria-invalid]="
+                    subjectForm.controls.description.touched &&
+                    subjectForm.controls.description.invalid
+                  "
+                ></textarea>
+                @if (
+                  subjectForm.controls.description.touched &&
+                  subjectForm.controls.description.invalid
+                ) {
+                  <small class="field-error">Use até 1000 caracteres.</small>
+                }
+              </label>
+            </div>
+          </fieldset>
+        </form>
+      } @else {
+        <form
+          id="academic-curriculum-form"
+          [formGroup]="curriculumForm"
+          (ngSubmit)="submit()"
+          novalidate
+        >
+          <fieldset [disabled]="locked()">
+            <div class="grid">
+              <label class="field"
+                >Nome<input
+                  name="name"
+                  formControlName="name"
+                  data-modal-initial-focus
+                  required
+                  maxlength="160"
+                  [attr.aria-invalid]="
+                    curriculumForm.controls.name.touched && curriculumForm.controls.name.invalid
+                  "
+                />
+                @if (curriculumForm.controls.name.touched && curriculumForm.controls.name.invalid) {
+                  <small class="field-error">Informe um nome com até 160 caracteres.</small>
+                }
+              </label>
+              <label class="field"
+                >Anos para conclusão<input
+                  name="years"
+                  type="number"
+                  formControlName="yearsToComplete"
+                  min="1"
+                  max="20"
+                  step="1"
+                  required
+                  [attr.aria-invalid]="
+                    curriculumForm.controls.yearsToComplete.touched &&
+                    curriculumForm.controls.yearsToComplete.invalid
+                  "
+                />
+                @if (
+                  curriculumForm.controls.yearsToComplete.touched &&
+                  curriculumForm.controls.yearsToComplete.invalid
+                ) {
+                  <small class="field-error">Informe um número inteiro de 1 a 20.</small>
+                }
+              </label>
+            </div>
+            @if (mode === 'create') {
+              <fieldset class="selection">
+                <legend>Disciplinas ativas</legend>
+                <p class="muted">Seleção por ID, incluindo registros de todas as páginas.</p>
+                <div class="options">
+                  @for (item of activeSubjects(); track item.id) {
+                    <label
+                      ><input
+                        type="checkbox"
+                        [checked]="curriculumForm.controls.subjectIds.value.includes(item.id)"
+                        (change)="toggle(item.id, $event)"
+                      /><span
+                        >{{ item.name }}<small>{{ item.id }}</small></span
+                      ></label
+                    >
+                  } @empty {
+                    <p>Nenhuma disciplina ativa disponível.</p>
+                  }
+                </div>
+                <p>{{ curriculumForm.controls.subjectIds.value.length }} selecionada(s)</p>
+              </fieldset>
+            }
+          </fieldset>
+        </form>
+      }
+    }
+    @if (mode === 'deactivate') {
+      <p>
+        A desativação preserva as relações existentes e não desativa registros relacionados. Novas
+        associações exigem registros ativos.
+      </p>
+    }
+    @if (mode === 'relations' && record) {
+      <ul class="relations relation-editor">
+        @for (id of relations(); track id) {
+          <li>
+            <div>
+              {{ subject(id)?.name || id }} ·
+              {{
+                subject(id)?.state === 'active'
+                  ? 'Ativa'
+                  : subject(id)?.state === 'pending'
+                    ? 'Pendente · relação preservada'
+                    : 'Inativa · relação preservada'
+              }}<small>{{ id }}</small>
+            </div>
+            <button (click)="relation(id, false)" [disabled]="locked()">
+              Remover <span class="sr-only">{{ subject(id)?.name || id }}</span>
+            </button>
+          </li>
+        } @empty {
+          <li>Nenhuma disciplina associada.</li>
+        }
+      </ul>
+      @if (record.state === 'active') {
+        <fieldset [disabled]="locked()">
+          <label class="field"
+            >Adicionar disciplina ativa<select [formControl]="relationControl">
+              <option value="">Selecione uma disciplina</option>
+              @for (item of activeSubjects(); track item.id) {
+                @if (!relations().includes(item.id)) {
+                  <option [value]="item.id">{{ item.name }} · {{ item.id }}</option>
+                }
+              }
+            </select></label
+          ><button
+            class="primary"
+            (click)="relation(relationControl.value, true)"
+            [disabled]="!relationControl.value"
+          >
+            Associar disciplina
+          </button>
+        </fieldset>
+      } @else {
+        <app-state-banner
+          message="Currículo inativo: relações existentes podem ser removidas. Novas associações estão indisponíveis."
+        />
+      }
+    }
+    @if (state() === 'verified' && pending()?.record) {
+      <div class="current-base">
+        <strong>Base vigente</strong
+        ><span
+          >{{ pending()?.record?.name }} · Versão {{ pending()?.record?.version }} ·
+          {{ pending()?.record?.state }}</span
+        >
+      </div>
+    }
+    <div modalActions class="actions">
+      @if (mode === 'create' || mode === 'edit') {
+        <button type="button" (click)="close()">Cancelar</button
+        ><button
+          type="submit"
+          [attr.form]="kind === 'subjects' ? 'academic-subject-form' : 'academic-curriculum-form'"
+          class="primary"
+          [disabled]="locked() || (mode === 'edit' && !record)"
+        >
+          {{ mode === 'create' ? 'Criar' : 'Salvar alterações' }}
+        </button>
+      }
+      @if (mode === 'deactivate') {
+        <button data-modal-cancel (click)="close()">Cancelar</button
+        ><button class="danger" (click)="deactivate()" [disabled]="locked() || !record">
+          Confirmar desativação
+        </button>
+      }
+      @if (
+        pending() && (state() === 'unknown' || state() === 'conflict' || state() === 'verified')
+      ) {
+        <button (click)="check()">Consultar situação vigente</button>
+        @if (state() === 'verified') {
+          <button (click)="review()">
+            {{
+              pending()?.mode === 'create' ? 'Retomar criação com segurança' : 'Revisar operação'
+            }}
+          </button>
+        }
+      }
+    </div>
+  </app-record-modal>
 }
