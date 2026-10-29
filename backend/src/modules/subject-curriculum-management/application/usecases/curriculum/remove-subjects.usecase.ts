@@ -1,3 +1,6 @@
+import { AcademicHistory } from '../../gateway/academic-history.gateway';
+import SubjectGateway from '../../gateway/subject.gateway';
+import { AcademicMutations } from '../../services/academic-mutations';
 import {
   RemoveSubjectsInputDto,
   RemoveSubjectsOutputDto,
@@ -16,7 +19,10 @@ export default class RemoveSubjects
 
   constructor(
     curriculumRepository: CurriculumGateway,
-    private readonly policiesService: PoliciesServiceInterface
+    private readonly policiesService: PoliciesServiceInterface,
+    private readonly subjects?: SubjectGateway,
+    private readonly history?: AcademicHistory,
+    private readonly version?: (organization: string, id: string) => number
   ) {
     this._curriculumRepository = curriculumRepository;
   }
@@ -39,14 +45,12 @@ export default class RemoveSubjects
     const curriculum = await this._curriculumRepository.find(token.masterId, id);
     if (!curriculum) throw new CurriculumNotFoundError(id);
 
-    subjectsListToRemove.forEach(subjectId => {
-      curriculum.removeSubject(subjectId);
-    });
-    const result = await this._curriculumRepository.removeSubjects(
-      token.masterId,
-      id,
-      curriculum
-    );
+    const result = await new AcademicMutations(
+      this.subjects,
+      this._curriculumRepository,
+      this.history,
+      this.version
+    ).changeSubjects(token, curriculum, subjectsListToRemove, true);
 
     return { message: result };
   }

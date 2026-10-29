@@ -7,7 +7,7 @@ import SubjectGateway from '@/modules/subject-curriculum-management/application/
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { SubjectMapper } from '@/modules/subject-curriculum-management/infrastructure/mapper/subject.mapper';
+import { SubjectMapper } from '@/modules/subject-curriculum-management/application/mapper/subject.mapper';
 
 export default class FindAllSubject
   implements UseCaseInterface<FindAllSubjectInputDto, FindAllSubjectOutputDto>

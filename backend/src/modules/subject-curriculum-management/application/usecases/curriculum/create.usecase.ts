@@ -1,9 +1,11 @@
+import { AcademicHistory } from '../../gateway/academic-history.gateway';
+import SubjectGateway from '../../gateway/subject.gateway';
+import { AcademicMutations } from '../../services/academic-mutations';
 import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
 import {
   CreateCurriculumInputDto,
   CreateCurriculumOutputDto,
 } from '../../dto/curriculum-usecase.dto';
-import Curriculum from '@/modules/subject-curriculum-management/domain/entity/curriculum.entity';
 import CurriculumGateway from '@/modules/subject-curriculum-management/application/gateway/curriculum.gateway';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
@@ -16,7 +18,10 @@ export default class CreateCurriculum
 
   constructor(
     curriculumRepository: CurriculumGateway,
-    private readonly policiesService: PoliciesServiceInterface
+    private readonly policiesService: PoliciesServiceInterface,
+    private readonly subjects: SubjectGateway,
+    private readonly history?: AcademicHistory,
+    private readonly version?: (organization: string, id: string) => number
   ) {
     this._curriculumRepository = curriculumRepository;
   }
@@ -36,14 +41,12 @@ export default class CreateCurriculum
       token
     );
 
-    const curriculum = new Curriculum({
-      name,
-      subjectsList,
-      yearsToComplete,
-    });
-
-    const result = await this._curriculumRepository.create(token.masterId, curriculum);
-
-    return { id: result };
+    const result = await new AcademicMutations(
+      this.subjects,
+      this._curriculumRepository,
+      this.history,
+      this.version
+    ).createCurriculum(token, { name, subjectsList, yearsToComplete });
+    return { id: result.id };
   }
 }

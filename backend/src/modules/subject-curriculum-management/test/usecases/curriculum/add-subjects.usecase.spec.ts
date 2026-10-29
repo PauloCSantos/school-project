@@ -1,3 +1,4 @@
+import { activeSubjects } from '../../support/subjects';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
@@ -8,8 +9,6 @@ import Curriculum from '@/modules/subject-curriculum-management/domain/entity/cu
 
 describe('AddSubjects use case unit test', () => {
   let curriculum: Curriculum;
-  let token: TokenData;
-  let policieService: jest.Mocked<PoliciesServiceInterface>;
   let input: {
     id: string;
     newSubjectsList: string[];
@@ -31,8 +30,8 @@ describe('AddSubjects use case unit test', () => {
     verifyPolicies: jest.fn(),
   });
 
-  policieService = MockPolicyService();
-  token = {
+  const policieService: jest.Mocked<PoliciesServiceInterface> = MockPolicyService();
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,
@@ -55,22 +54,31 @@ describe('AddSubjects use case unit test', () => {
       const curriculumRepository = MockRepository();
       curriculumRepository.find.mockResolvedValue(null);
 
-      const usecase = new AddSubjects(curriculumRepository, policieService);
+      const usecase = new AddSubjects(
+        curriculumRepository,
+        policieService,
+        activeSubjects(token.masterId, [
+          ...input.newSubjectsList,
+          ...curriculum.subjectList,
+        ])
+      );
 
-      await expect(usecase.execute(input, token)).rejects.toThrow(
-        'Curriculum not found'
-      );
-      expect(curriculumRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      await expect(usecase.execute(input, token)).rejects.toThrow('Curriculum not found');
+      expect(curriculumRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(curriculumRepository.addSubjects).not.toHaveBeenCalled();
     });
     it('should throw an error if the subject`s id is already on the curriculum', async () => {
       const curriculumRepository = MockRepository();
       curriculumRepository.find.mockResolvedValue(curriculum);
 
-      const usecase = new AddSubjects(curriculumRepository, policieService);
+      const usecase = new AddSubjects(
+        curriculumRepository,
+        policieService,
+        activeSubjects(token.masterId, [
+          ...input.newSubjectsList,
+          ...curriculum.subjectList,
+        ])
+      );
 
       await expect(
         usecase.execute(
@@ -81,10 +89,7 @@ describe('AddSubjects use case unit test', () => {
           token
         )
       ).rejects.toThrow('This subject is already on the curriculum');
-      expect(curriculumRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      expect(curriculumRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(curriculumRepository.addSubjects).not.toHaveBeenCalled();
     });
   });
@@ -93,17 +98,19 @@ describe('AddSubjects use case unit test', () => {
     it('should add subjects to the curriculum', async () => {
       const curriculumRepository = MockRepository();
       curriculumRepository.find.mockResolvedValue(curriculum);
-      curriculumRepository.addSubjects.mockResolvedValue(
-        '3 values were entered'
-      );
+      curriculumRepository.addSubjects.mockResolvedValue('3 values were entered');
 
-      const usecase = new AddSubjects(curriculumRepository, policieService);
+      const usecase = new AddSubjects(
+        curriculumRepository,
+        policieService,
+        activeSubjects(token.masterId, [
+          ...input.newSubjectsList,
+          ...curriculum.subjectList,
+        ])
+      );
       const result = await usecase.execute(input, token);
 
-      expect(curriculumRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      expect(curriculumRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(curriculumRepository.addSubjects).toHaveBeenCalledWith(
         token.masterId,
         input.id,

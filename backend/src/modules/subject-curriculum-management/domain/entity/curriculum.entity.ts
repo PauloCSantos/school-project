@@ -10,8 +10,8 @@ import {
 import { States } from '@/modules/@shared/type/sharedTypes';
 import Lifecycle from '@/modules/@shared/domain/value-object/state.value-object';
 import { StatesEnum } from '@/modules/@shared/enums/enums';
-import { ValidationError } from '@/modules/@shared/application/errors/validation.error';
-import { ConflictError } from '@/modules/@shared/application/errors/conflict.error';
+import { ValidationError } from '@/modules/@shared/domain/errors/validation.error';
+import { ConflictError } from '@/modules/@shared/domain/errors/conflict.error';
 
 type CurriculumProps = {
   id?: Id;
@@ -46,7 +46,7 @@ export default class Curriculum {
 
     this._name = name;
     this._yearsToComplete = yearsToComplete;
-    this._subjectsList = subjectsList;
+    this._subjectsList = [...subjectsList];
     this._lifecycle = Lifecycle.from(state ?? StatesEnum.ACTIVE);
   }
 
@@ -60,7 +60,7 @@ export default class Curriculum {
     return this._yearsToComplete;
   }
   get subjectList(): string[] {
-    return this._subjectsList;
+    return [...this._subjectsList];
   }
 
   set name(input: string) {

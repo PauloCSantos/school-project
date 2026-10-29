@@ -1,5 +1,9 @@
 import { HttpServer } from '@/modules/@shared/infraestructure/http/http.interface';
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
+import { MemoryUnitOfWork } from '@/modules/@shared/infraestructure/memory/memory-unit-of-work';
+import { MemoryAcademicHistory } from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/academic-history.repository';
+import { AcademicStructureFacade } from '@/modules/subject-curriculum-management/application/public';
+import { MemoryAcademicReplays } from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/academic-replays.repository';
 import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
 import TokenService from '@/modules/authentication-authorization-management/infrastructure/services/token.service';
 import { AcademicService } from '@/modules/subject-curriculum-management/application/services/academic.service';
@@ -14,10 +18,15 @@ export default function initializeAcademic(
   database: MemoryDatabase,
   subjects: MemorySubjectRepository,
   curricula: MemoryCurriculumRepository
-): void {
-  new AcademicRoute(
-    server,
-    token,
-    new AcademicService(database, subjects, curricula, policies)
-  ).routes();
+): AcademicStructureFacade {
+  const facade = new AcademicService(
+    new MemoryUnitOfWork(database),
+    subjects,
+    curricula,
+    policies,
+    new MemoryAcademicReplays(database),
+    new MemoryAcademicHistory(database)
+  );
+  new AcademicRoute(server, token, facade).routes();
+  return facade;
 }

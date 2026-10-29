@@ -1,3 +1,4 @@
+import { activeSubjects } from '../../support/subjects';
 import CreateCurriculum from '@/modules/subject-curriculum-management/application/usecases/curriculum/create.usecase';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import Curriculum from '@/modules/subject-curriculum-management/domain/entity/curriculum.entity';
@@ -6,9 +7,6 @@ import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 
 describe('createCurriculum usecase unit test', () => {
-  let policieService: jest.Mocked<PoliciesServiceInterface>;
-  let token: TokenData;
-
   const MockRepository = () => {
     return {
       find: jest.fn(),
@@ -26,8 +24,8 @@ describe('createCurriculum usecase unit test', () => {
       verifyPolicies: jest.fn(),
     }) as jest.Mocked<PoliciesServiceInterface>;
 
-  policieService = MockPolicyService();
-  token = {
+  const policieService: jest.Mocked<PoliciesServiceInterface> = MockPolicyService();
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,
@@ -54,7 +52,8 @@ describe('createCurriculum usecase unit test', () => {
 
       const usecase = new CreateCurriculum(
         curriculumRepository,
-        policieService
+        policieService,
+        activeSubjects(token.masterId, input.subjectsList)
       );
       const result = await usecase.execute(input, token);
 

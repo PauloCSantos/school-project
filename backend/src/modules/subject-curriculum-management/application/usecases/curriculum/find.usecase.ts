@@ -7,7 +7,7 @@ import CurriculumGateway from '@/modules/subject-curriculum-management/applicati
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { CurriculumMapper } from '@/modules/subject-curriculum-management/infrastructure/mapper/curriculum.mapper';
+import { CurriculumMapper } from '@/modules/subject-curriculum-management/application/mapper/curriculum.mapper';
 
 export default class FindCurriculum
   implements UseCaseInterface<FindCurriculumInputDto, FindCurriculumOutputDto | null>

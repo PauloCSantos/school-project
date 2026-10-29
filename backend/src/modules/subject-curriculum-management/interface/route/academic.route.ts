@@ -1,17 +1,14 @@
+import { ErrorKindEnum } from '@/modules/@shared/enums/enums';
 import { randomUUID } from 'crypto';
 import {
   HttpRequest,
   HttpResponseData,
   HttpServer,
 } from '@/modules/@shared/infraestructure/http/http.interface';
-import { AppError } from '@/modules/@shared/errors/errors';
 import { mapErrorToHttp } from '@/modules/@shared/infraestructure/http/error.mapper';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import TokenService from '@/modules/authentication-authorization-management/infrastructure/services/token.service';
-import {
-  AcademicError,
-  AcademicService,
-} from '../../application/services/academic.service';
+import { AcademicSessions, AcademicStructureFacade } from '../../application/public';
+import { AcademicError } from '../../application/services/academic.service';
 
 type Request = HttpRequest<
   Record<string, string>,
@@ -22,8 +19,8 @@ type Request = HttpRequest<
 export class AcademicRoute {
   constructor(
     private readonly server: HttpServer,
-    private readonly token: TokenService,
-    private readonly academic: AcademicService
+    private readonly token: AcademicSessions,
+    private readonly academic: AcademicStructureFacade
   ) {}
   routes(): void {
     for (const kind of ['subjects', 'curricula'] as const) {
@@ -61,7 +58,7 @@ export class AcademicRoute {
             'application/merge-patch+json'
           )
             throw new AcademicError(
-              400,
+              ErrorKindEnum.BAD_REQUEST,
               'BAD_REQUEST',
               'Use application/merge-patch+json.'
             );
@@ -113,19 +110,16 @@ export class AcademicRoute {
         const t = auth?.startsWith('Bearer ')
           ? await this.token.validateToken(auth.slice(7))
           : null;
-        if (!t) throw new AcademicError(401, 'UNAUTHORIZED', 'Sessão inválida.');
+        if (!t)
+          throw new AcademicError(
+            ErrorKindEnum.UNAUTHORIZED,
+            'UNAUTHORIZED',
+            'Sessão inválida.'
+          );
         const result = await handler(r, t);
         return { ...result, headers: { ...headers, ...result.headers } };
       } catch (e) {
-        const mapped =
-          e instanceof AcademicError
-            ? { statusCode: e.status, body: { code: e.code, message: e.message } }
-            : e instanceof AppError
-              ? mapErrorToHttp(e)
-              : {
-                  statusCode: 500,
-                  body: { code: 'INTERNAL_ERROR', message: 'Erro interno.' },
-                };
+        const mapped = mapErrorToHttp(e);
         return {
           statusCode: mapped.statusCode,
           body: { error: { ...mapped.body, requestId } },

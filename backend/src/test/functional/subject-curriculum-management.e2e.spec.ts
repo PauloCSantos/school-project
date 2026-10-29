@@ -1,3 +1,6 @@
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
+import { MemoryUnitOfWork } from '@/modules/@shared/infraestructure/memory/memory-unit-of-work';
+import { MemoryAcademicHistory } from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/academic-history.repository';
 import supertest from 'supertest';
 import { ExpressAdapter } from '@/modules/@shared/infraestructure/http/express.adapter';
 import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
@@ -58,8 +61,9 @@ describe('Subject curriculum management module end to end test', () => {
   let app: any;
 
   beforeEach(() => {
-    subjectRepository = new MemorySubjectRepository();
-    curriculumRepository = new MemoryCurriculumRepository();
+    const database = new MemoryDatabase();
+    subjectRepository = new MemorySubjectRepository(undefined, database);
+    curriculumRepository = new MemoryCurriculumRepository(undefined, database);
     const policiesService = new PoliciesService();
 
     tokenService = new TokenService('e2e-secret');
@@ -80,7 +84,8 @@ describe('Subject curriculum management module end to end test', () => {
 
     const createCurriculumUsecase = new CreateCurriculum(
       curriculumRepository,
-      policiesService
+      policiesService,
+      subjectRepository
     );
     const findCurriculumUsecase = new FindCurriculum(
       curriculumRepository,
@@ -98,10 +103,17 @@ describe('Subject curriculum management module end to end test', () => {
       curriculumRepository,
       policiesService
     );
-    const addSubjectsUsecase = new AddSubjects(curriculumRepository, policiesService);
+    const addSubjectsUsecase = new AddSubjects(
+      curriculumRepository,
+      policiesService,
+      subjectRepository
+    );
     const removeSubjectsUsecase = new RemoveSubjects(
       curriculumRepository,
-      policiesService
+      policiesService,
+      subjectRepository,
+      new MemoryAcademicHistory(database),
+      (organization, id) => curriculumRepository.version(organization, id)
     );
 
     const curriculumController = new CurriculumController(
@@ -114,7 +126,7 @@ describe('Subject curriculum management module end to end test', () => {
       removeSubjectsUsecase
     );
 
-    const expressHttp = new ExpressAdapter();
+    const expressHttp = new ExpressAdapter(new MemoryUnitOfWork(database));
     const authMiddlewareSubject = new AuthUserMiddleware(tokenService, [
       RoleUsersEnum.MASTER,
       RoleUsersEnum.ADMINISTRATOR,
@@ -139,6 +151,15 @@ describe('Subject curriculum management module end to end test', () => {
 
     app = expressHttp.getNativeServer();
   });
+
+  const createSubjectFixture = async (headers: { authorization: string }) => {
+    const response = await supertest(app)
+      .post('/subject')
+      .set(headers)
+      .send({ name: 'Referenced subject', description: '' });
+    expect(response.status).toBe(201);
+    return response.body.id as string;
+  };
 
   describe('Subject', () => {
     describe('On error', () => {
@@ -410,7 +431,7 @@ describe('Subject curriculum management module end to end test', () => {
             .send({
               name: 321,
               yearsToComplete: 5,
-              subjectsList: [new Id().value],
+              subjectsList: [await createSubjectFixture(headers)],
             });
 
           expect(response.status).toBe(422);
@@ -472,7 +493,7 @@ describe('Subject curriculum management module end to end test', () => {
             .set(headers)
             .send({
               name: 'Ensino Médio',
-              subjectsList: [new Id().value],
+              subjectsList: [await createSubjectFixture(headers)],
               yearsToComplete: 5,
             });
 
@@ -567,7 +588,7 @@ describe('Subject curriculum management module end to end test', () => {
             .set(headers)
             .send({
               name: 'Grade 2',
-              subjectsList: [new Id().value],
+              subjectsList: [await createSubjectFixture(headers)],
               yearsToComplete: 5,
             });
 
@@ -621,7 +642,7 @@ describe('Subject curriculum management module end to end test', () => {
             .set(headers)
             .send({
               name: 'Fundamental I',
-              subjectsList: [new Id().value],
+              subjectsList: [await createSubjectFixture(headers)],
               yearsToComplete: 5,
             });
 
@@ -639,7 +660,7 @@ describe('Subject curriculum management module end to end test', () => {
             .set(headers)
             .send({
               name: 'Fundamental II',
-              subjectsList: [new Id().value],
+              subjectsList: [await createSubjectFixture(headers)],
               yearsToComplete: 5,
             });
 
@@ -661,7 +682,7 @@ describe('Subject curriculum management module end to end test', () => {
             .set(headers)
             .send({
               name: 'Grade A',
-              subjectsList: [new Id().value],
+              subjectsList: [await createSubjectFixture(headers)],
               yearsToComplete: 5,
             });
           await supertest(app)
@@ -669,7 +690,7 @@ describe('Subject curriculum management module end to end test', () => {
             .set(headers)
             .send({
               name: 'Grade B',
-              subjectsList: [new Id().value],
+              subjectsList: [await createSubjectFixture(headers)],
               yearsToComplete: 5,
             });
 
@@ -689,7 +710,7 @@ describe('Subject curriculum management module end to end test', () => {
             .set(headers)
             .send({
               name: 'Grade C',
-              subjectsList: [new Id().value],
+              subjectsList: [await createSubjectFixture(headers)],
               yearsToComplete: 5,
             });
 
@@ -711,7 +732,7 @@ describe('Subject curriculum management module end to end test', () => {
             .set(headers)
             .send({
               name: 'Grade D',
-              subjectsList: [new Id().value],
+              subjectsList: [await createSubjectFixture(headers)],
               yearsToComplete: 5,
             });
 
@@ -732,7 +753,7 @@ describe('Subject curriculum management module end to end test', () => {
             .set(headers)
             .send({
               name: 'Curriculum E',
-              subjectsList: [new Id().value],
+              subjectsList: [await createSubjectFixture(headers)],
               yearsToComplete: 5,
             });
 
@@ -741,7 +762,10 @@ describe('Subject curriculum management module end to end test', () => {
             .set(headers)
             .send({
               id: created.body.id,
-              newSubjectsList: [new Id().value, new Id().value],
+              newSubjectsList: [
+                await createSubjectFixture(headers),
+                await createSubjectFixture(headers),
+              ],
             });
 
           expect(response.status).toBe(200);
@@ -752,13 +776,13 @@ describe('Subject curriculum management module end to end test', () => {
       describe('POST /curriculum/subject/remove', () => {
         it('should remove subjects from the curriculum', async () => {
           const headers = await authHeader();
-          const subA = new Id().value;
+          const subA = await createSubjectFixture(headers);
           const created = await supertest(app)
             .post('/curriculum')
             .set(headers)
             .send({
               name: 'Curriculum F',
-              subjectsList: [subA, new Id().value],
+              subjectsList: [subA, await createSubjectFixture(headers)],
               yearsToComplete: 5,
             });
 
@@ -782,6 +806,7 @@ describe('FEAT-004 canonical composition through app.ts', () => {
   let app: import('express').Application;
   let access: string;
   let organizationId: string;
+  let database: import('@/modules/@shared/infraestructure/memory/memory-database').MemoryDatabase;
   const headers = () => ({ Authorization: 'Bearer ' + access });
   const create = (kind: string, body: object, key = new Id().value) =>
     supertest(app)
@@ -797,7 +822,9 @@ describe('FEAT-004 canonical composition through app.ts', () => {
     process.env.JWT_SECRET = 'academic-test-secret';
     process.env.ENVIRONMENT = 'development';
     const { createApplication } = require('@/main/app') as typeof import('@/main/app');
-    app = createApplication().http.getNativeServer();
+    const application = createApplication();
+    app = application.http.getNativeServer();
+    database = application.database;
     const org = await supertest(app).post('/registerTenant').send({
       email: 'academic@example.test',
       password: 'Password123!',
@@ -844,22 +871,36 @@ describe('FEAT-004 canonical composition through app.ts', () => {
   it('AC-FR-006-01/03 PRD/EDGE CASES: canonical curriculum PATCH preserves relations and rejects invalid or stale writes', async () => {
     const subject = await create('subjects', { name: 'Disciplina', description: '' });
     const created = await create('curricula', {
-      name: 'Curso', yearsToComplete: 1, subjectIds: [subject.body.data.id],
+      name: 'Curso',
+      yearsToComplete: 1,
+      subjectIds: [subject.body.data.id],
     });
     const path = 'curricula/' + created.body.data.id;
-    const patch = (body: object, version = 1) => supertest(app)
-      .patch('/api/v1/' + path).set(headers())
-      .set('Content-Type', 'application/merge-patch+json')
-      .set('If-Match', '"' + version + '"').send(body);
+    const patch = (body: object, version = 1) =>
+      supertest(app)
+        .patch('/api/v1/' + path)
+        .set(headers())
+        .set('Content-Type', 'application/merge-patch+json')
+        .set('If-Match', '"' + version + '"')
+        .send(body);
     const updated = await patch({ yearsToComplete: 20 });
     expect(updated.status).toBe(200);
     expect(updated.headers.etag).toBe('"2"');
-    expect(updated.body).toEqual({ data: {
-      ...created.body.data, yearsToComplete: 20, version: 2,
-    }, meta: { version: 2 } });
+    expect(updated.body).toEqual({
+      data: {
+        ...created.body.data,
+        yearsToComplete: 20,
+        version: 2,
+      },
+      meta: { version: 2 },
+    });
     expect((await patch({ name: 'Obsoleto' })).status).toBe(409);
-    for (const body of [{ yearsToComplete: 21 }, { yearsToComplete: null },
-      { name: '' }, { subjectIds: [] }]) {
+    for (const body of [
+      { yearsToComplete: 21 },
+      { yearsToComplete: null },
+      { name: '' },
+      { subjectIds: [] },
+    ]) {
       const refused = await patch(body, 2);
       expect(refused.status).toBe(400);
       expect(refused.body.error.code).toBe('BAD_REQUEST');
@@ -869,7 +910,9 @@ describe('FEAT-004 canonical composition through app.ts', () => {
     expect(renamed.status).toBe(200);
     expect(renamed.headers.etag).toBe('"3"');
     expect(renamed.body.data).toEqual({
-      ...updated.body.data, name: 'Curso revisado', version: 3,
+      ...updated.body.data,
+      name: 'Curso revisado',
+      version: 3,
     });
   });
   const remove = (path: string, version = 1) =>
@@ -1173,5 +1216,100 @@ describe('FEAT-004 canonical composition through app.ts', () => {
     }
     expect((await get('subjects')).body.data).toHaveLength(1);
     expect((await get('subjects/' + subject.body.data.id)).body.meta.version).toBe(1);
+  });
+  it('AC-FR-006-03 REGRESSION: association removal retains functional audit with the relationship version, including legacy adapter', async () => {
+    const s = await create('subjects', { name: 'History subject', description: '' });
+    const c = await create('curricula', {
+      name: 'History course',
+      yearsToComplete: 1,
+      subjectIds: [s.body.data.id],
+    });
+    const id = c.body.data.id;
+    const sid = s.body.data.id;
+    const removals = () =>
+      database.collection<
+        import('@/modules/subject-curriculum-management/application/gateway/academic-history.gateway').CurriculumSubjectRemoval[]
+      >('academic.curriculum.removals', () => []);
+    expect((await edge(id, sid, 1, true)).status).toBe(204);
+    expect(removals()).toEqual([
+      {
+        organizationId,
+        curriculumId: id,
+        subjectId: sid,
+        actor: { email: 'academic@example.test', role: 'master' },
+        previousVersion: 1,
+        version: 2,
+        removedAt: expect.any(String),
+      },
+    ]);
+    expect((await edge(id, sid, 2, true)).status).toBe(204);
+    expect((await edge(id, sid, 1, true)).status).toBe(409);
+    expect(removals()).toHaveLength(1);
+    expect((await edge(id, sid, 2)).status).toBe(204);
+    const response = await supertest(app)
+      .post('/curriculum/subject/remove')
+      .set(headers())
+      .send({ id, subjectsListToRemove: [sid] });
+    expect(response.status).toBe(200);
+    expect(removals()[1]).toMatchObject({
+      previousVersion: 3,
+      version: 4,
+      curriculumId: id,
+      subjectId: sid,
+    });
+    expect((await get('subjects/' + sid)).body.data.state).toBe('active');
+    expect((await get('curricula/' + id)).body.data.subjectIds).toEqual([]);
+  });
+  it('AC-FR-006-01 EDGE CASES: lifecycle filter rejects array/object values instead of coercing them', async () => {
+    const s = await create('subjects', { name: 'Filter retained', description: '' });
+    for (const kind of ['subjects', 'curricula']) {
+      for (const query of [
+        'state[]=active',
+        'state[unexpected]=active',
+        'state=active&state=inactive',
+      ]) {
+        const response = await get(kind + '?' + query);
+        expect(response.status).toBe(400);
+        expect(response.body.error).toMatchObject({
+          code: 'BAD_REQUEST',
+          requestId: expect.any(String),
+        });
+      }
+    }
+    expect((await get('subjects')).body.data).toEqual([s.body.data]);
+  });
+  it('AC-FR-006-03 EDGE CASES: failed history storage discards removal and version in both adapters', async () => {
+    const s = await create('subjects', { name: 'Unchanged subject', description: '' });
+    const c = await create('curricula', {
+      name: 'Unchanged course',
+      yearsToComplete: 1,
+      subjectIds: [s.body.data.id],
+    });
+    const original = MemoryAcademicHistory.prototype.recordRemoval;
+    const storage = jest.spyOn(MemoryAcademicHistory.prototype, 'recordRemoval');
+    try {
+      for (const legacy of [false, true]) {
+        storage.mockImplementationOnce(function (this: MemoryAcademicHistory, entry) {
+          original.call(this, entry);
+          throw new Error('synthetic history storage failure');
+        });
+        const response = legacy
+          ? await supertest(app)
+              .post('/curriculum/subject/remove')
+              .set(headers())
+              .send({ id: c.body.data.id, subjectsListToRemove: [s.body.data.id] })
+          : await edge(c.body.data.id, s.body.data.id, 1, true);
+        expect(response.status).toBe(500);
+        expect(JSON.stringify(response.body)).not.toContain('synthetic');
+        expect((await get('curricula/' + c.body.data.id)).body).toEqual(c.body);
+        expect(database.collection('academic.curriculum.removals', () => [])).toEqual([]);
+      }
+      expect((await edge(c.body.data.id, s.body.data.id, 1, true)).status).toBe(204);
+      expect(database.collection('academic.curriculum.removals', () => [])).toHaveLength(
+        1
+      );
+    } finally {
+      storage.mockRestore();
+    }
   });
 });

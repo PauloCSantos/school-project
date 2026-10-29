@@ -1,3 +1,4 @@
+import { AcademicMutations } from '../../services/academic-mutations';
 import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
 import {
   UpdateSubjectInputDto,
@@ -39,14 +40,11 @@ export default class UpdateSubject
     const subject = await this._subjectRepository.find(token.masterId, id);
     if (!subject) throw new SubjectNotFoundError(id);
 
-    name !== undefined && (subject.name = name);
-    description !== undefined && (subject.description = description);
-
-    if (subject.isPending) {
-      subject.markVerified();
-    }
-
-    const result = await this._subjectRepository.update(token.masterId, subject);
+    const result = await new AcademicMutations(this._subjectRepository).updateSubject(
+      token,
+      subject,
+      { name, description }
+    );
 
     return {
       id: result.id.value,

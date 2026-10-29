@@ -1,3 +1,5 @@
+import MemorySubjectRepository from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/subject.repository';
+import { MemoryAcademicHistory } from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/academic-history.repository';
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
 import MemoryCurriculumRepository from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/curriculum.repository';
@@ -23,12 +25,15 @@ export default function initializeCurriculum(
   _isProd: boolean,
   database?: MemoryDatabase
 ): MemoryCurriculumRepository {
-  const curriculumRepository = new MemoryCurriculumRepository(undefined, database);
+  const sharedDatabase = database ?? new MemoryDatabase();
+  const curriculumRepository = new MemoryCurriculumRepository(undefined, sharedDatabase);
   policiesService.registerResource('curriculum', curriculumRepository);
+  const subjects = new MemorySubjectRepository(undefined, sharedDatabase);
 
   const createCurriculumUsecase = new CreateCurriculum(
     curriculumRepository,
-    policiesService
+    policiesService,
+    subjects
   );
   const findCurriculumUsecase = new FindCurriculum(curriculumRepository, policiesService);
   const findAllCurriculumUsecase = new FindAllCurriculum(
@@ -37,14 +42,22 @@ export default function initializeCurriculum(
   );
   const updateCurriculumUsecase = new UpdateCurriculum(
     curriculumRepository,
-    policiesService
+    policiesService,
+    subjects
   );
   const deleteCurriculumUsecase = new DeleteCurriculum(
     curriculumRepository,
-    policiesService
+    policiesService,
+    subjects
   );
-  const addSubjects = new AddSubjects(curriculumRepository, policiesService);
-  const removeSubjects = new RemoveSubjects(curriculumRepository, policiesService);
+  const addSubjects = new AddSubjects(curriculumRepository, policiesService, subjects);
+  const removeSubjects = new RemoveSubjects(
+    curriculumRepository,
+    policiesService,
+    subjects,
+    new MemoryAcademicHistory(sharedDatabase),
+    (organization, id) => curriculumRepository.version(organization, id)
+  );
 
   const curriculumController = new CurriculumController(
     createCurriculumUsecase,

@@ -1,59 +1,62 @@
+import { AcademicMutations } from './academic-mutations';
+import { ErrorKindEnum } from '@/modules/@shared/enums/enums';
 import { ModulesNameEnum, FunctionCalledEnum } from '@/modules/@shared/enums/enums';
 import { createHmac, randomBytes } from 'crypto';
-import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
+import { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
+import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import Subject from '../../domain/entity/subject.entity';
 import Curriculum from '../../domain/entity/curriculum.entity';
-import MemorySubjectRepository from '../../infrastructure/repositories/memory-repository/subject.repository';
-import MemoryCurriculumRepository from '../../infrastructure/repositories/memory-repository/curriculum.repository';
+import {
+  AcademicSubjects,
+  AcademicCurricula,
+  AcademicReplays,
+} from '../gateway/academic-store.gateway';
+import {
+  AcademicData,
+  AcademicEnvelope,
+  AcademicKind,
+  AcademicStructureFacade,
+} from '../public';
+import { AcademicError } from '../errors/academic.error';
+import { AcademicHistory } from '../gateway/academic-history.gateway';
 import { validId } from '@/modules/@shared/utils/validations';
 
-export class AcademicError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string
-  ) {
-    super(message);
-  }
-}
-export type AcademicKind = 'subjects' | 'curricula';
+export { AcademicError } from '../errors/academic.error';
+export type { AcademicKind } from '../public';
 type Entity = Subject | Curriculum;
-type Data = {
-  id: string;
-  name: string;
-  state: string;
-  version: number;
-  description?: string;
-  yearsToComplete?: number;
-  subjectIds?: string[];
-};
-type Envelope = { data: Data; meta: { version: number } };
-type Retry = { fingerprint: string; result: Envelope; expires: number };
+type Data = AcademicData;
+type Envelope = AcademicEnvelope;
 const bad = (): never => {
-  throw new AcademicError(400, 'BAD_REQUEST', 'Pedido inválido.');
+  throw new AcademicError(ErrorKindEnum.BAD_REQUEST, 'BAD_REQUEST', 'Pedido inválido.');
 };
 const missing = (): never => {
-  throw new AcademicError(404, 'NOT_FOUND', 'Recurso não encontrado.');
-};
-const inactive = (): never => {
   throw new AcademicError(
-    422,
-    'INACTIVE_REFERENCE',
-    'Nova associação exige registros ativos.'
+    ErrorKindEnum.NOT_FOUND,
+    'NOT_FOUND',
+    'Recurso não encontrado.'
   );
 };
 
 /** All adapters share these repositories and the same snapshot/publication coordinator. */
-export class AcademicService {
+export class AcademicService implements AcademicStructureFacade {
   private readonly cursorSecret = randomBytes(32);
   constructor(
-    private readonly database: MemoryDatabase,
-    private readonly subjects: MemorySubjectRepository,
-    private readonly curricula: MemoryCurriculumRepository,
-    private readonly policies: PoliciesService
-  ) {}
+    private readonly unitOfWork: UnitOfWork,
+    private readonly subjects: AcademicSubjects,
+    private readonly curricula: AcademicCurricula,
+    private readonly policies: PoliciesServiceInterface,
+    private readonly replays: AcademicReplays,
+    history: AcademicHistory
+  ) {
+    this.mutations = new AcademicMutations(
+      subjects,
+      curricula,
+      history,
+      (organization, id) => curricula.version(organization, id)
+    );
+  }
+  private readonly mutations: AcademicMutations;
   private async authorize(
     t: TokenData,
     kind: AcademicKind,
@@ -133,70 +136,82 @@ export class AcademicService {
     if (typeof header !== 'string' || !/^"[1-9][0-9]*"$/.test(header)) bad();
     if (header !== '"' + version + '"')
       throw new AcademicError(
-        409,
+        ErrorKindEnum.CONFLICT,
         'VERSION_CONFLICT',
         'Versão desatualizada. Consulte novamente.'
       );
   }
   async get(t: TokenData, kind: AcademicKind, id: string): Promise<Envelope> {
-    await this.authorize(t, kind, false);
-    return this.envelope(t, kind, await this.find(t, kind, id));
+    return this.unitOfWork.read(async () => {
+      await this.authorize(t, kind, false);
+      return this.envelope(t, kind, await this.find(t, kind, id));
+    });
   }
   async list(t: TokenData, kind: AcademicKind, query: Record<string, unknown>) {
-    await this.authorize(t, kind, false);
-    if (Object.keys(query).some(k => !['page[size]', 'page[after]', 'state'].includes(k)))
-      bad();
-    const sizeRaw = query['page[size]'] ?? '25';
-    if (typeof sizeRaw !== 'string' || !/^[1-9][0-9]*$/.test(sizeRaw)) bad();
-    const size = Number(sizeRaw);
-    if (size > 100) bad();
-    const state = query.state;
-    if (state !== undefined && !['active', 'inactive', 'pending'].includes(String(state)))
-      bad();
-    const scope = createHmac('sha256', this.cursorSecret)
-      .update(JSON.stringify([t.masterId, t.email, t.role, kind, state ?? null]))
-      .digest('base64url');
-    let after: string | undefined;
-    const cursor = query['page[after]'];
-    if (cursor !== undefined) {
-      if (typeof cursor !== 'string' || cursor.length > 512) bad();
-      try {
-        const [payload, signature, extra] = (cursor as string).split('.');
-        if (
-          extra ||
-          createHmac('sha256', this.cursorSecret).update(payload).digest('base64url') !==
-            signature
-        )
+    return this.unitOfWork.read(async () => {
+      await this.authorize(t, kind, false);
+      if (
+        Object.keys(query).some(k => !['page[size]', 'page[after]', 'state'].includes(k))
+      )
+        bad();
+      const sizeRaw = query['page[size]'] ?? '25';
+      if (typeof sizeRaw !== 'string' || !/^[1-9][0-9]*$/.test(sizeRaw)) bad();
+      const size = Number(sizeRaw);
+      if (size > 100) bad();
+      const state = query.state;
+      if (
+        state !== undefined &&
+        (typeof state !== 'string' || !['active', 'inactive', 'pending'].includes(state))
+      )
+        bad();
+      const scope = createHmac('sha256', this.cursorSecret)
+        .update(JSON.stringify([t.masterId, t.email, t.role, kind, state ?? null]))
+        .digest('base64url');
+      let after: string | undefined;
+      const cursor = query['page[after]'];
+      if (cursor !== undefined) {
+        if (typeof cursor !== 'string' || cursor.length > 512) bad();
+        try {
+          const [payload, signature, extra] = (cursor as string).split('.');
+          if (
+            extra ||
+            createHmac('sha256', this.cursorSecret)
+              .update(payload)
+              .digest('base64url') !== signature
+          )
+            return bad();
+          const parsed: unknown = JSON.parse(
+            Buffer.from(payload, 'base64url').toString()
+          );
+          if (
+            !Array.isArray(parsed) ||
+            parsed[0] !== scope ||
+            typeof parsed[1] !== 'string'
+          )
+            return bad();
+          after = parsed[1];
+        } catch {
           return bad();
-        const parsed: unknown = JSON.parse(Buffer.from(payload, 'base64url').toString());
-        if (
-          !Array.isArray(parsed) ||
-          parsed[0] !== scope ||
-          typeof parsed[1] !== 'string'
-        )
-          return bad();
-        after = parsed[1];
-      } catch {
-        return bad();
+        }
       }
-    }
-    const all = (await this.repo(kind).findAll(t.masterId, Number.MAX_SAFE_INTEGER, 0))
-      .filter(e => state === undefined || e.state === state)
-      .sort((a, b) => a.id.value.localeCompare(b.id.value));
-    if (after && !all.some(e => e.id.value === after)) bad();
-    const remaining = all.filter(e => !after || e.id.value.localeCompare(after) > 0);
-    const data = remaining.slice(0, size).map(e => this.data(t, kind, e));
-    let next: string | null = null;
-    if (remaining.length > size) {
-      const payload = Buffer.from(
-        JSON.stringify([scope, data[data.length - 1].id])
-      ).toString('base64url');
-      next =
-        payload +
-        '.' +
-        createHmac('sha256', this.cursorSecret).update(payload).digest('base64url');
-    }
-    return { data, page: { next } };
+      const all = (await this.repo(kind).findAll(t.masterId, Number.MAX_SAFE_INTEGER, 0))
+        .filter(e => state === undefined || e.state === state)
+        .sort((a, b) => a.id.value.localeCompare(b.id.value));
+      if (after && !all.some(e => e.id.value === after)) bad();
+      const remaining = all.filter(e => !after || e.id.value.localeCompare(after) > 0);
+      const data = remaining.slice(0, size).map(e => this.data(t, kind, e));
+      let next: string | null = null;
+      if (remaining.length > size) {
+        const payload = Buffer.from(
+          JSON.stringify([scope, data[data.length - 1].id])
+        ).toString('base64url');
+        next =
+          payload +
+          '.' +
+          createHmac('sha256', this.cursorSecret).update(payload).digest('base64url');
+      }
+      return { data, page: { next } };
+    });
   }
   async create(
     t: TokenData,
@@ -204,7 +219,7 @@ export class AcademicService {
     raw: unknown,
     key: unknown
   ): Promise<Envelope> {
-    return this.database.write(async () => {
+    return this.unitOfWork.write(async () => {
       await this.authorize(t, kind, true);
       const b = this.input(kind, raw);
       if (typeof key !== 'string' || key.length < 16 || key.length > 128) return bad();
@@ -213,41 +228,30 @@ export class AcademicService {
           .sort()
           .map(k => [k, b[k]])
       );
-      const retries = this.database.collection<Map<string, Retry>>(
-        'academic.retries',
-        () => new Map()
-      );
       const scope = JSON.stringify([t.masterId, t.email, t.role, kind, key]);
-      const previous = retries.get(scope);
+      const previous = this.replays.find(scope);
       if (previous && previous.expires > Date.now()) {
         if (previous.fingerprint !== fingerprint)
           throw new AcademicError(
-            409,
+            ErrorKindEnum.CONFLICT,
             'IDEMPOTENCY_CONFLICT',
             'Chave já utilizada com outro pedido.'
           );
         return structuredClone(previous.result);
       }
-      let entity: Entity;
-      if (kind === 'subjects') {
-        entity = new Subject({
-          name: b.name as string,
-          description: b.description as string,
-        });
-        await this.subjects.create(t.masterId, entity);
-      } else {
-        const ids = (b.subjectIds ?? []) as string[];
-        for (const id of ids)
-          if ((await this.find(t, 'subjects', id)).state !== 'active') inactive();
-        entity = new Curriculum({
-          name: b.name as string,
-          yearsToComplete: b.yearsToComplete as number,
-          subjectsList: [...ids],
-        });
-        await this.curricula.create(t.masterId, entity);
-      }
+      const { entity } =
+        kind === 'subjects'
+          ? await this.mutations.createSubject(t, {
+              name: b.name as string,
+              description: b.description as string,
+            })
+          : await this.mutations.createCurriculum(t, {
+              name: b.name as string,
+              yearsToComplete: b.yearsToComplete as number,
+              subjectsList: (b.subjectIds ?? []) as string[],
+            });
       const result = this.envelope(t, kind, entity);
-      retries.set(scope, {
+      this.replays.save(scope, {
         fingerprint,
         result: structuredClone(result),
         expires: Date.now() + 86400000,
@@ -262,19 +266,31 @@ export class AcademicService {
     raw: unknown,
     match: unknown
   ): Promise<Envelope> {
-    return this.database.write(async () => {
+    return this.unitOfWork.write(async () => {
       await this.authorize(t, kind, true);
       const b = this.input(kind, raw, true);
       const e = await this.find(t, kind, id);
       this.match(this.repo(kind).version(t.masterId, id), match);
-      if (b.name !== undefined) e.name = b.name as string;
-      if (e instanceof Subject) {
-        if (b.description !== undefined) e.description = b.description as string;
-        await this.subjects.update(t.masterId, e);
-      } else {
-        if (b.yearsToComplete !== undefined) e.year = b.yearsToComplete as number;
-        await this.curricula.update(t.masterId, e);
-      }
+      if (e instanceof Subject)
+        await this.mutations.updateSubject(
+          t,
+          e,
+          {
+            name: b.name as string | undefined,
+            description: b.description as string | undefined,
+          },
+          false
+        );
+      else
+        await this.mutations.updateCurriculum(
+          t,
+          e,
+          {
+            name: b.name as string | undefined,
+            yearsToComplete: b.yearsToComplete as number | undefined,
+          },
+          false
+        );
       return this.envelope(t, kind, e);
     });
   }
@@ -284,14 +300,12 @@ export class AcademicService {
     id: string,
     match: unknown
   ): Promise<void> {
-    return this.database.write(async () => {
+    return this.unitOfWork.write(async () => {
       await this.authorize(t, kind, true);
       const e = await this.find(t, kind, id);
       this.match(this.repo(kind).version(t.masterId, id), match);
-      if (!e.isActive) return;
-      e.deactivate();
-      if (e instanceof Subject) await this.subjects.delete(t.masterId, e);
-      else await this.curricula.delete(t.masterId, e);
+      if (e instanceof Subject) await this.mutations.deactivateSubject(t, e);
+      else await this.mutations.deactivateCurriculum(t, e);
     });
   }
   async associate(
@@ -301,17 +315,13 @@ export class AcademicService {
     match: unknown,
     remove = false
   ): Promise<void> {
-    return this.database.write(async () => {
+    return this.unitOfWork.write(async () => {
       await this.authorize(t, 'curricula', true);
       const c = (await this.find(t, 'curricula', curriculumId)) as Curriculum;
-      const s = await this.find(t, 'subjects', subjectId);
-      this.match(this.curricula.version(t.masterId, curriculumId), match);
-      const exists = c.subjectList.includes(subjectId);
-      if (remove ? !exists : exists) return;
-      if (!remove && (c.state !== 'active' || s.state !== 'active')) inactive();
-      if (remove) c.removeSubject(subjectId);
-      else c.addSubject(subjectId);
-      await this.curricula.update(t.masterId, c);
+      await this.find(t, 'subjects', subjectId);
+      const previousVersion = this.curricula.version(t.masterId, curriculumId);
+      this.match(previousVersion, match);
+      await this.mutations.changeSubjects(t, c, [subjectId], remove, true);
     });
   }
 }

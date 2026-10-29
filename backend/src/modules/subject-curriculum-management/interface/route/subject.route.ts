@@ -56,7 +56,12 @@ export class SubjectRoute {
   }
 
   private async findAllSubjects(
-    req: HttpRequest<{}, FindAllSubjectInputDto, {}, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      FindAllSubjectInputDto,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { quantity, offset } = req.query;
@@ -74,7 +79,12 @@ export class SubjectRoute {
   }
 
   private async findSubject(
-    req: HttpRequest<FindSubjectInputDto, {}, {}, {}>
+    req: HttpRequest<
+      FindSubjectInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -89,7 +99,12 @@ export class SubjectRoute {
   }
 
   private async createSubject(
-    req: HttpRequest<{}, {}, CreateSubjectInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      CreateSubjectInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -101,7 +116,12 @@ export class SubjectRoute {
   }
 
   private async updateSubject(
-    req: HttpRequest<{}, {}, UpdateSubjectInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      UpdateSubjectInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -113,7 +133,12 @@ export class SubjectRoute {
   }
 
   private async deleteSubject(
-    req: HttpRequest<DeleteSubjectInputDto, {}, {}, {}>
+    req: HttpRequest<
+      DeleteSubjectInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;

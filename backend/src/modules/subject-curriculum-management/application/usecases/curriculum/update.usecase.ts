@@ -1,3 +1,6 @@
+import { AcademicHistory } from '../../gateway/academic-history.gateway';
+import SubjectGateway from '../../gateway/subject.gateway';
+import { AcademicMutations } from '../../services/academic-mutations';
 import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
 import {
   UpdateCurriculumInputDto,
@@ -16,7 +19,10 @@ export default class UpdateCurriculum
 
   constructor(
     curriculumRepository: CurriculumGateway,
-    private readonly policiesService: PoliciesServiceInterface
+    private readonly policiesService: PoliciesServiceInterface,
+    private readonly subjects?: SubjectGateway,
+    private readonly history?: AcademicHistory,
+    private readonly version?: (organization: string, id: string) => number
   ) {
     this._curriculumRepository = curriculumRepository;
   }
@@ -39,14 +45,12 @@ export default class UpdateCurriculum
     const curriculum = await this._curriculumRepository.find(token.masterId, id);
     if (!curriculum) throw new CurriculumNotFoundError(id);
 
-    name !== undefined && (curriculum.name = name);
-    yearsToComplete !== undefined && (curriculum.year = yearsToComplete);
-
-    if (curriculum.isPending) {
-      curriculum.markVerified();
-    }
-
-    const result = await this._curriculumRepository.update(token.masterId, curriculum);
+    const result = await new AcademicMutations(
+      this.subjects,
+      this._curriculumRepository,
+      this.history,
+      this.version
+    ).updateCurriculum(token, curriculum, { name, yearsToComplete });
 
     return {
       id: result.id.value,

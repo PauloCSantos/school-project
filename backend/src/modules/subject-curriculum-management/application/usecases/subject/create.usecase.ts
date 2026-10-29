@@ -1,10 +1,10 @@
+import { AcademicMutations } from '../../services/academic-mutations';
 import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
 import {
   CreateSubjectInputDto,
   CreateSubjectOutputDto,
 } from '../../dto/subject-usecase.dto';
 
-import Subject from '@/modules/subject-curriculum-management/domain/entity/subject.entity';
 import SubjectGateway from '@/modules/subject-curriculum-management/application/gateway/subject.gateway';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
@@ -37,13 +37,10 @@ export default class CreateSubject
       token
     );
 
-    const subject = new Subject({
-      name,
-      description,
-    });
-
-    const result = await this._subjectRepository.create(token.masterId, subject);
-
-    return { id: result };
+    const result = await new AcademicMutations(this._subjectRepository).createSubject(
+      token,
+      { name, description }
+    );
+    return { id: result.id };
   }
 }

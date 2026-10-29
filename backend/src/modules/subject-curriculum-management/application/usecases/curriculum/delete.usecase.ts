@@ -1,3 +1,6 @@
+import { AcademicHistory } from '../../gateway/academic-history.gateway';
+import SubjectGateway from '../../gateway/subject.gateway';
+import { AcademicMutations } from '../../services/academic-mutations';
 import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
 import {
   DeleteCurriculumInputDto,
@@ -16,7 +19,10 @@ export default class DeleteCurriculum
 
   constructor(
     curriculumRepository: CurriculumGateway,
-    private readonly policiesService: PoliciesServiceInterface
+    private readonly policiesService: PoliciesServiceInterface,
+    private readonly subjects?: SubjectGateway,
+    private readonly history?: AcademicHistory,
+    private readonly version?: (organization: string, id: string) => number
   ) {
     this._curriculumRepository = curriculumRepository;
   }
@@ -38,9 +44,12 @@ export default class DeleteCurriculum
 
     const curriculum = await this._curriculumRepository.find(token.masterId, id);
     if (!curriculum) throw new CurriculumNotFoundError(id);
-    curriculum.deactivate();
-
-    const result = await this._curriculumRepository.delete(token.masterId, curriculum);
+    const result = await new AcademicMutations(
+      this.subjects,
+      this._curriculumRepository,
+      this.history,
+      this.version
+    ).deactivateCurriculum(token, curriculum);
 
     return { message: result };
   }

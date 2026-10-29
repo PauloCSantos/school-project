@@ -1,3 +1,4 @@
+import { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
 import CreateCurriculum from '../../usecases/curriculum/create.usecase';
 import DeleteCurriculum from '../../usecases/curriculum/delete.usecase';
 import FindAllCurriculum from '../../usecases/curriculum/find-all.usecase';
@@ -25,6 +26,7 @@ import {
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 
 type CurriculumFacadeProps = {
+  readonly unitOfWork: UnitOfWork;
   readonly createCurriculum: CreateCurriculum;
   readonly deleteCurriculum: DeleteCurriculum;
   readonly findAllCurriculum: FindAllCurriculum;
@@ -42,7 +44,9 @@ export default class CurriculumFacade implements CurriculumFacadeInterface {
   private readonly _addSubjects: AddSubjects;
   private readonly _removeSubjects: RemoveSubjects;
 
+  private readonly unitOfWork: UnitOfWork;
   constructor(input: CurriculumFacadeProps) {
+    this.unitOfWork = input.unitOfWork;
     this._createCurriculum = input.createCurriculum;
     this._deleteCurriculum = input.deleteCurriculum;
     this._findAllCurriculum = input.findAllCurriculum;
@@ -56,42 +60,42 @@ export default class CurriculumFacade implements CurriculumFacadeInterface {
     input: CreateCurriculumInputDto,
     token: TokenData
   ): Promise<CreateCurriculumOutputDto> {
-    return await this._createCurriculum.execute(input, token);
+    return this.unitOfWork.write(() => this._createCurriculum.execute(input, token));
   }
   async find(
     input: FindCurriculumInputDto,
     token: TokenData
   ): Promise<FindCurriculumOutputDto | null> {
-    return await this._findCurriculum.execute(input, token);
+    return this.unitOfWork.read(() => this._findCurriculum.execute(input, token));
   }
   async findAll(
     input: FindAllCurriculumInputDto,
     token: TokenData
   ): Promise<FindAllCurriculumOutputDto> {
-    return await this._findAllCurriculum.execute(input, token);
+    return this.unitOfWork.read(() => this._findAllCurriculum.execute(input, token));
   }
   async delete(
     input: DeleteCurriculumInputDto,
     token: TokenData
   ): Promise<DeleteCurriculumOutputDto> {
-    return await this._deleteCurriculum.execute(input, token);
+    return this.unitOfWork.write(() => this._deleteCurriculum.execute(input, token));
   }
   async update(
     input: UpdateCurriculumInputDto,
     token: TokenData
   ): Promise<UpdateCurriculumOutputDto> {
-    return await this._updateCurriculum.execute(input, token);
+    return this.unitOfWork.write(() => this._updateCurriculum.execute(input, token));
   }
   async addSubjects(
     input: AddSubjectsInputDto,
     token: TokenData
   ): Promise<AddSubjectsOutputDto> {
-    return await this._addSubjects.execute(input, token);
+    return this.unitOfWork.write(() => this._addSubjects.execute(input, token));
   }
   async removeSubjects(
     input: RemoveSubjectsInputDto,
     token: TokenData
   ): Promise<RemoveSubjectsOutputDto> {
-    return await this._removeSubjects.execute(input, token);
+    return this.unitOfWork.write(() => this._removeSubjects.execute(input, token));
   }
 }

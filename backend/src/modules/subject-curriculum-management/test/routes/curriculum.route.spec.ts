@@ -1,3 +1,4 @@
+import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import supertest from 'supertest';
@@ -7,7 +8,7 @@ import { CurriculumRoute } from '../../interface/route/curriculum.route';
 
 describe('CurriculumRoute with ExpressAdapter', () => {
   let http: ExpressAdapter;
-  let app: any;
+  let app: ReturnType<ExpressAdapter['getNativeServer']>;
   let curriculumController: jest.Mocked<CurriculumController>;
   let middleware: AuthUserMiddleware;
 
@@ -40,10 +41,10 @@ describe('CurriculumRoute with ExpressAdapter', () => {
     } as unknown as jest.Mocked<CurriculumController>;
 
     middleware = {
-      handle: jest.fn((_request: any, next: any) => {
+      handle: jest.fn((...[_request, next]: Parameters<AuthUserMiddleware['handle']>) => {
         _request.tokenData = {
           email: 'user@example.com',
-          role: 'administrator',
+          role: RoleUsersEnum.ADMINISTRATOR,
           masterId: 'validId',
         };
         return next();

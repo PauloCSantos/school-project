@@ -68,7 +68,12 @@ export class CurriculumRoute {
   }
 
   private async findAllCurriculums(
-    req: HttpRequest<{}, FindAllCurriculumInputDto, {}, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      FindAllCurriculumInputDto,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { quantity, offset } = req.query;
@@ -86,7 +91,12 @@ export class CurriculumRoute {
   }
 
   private async findCurriculum(
-    req: HttpRequest<FindCurriculumInputDto, {}, {}, {}>
+    req: HttpRequest<
+      FindCurriculumInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -101,7 +111,12 @@ export class CurriculumRoute {
   }
 
   private async createCurriculum(
-    req: HttpRequest<{}, {}, CreateCurriculumInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      CreateCurriculumInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -113,7 +128,12 @@ export class CurriculumRoute {
   }
 
   private async updateCurriculum(
-    req: HttpRequest<{}, {}, UpdateCurriculumInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      UpdateCurriculumInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -125,7 +145,12 @@ export class CurriculumRoute {
   }
 
   private async deleteCurriculum(
-    req: HttpRequest<DeleteCurriculumInputDto, {}, {}, {}>
+    req: HttpRequest<
+      DeleteCurriculumInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -137,7 +162,12 @@ export class CurriculumRoute {
   }
 
   private async addSubjects(
-    req: HttpRequest<{}, {}, AddSubjectsInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      AddSubjectsInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -149,7 +179,12 @@ export class CurriculumRoute {
   }
 
   private async removeSubjects(
-    req: HttpRequest<{}, {}, RemoveSubjectsInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      RemoveSubjectsInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
