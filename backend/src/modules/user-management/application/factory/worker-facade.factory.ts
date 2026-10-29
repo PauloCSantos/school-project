@@ -6,7 +6,7 @@ import FindUserWorker from '../usecases/worker/findUserWorker.usecase';
 import UpdateUserWorker from '../usecases/worker/updateUserWorker.usecase';
 import { EmailAuthValidator } from '../services/email-auth-validator.service';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
-import { UserServiceInterface } from '../../domain/services/user.service';
+import { UserServiceInterface } from '../../application/services/user.service';
 import FindUserWorkerByBaseUser from '../usecases/worker/findUserTeacherByBaseUser.usecase';
 import UserWorkerGateway from '../gateway/worker.gateway';
 

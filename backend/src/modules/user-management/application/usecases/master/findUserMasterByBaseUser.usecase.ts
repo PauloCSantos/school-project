@@ -2,8 +2,8 @@ import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.in
 import { FindUserMasterOutputDto } from '../../../application/dto/master-usecase.dto';
 import UserMasterGateway from '@/modules/user-management/application/gateway/master.gateway';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import { MasterMapper } from '@/modules/user-management/infrastructure/mapper/master.mapper';
-import { UserServiceInterface } from '@/modules/user-management/domain/services/user.service';
+import { MasterMapper } from '@/modules/user-management/application/mapper/master.mapper';
+import { UserServiceInterface } from '@/modules/user-management/application/services/user.service';
 
 export default class FindUserMasterByBaseUser
   implements

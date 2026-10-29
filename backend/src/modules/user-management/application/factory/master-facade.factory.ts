@@ -4,10 +4,10 @@ import FindUserMaster from '../usecases/master/findUserMaster.usecase';
 import UpdateUserMaster from '../usecases/master/updateUserMaster.usecase';
 import { EmailAuthValidator } from '../services/email-auth-validator.service';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
-import { UserServiceInterface } from '../../domain/services/user.service';
+import { UserServiceInterface } from '../../application/services/user.service';
 import FindUserMasterByBaseUser from '../usecases/master/findUserMasterByBaseUser.usecase';
 import UserMasterGateway from '../gateway/master.gateway';
-import { TenantServiceInterface } from '@/modules/authentication-authorization-management/domain/service/tenant.service';
+import { TenantServiceInterface } from '@/modules/user-management/application/services/tenant.service';
 
 export default class MasterFacadeFactory {
   static create(

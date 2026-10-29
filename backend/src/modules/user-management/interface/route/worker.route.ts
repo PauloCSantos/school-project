@@ -72,7 +72,12 @@ export class UserWorkerRoute {
   }
 
   private async findAllUserWorkers(
-    req: HttpRequest<{}, FindAllUserWorkerInputDto, {}, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      FindAllUserWorkerInputDto,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { quantity, offset } = req.query;
@@ -90,7 +95,12 @@ export class UserWorkerRoute {
   }
 
   private async findUserWorker(
-    req: HttpRequest<FindUserWorkerInputDto, {}, {}, {}>
+    req: HttpRequest<
+      FindUserWorkerInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -105,7 +115,12 @@ export class UserWorkerRoute {
   }
 
   private async createUserWorker(
-    req: HttpRequest<{}, {}, CreateUserWorkerInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      CreateUserWorkerInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -117,7 +132,12 @@ export class UserWorkerRoute {
   }
 
   private async updateUserWorker(
-    req: HttpRequest<{}, {}, UpdateUserWorkerInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      UpdateUserWorkerInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -129,7 +149,12 @@ export class UserWorkerRoute {
   }
 
   private async deleteUserWorker(
-    req: HttpRequest<DeleteUserWorkerInputDto, {}, {}, {}>
+    req: HttpRequest<
+      DeleteUserWorkerInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;

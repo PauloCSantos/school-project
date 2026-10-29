@@ -11,7 +11,7 @@ import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import { States } from '@/modules/@shared/type/sharedTypes';
 import Lifecycle from '@/modules/@shared/domain/value-object/state.value-object';
 import { StatesEnum } from '@/modules/@shared/enums/enums';
-import { ValidationError } from '@/modules/@shared/application/errors/validation.error';
+import { ValidationError } from '@/modules/@shared/domain/errors/validation.error';
 
 type TeacherUserProps = {
   id?: string;

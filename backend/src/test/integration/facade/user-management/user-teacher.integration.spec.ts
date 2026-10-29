@@ -42,7 +42,7 @@ import UserGateway from '@/modules/user-management/application/gateway/user.gate
 import {
   UserService,
   UserServiceInterface,
-} from '@/modules/user-management/domain/services/user.service';
+} from '@/modules/user-management/application/services/user.service';
 import MemoryUserRepository from '@/modules/user-management/infrastructure/repositories/memory-repository/user.repository';
 import FindUserTeacherByBaseUser from '@/modules/user-management/application/usecases/teacher/findUserTeacherByBaseUser.usecase';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';

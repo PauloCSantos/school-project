@@ -1,4 +1,4 @@
-import { ValidationError } from '@/modules/@shared/application/errors/validation.error';
+import { ValidationError } from '@/modules/@shared/domain/errors/validation.error';
 import {
   isNotEmpty,
   maxLengthInclusive,

@@ -42,7 +42,7 @@ import UserGateway from '@/modules/user-management/application/gateway/user.gate
 import {
   UserService,
   UserServiceInterface,
-} from '@/modules/user-management/domain/services/user.service';
+} from '@/modules/user-management/application/services/user.service';
 import MemoryUserRepository from '@/modules/user-management/infrastructure/repositories/memory-repository/user.repository';
 import FindUserAdministratorByBaseUser from '@/modules/user-management/application/usecases/administrator/findUserAdministratorByBaseUser.usecase';
 import { UserCreationModeEnum } from '@/modules/user-management/domain/@shared/enums/creation-mode.enum';

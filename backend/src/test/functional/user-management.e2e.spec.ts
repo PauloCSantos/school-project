@@ -49,7 +49,7 @@ import TokenService from '@/modules/authentication-authorization-management/infr
 import AuthUser from '@/modules/authentication-authorization-management/domain/entity/user.entity';
 import { AuthUserService } from '@/modules/authentication-authorization-management/infrastructure/services/user-entity.service';
 import MemoryUserRepository from '@/modules/user-management/infrastructure/repositories/memory-repository/user.repository';
-import { UserService } from '@/modules/user-management/domain/services/user.service';
+import { UserService } from '@/modules/user-management/application/services/user.service';
 import { TenantService } from '@/modules/authentication-authorization-management/domain/service/tenant.service';
 import MemoryTenantRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/tenant.repository';
 import Tenant from '@/modules/authentication-authorization-management/domain/entity/tenant.entity';
@@ -1056,7 +1056,7 @@ describe('User management module end to end test', () => {
 
           const response = await supertest(app).patch(`/user-master`).set(headers).send({
             id,
-           cnpj: '142154654',
+            cnpj: '142154654',
           });
 
           expect(response.status).toBe(422);

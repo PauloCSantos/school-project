@@ -1,3 +1,6 @@
+import { PeopleCredentialCoordinator } from '@/application/coordination/people-credential.coordinator';
+import { IdentityCredentials } from '@/modules/authentication-authorization-management/application/services/identity-credentials.facade';
+import { MemoryPeopleStore } from '@/modules/user-management/infrastructure/repositories/memory-repository/people-store.repository';
 import { PeopleReferencesService } from '@/modules/user-management/application/services/people-references.facade';
 import { MemoryPeopleReferencesRepository } from '@/modules/user-management/infrastructure/repositories/memory-repository/people-references.repository';
 import { MemoryUnitOfWork } from '@/modules/@shared/infraestructure/memory/memory-unit-of-work';
@@ -52,7 +55,7 @@ describe('FEAT-003 HTTP', () => {
     organization: string,
     access: string,
     credentials: MemoryAuthUserRepository,
-    service: PeopleService,
+    service: PeopleCredentialCoordinator,
     database: MemoryDatabase,
     tenants: MemoryTenantRepository;
   beforeEach(async () => {
@@ -62,7 +65,13 @@ describe('FEAT-003 HTTP', () => {
       tokens = new TokenService('people-test-secret');
     tenants = new MemoryTenantRepository([], database);
     credentials = new MemoryAuthUserRepository(passwords, undefined, database);
-    service = new PeopleService(database, credentials, tenants, passwords, tokens);
+    const unitOfWork = new MemoryUnitOfWork(database);
+    service = new PeopleCredentialCoordinator(
+      new PeopleService(new MemoryPeopleStore(database), tenants, unitOfWork),
+      new IdentityCredentials(credentials, passwords),
+      tokens,
+      unitOfWork
+    );
     new PeopleRoute(adapter, service).routes();
     initializeAuthUser(
       adapter,

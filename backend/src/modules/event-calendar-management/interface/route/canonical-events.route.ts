@@ -4,7 +4,8 @@ import {
   HttpRequest,
   HttpResponseData,
 } from '@/modules/@shared/infraestructure/http/http.interface';
-import { PeopleError } from '@/modules/user-management/application/services/people.service';
+import { AppError } from '@/modules/@shared/errors/errors';
+import { mapErrorToHttp } from '@/modules/@shared/infraestructure/http/error.mapper';
 import { EventHttpError, EventsService } from '../../application/services/events.service';
 type Request = HttpRequest<
   Record<string, string>,
@@ -38,14 +39,15 @@ export class CanonicalEventsRoute {
             headers,
           };
         } catch (e) {
-          const known = e instanceof EventHttpError || e instanceof PeopleError;
+          const mapped = e instanceof AppError ? mapErrorToHttp(e) : undefined;
+          const known = e instanceof EventHttpError;
           return {
-            statusCode: known ? e.status : 500,
+            statusCode: mapped?.statusCode ?? (known ? e.status : 500),
             headers,
             body: {
               error: {
-                code: known ? e.code : 'INTERNAL_ERROR',
-                message: known ? e.message : 'Erro interno.',
+                code: mapped?.body.code ?? (known ? e.code : 'INTERNAL_ERROR'),
+                message: mapped?.body.message ?? (known ? e.message : 'Erro interno.'),
                 requestId,
               },
             },

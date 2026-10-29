@@ -8,10 +8,10 @@ import { HttpServer } from '@/modules/@shared/infraestructure/http/http.interfac
 import { RoleUsers } from '@/modules/@shared/type/sharedTypes';
 import { EmailAuthValidatorService } from '@/modules/user-management/application/services/email-auth-validator.service';
 import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
-import { UserService } from '@/modules/user-management/domain/services/user.service';
+import { UserService } from '@/modules/user-management/application/services/user.service';
 import TokenService from '@/modules/authentication-authorization-management/infrastructure/services/token.service';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
-import { TenantServiceInterface } from '@/modules/authentication-authorization-management/domain/service/tenant.service';
+import { TenantServiceInterface } from '@/modules/user-management/application/services/tenant.service';
 import UserMasterGateway from '@/modules/user-management/application/gateway/master.gateway';
 
 export default function initializeUserMaster(

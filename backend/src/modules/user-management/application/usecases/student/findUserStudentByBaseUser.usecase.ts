@@ -2,8 +2,8 @@ import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.in
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FindUserStudentOutputDto } from '../../dto/student-usecase.dto';
 import UserStudentGateway from '../../gateway/student.gateway';
-import { StudentMapper } from '@/modules/user-management/infrastructure/mapper/student.mapper';
-import { UserServiceInterface } from '@/modules/user-management/domain/services/user.service';
+import { StudentMapper } from '@/modules/user-management/application/mapper/student.mapper';
+import { UserServiceInterface } from '@/modules/user-management/application/services/user.service';
 
 export default class FindUserStudentByBaseUser
   implements

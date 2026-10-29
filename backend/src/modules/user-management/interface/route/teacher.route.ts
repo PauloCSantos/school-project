@@ -74,7 +74,12 @@ export class UserTeacherRoute {
   }
 
   private async findAllUserTeachers(
-    req: HttpRequest<{}, FindAllUserTeacherInputDto, {}, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      FindAllUserTeacherInputDto,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { quantity, offset } = req.query;
@@ -92,7 +97,12 @@ export class UserTeacherRoute {
   }
 
   private async createUserTeacher(
-    req: HttpRequest<{}, {}, CreateUserTeacherInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      CreateUserTeacherInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -104,7 +114,12 @@ export class UserTeacherRoute {
   }
 
   private async findUserTeacher(
-    req: HttpRequest<FindUserTeacherInputDto, {}, {}, {}>
+    req: HttpRequest<
+      FindUserTeacherInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -119,7 +134,12 @@ export class UserTeacherRoute {
   }
 
   private async updateUserTeacher(
-    req: HttpRequest<{}, {}, UpdateUserTeacherInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      UpdateUserTeacherInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -131,7 +151,12 @@ export class UserTeacherRoute {
   }
 
   private async deleteUserTeacher(
-    req: HttpRequest<DeleteUserTeacherInputDto, {}, {}, {}>
+    req: HttpRequest<
+      DeleteUserTeacherInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;

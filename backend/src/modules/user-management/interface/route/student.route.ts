@@ -72,7 +72,12 @@ export class UserStudentRoute {
   }
 
   private async findAllUserStudents(
-    req: HttpRequest<{}, FindAllUserStudentInputDto, {}, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      FindAllUserStudentInputDto,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { quantity, offset } = req.query;
@@ -90,7 +95,12 @@ export class UserStudentRoute {
   }
 
   private async findUserStudent(
-    req: HttpRequest<FindUserStudentInputDto, {}, {}, {}>
+    req: HttpRequest<
+      FindUserStudentInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -105,7 +115,12 @@ export class UserStudentRoute {
   }
 
   private async createUserStudent(
-    req: HttpRequest<{}, {}, CreateUserStudentInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      CreateUserStudentInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -117,7 +132,12 @@ export class UserStudentRoute {
   }
 
   private async updateUserStudent(
-    req: HttpRequest<{}, {}, UpdateUserStudentInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      UpdateUserStudentInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -129,7 +149,12 @@ export class UserStudentRoute {
   }
 
   private async deleteUserStudent(
-    req: HttpRequest<DeleteUserStudentInputDto, {}, {}, {}>
+    req: HttpRequest<
+      DeleteUserStudentInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;

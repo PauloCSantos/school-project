@@ -11,7 +11,7 @@ import {
   ModulesNameEnum,
   RoleUsersEnum,
 } from '@/modules/@shared/enums/enums';
-import { UserServiceInterface } from '@/modules/user-management/domain/services/user.service';
+import { UserServiceInterface } from '@/modules/user-management/application/services/user.service';
 import { WorkerAssembler } from '../../assemblers/worker.assembler';
 import { UserNotFoundError } from '../../errors/user-not-found.error';
 

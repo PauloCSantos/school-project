@@ -1,8 +1,8 @@
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
-import { InternalError } from '@/modules/@shared/application/errors/internal.error';
-import UserGateway from '../../application/gateway/user.gateway';
-import { UserBase, UserBaseProps } from '../entity/user.entity';
-import { ValidationError } from '@/modules/@shared/application/errors/validation.error';
+import { InternalError } from '@/modules/@shared/domain/errors/internal.error';
+import UserGateway from '../gateway/user.gateway';
+import { UserBase, UserBaseProps } from '../../domain/entity/user.entity';
+import { ValidationError } from '@/modules/@shared/domain/errors/validation.error';
 
 export interface UserServiceInterface {
   findBaseUsers<T extends { userId: string }>(

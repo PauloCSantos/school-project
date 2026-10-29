@@ -11,9 +11,9 @@ import { EmailAuthValidator } from '../../services/email-auth-validator.service'
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { UserServiceInterface } from '@/modules/user-management/domain/services/user.service';
+import { UserServiceInterface } from '@/modules/user-management/application/services/user.service';
 import { ConflictError } from '@/modules/@shared/application/errors/conflict.error';
-import { TenantServiceInterface } from '@/modules/authentication-authorization-management/domain/service/tenant.service';
+import { TenantServiceInterface } from '@/modules/user-management/application/services/tenant.service';
 
 export default class CreateUserMaster
   implements UseCaseInterface<CreateUserMasterInputDto, CreateUserMasterOutputDto>

@@ -2,8 +2,8 @@ import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.in
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FindUserAdministratorOutputDto } from '../../dto/administrator-usecase.dto';
 import UserAdministratorGateway from '../../gateway/administrator.gateway';
-import { AdministratorMapper } from '@/modules/user-management/infrastructure/mapper/administrator.mapper';
-import { UserServiceInterface } from '@/modules/user-management/domain/services/user.service';
+import { AdministratorMapper } from '@/modules/user-management/application/mapper/administrator.mapper';
+import { UserServiceInterface } from '@/modules/user-management/application/services/user.service';
 
 export default class FindUserAdministratorByBaseUser
   implements

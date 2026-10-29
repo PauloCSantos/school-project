@@ -59,7 +59,12 @@ export class UserMasterRoute {
   }
 
   private async createUserMaster(
-    req: HttpRequest<{}, {}, CreateUserMasterInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      CreateUserMasterInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -71,7 +76,12 @@ export class UserMasterRoute {
   }
 
   private async findUserMaster(
-    req: HttpRequest<FindUserMasterInputDto, {}, {}, {}>
+    req: HttpRequest<
+      FindUserMasterInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -86,7 +96,12 @@ export class UserMasterRoute {
   }
 
   private async updateUserMaster(
-    req: HttpRequest<{}, {}, UpdateUserMasterInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      UpdateUserMasterInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;

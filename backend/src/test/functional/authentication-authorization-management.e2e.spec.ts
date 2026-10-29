@@ -34,7 +34,7 @@ import TeacherFacadeFactory from '@/modules/user-management/application/factory/
 import StudentFacadeFactory from '@/modules/user-management/application/factory/student-facade.factory';
 import WorkerFacadeFactory from '@/modules/user-management/application/factory/worker-facade.factory';
 import { EmailAuthValidatorService } from '@/modules/user-management/application/services/email-auth-validator.service';
-import { UserService } from '@/modules/user-management/domain/services/user.service';
+import { UserService } from '@/modules/user-management/application/services/user.service';
 import MemoryUserRepository from '@/modules/user-management/infrastructure/repositories/memory-repository/user.repository';
 import MemoryUserMasterRepository from '@/modules/user-management/infrastructure/repositories/memory-repository/master.repository';
 import MemoryUserAdministratorRepository from '@/modules/user-management/infrastructure/repositories/memory-repository/administrator.repository';

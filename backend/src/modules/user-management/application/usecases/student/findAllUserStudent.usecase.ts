@@ -7,7 +7,7 @@ import UserStudentGateway from '@/modules/user-management/application/gateway/st
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { UserServiceInterface } from '@/modules/user-management/domain/services/user.service';
+import { UserServiceInterface } from '@/modules/user-management/application/services/user.service';
 import { StudentAssembler } from '../../assemblers/student.assembler';
 
 export default class FindAllUserStudent

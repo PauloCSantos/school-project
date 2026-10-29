@@ -1,6 +1,1 @@
-export interface IFindUserWorkerOutput {
-  id: string;
-  userId: string;
-  salary: { salary: number; currency: 'R$' | '€' | '$' };
-  state: string;
-}
+export * from '../../application/dto/persistence-base-worker.dto';

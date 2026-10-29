@@ -48,3 +48,14 @@ export interface RegistrationOperation {
 }
 
 export type { CreateAuthUserInputDto as RegistrationInput } from '../dto/user-usecase.dto';
+
+/** Maintenance commands used by neutral coordinators, never exposing credentials. */
+export interface IdentityMaintenanceFacade extends IdentityCredentialsFacade {
+  lookup(email: string): Promise<CredentialReference | null>;
+  rename(previousEmail: string, nextEmail: string): Promise<CredentialReference>;
+  changeOwnPassword(
+    actor: { email: string },
+    email: string,
+    password: string
+  ): Promise<void>;
+}

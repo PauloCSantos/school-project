@@ -2,8 +2,8 @@ import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.in
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FindUserTeacherOutputDto } from '../../dto/teacher-usecase.dto';
 import UserTeacherGateway from '../../gateway/teacher.gateway';
-import { TeacherMapper } from '@/modules/user-management/infrastructure/mapper/teacher.mapper';
-import { UserServiceInterface } from '@/modules/user-management/domain/services/user.service';
+import { TeacherMapper } from '@/modules/user-management/application/mapper/teacher.mapper';
+import { UserServiceInterface } from '@/modules/user-management/application/services/user.service';
 
 export default class FindUserTeacherByBaseUser
   implements

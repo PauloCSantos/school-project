@@ -1,5 +1,5 @@
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
-import { PeopleService } from '@/modules/user-management/application/services/people.service';
+import type { PeopleIdentityFacade } from '@/modules/user-management/application/public';
 import { EventsService } from '@/modules/event-calendar-management/application/services/events.service';
 import { CanonicalEventsRoute } from '@/modules/event-calendar-management/interface/route/canonical-events.route';
 import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
@@ -23,7 +23,7 @@ export default function initializeEvent(
   policiesService: PoliciesService,
   _isProd: boolean,
   database?: MemoryDatabase,
-  people?: PeopleService,
+  people?: PeopleIdentityFacade,
   clock?: () => Date
 ): MemoryEventRepository {
   const eventRepository = new MemoryEventRepository(undefined, database);

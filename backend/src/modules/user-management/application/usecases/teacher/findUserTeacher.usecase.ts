@@ -7,7 +7,7 @@ import UserTeacherGateway from '@/modules/user-management/application/gateway/te
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { UserServiceInterface } from '@/modules/user-management/domain/services/user.service';
+import { UserServiceInterface } from '@/modules/user-management/application/services/user.service';
 import { TeacherAssembler } from '../../assemblers/teacher.assembler';
 
 export default class FindUserTeacher

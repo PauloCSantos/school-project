@@ -6,7 +6,7 @@ import FindUserAdministrator from '../usecases/administrator/findUserAdministrat
 import UpdateUserAdministrator from '../usecases/administrator/updateUserAdministrator.usecase';
 import { EmailAuthValidator } from '../services/email-auth-validator.service';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
-import { UserServiceInterface } from '../../domain/services/user.service';
+import { UserServiceInterface } from '../../application/services/user.service';
 import FindUserAdministratorByBaseUser from '../usecases/administrator/findUserAdministratorByBaseUser.usecase';
 import UserAdministratorGateway from '../gateway/administrator.gateway';
 

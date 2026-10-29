@@ -11,7 +11,7 @@ import { HttpServer } from '@/modules/@shared/infraestructure/http/http.interfac
 import { EmailAuthValidatorService } from '@/modules/user-management/application/services/email-auth-validator.service';
 import TokenService from '@/modules/authentication-authorization-management/infrastructure/services/token.service';
 import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
-import { UserService } from '@/modules/user-management/domain/services/user.service';
+import { UserService } from '@/modules/user-management/application/services/user.service';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 import UserTeacherGateway from '@/modules/user-management/application/gateway/teacher.gateway';
 

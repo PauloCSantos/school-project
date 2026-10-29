@@ -2,8 +2,8 @@ import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.in
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FindUserWorkerOutputDto } from '../../dto/worker-usecase.dto';
 import UserWorkerGateway from '../../gateway/worker.gateway';
-import { WorkerMapper } from '@/modules/user-management/infrastructure/mapper/worker.mapper';
-import { UserServiceInterface } from '@/modules/user-management/domain/services/user.service';
+import { WorkerMapper } from '@/modules/user-management/application/mapper/worker.mapper';
+import { UserServiceInterface } from '@/modules/user-management/application/services/user.service';
 
 export default class FindUserWorkerByBaseUser
   implements

@@ -93,7 +93,12 @@ export class UserAdministratorRoute {
   }
 
   private async findAllUserAdministrators(
-    req: HttpRequest<{}, FindAllUserAdministratorInputDto, {}, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      FindAllUserAdministratorInputDto,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { quantity, offset } = req.query;
@@ -111,7 +116,12 @@ export class UserAdministratorRoute {
   }
 
   private async findUserAdministrator(
-    req: HttpRequest<FindUserAdministratorInputDto, {}, {}, {}>
+    req: HttpRequest<
+      FindUserAdministratorInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -129,7 +139,12 @@ export class UserAdministratorRoute {
   }
 
   private async createUserAdministrator(
-    req: HttpRequest<{}, {}, CreateUserAdministratorInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      CreateUserAdministratorInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -144,7 +159,12 @@ export class UserAdministratorRoute {
   }
 
   private async updateUserAdministrator(
-    req: HttpRequest<{}, {}, UpdateUserAdministratorInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      UpdateUserAdministratorInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -159,7 +179,12 @@ export class UserAdministratorRoute {
   }
 
   private async deleteUserAdministrator(
-    req: HttpRequest<DeleteUserAdministratorInputDto, {}, {}, {}>
+    req: HttpRequest<
+      DeleteUserAdministratorInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;

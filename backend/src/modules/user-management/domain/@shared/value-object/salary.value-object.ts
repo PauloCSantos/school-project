@@ -1,5 +1,5 @@
-import { ConflictError } from '@/modules/@shared/application/errors/conflict.error';
-import { ValidationError } from '@/modules/@shared/application/errors/validation.error';
+import { ConflictError } from '@/modules/@shared/domain/errors/conflict.error';
+import { ValidationError } from '@/modules/@shared/domain/errors/validation.error';
 import {
   isNumeric,
   isGreaterZero,

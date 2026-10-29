@@ -6,7 +6,7 @@ import FindUserStudent from '../usecases/student/findUserStudent.usecase';
 import UpdateUserStudent from '../usecases/student/updateUserStudent.usecase';
 import { EmailAuthValidator } from '../services/email-auth-validator.service';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
-import { UserServiceInterface } from '../../domain/services/user.service';
+import { UserServiceInterface } from '../../application/services/user.service';
 import FindUserStudentByBaseUser from '../usecases/student/findUserStudentByBaseUser.usecase';
 import UserStudentGateway from '../gateway/student.gateway';
 

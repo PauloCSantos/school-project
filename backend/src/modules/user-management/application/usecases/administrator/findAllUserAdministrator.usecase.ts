@@ -7,7 +7,7 @@ import UserAdministratorGateway from '@/modules/user-management/application/gate
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { UserServiceInterface } from '@/modules/user-management/domain/services/user.service';
+import { UserServiceInterface } from '@/modules/user-management/application/services/user.service';
 import { AdministratorAssembler } from '../../assemblers/administrator.assembler';
 
 export default class FindAllUserAdministrator

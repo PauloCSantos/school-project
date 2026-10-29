@@ -1,3 +1,4 @@
+import { ErrorKindEnum } from '@/modules/@shared/enums/enums';
 import { AppError } from '@/modules/@shared/errors/errors';
 import { mapErrorToHttp } from '@/modules/@shared/infraestructure/http/error.mapper';
 import { randomUUID } from 'crypto';
@@ -11,9 +12,9 @@ import { RoleUsers } from '@/modules/@shared/type/sharedTypes';
 import {
   Envelope,
   PeopleError,
-  PeopleService,
   ProfileInput,
 } from '../../application/services/people.service';
+import type { PeopleOperations } from '../../application/public';
 
 type Request = HttpRequest<
   Record<string, string>,
@@ -24,7 +25,7 @@ type Request = HttpRequest<
 export class PeopleRoute {
   constructor(
     private readonly server: HttpServer,
-    private readonly people: PeopleService
+    private readonly people: PeopleOperations
   ) {}
   routes(): void {
     const path = '/api/v1';
@@ -36,7 +37,7 @@ export class PeopleRoute {
           r.body,
           r.headers['idempotency-key']
         );
-        return this.response(registration.result, registration.status);
+        return this.response(registration.result, registration.created ? 201 : 200);
       }),
       []
     );
@@ -66,7 +67,7 @@ export class PeopleRoute {
             t,
             r.params.personId,
             r.body,
-            r.headers['if-match']
+            this.expectedVersion(r.headers['if-match'])
           )
         );
       }),
@@ -75,7 +76,11 @@ export class PeopleRoute {
     this.server.delete(
       path + '/people/:personId',
       this.safe(async (r, t) => {
-        await this.people.deactivatePerson(t, r.params.personId, r.headers['if-match']);
+        await this.people.deactivatePerson(
+          t,
+          r.params.personId,
+          this.expectedVersion(r.headers['if-match'])
+        );
         return { statusCode: 204, body: undefined };
       }),
       []
@@ -107,7 +112,7 @@ export class PeopleRoute {
             r.params.role as RoleUsers,
             r.params.profileId,
             r.body,
-            r.headers['if-match']
+            this.expectedVersion(r.headers['if-match'])
           )
         );
       }),
@@ -129,7 +134,7 @@ export class PeopleRoute {
             t,
             r.params.membershipId,
             r.body,
-            r.headers['if-match']
+            this.expectedVersion(r.headers['if-match'])
           )
         );
       }),
@@ -137,11 +142,24 @@ export class PeopleRoute {
     );
     this.legacyRoutes();
   }
+  private expectedVersion(header: unknown): number {
+    if (typeof header !== 'string' || !/^"[1-9][0-9]*"$/.test(header))
+      throw new PeopleError(
+        ErrorKindEnum.BAD_REQUEST,
+        'BAD_REQUEST',
+        'If-Match obrigatório.'
+      );
+    return Number(header.slice(1, -1));
+  }
   private mergePatch(r: Request) {
     if (
       r.headers['content-type']?.split(';')[0].trim() !== 'application/merge-patch+json'
     )
-      throw new PeopleError(400, 'BAD_REQUEST', 'Use application/merge-patch+json.');
+      throw new PeopleError(
+        ErrorKindEnum.BAD_REQUEST,
+        'BAD_REQUEST',
+        'Use application/merge-patch+json.'
+      );
   }
   private response<T>(body: Envelope<T>, statusCode = 200): HttpResponseData {
     return { statusCode, body, headers: { ETag: '"' + body.meta.version + '"' } };
@@ -153,30 +171,20 @@ export class PeopleRoute {
       try {
         const authorization = req.headers.authorization;
         if (!authorization?.startsWith('Bearer '))
-          throw new PeopleError(401, 'UNAUTHORIZED', 'Sessão ausente.');
+          throw new PeopleError(
+            ErrorKindEnum.UNAUTHORIZED,
+            'UNAUTHORIZED',
+            'Sessão ausente.'
+          );
         const raw = authorization.slice(7);
         await this.people.authenticate(raw);
         const response = await handler(req, raw);
         return { ...response, headers: { ...headers, ...response.headers } };
       } catch (error) {
-        const known = error instanceof PeopleError;
-        if (error instanceof AppError) {
-          const mapped = mapErrorToHttp(error);
-          return {
-            statusCode: mapped.statusCode,
-            body: { error: { ...mapped.body, requestId } },
-            headers,
-          };
-        }
+        const mapped = mapErrorToHttp(error);
         return {
-          statusCode: known ? error.status : 500,
-          body: {
-            error: {
-              code: known ? error.code : 'INTERNAL_ERROR',
-              message: known ? error.message : 'Erro interno.',
-              requestId,
-            },
-          },
+          statusCode: mapped.statusCode,
+          body: { error: { ...mapped.body, requestId } },
           headers,
         };
       }
@@ -190,7 +198,11 @@ export class PeopleRoute {
         try {
           const auth = r.headers.authorization;
           if (!auth?.startsWith('Bearer '))
-            throw new PeopleError(401, 'UNAUTHORIZED', 'Sessão ausente.');
+            throw new PeopleError(
+              ErrorKindEnum.UNAUTHORIZED,
+              'UNAUTHORIZED',
+              'Sessão ausente.'
+            );
           return {
             statusCode: 201,
             body: await this.people.completeOwnMaster(auth.slice(7), r.body),
@@ -201,7 +213,7 @@ export class PeopleRoute {
               ? mapErrorToHttp(error)
               : { statusCode: 500, body: { message: 'Erro interno.' } };
           return {
-            statusCode: error instanceof PeopleError ? error.status : mapped.statusCode,
+            statusCode: mapped.statusCode,
             body: {
               message: error instanceof PeopleError ? error.message : mapped.body.message,
             },
@@ -282,7 +294,7 @@ export class PeopleRoute {
             )
           )
             throw new PeopleError(
-              400,
+              ErrorKindEnum.BAD_REQUEST,
               'BAD_REQUEST',
               'Cadastro parcial aceita somente credencial.'
             );
@@ -292,7 +304,7 @@ export class PeopleRoute {
             r.headers['idempotency-key'] ?? randomUUID()
           );
           return {
-            statusCode: registration.status,
+            statusCode: registration.created ? 201 : 200,
             body: { id: registration.result.data.profileId, ...registration.result.data },
           };
         }),
@@ -323,7 +335,7 @@ export class PeopleRoute {
             t,
             profile.personId,
             personPatch,
-            '"' + person.meta.version + '"'
+            person.meta.version
           );
         }
         const patch = this.legacyProfile(b);
@@ -333,7 +345,9 @@ export class PeopleRoute {
               role,
               id,
               patch,
-              r.headers['if-match'] ?? '"' + profile.version + '"'
+              r.headers['if-match'] === undefined
+                ? profile.version
+                : this.expectedVersion(r.headers['if-match'])
             )
           : await this.people.getProfile(t, role, id);
         return { statusCode: 200, body: response.data };
@@ -352,12 +366,17 @@ export class PeopleRoute {
               'role' in m &&
               m.role === role
           );
-          if (!member) throw new PeopleError(404, 'NOT_FOUND', 'Vínculo não encontrado.');
+          if (!member)
+            throw new PeopleError(
+              ErrorKindEnum.NOT_FOUND,
+              'NOT_FOUND',
+              'Vínculo não encontrado.'
+            );
           const result = await this.people.patchMembership(
             t,
             member.id,
             { state: 'inactive', reason: 'Inativação pelo adapter legado.' },
-            '"' + member.version + '"'
+            member.version
           );
           return { statusCode: 200, body: result.data };
         }),
@@ -384,7 +403,7 @@ export class PeopleRoute {
             },
             r.headers['idempotency-key'] ?? randomUUID()
           );
-          return { statusCode: result.status, body: result.result.data };
+          return { statusCode: result.created ? 201 : 200, body: result.result.data };
         }),
         []
       );
@@ -394,12 +413,16 @@ export class PeopleRoute {
   }
   private legacyBody(req: Request): Record<string, unknown> {
     if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body))
-      throw new PeopleError(400, 'BAD_REQUEST', 'Objeto inválido.');
+      throw new PeopleError(ErrorKindEnum.BAD_REQUEST, 'BAD_REQUEST', 'Objeto inválido.');
     return req.body as Record<string, unknown>;
   }
   private allowLegacy(body: Record<string, unknown>, allowed: string[]) {
     if (Object.keys(body).some(k => !allowed.includes(k)))
-      throw new PeopleError(400, 'BAD_REQUEST', 'Campos não permitidos.');
+      throw new PeopleError(
+        ErrorKindEnum.BAD_REQUEST,
+        'BAD_REQUEST',
+        'Campos não permitidos.'
+      );
   }
   private legacyProfile(b: Record<string, unknown>): ProfileInput {
     const profile: Record<string, unknown> = {};
@@ -408,7 +431,11 @@ export class PeopleRoute {
     if (b.academicDegrees !== undefined) profile.academicTitle = b.academicDegrees;
     if (b.salary !== undefined) {
       if (!b.salary || typeof b.salary !== 'object' || Array.isArray(b.salary))
-        throw new PeopleError(400, 'BAD_REQUEST', 'Salário inválido.');
+        throw new PeopleError(
+          ErrorKindEnum.BAD_REQUEST,
+          'BAD_REQUEST',
+          'Salário inválido.'
+        );
       const s = b.salary as Record<string, unknown>;
       this.allowLegacy(s, ['salary', 'currency']);
       profile.salary = {

@@ -8,7 +8,9 @@ export interface PeopleIdentityFacade {
 }
 export class ExistingPeopleIdentityFacade implements PeopleIdentityFacade {
   constructor(
-    private readonly people: Pick<PeopleService, 'resolveAuthenticatedPerson'>
+    private readonly people: {
+      resolveAuthenticatedPerson(accessToken: string): Promise<AuthenticatedPerson>;
+    }
   ) {}
   resolveAuthenticatedPerson(accessToken: string): Promise<AuthenticatedPerson> {
     return this.people.resolveAuthenticatedPerson(accessToken);
@@ -57,3 +59,69 @@ export interface OrganizationMembershipFacade {
   }): Promise<PreparedMembership>;
   publish(prepared: PreparedMembership): Promise<{ organizationId: string }>;
 }
+
+/** Trusted-context commands for neutral application coordination. */
+export type PeopleMaintenanceFacade = Pick<
+  PeopleService,
+  | 'verifyContext'
+  | 'resolveAuthenticatedPerson'
+  | 'register'
+  | 'getPerson'
+  | 'getProfile'
+  | 'getMembership'
+  | 'list'
+  | 'patchPerson'
+  | 'patchProfile'
+  | 'patchMembership'
+  | 'completeOwnMaster'
+  | 'deactivatePerson'
+  | 'deactivateLegacyMembership'
+  | 'credentialTarget'
+  | 'renameIdentity'
+>;
+export type {
+  RegistrationInput,
+  RegistrationView,
+  PersonInput,
+  ProfileInput,
+  Envelope,
+} from '../dto/people.dto';
+export {
+  validateRegistration,
+  validatePerson,
+  PeopleError,
+} from '../services/people.service';
+
+/** HTTP-facing application entry. Session authority is resolved by the neutral coordinator. */
+type ContextCommands = Pick<
+  PeopleMaintenanceFacade,
+  | 'register'
+  | 'getPerson'
+  | 'getProfile'
+  | 'getMembership'
+  | 'list'
+  | 'patchPerson'
+  | 'patchProfile'
+  | 'patchMembership'
+  | 'completeOwnMaster'
+  | 'deactivatePerson'
+  | 'deactivateLegacyMembership'
+  | 'resolveAuthenticatedPerson'
+>;
+export type PeopleOperations = {
+  [K in keyof ContextCommands]: ContextCommands[K] extends (
+    context: TokenData,
+    ...args: infer A
+  ) => infer R
+    ? (
+        accessToken: string,
+        ...args: K extends 'register' ? [value: unknown, key: unknown] : A
+      ) => R
+    : never;
+} & {
+  authenticate(raw: string): Promise<TokenData>;
+  updateLegacyCredential(
+    raw: string,
+    value: unknown
+  ): Promise<{ email: string; role: TokenData['role'] }>;
+};

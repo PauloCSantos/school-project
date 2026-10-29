@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'crypto';
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
-import { PeopleService } from '@/modules/user-management/application/services/people.service';
+import type { PeopleIdentityFacade } from '@/modules/user-management/application/public';
 import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
 import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
 import { FunctionCalled, TokenData } from '@/modules/@shared/type/sharedTypes';
@@ -45,7 +45,7 @@ export class EventsService {
   constructor(
     private readonly database: MemoryDatabase,
     readonly repository: MemoryEventRepository,
-    private readonly people: PeopleService,
+    private readonly people: PeopleIdentityFacade,
     private readonly policies: PoliciesService,
     private readonly clock = () => new Date(),
     private readonly display = new DisplayReferenceService(database)

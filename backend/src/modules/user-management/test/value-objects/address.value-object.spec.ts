@@ -10,7 +10,7 @@ describe('Address unit test', () => {
         avenue: 'Central Avenue',
         state: 'California',
       };
-      //@ts-expect-error
+      //@ts-expect-error Deliberately invalid input verifies runtime validation.
       expect(() => new Address(invalidAddressData)).toThrow(
         'All address fields are mandatory'
       );
@@ -24,7 +24,7 @@ describe('Address unit test', () => {
         avenue: 'Central Avenue',
         state: 'California',
       };
-      //@ts-expect-error
+      //@ts-expect-error Deliberately invalid input verifies runtime validation.
       expect(() => new Address(invalidAddressData)).toThrow(
         'All address fields are mandatory'
       );
@@ -58,7 +58,7 @@ describe('Address unit test', () => {
       expect(() => (address.avenue = updateAddress.avenue)).toThrow(
         'The avenue field was not filled in correctly'
       );
-      //@ts-expect-error
+      //@ts-expect-error Deliberately invalid input verifies runtime validation.
       expect(() => (address.number = updateAddress.number)).toThrow(
         'The number field was not filled in correctly'
       );

@@ -8,8 +8,6 @@ import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 
 describe('UserMasterController unit test', () => {
-  let token: TokenData;
-
   const mockCreateUserMaster = jest.fn(() => {
     return {
       execute: jest.fn().mockResolvedValue(new Id().value),
@@ -52,7 +50,7 @@ describe('UserMasterController unit test', () => {
     } as unknown as UpdateUserMaster;
   });
 
-  token = {
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,

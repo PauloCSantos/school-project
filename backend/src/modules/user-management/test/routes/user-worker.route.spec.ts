@@ -1,3 +1,6 @@
+import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
+import type { Application } from 'express';
+import type { HttpRequest } from '@/modules/@shared/infraestructure/http/http.interface';
 import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import supertest from 'supertest';
@@ -7,7 +10,7 @@ import { UserWorkerRoute } from '../../interface/route/worker.route';
 
 describe('UserWorkerRoute with ExpressAdapter', () => {
   let http: ExpressAdapter;
-  let app: any;
+  let app: Application;
   let userWorkerController: jest.Mocked<UserWorkerController>;
   let middleware: AuthUserMiddleware;
 
@@ -62,10 +65,10 @@ describe('UserWorkerRoute with ExpressAdapter', () => {
     } as unknown as jest.Mocked<UserWorkerController>;
 
     middleware = {
-      handle: jest.fn((_request: any, next: any) => {
+      handle: jest.fn((_request: HttpRequest, next: () => Promise<unknown>) => {
         _request.tokenData = {
           email: 'user@example.com',
-          role: 'administrator',
+          role: RoleUsersEnum.ADMINISTRATOR,
           masterId: 'validId',
         };
         return next();

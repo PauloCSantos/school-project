@@ -1,3 +1,6 @@
+import { PeopleCredentialCoordinator } from '@/application/coordination/people-credential.coordinator';
+import { IdentityCredentials } from '@/modules/authentication-authorization-management/application/services/identity-credentials.facade';
+import { MemoryPeopleStore } from '@/modules/user-management/infrastructure/repositories/memory-repository/people-store.repository';
 import { PeopleReferencesService } from '@/modules/user-management/application/services/people-references.facade';
 import { MemoryPeopleReferencesRepository } from '@/modules/user-management/infrastructure/repositories/memory-repository/people-references.repository';
 import {
@@ -10,7 +13,6 @@ import { MemorySessionRepository } from '@/modules/authentication-authorization-
 import { ExistingPeopleIdentityFacade } from '@/modules/user-management/application/public';
 import { MemoryUnitOfWork } from '@/modules/@shared/infraestructure/memory/memory-unit-of-work';
 import { allowedSessionOrigins } from './config/http';
-import { DisplayReferenceService } from '@/modules/@shared/application/services/display-reference.service';
 import initializeAcademicView from './setups/academic-view/academic-view.setup';
 import MemoryNoteRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/note.repository';
 import MemoryAttendanceRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/attendance.repository';
@@ -44,7 +46,7 @@ import tokenInstance from './config/token-service.instance';
 import { AuthUserService } from '@/modules/authentication-authorization-management/infrastructure/services/user-entity.service';
 import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
 import MemoryUserRepository from '@/modules/user-management/infrastructure/repositories/memory-repository/user.repository';
-import { UserService } from '@/modules/user-management/domain/services/user.service';
+import { UserService } from '@/modules/user-management/application/services/user.service';
 import MemoryAuthUserRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/user.repository';
 import { EmailAuthValidatorService } from '@/modules/user-management/application/services/email-auth-validator.service';
 import MemoryUserAdministratorRepository from '@/modules/user-management/infrastructure/repositories/memory-repository/administrator.repository';
@@ -57,7 +59,7 @@ import AdministratorFacadeFactory from '@/modules/user-management/application/fa
 import TeacherFacadeFactory from '@/modules/user-management/application/factory/teacher-facade.factory';
 import StudentFacadeFactory from '@/modules/user-management/application/factory/student-facade.factory';
 import WorkerFacadeFactory from '@/modules/user-management/application/factory/worker-facade.factory';
-import { TenantService } from '@/modules/authentication-authorization-management/domain/service/tenant.service';
+import { TenantService } from '@/modules/user-management/application/services/tenant.service';
 import MemoryTenantRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/tenant.repository';
 
 export function createApplication(options: { clock?: () => Date } = {}) {
@@ -81,7 +83,14 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     undefined,
     database
   );
-  const emailValidatorService = new EmailAuthValidatorService(authUserRepository);
+  const peopleStore = new MemoryPeopleStore(database);
+  const identityCredentials = new IdentityCredentials(
+    authUserRepository,
+    authUserService
+  );
+  const emailValidatorService = new EmailAuthValidatorService({
+    verify: async email => Boolean(peopleStore.identity(email.trim().toLowerCase())),
+  });
 
   const userMasterRepository = new MemoryUserMasterRepository(undefined, database);
   const userAdministratorRepository = new MemoryUserAdministratorRepository(
@@ -142,14 +151,11 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     userService
   );
 
-  const displayReferences = new DisplayReferenceService(database);
-  const people = new PeopleService(
-    database,
-    authUserRepository,
-    tenantRepository,
-    authUserService,
+  const people = new PeopleCredentialCoordinator(
+    new PeopleService(peopleStore, tenantRepository, unitOfWork),
+    identityCredentials,
     tokenService,
-    displayReferences
+    unitOfWork
   );
   new PeopleRoute(expressHttp, people).routes();
   initializeUserMaster(
