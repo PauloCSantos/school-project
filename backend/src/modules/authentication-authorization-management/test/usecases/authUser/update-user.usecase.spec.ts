@@ -1,3 +1,4 @@
+import Tenant from '@/modules/authentication-authorization-management/domain/entity/tenant.entity';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import UpdateAuthUser from '@/modules/authentication-authorization-management/application/usecases/authUser/update-user.usecase';
 import AuthUser from '@/modules/authentication-authorization-management/domain/entity/user.entity';
@@ -130,13 +131,13 @@ describe('UpdateAuthUser Use Case', () => {
       renameUserEmail: jest.fn(),
       changeTenantUserRole: jest.fn(),
     };
-    tenantService.getTenant.mockResolvedValueOnce(tenantStub as any);
+    tenantService.getTenant.mockResolvedValueOnce(tenantStub as unknown as Tenant);
 
     authUserRepository.update.mockResolvedValueOnce({
       email: partialUpdate.email!,
       role: partialUpdate.role!,
-    } as any);
-    tenantRepository.update.mockResolvedValueOnce(undefined as any);
+    } as unknown as AuthUser);
+    tenantRepository.update.mockResolvedValueOnce(undefined);
 
     const result = await usecase.execute(
       { email: existingUser.email, authUserDataToUpdate: partialUpdate },
@@ -181,13 +182,13 @@ describe('UpdateAuthUser Use Case', () => {
       renameUserEmail: jest.fn(),
       changeTenantUserRole: jest.fn(),
     };
-    tenantService.getTenant.mockResolvedValueOnce(tenantStub as any);
+    tenantService.getTenant.mockResolvedValueOnce(tenantStub as unknown as Tenant);
 
     authUserRepository.update.mockResolvedValueOnce({
       email: existingUser.email,
       role: RoleUsersEnum.MASTER,
-    } as any);
-    tenantRepository.update.mockResolvedValueOnce(undefined as any);
+    } as unknown as AuthUser);
+    tenantRepository.update.mockResolvedValueOnce(undefined);
 
     const result = await usecase.execute(
       { email: existingUser.email, authUserDataToUpdate: partialUpdate },
@@ -214,7 +215,7 @@ describe('UpdateAuthUser Use Case', () => {
       renameUserEmail: jest.fn(),
       changeTenantUserRole: jest.fn(),
     };
-    tenantService.getTenant.mockResolvedValueOnce(tenantStub as any);
+    tenantService.getTenant.mockResolvedValueOnce(tenantStub as unknown as Tenant);
     authUserRepository.update.mockRejectedValueOnce(new Error('Update failure'));
 
     await expect(

@@ -1,3 +1,4 @@
+import type { PeopleReferencesFacade } from '@/modules/user-management/application/public';
 import type { RegistrationOperation } from '../public';
 import AuthUserFacade from '../facade/facade/user.facade';
 import CreateAuthUser from '../usecases/authUser/create-user.usecase';
@@ -28,7 +29,8 @@ export default class AuthUserFacadeFactory {
     tenantService: TenantServiceInterface,
     tokenService: TokenServiceInterface,
     policiesService: PoliciesServiceInterface,
-    registration: RegistrationOperation
+    registration: RegistrationOperation,
+    people: PeopleReferencesFacade
   ): AuthUserFacade {
     const createAuthUser = new CreateAuthUser(registration);
     const deleteAuthUser = new DeleteAuthUser(authUserRepository, policiesService);
@@ -44,7 +46,7 @@ export default class AuthUserFacadeFactory {
       authUserRepository,
       authUserService,
       tokenService,
-      tenantService
+      people
     );
 
     const facade = new AuthUserFacade({

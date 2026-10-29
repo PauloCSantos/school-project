@@ -1,3 +1,5 @@
+import type { PeopleReferencesFacade } from '@/modules/user-management/application/public';
+import type { SessionPorts } from '@/modules/authentication-authorization-management/application/ports/contextual-session.ports';
 import { OnboardingCoordinator } from '@/application/coordination/onboarding.coordinator';
 import { IdentityCredentials } from '@/modules/authentication-authorization-management/application/services/identity-credentials.facade';
 import {
@@ -44,15 +46,21 @@ export default function initializeAuthUser(
   teacherFacade: TeacherFacadeInterface,
   studentFacade: StudentFacadeInterface,
   workerFacade: WorkerFacadeInterface,
-  _isProd: boolean
+  _isProd: boolean,
+  people: PeopleReferencesFacade,
+  sessionPorts: SessionPorts,
+  allowedOrigins: readonly string[]
 ): void {
-  const sessions = new ContextualSessionService(
-    authUserRepository,
-    tenantRepository,
-    tokenService.signingSecret
+  const sessions = new ContextualSessionService(people, sessionPorts);
+  tenantRepository.onMembershipChange?.((organizationId, email, role) =>
+    sessions.invalidate(organizationId, email, role as RoleUsers | undefined)
   );
-  sessions.bind(tokenService);
-  new SessionRoute(express, sessions).routes();
+  tokenService.configureSessions({
+    validate: token => sessions.validateAccess(token),
+    issue: async (user, organizationId, role) =>
+      (await sessions.createFor(user.email, organizationId, role)).response.accessToken,
+  });
+  new SessionRoute(express, sessions, allowedOrigins).routes();
   const createAuthUser = new CreateAuthUser(
     new OnboardingCoordinator(
       new IdentityCredentials(authUserRepository, authUserService),
@@ -73,7 +81,7 @@ export default function initializeAuthUser(
     authUserRepository,
     authUserService,
     tokenService,
-    tenantService
+    people
   );
   const checkRegistration = new CheckRegistration(
     masterFacade,
@@ -112,7 +120,7 @@ export default function initializeAuthUser(
     authUserController,
     express,
     authUserMiddleware,
-    new CredentialAuthorizationService(tenantRepository, policiesService)
+    new CredentialAuthorizationService(people, policiesService)
   );
   authUserRoute.routes();
 }

@@ -18,9 +18,6 @@ export default class TokenService implements TokenServiceInterface {
   configureSessions(service: NonNullable<TokenService['contextual']>): void {
     this.contextual = service;
   }
-  get signingSecret(): string {
-    return this.secretKey;
-  }
 
   /**
    * Creates an instance of TokenService.

@@ -1,3 +1,7 @@
+import { PeopleReferencesService } from '@/modules/user-management/application/services/people-references.facade';
+import { MemoryPeopleReferencesRepository } from '@/modules/user-management/infrastructure/repositories/memory-repository/people-references.repository';
+import { MemoryUnitOfWork } from '@/modules/@shared/infraestructure/memory/memory-unit-of-work';
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import { UserCreationModeEnum } from '@/modules/user-management/domain/@shared/enums/creation-mode.enum';
 import { ICreateUserInput } from '@/modules/user-management/application/dto/base-user.dto';
 import { composeRegistration } from '@/test/support/onboarding';
@@ -181,8 +185,13 @@ describe('Authentication authorization management module end to end test', () =>
   let app: ReturnType<ExpressAdapter['getNativeServer']>;
 
   beforeEach(() => {
+    const database = new MemoryDatabase();
+    const peopleReferences = new PeopleReferencesService(
+      new MemoryPeopleReferencesRepository(database),
+      new MemoryUnitOfWork(database)
+    );
     authUserRepository = new MemoryAuthUserRepository(authUserService);
-    tenantRepository = new MemoryTenantRepository();
+    tenantRepository = new MemoryTenantRepository([], database);
     tenantService = new TenantService(tenantRepository);
     policiesService = new PoliciesService();
 
@@ -273,7 +282,7 @@ describe('Authentication authorization management module end to end test', () =>
       authUserRepository,
       authUserService,
       tokenService,
-      tenantService
+      peopleReferences
     );
     const checkRegistration = new CheckRegistration(
       masterFacade,
@@ -318,7 +327,7 @@ describe('Authentication authorization management module end to end test', () =>
       authUserController,
       expressHttp,
       authUserMiddlewareAuthUser,
-      new CredentialAuthorizationService(tenantRepository, policiesService)
+      new CredentialAuthorizationService(peopleReferences, policiesService)
     );
     authUserRoute.routes();
     app = expressHttp.getNativeServer();

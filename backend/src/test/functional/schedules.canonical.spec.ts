@@ -311,7 +311,11 @@ describe('FEAT-006 canonical schedules through app.ts', () => {
       const foreignPerson = randomUUID();
       a.database
         .collection('people', () => new Map())
-        .set(foreignPerson, { name: { fullName: 'Nome externo' } });
+        .set(foreignPerson, {
+          id: foreignPerson,
+          email: 'foreign-person@example.test',
+          name: { fullName: 'Nome externo' },
+        });
       a.database
         .collection('studentProfiles', () => new Map())
         .set(foreign.body.masterId, new Map([[linkedId, { userId: foreignPerson }]]));

@@ -1,3 +1,7 @@
+import { PeopleReferencesService } from '@/modules/user-management/application/services/people-references.facade';
+import { MemoryPeopleReferencesRepository } from '@/modules/user-management/infrastructure/repositories/memory-repository/people-references.repository';
+import { MemoryUnitOfWork } from '@/modules/@shared/infraestructure/memory/memory-unit-of-work';
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import { composeRegistration } from '@/test/support/onboarding';
 import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
@@ -10,6 +14,11 @@ import TokenService from '@/modules/authentication-authorization-management/infr
 import { AuthUserService } from '@/modules/authentication-authorization-management/infrastructure/services/user-entity.service';
 
 describe('AuthUser facade integration test', () => {
+  let database = new MemoryDatabase();
+  let peopleReferences = new PeopleReferencesService(
+    new MemoryPeopleReferencesRepository(database),
+    new MemoryUnitOfWork(database)
+  );
   let authUserService = new AuthUserService();
   let authUserRepository = new MemoryAuthUserRepository(authUserService);
   let tenantRepository = new MemoryTenantRepository();
@@ -42,9 +51,14 @@ describe('AuthUser facade integration test', () => {
   };
 
   beforeEach(() => {
+    database = new MemoryDatabase();
+    peopleReferences = new PeopleReferencesService(
+      new MemoryPeopleReferencesRepository(database),
+      new MemoryUnitOfWork(database)
+    );
     authUserService = new AuthUserService();
     authUserRepository = new MemoryAuthUserRepository(authUserService);
-    tenantRepository = new MemoryTenantRepository();
+    tenantRepository = new MemoryTenantRepository([], database);
     tenantService = new TenantService(tenantRepository);
     tokenService = new TokenService('secretKey');
     policiesService = new PoliciesService();
@@ -64,7 +78,8 @@ describe('AuthUser facade integration test', () => {
         authUserService,
         tenantService,
         policiesService
-      )
+      ),
+      peopleReferences
     );
     const result = await facade.createTenant({
       email: 'teste3@teste.com.br',
@@ -90,7 +105,8 @@ describe('AuthUser facade integration test', () => {
         authUserService,
         tenantService,
         policiesService
-      )
+      ),
+      peopleReferences
     );
     const result = await facade.create(input, token);
 
@@ -110,7 +126,8 @@ describe('AuthUser facade integration test', () => {
         authUserService,
         tenantService,
         policiesService
-      )
+      ),
+      peopleReferences
     );
     const result = await facade.create(input, token);
     const AuthUser = await facade.find(result, token);
@@ -130,7 +147,8 @@ describe('AuthUser facade integration test', () => {
         authUserService,
         tenantService,
         policiesService
-      )
+      ),
+      peopleReferences
     );
     await facade.create(input, token);
     const response = await facade.create(input2, token);
@@ -153,7 +171,8 @@ describe('AuthUser facade integration test', () => {
         authUserService,
         tenantService,
         policiesService
-      )
+      ),
+      peopleReferences
     );
     const response = await facade.create(input, token);
 

@@ -160,7 +160,7 @@ describe('CheckRegistration Use Case', () => {
   });
 
   it('should throw InternalError for invalid role', async () => {
-    //@ts-expect-error
+    // @ts-expect-error Deliberately invalid role exercises the runtime refusal.
     const token = {
       id: 'user-id-123',
       email: 'user@test.com',

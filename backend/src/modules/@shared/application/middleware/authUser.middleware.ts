@@ -1,4 +1,4 @@
-import TokenServiceInterface from '../../../authentication-authorization-management/infrastructure/services/token.service';
+import type TokenServiceInterface from '../../../authentication-authorization-management/domain/service/interface/token-service.interface';
 import { isNotEmpty } from '../../utils/validations';
 import {
   HttpRequest,
@@ -69,6 +69,7 @@ export default class AuthUserMiddleware implements HttpMiddleware<any, any, any,
       email: decoded.email,
       role: decoded.role as RoleUsers,
       masterId: decoded.masterId,
+      sessionId: decoded.sessionId,
     };
     return next();
   }

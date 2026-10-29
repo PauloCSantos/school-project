@@ -1,3 +1,4 @@
+import type AuthUser from '@/modules/authentication-authorization-management/domain/entity/user.entity';
 import AddRole from '@/modules/authentication-authorization-management/application/usecases/authUser/add-role.usecase';
 import AuthUserGateway from '@/modules/authentication-authorization-management/application/gateway/user.gateway';
 import TenantGateway from '@/modules/authentication-authorization-management/application/gateway/tenant.gateway';
@@ -73,7 +74,7 @@ describe('AddRole Use Case', () => {
 
   it('should verify policies and add role to tenant', async () => {
     policiesService.verifyPolicies.mockResolvedValueOnce();
-    repository.find.mockResolvedValueOnce({ email: input.email } as any);
+    repository.find.mockResolvedValueOnce({ email: input.email } as AuthUser);
 
     const tenantMock = {
       id: 'tenant-123',

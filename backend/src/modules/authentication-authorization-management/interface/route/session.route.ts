@@ -1,8 +1,7 @@
 import { randomUUID } from 'crypto';
-import {
-  ContextualSessionService,
-  SessionError,
-} from '../../application/services/contextual-session.service';
+import { ContextualSessionService } from '../../application/services/contextual-session.service';
+import { SessionError } from '../../application/errors/session.error';
+import { mapErrorToHttp } from '@/modules/@shared/infraestructure/http/error.mapper';
 import {
   HttpServer,
   HttpRequest,
@@ -13,16 +12,12 @@ import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 import { validEmail, validId } from '@/modules/@shared/utils/validations';
 export const REFRESH_COOKIE = '__Host-school_refresh';
 const cookiePath = '/';
-export const sessionOrigins = () =>
-  (process.env.SESSION_ALLOWED_ORIGINS ?? 'http://localhost:4200,http://localhost:3000')
-    .split(',')
-    .map(x => x.trim())
-    .filter(Boolean);
 
 export class SessionRoute {
   constructor(
     private readonly server: HttpServer,
-    private readonly service: ContextualSessionService
+    private readonly service: ContextualSessionService,
+    private readonly allowedOrigins: readonly string[]
   ) {}
   routes(): void {
     const path = '/api/v1/auth';
@@ -69,7 +64,7 @@ export class SessionRoute {
           .map(v => v.trim())
           .find(v => v.startsWith(REFRESH_COOKIE + '='))
           ?.slice(REFRESH_COOKIE.length + 1);
-        if (!raw) throw new SessionError(401, 'Refresh ausente.');
+        if (!raw) throw new SessionError('UNAUTHORIZED', 'Refresh ausente.');
         const result = await this.service.refresh(raw);
         return {
           statusCode: 200,
@@ -88,7 +83,7 @@ export class SessionRoute {
         this.origin(req);
         const authorization = String(req.headers.authorization ?? '');
         if (!authorization.startsWith('Bearer '))
-          throw new SessionError(401, 'Sessão ausente.');
+          throw new SessionError('UNAUTHORIZED', 'Sessão ausente.');
         await this.service.revoke(authorization.slice(7));
         return {
           statusCode: 204,
@@ -106,21 +101,21 @@ export class SessionRoute {
     return `${REFRESH_COOKIE}=${value}; Path=${cookiePath}; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Lax`;
   }
   private origin(req: HttpRequest) {
-    if (!sessionOrigins().includes(String(req.headers.origin ?? '')))
-      throw new SessionError(403, 'Origem não autorizada.');
+    if (!this.allowedOrigins.includes(String(req.headers.origin ?? '')))
+      throw new SessionError('FORBIDDEN', 'Origem não autorizada.');
   }
-  private validate(body: any, context: boolean) {
+  private validate(input: unknown, context: boolean) {
+    if (!input || typeof input !== 'object' || Array.isArray(input))
+      throw new SessionError('BAD_REQUEST', 'Pedido inválido.');
+    const body = input as Record<string, unknown>;
     const allowed = context
       ? ['email', 'password', 'organizationId', 'role']
       : ['email', 'password'];
     if (
-      !body ||
-      typeof body !== 'object' ||
-      Array.isArray(body) ||
       Object.keys(body).some(k => !allowed.includes(k)) ||
       allowed.some(k => body[k] === undefined)
     )
-      throw new SessionError(400, 'Pedido inválido.');
+      throw new SessionError('BAD_REQUEST', 'Pedido inválido.');
     if (
       typeof body.email !== 'string' ||
       body.email.length > 254 ||
@@ -129,13 +124,14 @@ export class SessionRoute {
       body.password.length < 8 ||
       body.password.length > 128
     )
-      throw new SessionError(400, 'E-mail ou senha inválidos.');
+      throw new SessionError('BAD_REQUEST', 'E-mail ou senha inválidos.');
     if (
       context &&
-      (!validId(body.organizationId) ||
+      (typeof body.organizationId !== 'string' ||
+        !validId(body.organizationId) ||
         !Object.values(RoleUsersEnum).includes(body.role as RoleUsers))
     )
-      throw new SessionError(400, 'Contexto inválido.');
+      throw new SessionError('BAD_REQUEST', 'Contexto inválido.');
   }
   private safe(handler: (req: HttpRequest) => Promise<HttpResponseData>) {
     return async (req: HttpRequest): Promise<HttpResponseData> => {
@@ -147,7 +143,8 @@ export class SessionRoute {
           headers: { ...response.headers, 'X-Request-Id': requestId },
         };
       } catch (e) {
-        const status = e instanceof SessionError ? e.status : 500;
+        const failure = mapErrorToHttp(e);
+        const status = failure.statusCode;
         return {
           statusCode: status,
           body: {

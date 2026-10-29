@@ -1,3 +1,7 @@
+import { PeopleReferencesService } from '@/modules/user-management/application/services/people-references.facade';
+import { MemoryPeopleReferencesRepository } from '@/modules/user-management/infrastructure/repositories/memory-repository/people-references.repository';
+import { MemoryUnitOfWork } from '@/modules/@shared/infraestructure/memory/memory-unit-of-work';
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import { composeRegistration } from '@/test/support/onboarding';
 import { RoleUsers, TokenData } from '@/modules/@shared/type/sharedTypes';
 
@@ -147,9 +151,14 @@ describe('User Worker facade integration test', () => {
   }
 
   beforeEach(() => {
+    const database = new MemoryDatabase();
+    const peopleReferences = new PeopleReferencesService(
+      new MemoryPeopleReferencesRepository(database),
+      new MemoryUnitOfWork(database)
+    );
     authUserService = new AuthUserService();
     authUserRepository = new MemoryAuthUserRepository(authUserService);
-    tenantRepository = new MemoryTenantRepository();
+    tenantRepository = new MemoryTenantRepository([], database);
     workerRepository = new MemoryWorkerRepository();
     userRepository = new MemoryUserRepository();
 
@@ -179,7 +188,7 @@ describe('User Worker facade integration test', () => {
       authUserRepository,
       authUserService,
       tokenService,
-      tenantService
+      peopleReferences
     );
 
     policiesService = new PoliciesService();

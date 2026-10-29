@@ -9,7 +9,7 @@ import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 import { InternalError } from '@/modules/@shared/application/errors/internal.error';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 
-export default class CheckRegistration implements UseCaseInterface<TokenData, Boolean> {
+export default class CheckRegistration implements UseCaseInterface<TokenData, boolean> {
   constructor(
     private readonly masterFacade: MasterFacadeInterface,
     private readonly administratorFacade: AdministratorFacadeInterface,
@@ -18,7 +18,7 @@ export default class CheckRegistration implements UseCaseInterface<TokenData, Bo
     private readonly workerFacade: WorkerFacadeInterface
   ) {}
 
-  async execute(token: TokenData): Promise<Boolean> {
+  async execute(token: TokenData): Promise<boolean> {
     toRoleType(token.role);
     switch (token.role) {
       case RoleUsersEnum.MASTER:

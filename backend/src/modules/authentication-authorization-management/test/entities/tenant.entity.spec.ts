@@ -86,23 +86,23 @@ describe('Tenant entity', () => {
     it('should throw if oldEmail or newEmail is empty or not a string', () => {
       expect(() => tenant.renameUserEmail('', newEmail)).toThrow('Invalid email value');
       expect(() => tenant.renameUserEmail(oldEmail, '')).toThrow('Invalid email value');
-      expect(() => (tenant.renameUserEmail as any)(123, newEmail)).toThrow(
+      expect(() => tenant.renameUserEmail(123 as unknown as string, newEmail)).toThrow(
         'Invalid email value'
       );
-      expect(() => (tenant.renameUserEmail as any)(oldEmail, true)).toThrow(
+      expect(() => tenant.renameUserEmail(oldEmail, true as unknown as string)).toThrow(
         'Invalid email value'
       );
     });
 
     it('should throw an error when cnpj is not a string in constructor', () => {
-      //@ts-expect-error
+      // @ts-expect-error Deliberately invalid CNPJ type exercises runtime validation.
       expect(() => new Tenant({ id: tenantId, cnpj: 123 })).toThrow('Invalid CNPJ');
     });
 
     it('should throw an error when cnpj is not a string in setter', () => {
       const tenant = new Tenant({ id: tenantId, cnpj: validCnpj });
       expect(() => {
-        //@ts-expect-error
+        // @ts-expect-error Deliberately invalid CNPJ type exercises runtime validation.
         tenant.cnpj = 123;
       }).toThrow('Invalid CNPJ');
     });

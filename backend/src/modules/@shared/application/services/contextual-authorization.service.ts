@@ -1,11 +1,8 @@
-import TenantGateway from '@/modules/authentication-authorization-management/application/gateway/tenant.gateway';
+import type { PeopleReferencesFacade } from '@/modules/user-management/application/public';
 import { TokenData, ModulesName, FunctionCalled } from '../../type/sharedTypes';
 import { AppError } from '../../errors/errors';
 import { ErrorKindEnum } from '../../enums/enums';
 import { AcessDeniedError } from '../errors/access-denied.error';
-import UserGateway from '@/modules/user-management/application/gateway/user.gateway';
-import TeacherGateway from '@/modules/user-management/application/gateway/teacher.gateway';
-import StudentGateway from '@/modules/user-management/application/gateway/student.gateway';
 type Resource = { id: { value: string }; [field: string]: any };
 type Gateway = {
   find(tenant: string, id: string): Promise<any>;
@@ -20,15 +17,10 @@ const profileModules = new Set([
 ]);
 const scopedModules = new Set(['lesson', 'schedule', 'evaluation', 'note', 'attendance']);
 
-/** Resource authorization stays at the application boundary and resolves relations from shared gateways. */
+/** Resource authorization stays at the application boundary and resolves People references through the public facade. */
 export class ContextualAuthorizationService {
   private readonly resources = new Map<string, Gateway>();
-  constructor(
-    private readonly users: UserGateway,
-    private readonly teachers: TeacherGateway,
-    private readonly students: StudentGateway,
-    private readonly tenants?: TenantGateway
-  ) {}
+  constructor(private readonly people: PeopleReferencesFacade) {}
   register(module: string, gateway: Gateway): void {
     this.resources.set(module, gateway);
   }
@@ -37,40 +29,28 @@ export class ContextualAuthorizationService {
   }
   private async find(module: string, token: TokenData, id: string): Promise<Resource> {
     if (typeof id !== 'string') return this.notFound();
+    if (profileModules.has(module)) {
+      const participant = await this.people.participant(
+        token,
+        id,
+        module as TokenData['role']
+      );
+      return {
+        id: { value: participant.profileId },
+        userId: participant.personId,
+        isActive: true,
+        isPending: false,
+      };
+    }
     const repo = this.resources.get(module);
     if (!repo) throw new Error('Resource gateway not configured');
     const resource = await repo.find(token.masterId, id);
     if (!resource || resource.isActive === false || resource.isPending)
       return this.notFound();
-    if (this.tenants && ['teacher', 'student'].includes(module)) {
-      const user = await this.users.find(resource.userId);
-      const tenant = await this.tenants.find(token.masterId);
-      const eligible =
-        user &&
-        (tenant?.tenantUserRolesMap.get(user.email) ?? []).some(
-          m => m.role === module && m.isActive && !m.isPending
-        );
-      if (!eligible) return this.notFound();
-    }
     return resource;
   }
   private async identity(token: TokenData): Promise<string> {
-    const user = await this.users.findByEmail(token.email);
-    if (
-      !user ||
-      ('isActive' in user && user.isActive === false) ||
-      ('isPending' in user && user.isPending)
-    )
-      return this.notFound();
-    const profile =
-      token.role === 'teacher'
-        ? await this.teachers.findByBaseUserId(token.masterId, user.id.value)
-        : token.role === 'student'
-          ? await this.students.findByBaseUserId(token.masterId, user.id.value)
-          : null;
-    if (!profile || profile.isActive === false || profile.isPending)
-      return this.notFound();
-    return profile.id.value;
+    return (await this.people.ownParticipant(token)).profileId;
   }
   private async lesson(module: string, resource: any, token: TokenData): Promise<any> {
     if (module === 'lesson') return resource;
@@ -112,8 +92,8 @@ export class ContextualAuthorizationService {
       if (String(module) !== String(token.role) || !['find', 'update'].includes(action))
         throw new AcessDeniedError('Perfil fora da identidade autorizada.');
       const profile = await this.find(module, token, input.id);
-      const user = await this.users.findByEmail(token.email);
-      if (!user || profile.userId !== user.id.value) return this.notFound();
+      if (profile.id.value !== (await this.people.ownParticipant(token)).profileId)
+        return this.notFound();
       if (input.email !== undefined && input.email !== token.email)
         throw new AcessDeniedError('Identidade não pode ser substituída.');
       return;

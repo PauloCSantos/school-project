@@ -1,3 +1,13 @@
+import { PeopleReferencesService } from '@/modules/user-management/application/services/people-references.facade';
+import { MemoryPeopleReferencesRepository } from '@/modules/user-management/infrastructure/repositories/memory-repository/people-references.repository';
+import { MemoryUnitOfWork } from '@/modules/@shared/infraestructure/memory/memory-unit-of-work';
+import {
+  CryptoSessionSecrets,
+  JwtSessionTokens,
+  RepositorySessionCredentials,
+  SystemSessionClock,
+} from '@/modules/authentication-authorization-management/infrastructure/services/session-crypto.service';
+import { MemorySessionRepository } from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/session.repository';
 import request from 'supertest';
 import { randomUUID } from 'crypto';
 import { ExpressAdapter } from '@/modules/@shared/infraestructure/http/express.adapter';
@@ -67,7 +77,23 @@ describe('FEAT-003 HTTP', () => {
       {} as never,
       {} as never,
       {} as never,
-      false
+      false,
+      new PeopleReferencesService(
+        new MemoryPeopleReferencesRepository(database),
+        new MemoryUnitOfWork(database)
+      ),
+      (() => {
+        const clock = new SystemSessionClock();
+        const secrets = new CryptoSessionSecrets();
+        return {
+          clock,
+          secrets,
+          tokens: new JwtSessionTokens('people-test-secret', clock),
+          credentials: new RepositorySessionCredentials(credentials, secrets),
+          repository: new MemorySessionRepository(),
+        };
+      })(),
+      [origin]
     );
     app = adapter.getNativeServer();
     const registered = await request(app).post('/registerTenant').send({

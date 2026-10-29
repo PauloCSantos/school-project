@@ -306,7 +306,11 @@ describe('FEAT-007 canonical records through app.ts', () => {
       const foreignPerson = randomUUID();
       a.database
         .collection('people', () => new Map())
-        .set(foreignPerson, { name: { fullName: 'Nome externo' } });
+        .set(foreignPerson, {
+          id: foreignPerson,
+          email: 'foreign-person@example.test',
+          name: { fullName: 'Nome externo' },
+        });
       for (const [role, id] of [
         ['teacher', teacherId],
         ['student', studentId],

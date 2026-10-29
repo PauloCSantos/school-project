@@ -1,3 +1,12 @@
+import { PeopleReferencesService } from '@/modules/user-management/application/services/people-references.facade';
+import { MemoryPeopleReferencesRepository } from '@/modules/user-management/infrastructure/repositories/memory-repository/people-references.repository';
+import {
+  CryptoSessionSecrets,
+  JwtSessionTokens,
+  RepositorySessionCredentials,
+  SystemSessionClock,
+} from '@/modules/authentication-authorization-management/infrastructure/services/session-crypto.service';
+import { MemorySessionRepository } from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/session.repository';
 import { ExistingPeopleIdentityFacade } from '@/modules/user-management/application/public';
 import { MemoryUnitOfWork } from '@/modules/@shared/infraestructure/memory/memory-unit-of-work';
 import { allowedSessionOrigins } from './config/http';
@@ -84,12 +93,11 @@ export function createApplication(options: { clock?: () => Date } = {}) {
   const userWorkerRepository = new MemoryUserWorkerRepository(undefined, database);
 
   const tenantRepository = new MemoryTenantRepository([], database);
-  const resourceAuthorization = new ContextualAuthorizationService(
-    userRepository,
-    userTeacherRepository,
-    userStudentRepository,
-    tenantRepository
+  const peopleReferences = new PeopleReferencesService(
+    new MemoryPeopleReferencesRepository(database),
+    unitOfWork
   );
+  const resourceAuthorization = new ContextualAuthorizationService(peopleReferences);
   policiesService.configureResources(resourceAuthorization);
   for (const [module, gateway] of Object.entries({
     student: userStudentRepository,
@@ -295,6 +303,8 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     userTeacherRepository,
     tenantRepository
   );
+  const sessionClock = new SystemSessionClock();
+  const sessionSecrets = new CryptoSessionSecrets();
   initializeAuthUser(
     expressHttp,
     tokenService,
@@ -308,7 +318,16 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     teacherFacade,
     studentFacade,
     workerFacade,
-    isProd
+    isProd,
+    peopleReferences,
+    {
+      clock: sessionClock,
+      secrets: sessionSecrets,
+      credentials: new RepositorySessionCredentials(authUserRepository, sessionSecrets),
+      tokens: new JwtSessionTokens(appCfg.jwt.secret, sessionClock),
+      repository: new MemorySessionRepository(),
+    },
+    allowedSessionOrigins()
   );
 
   return {

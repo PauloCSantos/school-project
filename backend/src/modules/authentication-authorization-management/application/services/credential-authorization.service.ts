@@ -1,4 +1,4 @@
-import TenantGateway from '../gateway/tenant.gateway';
+import type { PeopleReferencesFacade } from '@/modules/user-management/application/public';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { FunctionCalled, RoleUsers, TokenData } from '@/modules/@shared/type/sharedTypes';
 import { ModulesNameEnum, RoleUsersEnum } from '@/modules/@shared/enums/enums';
@@ -8,7 +8,7 @@ import { AcessDeniedError } from '@/modules/@shared/application/errors/access-de
 /** Resolves legacy credential targets from server-side memberships before access. */
 export class CredentialAuthorizationService {
   constructor(
-    private readonly tenants: TenantGateway,
+    private readonly people: PeopleReferencesFacade,
     private readonly policies: PoliciesServiceInterface
   ) {}
 
@@ -18,8 +18,9 @@ export class CredentialAuthorizationService {
     token: TokenData,
     requestedRole?: RoleUsers
   ): Promise<void> {
-    const tenant = await this.tenants.find(token.masterId);
-    const roles = tenant?.tenantUserRolesMap.get(email) ?? [];
+    const roles = (await this.people.membershipOptions({ email })).filter(
+      member => member.organizationId === token.masterId
+    );
     if (!roles.length) throw new AuthUserNotFoundError();
 
     // A credential may have multiple roles; a supplied role cannot hide master.

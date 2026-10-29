@@ -1,12 +1,12 @@
+import { PeopleReferencesService } from '@/modules/user-management/application/services/people-references.facade';
+import { MemoryPeopleReferencesRepository } from '@/modules/user-management/infrastructure/repositories/memory-repository/people-references.repository';
+import { MemoryUnitOfWork } from '@/modules/@shared/infraestructure/memory/memory-unit-of-work';
 import { randomUUID } from 'crypto';
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
 import { ContextualAuthorizationService } from '@/modules/@shared/application/services/contextual-authorization.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
-import UserGateway from '@/modules/user-management/application/gateway/user.gateway';
-import TeacherGateway from '@/modules/user-management/application/gateway/teacher.gateway';
-import StudentGateway from '@/modules/user-management/application/gateway/student.gateway';
 import Lesson from '@/modules/schedule-lesson-management/domain/entity/lesson.entity';
 import Evaluation from '@/modules/evaluation-note-attendance-management/domain/entity/evaluation.entity';
 import MemoryLessonRepository from '@/modules/schedule-lesson-management/infrastructure/repositories/memory-repository/lesson.repository';
@@ -44,10 +44,39 @@ describe('D-030 unit of publication and read isolation', () => {
     };
     teacher = randomUUID();
     nextTeacher = randomUUID();
+    database
+      .collection('tenants', () => new Map())
+      .set(token.masterId, { id: token.masterId });
+    const masterPerson = randomUUID();
+    database
+      .collection('personIdentities', () => new Map())
+      .set(token.email, masterPerson);
+    database
+      .collection('tenantMemberships', () => new Map())
+      .set(
+        token.masterId,
+        new Map([
+          [0, { email: token.email, role: 'master', state: 'active' }],
+          [1, { email: 'teacher@example.test', role: 'teacher', state: 'active' }],
+          [2, { email: 'next@example.test', role: 'teacher', state: 'active' }],
+        ])
+      );
+    const identities = database.collection('personIdentities', () => new Map());
+    identities.set('teacher@example.test', teacher);
+    identities.set('next@example.test', nextTeacher);
+    database
+      .collection('teacherProfiles', () => new Map())
+      .set(
+        token.masterId,
+        new Map(
+          [teacher, nextTeacher].map(id => [id, { id, userId: id, state: 'active' }])
+        )
+      );
     const authorization = new ContextualAuthorizationService(
-      {} as UserGateway,
-      {} as TeacherGateway,
-      {} as StudentGateway
+      new PeopleReferencesService(
+        new MemoryPeopleReferencesRepository(database),
+        new MemoryUnitOfWork(database)
+      )
     );
     authorization.register('lesson', lessons);
     authorization.register('evaluation', evaluations);

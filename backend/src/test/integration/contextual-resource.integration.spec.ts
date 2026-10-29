@@ -1,3 +1,7 @@
+import { PeopleReferencesService } from '@/modules/user-management/application/services/people-references.facade';
+import { MemoryPeopleReferencesRepository } from '@/modules/user-management/infrastructure/repositories/memory-repository/people-references.repository';
+import { MemoryUnitOfWork } from '@/modules/@shared/infraestructure/memory/memory-unit-of-work';
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 import { ContextualAuthorizationService } from '@/modules/@shared/application/services/contextual-authorization.service';
 import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
@@ -43,28 +47,71 @@ describe('FEAT-002 contextual resource integration', () => {
     masterId: tenant,
   };
   beforeEach(() => {
-    const users: any = {
-      findByEmail: jest.fn(async (email: string) => ({
-        id: { value: email },
-        isActive: true,
-        isPending: false,
-      })),
-    };
-    const teachers: any = {
-      findByBaseUserId: jest.fn(async () => ({
-        id: { value: teacherId },
-        isActive: true,
-        isPending: false,
-      })),
-    };
-    const students: any = {
-      findByBaseUserId: jest.fn(async () => ({
-        id: { value: studentId },
-        isActive: true,
-        isPending: false,
-      })),
-    };
-    scope = new ContextualAuthorizationService(users, teachers, students);
+    const database = new MemoryDatabase();
+    const teacherPerson = new Id().value,
+      studentPerson = new Id().value,
+      otherTeacherPerson = new Id().value,
+      otherStudentPerson = new Id().value;
+    database.collection('tenants', () => new Map()).set(tenant, { id: tenant });
+    database
+      .collection('personIdentities', () => new Map())
+      .set(teacher.email, teacherPerson);
+    database
+      .collection('personIdentities', () => new Map())
+      .set(student.email, studentPerson);
+    database
+      .collection('personIdentities', () => new Map())
+      .set('other-teacher@example.test', otherTeacherPerson);
+    database
+      .collection('personIdentities', () => new Map())
+      .set('other-student@example.test', otherStudentPerson);
+    database
+      .collection('tenantMemberships', () => new Map())
+      .set(
+        tenant,
+        new Map([
+          [0, { email: teacher.email, role: teacher.role, state: 'active' }],
+          [1, { email: student.email, role: student.role, state: 'active' }],
+          [
+            2,
+            { email: 'other-teacher@example.test', role: teacher.role, state: 'active' },
+          ],
+          [
+            3,
+            { email: 'other-student@example.test', role: student.role, state: 'active' },
+          ],
+        ])
+      );
+    database
+      .collection('teacherProfiles', () => new Map())
+      .set(
+        tenant,
+        new Map([
+          [teacherId, { id: teacherId, userId: teacherPerson, state: 'active' }],
+          [
+            otherTeacher,
+            { id: otherTeacher, userId: otherTeacherPerson, state: 'active' },
+          ],
+        ])
+      );
+    database
+      .collection('studentProfiles', () => new Map())
+      .set(
+        tenant,
+        new Map([
+          [studentId, { id: studentId, userId: studentPerson, state: 'active' }],
+          [
+            otherStudent,
+            { id: otherStudent, userId: otherStudentPerson, state: 'active' },
+          ],
+        ])
+      );
+    scope = new ContextualAuthorizationService(
+      new PeopleReferencesService(
+        new MemoryPeopleReferencesRepository(database),
+        new MemoryUnitOfWork(database)
+      )
+    );
     policy = new PoliciesService();
     policy.configureResources(scope);
     repo = new MemoryLessonRepository();
