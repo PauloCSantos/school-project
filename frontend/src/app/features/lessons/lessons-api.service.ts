@@ -2,7 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { EMPTY, expand, reduce } from 'rxjs';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
-import { DisplayReference } from '../users/data-access/people-api.service';
+import { DisplayReference } from '../users';
 export type LessonEvaluation = { id: string; teacher: string; lesson: string; version?: number };
 export type MeetingWrite = { weekday: string; startTime: string };
 export type Meeting = MeetingWrite & { id: string };

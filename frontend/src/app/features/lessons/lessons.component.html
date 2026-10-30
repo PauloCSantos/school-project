@@ -1,8 +1,9 @@
 <header class="top">
   <div>
-    <span class="context-pill"
-      >{{ auth.context()?.organizationId }} · {{ auth.context()?.role }}</span
-    >
+    <app-context-badge
+      [organization]="auth.context()?.organizationId ?? ''"
+      [role]="auth.context()?.role ?? ''"
+    />
     <h2>Aulas e participantes</h2>
     <p class="muted">Organize professores, alunos e encontros de cada aula.</p>
   </div>
@@ -14,32 +15,38 @@
   </div>
 </header>
 @if (!allowed()) {
-  <p class="banner error" role="alert">Seu papel não permite consultar aulas.</p>
+  <app-state-banner state="denied" message="Seu papel não permite consultar aulas." />
 } @else {
   @if (pending() && !open()) {
-    <div class="banner" role="status">
-      Existe uma operação pendente de confirmação.<button (click)="resume()">
-        Retomar operação
-      </button>
-    </div>
+    <app-state-banner
+      state="unknown"
+      message="Existe uma operação pendente de confirmação."
+      recoveryLabel="Retomar operação"
+      (recoveryRequested)="resume()"
+    />
   }
   @if (error()) {
-    <p class="banner error" role="alert">
-      {{ error() }}<button (click)="load()">Tentar consulta novamente</button>
-    </p>
+    <app-state-banner
+      state="error"
+      [message]="error()"
+      recoveryLabel="Tentar consulta novamente"
+      (recoveryRequested)="load()"
+    />
   }
-  @if (loading()) {
-    <p class="banner" role="status">Carregando aulas e referências pertinentes…</p>
-  }
-  <div class="toolbar">
+  <app-list-filter (clearRequested)="searchControl.reset()">
     <label class="field"
-      >Buscar por nome ou ID<input [(ngModel)]="search" placeholder="Buscar aula"
+      >Buscar por nome ou ID<input [formControl]="searchControl" placeholder="Buscar aula"
     /></label>
-  </div>
-  <section class="card">
-    <div class="list-head">
+  </app-list-filter>
+  <app-record-list
+    label="Aulas"
+    [state]="
+      loading() ? 'loading' : error() ? 'error' : visibleLessons().length ? 'ready' : 'empty'
+    "
+  >
+    <div listHeader class="list-head">
       <h3>
-        Aulas <small>({{ visibleLessons.length }})</small>
+        Aulas <small>({{ visibleLessons().length }})</small>
       </h3>
       @if (writer()) {
         <button class="primary" (click)="begin('create')" [disabled]="loading() || !!pending()">
@@ -47,10 +54,16 @@
         </button>
       }
     </div>
-    @if (!loading() && !visibleLessons.length) {
-      <p class="muted">Nenhuma aula encontrada neste recorte.</p>
-    }
-    @for (item of visibleLessons; track item.id) {
+    <p listState class="muted">
+      {{
+        loading()
+          ? 'Carregando aulas e referências pertinentes…'
+          : error()
+            ? 'Não foi possível consultar as aulas.'
+            : 'Nenhuma aula encontrada neste recorte.'
+      }}
+    </p>
+    @for (item of visibleLessons(); track item.id) {
       <article class="item">
         <div>
           <strong>{{ item.name }}</strong>
@@ -73,285 +86,246 @@
             <p class="muted">{{ item.studentIds.length }} aluno(s)</p>
           }
         </div>
-        @let actions = availableActions(item);
-        @if (actions.length === 1) {
-          <div class="row"><button type="button" (click)="runAction(actions[0].mode, item)"
-            [attr.aria-label]="actions[0].label + ': ' + actionLabel(item)"
-            [disabled]="loading() || modalLoading() || !!pending()">{{ actions[0].label }}</button></div>
-        } @else if (actions.length > 1) {
-          <div class="row">
-            <button type="button" class="actions-trigger" [attr.popovertarget]="'lesson-actions-' + item.id"
-              [attr.aria-controls]="'lesson-actions-' + item.id" aria-haspopup="menu"
-              [attr.aria-expanded]="openActions() === item.id" [attr.aria-label]="'Ações para ' + actionLabel(item)"
-              [disabled]="loading() || modalLoading() || !!pending()">⋯</button>
-            <div popover="auto" class="actions-menu" role="menu" [id]="'lesson-actions-' + item.id"
-              [attr.aria-label]="'Ações para ' + actionLabel(item)" (toggle)="actionsToggle(item.id, $event)"
-              (keydown)="actionsKeydown($event)">
-              @for (action of actions; track action.mode) {
-                <button type="button" role="menuitem" [attr.autofocus]="$first ? '' : null"
-                  [class.danger]="action.mode === 'deactivate'" (click)="runAction(action.mode, item)">{{ action.label }}</button>
-              }
-            </div>
-          </div>
-        }
+        <app-record-actions
+          [identity]="'lesson-actions-' + item.id"
+          [recordLabel]="actionLabel(item)"
+          [actions]="availableActions(item)"
+          (actionSelected)="runAction($event, item)"
+        />
       </article>
     }
-  </section>
+  </app-record-list>
 }
 @if (open()) {
-  <div class="modal-back">
-    <section
-      class="modal"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="lesson-title"
-      aria-describedby="lesson-context"
-      (keydown)="trap($event)"
-    >
-      <div class="modal-heading">
-        <h3 id="lesson-title">
-          {{
-            mode === 'create'
-              ? 'Criar aula'
-              : mode === 'edit'
-                ? 'Editar aula'
-                : mode === 'relations'
-                  ? 'Alunos e encontros'
-                  : 'Desativar aula'
-          }}
-        </h3>
-        <button (click)="close()">Fechar</button>
-      </div>
-      <p id="lesson-context" class="muted">
-        {{ record?.name || 'Nova aula' }} · {{ record?.id || 'Organização atual' }}
-      </p>
-      @if (modalLoading()) {
-        <p class="banner" role="status">Consultando aula vigente…</p>
-      }
-      @if (message()) {
-        <p
-          class="banner"
-          [class.error]="state() === 'unknown' || state() === 'conflict'"
-          [class.success]="state() === 'success'"
-          role="status"
-          aria-live="polite"
-        >
-          {{ message() }}
-        </p>
-      }
-      @if (mode === 'create' || mode === 'edit') {
-        <form #editor (submit)="$event.preventDefault(); submit(editor)">
-          <fieldset [disabled]="locked()">
-            <div class="grid">
-              <label class="field"
-                >Nome da aula<input
-                  name="name"
-                  [(ngModel)]="draft.name"
-                  required
-                  maxlength="160" /></label
-              ><label class="field"
-                >Disciplina<select name="subject" [(ngModel)]="draft.subjectId" required>
-                  <option value="">Selecione uma disciplina</option>
-                  @for (item of subjects(); track item.id) {
-                    @if (item.state === 'active' || item.id === record?.subjectId) {
-                      <option [value]="item.id">{{ item.name }} · {{ item.id }}</option>
-                    }
-                  }
-                </select></label
-              ><label class="field"
-                >Professor pertinente<select
-                  name="teacher"
-                  [(ngModel)]="draft.teacherId"
-                  required
-                  [disabled]="!manager()"
-                >
-                  <option value="">Selecione um professor</option>
-                  @for (item of eligible('teacher'); track item.id) {
-                    <option [value]="item.id">{{ name(item.id) }} · {{ item.id }}</option>
-                  }
-                </select>
-                @if (!manager()) {
-                  <small
-                    >Responsável: {{ draft.teacherId ? name(draft.teacherId) : 'Perfil próprio indisponível' }}. A criação
-                    mantém sua própria atuação.</small
-                  >
-                }
-              </label>
-            </div>
-            @if (mode === 'create') {
-              <fieldset class="selection">
-                <legend>Alunos (múltipla seleção)</legend>
-                <div class="options">
-                  @for (id of studentOptions(); track id) {
-                    <label
-                      ><input
-                        type="checkbox"
-                        [checked]="selected.includes(id)"
-                        (change)="toggle(id, $any($event.target).checked)"
-                      /><span
-                        >{{ name(id) }}<small>{{ id }}</small></span
-                      ></label
-                    >
-                  } @empty {
-                    <p>Nenhum aluno disponível no recorte autorizado.</p>
-                  }
-                </div>
-                <p>{{ selected.length }} selecionado(s)</p>
-              </fieldset>
-              <fieldset class="selection">
-                <legend>Encontros da aula</legend>
-                <ul class="relations">
-                  @for (meeting of meetings; track $index) {
-                    <li>
-                      <span>{{ day(meeting.weekday) }} {{ meeting.startTime }}</span
-                      ><button type="button" (click)="removeDraftMeeting($index)">
-                        Remover
-                        <span class="sr-only"
-                          >{{ day(meeting.weekday) }} {{ meeting.startTime }}</span
-                        >
-                      </button>
-                    </li>
-                  } @empty {
-                    <li>Nenhum encontro no rascunho.</li>
-                  }
-                </ul>
-                <div class="grid">
-                  <label class="field"
-                    >Dia da semana<select name="weekday" [(ngModel)]="meetingDraft.weekday">
-                      <option value="">Selecione um dia</option>
-                      @for (day of days; track day.id) {
-                        <option [value]="day.id">{{ day.name }}</option>
-                      }
-                    </select></label
-                  ><label class="field"
-                    >Horário inicial<input
-                      name="time"
-                      type="time"
-                      [(ngModel)]="meetingDraft.startTime"
-                  /></label>
-                </div>
-                <button type="button" (click)="addDraftMeeting()">Adicionar encontro</button>
-              </fieldset>
-            }
-            <div class="grid">
-              <label class="field"
-                >Duração em minutos<input
-                  name="duration"
-                  type="number"
-                  min="1"
-                  max="1440"
-                  step="1"
-                  required
-                  [(ngModel)]="draft.durationMinutes" /></label
-              ><label class="field"
-                >Semestre<select name="semester" required [(ngModel)]="draft.semester">
-                  <option value="">Selecione o semestre</option>
-                  <option value="1">1º semestre</option>
-                  <option value="2">2º semestre</option>
-                </select></label
-              >
-            </div>
-          </fieldset>
-          <div class="actions">
-            <button type="button" (click)="close()">Cancelar</button
-            ><button
-              type="submit"
-              class="primary"
-              [disabled]="locked() || (mode === 'edit' && !record)"
-            >
-              {{ mode === 'create' ? 'Criar' : 'Salvar alterações' }}
-            </button>
-          </div>
-        </form>
-      }
-      @if (mode === 'relations' && record) {
+  <app-record-modal
+    identity="lesson-editor"
+    [opened]="true"
+    [title]="title()"
+    [context]="modalContext()"
+    [variant]="mode === 'deactivate' ? 'confirmation' : mode === 'create' ? 'create' : 'edit'"
+    [state]="presentation()"
+    [message]="modalLoading() ? 'Consultando aula vigente…' : message()"
+    [tone]="state() === 'success' ? 'success' : undefined"
+    (closeRequested)="close()"
+  >
+    @if (mode === 'create' || mode === 'edit') {
+      <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
         <fieldset [disabled]="locked()">
-          <h4>Alunos participantes</h4>
-          <ul class="relations">
-            @for (id of record.studentIds; track id) {
-              <li>
-                <span
-                  >{{ name(id) }}<small>{{ id }}</small></span
-                ><button (click)="student(id, false)">
-                  Remover aluno <span class="sr-only">{{ name(id) }} · {{ id }}</span>
-                </button>
-              </li>
-            } @empty {
-              <li>Nenhum aluno associado.</li>
-            }
-          </ul>
-          <label class="field"
-            >Adicionar aluno<select [(ngModel)]="studentId">
-              <option value="">Selecione um aluno</option>
-              @for (id of studentOptions(); track id) {
-                @if (!record.studentIds.includes(id)) {
-                  <option [value]="id">{{ name(id) }} · {{ id }}</option>
-                }
-              }
-            </select></label
-          ><button (click)="student(studentId, true)" [disabled]="!studentId || locked()">
-            Associar aluno
-          </button>
-          <h4>Encontros da aula</h4>
-          <ul class="relations">
-            @for (meeting of record.meetings; track meeting.id) {
-              <li>
-                <span
-                  >{{ day(meeting.weekday) }} {{ meeting.startTime
-                  }}<small>{{ meeting.id }}</small></span
-                ><button (click)="removeMeeting(meeting.id)">
-                  Remover encontro
-                  <span class="sr-only">{{ day(meeting.weekday) }} {{ meeting.startTime }}</span>
-                </button>
-              </li>
-            } @empty {
-              <li>Nenhum encontro associado.</li>
-            }
-          </ul>
           <div class="grid">
             <label class="field"
-              >Dia da semana<select [(ngModel)]="meetingDraft.weekday">
-                <option value="">Selecione um dia</option>
-                @for (day of days; track day.id) {
-                  <option [value]="day.id">{{ day.name }}</option>
+              >Nome da aula<input
+                name="name"
+                data-modal-initial-focus
+                [formControl]="form.controls.name"
+                required
+                maxlength="160" /></label
+            ><label class="field"
+              >Disciplina<select name="subject" [formControl]="form.controls.subjectId" required>
+                <option value="">Selecione uma disciplina</option>
+                @for (item of subjects(); track item.id) {
+                  @if (item.state === 'active' || item.id === record?.subjectId) {
+                    <option [value]="item.id">{{ item.name }} · {{ item.id }}</option>
+                  }
                 }
               </select></label
             ><label class="field"
-              >Horário inicial<input type="time" [(ngModel)]="meetingDraft.startTime"
-            /></label>
+              >Professor pertinente<select
+                name="teacher"
+                [formControl]="form.controls.teacherId"
+                required
+                [attr.aria-readonly]="!manager()"
+              >
+                <option value="">Selecione um professor</option>
+                @for (item of eligible('teacher'); track item.id) {
+                  <option [value]="item.id">{{ name(item.id) }} · {{ item.id }}</option>
+                }
+              </select>
+              @if (!manager()) {
+                <small
+                  >Responsável:
+                  {{
+                    form.controls.teacherId.value
+                      ? name(form.controls.teacherId.value)
+                      : 'Perfil próprio indisponível'
+                  }}. A criação mantém sua própria atuação.</small
+                >
+              }
+            </label>
           </div>
-          <button (click)="addDraftMeeting()">Adicionar encontro</button>
+          @if (mode === 'create') {
+            <fieldset class="selection">
+              <legend>Alunos (múltipla seleção)</legend>
+              <div class="options">
+                @for (id of studentOptions(); track id) {
+                  <label
+                    ><input
+                      type="checkbox"
+                      [checked]="selected.includes(id)"
+                      (change)="toggle(id, $event)"
+                    /><span
+                      >{{ name(id) }}<small>{{ id }}</small></span
+                    ></label
+                  >
+                } @empty {
+                  <p>Nenhum aluno disponível no recorte autorizado.</p>
+                }
+              </div>
+              <p>{{ selected.length }} selecionado(s)</p>
+            </fieldset>
+            <fieldset class="selection">
+              <legend>Encontros da aula</legend>
+              <ul class="relations">
+                @for (meeting of meetings; track $index) {
+                  <li>
+                    <span>{{ day(meeting.weekday) }} {{ meeting.startTime }}</span
+                    ><button type="button" (click)="removeDraftMeeting($index)">
+                      Remover
+                      <span class="sr-only"
+                        >{{ day(meeting.weekday) }} {{ meeting.startTime }}</span
+                      >
+                    </button>
+                  </li>
+                } @empty {
+                  <li>Nenhum encontro no rascunho.</li>
+                }
+              </ul>
+              <div class="grid">
+                <label class="field"
+                  >Dia da semana<select name="weekday" [formControl]="meetingForm.controls.weekday">
+                    <option value="">Selecione um dia</option>
+                    @for (day of days; track day.id) {
+                      <option [value]="day.id">{{ day.name }}</option>
+                    }
+                  </select></label
+                ><label class="field"
+                  >Horário inicial<input
+                    name="time"
+                    type="time"
+                    [formControl]="meetingForm.controls.startTime"
+                /></label>
+              </div>
+              <button type="button" (click)="addDraftMeeting()">Adicionar encontro</button>
+            </fieldset>
+          }
+          <div class="grid">
+            <label class="field"
+              >Duração em minutos<input
+                name="duration"
+                type="number"
+                min="1"
+                max="1440"
+                step="1"
+                required
+                [formControl]="form.controls.durationMinutes" /></label
+            ><label class="field"
+              >Semestre<select name="semester" required [formControl]="form.controls.semester">
+                <option value="">Selecione o semestre</option>
+                <option value="1">1º semestre</option>
+                <option value="2">2º semestre</option>
+              </select></label
+            >
+          </div>
         </fieldset>
-      }
-      @if (mode === 'deactivate') {
-        <p>A desativação preserva os registros acadêmicos e as relações existentes.</p>
         <div class="actions">
-          <button data-cancel-action (click)="close()">Cancelar</button
-          ><button class="danger" (click)="deactivate()" [disabled]="locked() || !record">
-            Confirmar desativação
+          <button type="button" (click)="close()">Cancelar</button
+          ><button
+            type="submit"
+            class="primary"
+            [disabled]="locked() || (mode === 'edit' && !record)"
+          >
+            {{ mode === 'create' ? 'Criar' : 'Salvar alterações' }}
           </button>
         </div>
-      }
-      @if (state() === 'verified' && pending()?.record) {
-        <p class="banner">
-          Base vigente: {{ pending()?.record?.name }} · Versão {{ pending()?.record?.version }} ·
-          Professor {{ displayName(pending()?.record?.teacher) }} · {{ pending()?.record?.teacherId }}
-        </p>
-      }
-      @if (
-        pending() && (state() === 'unknown' || state() === 'conflict' || state() === 'verified')
-      ) {
-        <div class="actions">
-          <button (click)="check()">Consultar situação vigente</button>
-          @if (state() === 'verified') {
-            <button (click)="review()">
-              {{
-                pending()?.mode === 'create' ? 'Retomar criação com segurança' : 'Revisar operação'
-              }}
-            </button>
+      </form>
+    }
+    @if (mode === 'relations' && record) {
+      <fieldset [disabled]="locked()">
+        <h4>Alunos participantes</h4>
+        <ul class="relations">
+          @for (id of record.studentIds; track id) {
+            <li>
+              <span
+                >{{ name(id) }}<small>{{ id }}</small></span
+              ><button (click)="student(id, false)">
+                Remover aluno <span class="sr-only">{{ name(id) }} · {{ id }}</span>
+              </button>
+            </li>
+          } @empty {
+            <li>Nenhum aluno associado.</li>
           }
+        </ul>
+        <label class="field"
+          >Adicionar aluno<select [formControl]="studentControl">
+            <option value="">Selecione um aluno</option>
+            @for (id of studentOptions(); track id) {
+              @if (!record.studentIds.includes(id)) {
+                <option [value]="id">{{ name(id) }} · {{ id }}</option>
+              }
+            }
+          </select></label
+        ><button
+          (click)="student(studentControl.value, true)"
+          [disabled]="!studentControl.value || locked()"
+        >
+          Associar aluno
+        </button>
+        <h4>Encontros da aula</h4>
+        <ul class="relations">
+          @for (meeting of record.meetings; track meeting.id) {
+            <li>
+              <span
+                >{{ day(meeting.weekday) }} {{ meeting.startTime
+                }}<small>{{ meeting.id }}</small></span
+              ><button (click)="removeMeeting(meeting.id)">
+                Remover encontro
+                <span class="sr-only">{{ day(meeting.weekday) }} {{ meeting.startTime }}</span>
+              </button>
+            </li>
+          } @empty {
+            <li>Nenhum encontro associado.</li>
+          }
+        </ul>
+        <div class="grid">
+          <label class="field"
+            >Dia da semana<select [formControl]="meetingForm.controls.weekday">
+              <option value="">Selecione um dia</option>
+              @for (day of days; track day.id) {
+                <option [value]="day.id">{{ day.name }}</option>
+              }
+            </select></label
+          ><label class="field"
+            >Horário inicial<input type="time" [formControl]="meetingForm.controls.startTime"
+          /></label>
         </div>
-      }
-    </section>
-  </div>
+        <button (click)="addDraftMeeting()">Adicionar encontro</button>
+      </fieldset>
+    }
+    @if (mode === 'deactivate') {
+      <p>A desativação preserva os registros acadêmicos e as relações existentes.</p>
+      <div class="actions">
+        <button data-modal-cancel (click)="close()">Cancelar</button
+        ><button class="danger" (click)="deactivate()" [disabled]="locked() || !record">
+          Confirmar desativação
+        </button>
+      </div>
+    }
+    @if (state() === 'verified' && pending()?.record) {
+      <p class="muted">
+        Base vigente: {{ pending()?.record?.name }} · Versão {{ pending()?.record?.version }} ·
+        Professor {{ displayName(pending()?.record?.teacher) }} · {{ pending()?.record?.teacherId }}
+      </p>
+    }
+    @if (pending() && (state() === 'unknown' || state() === 'conflict' || state() === 'verified')) {
+      <div class="actions">
+        <button (click)="check()">Consultar situação vigente</button>
+        @if (state() === 'verified') {
+          <button (click)="review()">
+            {{
+              pending()?.mode === 'create' ? 'Retomar criação com segurança' : 'Revisar operação'
+            }}
+          </button>
+        }
+      </div>
+    }
+  </app-record-modal>
 }

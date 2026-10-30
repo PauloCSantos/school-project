@@ -11,8 +11,8 @@ import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
 import { Router } from '@angular/router';
 import { LessonsComponent } from './lessons.component';
 import { Lesson, LessonsApi, Envelope } from './lessons-api.service';
-import { AcademicApi, Subject } from '../academic-structure/academic-api.service';
-import { PeopleApi, Profile, Membership } from '../users/data-access/people-api.service';
+import { AcademicApi, Subject } from '../academic-structure';
+import { PeopleApi, Profile, Membership } from '../users';
 import { AuthService } from '../../core/services/auth.service';
 const lesson: Lesson = {
   id: 'l',
@@ -63,7 +63,6 @@ const members = profiles.map(
 );
 const envelope = (data: Lesson): Envelope<Lesson> => ({ data, meta: { version: data.version } });
 const failure = (status: number) => throwError(() => new HttpErrorResponse({ status }));
-const form = () => ({ reportValidity: () => true }) as HTMLFormElement;
 describe('FEAT-005 lessons interface', () => {
   let fixture: ComponentFixture<LessonsComponent>,
     component: LessonsComponent,
@@ -127,13 +126,13 @@ describe('FEAT-005 lessons interface', () => {
   });
   async function create() {
     await component.begin('create');
-    component.draft = {
+    component.form.setValue({
       name: 'Aula',
       subjectId: 's',
       teacherId: 't',
       durationMinutes: 50,
       semester: '2',
-    };
+    });
     component.selected = ['a', 'b'];
     component.meetings = lesson.meetings.map((m) => ({
       weekday: m.weekday,
@@ -161,174 +160,46 @@ describe('FEAT-005 lessons interface', () => {
     await component.begin('deactivate', lesson);
     expect(component.open()).toBeFalse();
     await component.begin('create');
-    expect(component.draft.teacherId).toBe('t');
+    expect(component.form.controls.teacherId.value).toBe('t');
   });
   it('AC-FR-007-01 / approved required-fields: creation has no duration or semester defaults', async () => {
     await component.begin('create');
-    expect(component.draft.durationMinutes).toBeNull();
-    expect(component.draft.semester).toBe('');
-    component.draft.name = 'Aula';
-    await component.submit(form());
+    expect(component.form.controls.durationMinutes.value).toBeNull();
+    expect(component.form.controls.semester.value).toBe('');
+    component.form.controls.name.setValue('Aula');
+    await component.submit();
     expect(api.create).not.toHaveBeenCalled();
-  });
-  it('AC-FR-007-01/03 / D046 sends IDs and explicit pairs, holds success open, and prevents duplicate create', async () => {
-    await create();
-    await component.submit(form());
-    expect(api.create.calls.mostRecent().args[0]).toEqual({
-      name: 'Aula',
-      durationMinutes: 50,
-      semester: 2,
-      subjectId: 's',
-      teacherId: 't',
-      studentIds: ['a', 'b'],
-      meetings: component.meetings,
-    });
-    expect(component.state()).toBe('success');
-    expect(component.open()).toBeTrue();
-    await component.submit(form());
-    expect(api.create).toHaveBeenCalledTimes(1);
-    component.close();
-    expect(component.draft.name).toBe('');
-  });
-  it('AC-FR-007-03 / D035 permits repeated day or time while rejecting only the exact pair', async () => {
-    await component.begin('create');
-    for (const m of lesson.meetings) {
-      component.meetingDraft = { weekday: m.weekday, startTime: m.startTime };
-      component.addDraftMeeting();
-    }
-    expect(component.meetings.length).toBe(3);
-    component.meetingDraft = { weekday: 'monday', startTime: '08:00' };
-    component.addDraftMeeting();
-    expect(component.meetings.length).toBe(3);
-    expect(component.message()).toContain('par');
-    component.removeDraftMeeting(0);
-    expect(component.meetings).toEqual([
-      { weekday: 'monday', startTime: '10:00' },
-      { weekday: 'tuesday', startTime: '08:00' },
-    ]);
-  });
-  it('AC-FR-007-03 removes exactly the selected meeting ID then reads the published version', async () => {
-    await component.begin('relations', lesson);
-    api.get.and.returnValue(
-      of(envelope({ ...lesson, version: 2, meetings: lesson.meetings.slice(1) })),
-    );
-    await component.removeMeeting('m1');
-    expect(api.removeMeeting).toHaveBeenCalledOnceWith('l', 'm1', 1);
-    expect(component.record?.meetings.map((x) => x.id)).toEqual(['m2', 'm3']);
-    expect(component.state()).toBe('success');
-  });
-  it('AC-FR-007-03/04 only permits selected authorized student IDs and de-duplicates them', async () => {
-    await component.begin('create');
-    component.toggle('foreign', true);
-    component.toggle('a', true);
-    component.toggle('a', true);
-    expect(component.selected).toEqual(['a']);
-    component.close();
-    await component.begin('relations', lesson);
-    await component.student('foreign', true);
-    expect(api.student).not.toHaveBeenCalled();
-    api.get.and.returnValue(of(envelope({ ...lesson, studentIds: ['b'], version: 2 })));
-    await component.student('a', false);
-    expect(api.student).toHaveBeenCalledOnceWith('l', 'a', false, 1);
-    expect(component.record?.studentIds).toEqual(['b']);
-  });
-  it('AC-FR-009-01 refreshes the lesson and all affected evaluations after the coordinated transfer', async () => {
-    await component.begin('edit', lesson);
-    component.draft.teacherId = 't2';
-    const transferred = { ...lesson, teacherId: 't2', version: 2 };
-    api.patch.and.returnValue(of(envelope(transferred)));
-    api.get.and.returnValue(of(envelope(transferred)));
-    api.evaluations.and.returnValue(
-      of(
-        Array.from({ length: 12 }, (_, i) => ({
-          id: String(i),
-          teacher: 't2',
-          lesson: 'l',
-          version: 2,
-        })),
-      ),
-    );
-    await component.submit(form());
-    expect(api.patch).toHaveBeenCalledOnceWith('l', { teacherId: 't2' }, 1);
-    expect(api.evaluations).toHaveBeenCalledTimes(1);
-    expect(component.evaluations().length).toBe(12);
-    expect(component.state()).toBe('success');
   });
   it('AC-FR-009-01 never reports success while evaluation refresh fails or disagrees', async () => {
     await component.begin('edit', lesson);
-    component.draft.teacherId = 't2';
+    component.form.controls.teacherId.setValue('t2');
     const transferred = { ...lesson, teacherId: 't2', version: 2 };
     api.patch.and.returnValue(of(envelope(transferred)));
     api.get.and.returnValue(of(envelope(transferred)));
     api.evaluations.and.returnValue(of([{ id: 'e', teacher: 't', lesson: 'l' }]));
-    await component.submit(form());
+    await component.submit();
     expect(component.state()).toBe('unknown');
     expect(component.pending()).not.toBeNull();
     api.evaluations.and.returnValue(of([{ id: 'e', teacher: 't2', lesson: 'l' }]));
     await component.check();
     expect(component.state()).toBe('success');
   });
-  it('AC-FR-007-04 preserves draft after confirmed domain rejection', async () => {
-    await create();
-    api.create.and.returnValue(failure(422));
-    await component.submit(form());
-    expect(component.state()).toBe('ready');
-    expect(component.draft.name).toBe('Aula');
-    expect(component.open()).toBeTrue();
-  });
-  it('AC-FR-007-01 / D046 unknown creation persists after close and replays only the same key after consultation', async () => {
-    await create();
-    api.create.and.returnValues(failure(0), of(envelope(lesson)));
-    await component.submit(form());
-    const key = api.create.calls.first().args[1];
-    component.close();
-    expect(component.pending()).not.toBeNull();
-    await component.begin('create');
-    expect(component.open()).toBeFalse();
-    component.resume();
-    await component.submit(form());
-    expect(api.create).toHaveBeenCalledTimes(1);
-    await component.check();
-    expect(component.state()).toBe('verified');
-    expect(api.create).toHaveBeenCalledTimes(1);
-    await component.review();
-    await fixture.whenStable();
-    expect(api.create.calls.mostRecent().args[1]).toBe(key);
-    expect(component.state()).toBe('success');
-  });
-  it('AC-FR-007-01/04 conflict or refusal requires current consultation and fresh explicit confirmation', async () => {
-    await component.begin('edit', lesson);
-    component.draft.name = 'Novo';
-    api.patch.and.returnValue(failure(409));
-    await component.submit(form());
-    expect(component.state()).toBe('conflict');
-    await component.submit(form());
-    expect(api.patch).toHaveBeenCalledTimes(1);
-    api.get.and.returnValue(of(envelope({ ...lesson, version: 8 })));
-    await component.check();
-    expect(component.state()).toBe('verified');
-    component.review();
-    api.patch.and.returnValue(of(envelope({ ...lesson, name: 'Novo', version: 9 })));
-    api.get.and.returnValue(of(envelope({ ...lesson, name: 'Novo', version: 9 })));
-    await component.submit(form());
-    expect(api.patch.calls.mostRecent().args[2]).toBe(8);
-  });
   it('D030 conflict recovery preserves concurrent professor and duration changes outside the original patch', async () => {
     await component.begin('edit', lesson);
-    component.draft.name = 'Novo nome';
+    component.form.controls.name.setValue('Novo nome');
     api.patch.and.returnValue(failure(409));
-    await component.submit(form());
+    await component.submit();
     const concurrent = { ...lesson, teacherId: 't2', durationMinutes: 60, version: 2 };
     api.get.and.returnValue(of(envelope(concurrent)));
     await component.check();
     await component.review();
-    expect(component.draft.teacherId).toBe('t2');
-    expect(component.draft.durationMinutes).toBe(60);
-    expect(component.draft.name).toBe('Novo nome');
+    expect(component.form.controls.teacherId.value).toBe('t2');
+    expect(component.form.controls.durationMinutes.value).toBe(60);
+    expect(component.form.controls.name.value).toBe('Novo nome');
     const updated = { ...concurrent, name: 'Novo nome', version: 3 };
     api.patch.and.returnValue(of(envelope(updated)));
     api.get.and.returnValue(of(envelope(updated)));
-    await component.submit(form());
+    await component.submit();
     expect(api.patch.calls.mostRecent().args).toEqual(['l', { name: 'Novo nome' }, 2]);
     expect(api.evaluations).not.toHaveBeenCalled();
     expect(component.state()).toBe('success');
@@ -337,7 +208,7 @@ describe('FEAT-005 lessons interface', () => {
     await create();
     const delayed = new Stream<Envelope<Lesson>>();
     api.create.and.returnValue(delayed);
-    const writing = component.submit(form());
+    const writing = component.submit();
     changes.next();
     context.set({ organizationId: 'B', role: 'student' });
     delayed.next(envelope(lesson));
@@ -348,7 +219,7 @@ describe('FEAT-005 lessons interface', () => {
     expect(component.evaluations()).toEqual([]);
     expect(component.pending()).toBeNull();
     expect(component.open()).toBeFalse();
-    expect(component.draft.name).toBe('');
+    expect(component.form.controls.name.value).toBe('');
     expect(component.message()).toBe('');
   });
   it('D046 ignores a closed modal read and never publishes it into the next create draft', async () => {
@@ -361,26 +232,8 @@ describe('FEAT-005 lessons interface', () => {
     delayed.complete();
     await reading;
     expect(component.record).toBeNull();
-    expect(component.draft.name).toBe('');
+    expect(component.form.controls.name.value).toBe('');
     expect(component.mode).toBe('create');
-  });
-  it('D046 renders required labels and restores focus to its opener on explicit Escape', async () => {
-    fixture.detectChanges();
-    await fixture.whenStable();
-    fixture.detectChanges();
-    const opener = fixture.nativeElement.querySelector('.list-head button') as HTMLButtonElement;
-    opener.focus();
-    opener.click();
-    fixture.detectChanges();
-    await fixture.whenStable();
-    fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('[role="dialog"]')).not.toBeNull();
-    expect(fixture.nativeElement.textContent).toContain('Duração em minutos');
-    expect(fixture.nativeElement.textContent).toContain('Semestre');
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-    fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('[role="dialog"]')).toBeNull();
-    expect(document.activeElement).toBe(opener);
   });
 });
 
@@ -512,9 +365,6 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     await work;
     await stable(f);
   }
-  function formElement(f: ComponentFixture<LessonsComponent>) {
-    return f.nativeElement.querySelector('form') as HTMLFormElement;
-  }
   async function confirm(
     f: ComponentFixture<LessonsComponent>,
     current: Lesson,
@@ -540,7 +390,7 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     };
     await begin(f, 'relations', renamed);
     expect(f.componentInstance.name(teacher.id)).toBe('Ana atualizada');
-    const dialog: HTMLElement = f.nativeElement.querySelector('[role=dialog]');
+    const dialog: HTMLElement = f.nativeElement.querySelector('dialog');
     expect(dialog.textContent).toContain(studentA.id);
     expect(dialog.textContent).toContain(studentB.id);
     expect(dialog.querySelectorAll('.relations li')[0].textContent).toContain('João Silva');
@@ -603,8 +453,18 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
   it('listing-actions/D046: groups two/three actions, preserves role authority and restores menu/modal focus', async () => {
     const f = await load([row, { ...row, id: id(7), state: 'inactive' }]);
     expect(button(f.nativeElement, 'Criar aula').classList).toContain('primary');
+    const filter = f.nativeElement.querySelector(
+      'input[placeholder="Buscar aula"]',
+    ) as HTMLInputElement;
+    filter.value = 'Sem resultado';
+    filter.dispatchEvent(new Event('input', { bubbles: true }));
+    await stable(f);
+    expect(f.componentInstance.visibleLessons()).toEqual([]);
+    button(f.nativeElement, 'Limpar filtros').click();
+    await stable(f);
+    expect(f.componentInstance.visibleLessons().length).toBe(2);
     const triggers = [
-      ...(f.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.actions-trigger'),
+      ...(f.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.action-trigger'),
     ];
     expect(triggers.length).toBe(2);
     expect(f.nativeElement.querySelectorAll('[role=menuitem]').length).toBe(5);
@@ -631,7 +491,9 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     f.detectChanges();
     http.expectOne(origin + '/api/v1/lessons/' + row.id).flush(envelope(row));
     await stable(f);
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    f.nativeElement
+      .querySelector('dialog')
+      .dispatchEvent(new Event('cancel', { cancelable: true }));
     await stable(f);
     expect(document.activeElement).toBe(trigger);
     for (const role of ['teacher', 'student', 'worker'] as const) {
@@ -639,13 +501,13 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
       f.componentInstance.lessons.set([row]);
       f.detectChanges();
       expect(f.componentInstance.availableActions(row).length).toBe(role === 'teacher' ? 2 : 0);
-      if (role !== 'teacher') expect(f.nativeElement.querySelector('.actions-trigger')).toBeNull();
+      if (role !== 'teacher') expect(f.nativeElement.querySelector('.action-trigger')).toBeNull();
     }
   });
   it('D046: named deactivation focuses Cancelar, sends version and retains feedback and history', async () => {
     const f = await load();
     await begin(f, 'deactivate');
-    const dialog: HTMLElement = f.nativeElement.querySelector('[role=dialog]');
+    const dialog: HTMLElement = f.nativeElement.querySelector('dialog');
     expect(document.activeElement?.textContent).toContain('Cancelar');
     expect(dialog.textContent).toContain(row.name);
     const work = f.componentInstance.deactivate();
@@ -662,26 +524,55 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     const f = await load();
     await f.componentInstance.begin('create');
     await stable(f);
-    f.componentInstance.draft = {
+    f.componentInstance.form.setValue({
       name: row.name,
       teacherId: row.teacherId,
       subjectId: row.subjectId,
       durationMinutes: row.durationMinutes,
       semester: String(row.semester),
-    };
-    f.componentInstance.selected = [...row.studentIds];
+    });
+    f.componentInstance.model.toggle(id(88), true);
+    f.componentInstance.model.toggle(studentA.id, true);
+    f.componentInstance.model.toggle(studentA.id, true);
+    expect(f.componentInstance.selected).toEqual([studentA.id]);
+    f.componentInstance.model.toggle(studentB.id, true);
     for (const meeting of row.meetings) {
-      f.componentInstance.meetingDraft = { weekday: meeting.weekday, startTime: meeting.startTime };
+      f.componentInstance.meetingForm.setValue({
+        weekday: meeting.weekday,
+        startTime: meeting.startTime,
+      });
       f.componentInstance.addDraftMeeting();
     }
-    f.componentInstance.meetingDraft = {
+    f.componentInstance.meetingForm.setValue({
       weekday: row.meetings[0].weekday,
       startTime: row.meetings[0].startTime,
-    };
+    });
     f.componentInstance.addDraftMeeting();
     expect(f.componentInstance.meetings.length).toBe(3);
+    f.componentInstance.removeDraftMeeting(2);
+    expect(f.componentInstance.meetings).toEqual(
+      row.meetings.slice(0, 2).map(({ weekday, startTime }) => ({ weekday, startTime })),
+    );
+    f.componentInstance.meetingForm.setValue({
+      weekday: row.meetings[2].weekday,
+      startTime: row.meetings[2].startTime,
+    });
+    f.componentInstance.addDraftMeeting();
     await stable(f);
-    const work = f.componentInstance.submit(formElement(f));
+    const nameInput = f.nativeElement.querySelector('input[name=name]') as HTMLInputElement;
+    nameInput.value = '   ';
+    nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await stable(f);
+    expect(f.componentInstance.form.invalid).toBeTrue();
+    f.nativeElement
+      .querySelector('form[novalidate]')
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    http.expectNone((r) => r.method === 'POST');
+    expect(f.componentInstance.form.controls.name.touched).toBeTrue();
+    nameInput.value = row.name;
+    nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await stable(f);
+    const work = f.componentInstance.submit();
     const req = http.expectOne(origin + '/api/v1/lessons');
     expect(req.request.method).toBe('POST');
     expect(req.request.headers.get('Idempotency-Key')?.length).toBe(36);
@@ -698,12 +589,14 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     await confirm(f, row, work);
     expect(f.componentInstance.state()).toBe('success');
     expect(f.componentInstance.open()).toBeTrue();
-    await f.componentInstance.submit(formElement(f));
+    await f.componentInstance.submit();
     http.expectNone((r) => r.method === 'POST');
   });
   it('FR007/D035: versioned participant and meeting writes preserve exact target and query resulting names', async () => {
     const f = await load();
     await begin(f, 'relations');
+    await f.componentInstance.student(id(88), true);
+    http.expectNone((r) => r.method === 'PUT');
     let current = row;
     const actions: [() => Promise<void>, string, string, Lesson][] = [
       [
@@ -737,7 +630,7 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
       await begin(f, 'relations', next);
       current = next;
     }
-    f.componentInstance.meetingDraft = { weekday: 'friday', startTime: '12:00' };
+    f.componentInstance.meetingForm.setValue({ weekday: 'friday', startTime: '12:00' });
     f.componentInstance.addDraftMeeting();
     const req = http.expectOne(origin + '/api/v1/lessons/' + row.id + '/meetings');
     expect(req.request.method).toBe('POST');
@@ -757,8 +650,8 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
   it('D030: coordinated teacher transfer refreshes all 12 evaluations before success, never submits names', async () => {
     const f = await load();
     await begin(f, 'edit');
-    f.componentInstance.draft.teacherId = otherTeacher.id;
-    const work = f.componentInstance.submit(formElement(f));
+    f.componentInstance.form.controls.teacherId.setValue(otherTeacher.id);
+    const work = f.componentInstance.submit();
     const req = http.expectOne(origin + '/api/v1/lessons/' + row.id);
     expect(req.request.method).toBe('PATCH');
     expect(req.request.headers.get('Content-Type')).toBe('application/merge-patch+json');
@@ -797,16 +690,16 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
       [422, 'DOMAIN_REJECTION'],
     ] as const) {
       await begin(f, 'edit');
-      f.componentInstance.draft.name = 'Revisada';
-      const write = f.componentInstance.submit(formElement(f));
+      f.componentInstance.form.controls.name.setValue('Revisada');
+      const write = f.componentInstance.submit();
       const req = http.expectOne(origin + '/api/v1/lessons/' + row.id);
       req.flush(error(code), { status, statusText: 'Rejection' });
       await write;
       expect(f.componentInstance.state()).toBe(status === 422 ? 'ready' : 'conflict');
-      expect(f.componentInstance.draft.name).toBe('Revisada');
+      expect(f.componentInstance.form.controls.name.value).toBe('Revisada');
       expect(f.componentInstance.open()).toBeTrue();
       if (status !== 422) {
-        await f.componentInstance.submit(formElement(f));
+        await f.componentInstance.submit();
         http.expectNone((r) => r.method === 'PATCH');
         const query = f.componentInstance.check();
         http
@@ -823,15 +716,15 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
       await stable(f);
     }
     await f.componentInstance.begin('create');
-    f.componentInstance.draft = {
+    f.componentInstance.form.setValue({
       name: row.name,
       teacherId: row.teacherId,
       subjectId: row.subjectId,
       durationMinutes: 50,
       semester: '2',
-    };
+    });
     await stable(f);
-    const write = f.componentInstance.submit(formElement(f));
+    const write = f.componentInstance.submit();
     const first = http.expectOne(origin + '/api/v1/lessons');
     const key = first.request.headers.get('Idempotency-Key');
     first.flush(error('INTERNAL_ERROR'), { status: 500, statusText: 'Internal Server Error' });
@@ -857,7 +750,7 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
   });
   it('FR015/D046: expiration cancels pending HTTP and removes old names, menus, drafts and modal', async () => {
     const f = await load();
-    const trigger = f.nativeElement.querySelector('.actions-trigger') as HTMLButtonElement;
+    const trigger = f.nativeElement.querySelector('.action-trigger') as HTMLButtonElement;
     trigger.click();
     await stable(f);
     const work = f.componentInstance.begin('edit', row);
