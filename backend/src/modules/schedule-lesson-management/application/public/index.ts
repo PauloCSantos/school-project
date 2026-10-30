@@ -28,3 +28,21 @@ export interface AcademicStructureFacade {
 }
 export type { default as LegacyLessonFacade } from '../facade/interface/lesson.interface';
 export type { default as LegacyScheduleFacade } from '../facade/interface/schedule.interface';
+
+export type { Envelope as LessonEnvelope } from '../usecases/lesson/canonical.service';
+export type {
+  UpdateLessonInputDto,
+  UpdateLessonOutputDto,
+} from '../dto/lesson-usecase.dto';
+export interface LessonMutationFacade extends AcademicStructureFacade {
+  patchLesson(
+    context: TokenData,
+    id: string,
+    raw: unknown,
+    match: unknown
+  ): Promise<import('../usecases/lesson/canonical.service').Envelope>;
+  updateLegacyLesson(
+    context: TokenData,
+    input: import('../dto/lesson-usecase.dto').UpdateLessonInputDto
+  ): Promise<import('../dto/lesson-usecase.dto').UpdateLessonOutputDto>;
+}

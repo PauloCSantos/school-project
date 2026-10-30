@@ -1,5 +1,5 @@
-import { ConflictError } from '@/modules/@shared/application/errors/conflict.error';
-import { ValidationError } from '@/modules/@shared/application/errors/validation.error';
+import { ConflictError } from '@/modules/@shared/domain/errors/conflict.error';
+import { ValidationError } from '@/modules/@shared/domain/errors/validation.error';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import Lifecycle from '@/modules/@shared/domain/value-object/state.value-object';
 import { StatesEnum } from '@/modules/@shared/enums/enums';
@@ -235,7 +235,7 @@ export default class Lesson {
    * List of student IDs enrolled in the lesson
    */
   get studentsList(): string[] {
-    return this._studentsList;
+    return [...this._studentsList];
   }
 
   /**
@@ -259,14 +259,14 @@ export default class Lesson {
    * Days when the lesson occurs
    */
   get days(): DayOfWeek[] {
-    return this._days;
+    return [...this._days];
   }
 
   /**
    * Times when the lesson occurs
    */
   get times(): Hour[] {
-    return this._times;
+    return [...this._times];
   }
 
   /**

@@ -416,6 +416,18 @@ describe('FEAT-005 canonical lessons through app.ts', () => {
       ).status
     ).toBe(201);
   });
+  it('REGRESSION AC-FR-007-02: legacy deactivation rejects the lesson teacher without state/version changes', async () => {
+    const created = await post('lessons', payload(), randomUUID(), teacherToken);
+    expect(created.status).toBe(201);
+    const id = created.body.data.id;
+    const before = (await get('lessons/' + id)).body;
+    const denied = await request(server())
+      .delete('/lesson/' + id)
+      .set('Authorization', 'Bearer ' + teacherToken);
+    expect(denied.status).toBe(403);
+    expect((await get('lessons/' + id)).body).toEqual(before);
+    expect(a.lessonRepository.version(org, id)).toBe(1);
+  });
   it('AC-FR-007-04 NFR-002/003: missing/cross-tenant/ineligible refs fail before publication and preserve state', async () => {
     const r = await post('lessons', payload());
     const id = r.body.data.id;

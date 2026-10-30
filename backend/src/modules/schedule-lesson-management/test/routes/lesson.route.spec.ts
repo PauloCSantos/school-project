@@ -1,3 +1,5 @@
+import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
+import type { HttpMiddleware } from '@/modules/@shared/infraestructure/http/http.interface';
 import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import supertest from 'supertest';
@@ -7,7 +9,7 @@ import { ExpressAdapter } from '@/modules/@shared/infraestructure/http/express.a
 
 describe('LessonRoute with ExpressAdapter', () => {
   let http: ExpressAdapter;
-  let app: any;
+  let app: ReturnType<ExpressAdapter['getNativeServer']>;
   let lessonController: jest.Mocked<LessonController>;
   let middleware: AuthUserMiddleware;
 
@@ -41,14 +43,19 @@ describe('LessonRoute with ExpressAdapter', () => {
     } as unknown as jest.Mocked<LessonController>;
 
     middleware = {
-      handle: jest.fn((_request: any, next: any) => {
-        _request.tokenData = {
-          email: 'user@example.com',
-          role: 'administrator',
-          masterId: 'validId',
-        };
-        return next();
-      }),
+      handle: jest.fn(
+        (
+          _request: Parameters<HttpMiddleware['handle']>[0],
+          next: Parameters<HttpMiddleware['handle']>[1]
+        ) => {
+          _request.tokenData = {
+            email: 'user@example.com',
+            role: RoleUsersEnum.ADMINISTRATOR,
+            masterId: 'validId',
+          };
+          return next();
+        }
+      ),
     } as unknown as AuthUserMiddleware;
 
     new LessonRoute(lessonController, http, middleware).routes();

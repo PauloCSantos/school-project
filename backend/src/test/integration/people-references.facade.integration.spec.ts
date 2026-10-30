@@ -224,6 +224,61 @@ describe('PeopleReferencesFacade integration', () => {
       ]);
     });
   });
+  describe('PRD — FR-015 academic relationship labels', () => {
+    it('projects only supplied profile IDs in order, preserves historical labels and leaves directories restricted', async () => {
+      const f = await fixture();
+      await f.unit.write(() =>
+        f.profile(f.organizationId, f.profileId, f.teacherId, 'inactive')
+      );
+      const actor = { ...f.context, email: teacherEmail, role: Role.TEACHER };
+      expect(
+        await f.facade.authorizedProfileDisplays(actor, Role.TEACHER, [
+          f.profileId,
+          f.otherProfileId,
+          f.profileId,
+          f.teacherId,
+        ])
+      ).toEqual([
+        { id: f.profileId, displayName: 'Synthetic Person' },
+        { id: f.otherProfileId, displayName: null },
+        { id: f.profileId, displayName: 'Synthetic Person' },
+        { id: f.teacherId, displayName: null },
+      ]);
+      expect(
+        await f.facade.authorizedProfileDisplays(actor, Role.STUDENT, [f.profileId])
+      ).toEqual([{ id: f.profileId, displayName: null }]);
+      await expect(f.facade.displayReferences(actor, [f.otherId])).rejects.toMatchObject({
+        code: 'NOT_FOUND',
+      });
+      await expect(
+        f.facade.authorizedProfileDisplays(actor, Role.MASTER, [f.profileId])
+      ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      await expect(
+        f.facade.authorizedProfileDisplays(
+          { ...actor, masterId: f.otherOrganizationId },
+          Role.TEACHER,
+          [f.otherProfileId]
+        )
+      ).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    });
+    it('deduplicates name resolution and propagates infrastructure failures rather than returning an invented null', async () => {
+      const f = await fixture();
+      const repository = new MemoryPeopleReferencesRepository(f.database);
+      const facade = new PeopleReferencesService(repository, f.unit);
+      const display = jest.spyOn(repository, 'displayName');
+      expect(
+        await facade.authorizedProfileDisplays(f.context, Role.TEACHER, [
+          f.profileId,
+          f.profileId,
+        ])
+      ).toHaveLength(2);
+      expect(display).toHaveBeenCalledTimes(1);
+      display.mockRejectedValueOnce(new Error('synthetic storage unavailable'));
+      await expect(
+        facade.authorizedProfileDisplays(f.context, Role.TEACHER, [f.profileId])
+      ).rejects.toThrow('synthetic storage unavailable');
+    });
+  });
   describe('EDGE CASES — BR-001/003 and consistent publication', () => {
     it('hides foreign/missing/inactive profiles and rejects ineligible actors and participants', async () => {
       const f = await fixture();

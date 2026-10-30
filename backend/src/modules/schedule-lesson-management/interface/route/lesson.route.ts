@@ -2,10 +2,7 @@ import { AppError } from '@/modules/@shared/errors/errors';
 import { randomUUID } from 'crypto';
 import TokenService from '@/modules/authentication-authorization-management/infrastructure/services/token.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import {
-  CanonicalLessonService,
-  LessonHttpError,
-} from '../../application/usecases/lesson/canonical.service';
+import { CanonicalLessonService } from '../../application/usecases/lesson/canonical.service';
 import {
   HttpServer,
   HttpResponseData,
@@ -27,7 +24,11 @@ import {
   RemoveTimeInputDto,
 } from '../../application/dto/lesson-usecase.dto';
 import { createRequestMiddleware } from '@/modules/@shared/application/middleware/request.middleware';
-import { FunctionCalledEnum, HttpStatus } from '@/modules/@shared/enums/enums';
+import {
+  ErrorKindEnum,
+  FunctionCalledEnum,
+  HttpStatus,
+} from '@/modules/@shared/enums/enums';
 import { mapErrorToHttp } from '@/modules/@shared/infraestructure/http/error.mapper';
 import { ScheduleNotFoundError } from '../../application/errors/schedule-not-found.error';
 
@@ -41,7 +42,8 @@ export default class LessonRoute {
     private readonly httpGateway: HttpServer,
     private readonly authMiddleware: AuthUserMiddleware,
     private readonly token?: TokenService,
-    private readonly canonical?: CanonicalLessonService
+    private readonly canonical?: CanonicalLessonService,
+    private readonly transfers?: { patch: CanonicalLessonService['patch'] }
   ) {}
 
   public routes(): void {
@@ -131,22 +133,16 @@ export default class LessonRoute {
           const t = auth?.startsWith('Bearer ')
             ? await this.token!.validateToken(auth.slice(7))
             : null;
-          if (!t) throw new LessonHttpError(401, 'UNAUTHORIZED', 'Sessão inválida.');
+          if (!t)
+            throw new AppError(
+              ErrorKindEnum.UNAUTHORIZED,
+              'UNAUTHORIZED',
+              'Sessão inválida.'
+            );
           const response = await handler(r, t);
           return { ...response, headers: { ...headers, ...response.headers } };
         } catch (error) {
-          const mapped =
-            error instanceof LessonHttpError
-              ? {
-                  statusCode: error.status,
-                  body: { code: error.code, message: error.message },
-                }
-              : error instanceof AppError
-                ? mapErrorToHttp(error)
-                : {
-                    statusCode: 500,
-                    body: { code: 'INTERNAL_ERROR', message: 'Erro interno.' },
-                  };
+          const mapped = mapErrorToHttp(error);
           return {
             statusCode: mapped.statusCode,
             body: { error: { ...mapped.body, requestId } },
@@ -186,13 +182,18 @@ export default class LessonRoute {
           r.headers['content-type']?.split(';')[0].trim() !==
           'application/merge-patch+json'
         )
-          throw new LessonHttpError(
-            400,
+          throw new AppError(
+            ErrorKindEnum.BAD_REQUEST,
             'BAD_REQUEST',
             'Use application/merge-patch+json.'
           );
         return response(
-          await service.patch(t, r.params.id, r.body, r.headers['if-match'])
+          await (this.transfers ?? service).patch(
+            t,
+            r.params.id,
+            r.body,
+            r.headers['if-match']
+          )
         );
       }),
       []
@@ -250,7 +251,12 @@ export default class LessonRoute {
   }
 
   private async findAllLessons(
-    req: HttpRequest<{}, FindAllLessonInputDto, {}, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      FindAllLessonInputDto,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { quantity, offset } = req.query;
@@ -265,7 +271,12 @@ export default class LessonRoute {
   }
 
   private async findLesson(
-    req: HttpRequest<FindLessonInputDto, {}, {}, {}>
+    req: HttpRequest<
+      FindLessonInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -280,7 +291,12 @@ export default class LessonRoute {
   }
 
   private async createLesson(
-    req: HttpRequest<{}, {}, CreateLessonInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      CreateLessonInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -292,7 +308,12 @@ export default class LessonRoute {
   }
 
   private async updateLesson(
-    req: HttpRequest<{}, {}, UpdateLessonInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      UpdateLessonInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -304,7 +325,12 @@ export default class LessonRoute {
   }
 
   private async deleteLesson(
-    req: HttpRequest<DeleteLessonInputDto, {}, {}, {}>
+    req: HttpRequest<
+      DeleteLessonInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -316,7 +342,12 @@ export default class LessonRoute {
   }
 
   private async addStudents(
-    req: HttpRequest<{}, {}, AddStudentsInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      AddStudentsInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -328,7 +359,12 @@ export default class LessonRoute {
   }
 
   private async removeStudents(
-    req: HttpRequest<{}, {}, RemoveStudentsInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      RemoveStudentsInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -340,7 +376,12 @@ export default class LessonRoute {
   }
 
   private async addDay(
-    req: HttpRequest<{}, {}, AddDayInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      AddDayInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -352,7 +393,12 @@ export default class LessonRoute {
   }
 
   private async removeDay(
-    req: HttpRequest<{}, {}, RemoveDayInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      RemoveDayInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -364,7 +410,12 @@ export default class LessonRoute {
   }
 
   private async addTime(
-    req: HttpRequest<{}, {}, AddTimeInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      AddTimeInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -376,7 +427,12 @@ export default class LessonRoute {
   }
 
   private async removeTime(
-    req: HttpRequest<{}, {}, RemoveTimeInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      RemoveTimeInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;

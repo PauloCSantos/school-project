@@ -2,7 +2,7 @@ import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import Evaluation from '@/modules/evaluation-note-attendance-management/domain/entity/evaluation.entity';
 import type { IFindEvaluationOutput as EvaluationMapperProps } from '../dto/base-evaluation.dto';
 import { toStateType } from '@/modules/@shared/utils/formatting';
-import { MapperError } from '@/modules/authentication-authorization-management/application/errors/mapper.error';
+import { ValidationError } from '@/modules/@shared/application/errors/validation.error';
 import { FindEvaluationOutputDto } from '../../application/dto/evaluation-usecase.dto';
 
 /**
@@ -19,7 +19,7 @@ export class EvaluationMapper {
    */
   static toObjRepository(input: Evaluation): EvaluationMapperProps {
     if (!input || !(input instanceof Evaluation)) {
-      throw new MapperError('Invalid Evaluation entity provided to mapper');
+      throw new ValidationError('Invalid Evaluation entity provided to mapper');
     }
 
     return {
@@ -36,7 +36,7 @@ export class EvaluationMapper {
    */
   static toObj(input: Evaluation): FindEvaluationOutputDto {
     if (!input || !(input instanceof Evaluation)) {
-      throw new MapperError('Invalid Evaluation entity provided to mapper');
+      throw new ValidationError('Invalid Evaluation entity provided to mapper');
     }
 
     return {
@@ -53,7 +53,7 @@ export class EvaluationMapper {
    */
   static toInstance(input: EvaluationMapperProps): Evaluation {
     if (!input || !input.id) {
-      throw new MapperError('Invalid evaluation data provided to mapper');
+      throw new ValidationError('Invalid evaluation data provided to mapper');
     }
 
     return new Evaluation({

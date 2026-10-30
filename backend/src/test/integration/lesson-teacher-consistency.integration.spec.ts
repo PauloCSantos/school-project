@@ -12,7 +12,10 @@ import Evaluation from '@/modules/evaluation-note-attendance-management/domain/e
 import MemoryLessonRepository from '@/modules/schedule-lesson-management/infrastructure/repositories/memory-repository/lesson.repository';
 import MemoryEvaluationRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/evaluation.repository';
 import { CanonicalLessonService } from '@/modules/schedule-lesson-management/application/usecases/lesson/canonical.service';
-import { LessonTeacherCoordinator } from '@/modules/schedule-lesson-management/application/usecases/lesson/teacher-coordinator';
+import { TeacherTransferCoordinator } from '@/application/coordination/teacher-transfer.coordinator';
+import { LessonStructureFacade } from '@/modules/schedule-lesson-management/application/usecases/lesson/structure.facade';
+import UpdateLesson from '@/modules/schedule-lesson-management/application/usecases/lesson/update.usecase';
+import { EvaluationTransferFacade } from '@/modules/evaluation-note-attendance-management/application/services/evaluation-transfer.facade';
 import CreateEvaluation from '@/modules/evaluation-note-attendance-management/application/usecases/evaluation/create.usecase';
 import UpdateEvaluation from '@/modules/evaluation-note-attendance-management/application/usecases/evaluation/update.usecase';
 const deferred = () => {
@@ -27,7 +30,7 @@ describe('D-030 unit of publication and read isolation', () => {
   let database: MemoryDatabase,
     lessons: MemoryLessonRepository,
     evaluations: MemoryEvaluationRepository,
-    service: CanonicalLessonService,
+    service: TeacherTransferCoordinator,
     policies: PoliciesService,
     token: TokenData,
     lesson: Lesson,
@@ -88,11 +91,27 @@ describe('D-030 unit of publication and read isolation', () => {
     });
     policies = new PoliciesService();
     policies.configureResources(authorization);
-    service = new CanonicalLessonService(
-      database,
+    const unitOfWork = new MemoryUnitOfWork(database);
+    const people = new PeopleReferencesService(
+      new MemoryPeopleReferencesRepository(database),
+      unitOfWork
+    );
+    const canonical = new CanonicalLessonService(
+      unitOfWork,
       lessons,
       policies,
-      new LessonTeacherCoordinator(evaluations)
+      lessons,
+      people
+    );
+    const structure = new LessonStructureFacade(
+      canonical,
+      new UpdateLesson(lessons, policies),
+      unitOfWork
+    );
+    service = new TeacherTransferCoordinator(
+      structure,
+      new EvaluationTransferFacade(evaluations, structure, unitOfWork, policies),
+      unitOfWork
     );
     lesson = new Lesson({
       name: 'Álgebra',
@@ -107,6 +126,85 @@ describe('D-030 unit of publication and read isolation', () => {
     await database.write(async () => {
       await lessons.create(token.masterId, lesson);
     });
+  });
+  it('ADR-0016: public structure reads the complete authorized set and returns detached references', async () => {
+    const unit = new MemoryUnitOfWork(database);
+    const people = new PeopleReferencesService(
+      new MemoryPeopleReferencesRepository(database),
+      unit
+    );
+    const canonical = new CanonicalLessonService(
+      unit,
+      lessons,
+      policies,
+      lessons,
+      people
+    );
+    const structure = new LessonStructureFacade(
+      canonical,
+      new UpdateLesson(lessons, policies),
+      unit
+    );
+    await unit.write(async () => {
+      for (let i = 0; i < 101; i++)
+        await lessons.create(
+          token.masterId,
+          new Lesson({
+            name: 'Aula ' + i,
+            duration: 60,
+            teacher,
+            subject: lesson.subject,
+            semester: 1,
+            studentsList: [],
+            days: [],
+            times: [],
+          })
+        );
+    });
+    const all = await structure.listLessons(token);
+    expect(all).toHaveLength(102);
+    expect(new Set(all.map(item => item.id)).size).toBe(102);
+    const reference = await structure.getLesson(token, lesson.id.value);
+    expect(Object.keys(reference).sort()).toEqual([
+      'id',
+      'meetings',
+      'state',
+      'studentIds',
+      'teacherId',
+      'version',
+    ]);
+    reference.studentIds.push(randomUUID());
+    reference.meetings.push({ id: randomUUID(), weekday: 'monday', startTime: '08:00' });
+    expect((await structure.getLesson(token, lesson.id.value)).studentIds).toEqual([]);
+    expect((await structure.getLesson(token, lesson.id.value)).meetings).toEqual([]);
+    await expect(
+      structure.changeTeacher(token, {
+        lessonId: lesson.id.value,
+        teacherId: nextTeacher,
+        version: 999,
+      })
+    ).rejects.toMatchObject({ code: 'VERSION_CONFLICT' });
+    expect((await structure.getLesson(token, lesson.id.value)).teacherId).toBe(teacher);
+  });
+  it('D-024: shared PATCH keeps explicit pending compatibility without duplicating mutation rules', async () => {
+    await database.write(async () => {
+      lesson.reactivate(true);
+      await lessons.update(token.masterId, lesson.id.value, lesson);
+    });
+    const result = await service.patch(
+      token,
+      lesson.id.value,
+      { name: 'Canonical pending' },
+      '"2"'
+    );
+    expect(result.data.state).toBe('pending');
+    expect(result.meta.version).toBe(3);
+    await new UpdateLesson(lessons, policies).execute(
+      { id: lesson.id.value, name: 'Legacy confirmed' },
+      token
+    );
+    expect((await lessons.find(token.masterId, lesson.id.value))!.state).toBe('active');
+    expect(lessons.version(token.masterId, lesson.id.value)).toBe(4);
   });
   it.each([0, 1, 12])(
     'AC-FR-009-01: transfers %i evaluations including retained inactive, leaves other lesson/tenant unchanged',

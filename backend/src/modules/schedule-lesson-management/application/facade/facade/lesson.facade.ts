@@ -44,7 +44,7 @@ type LessonFacadeProps = {
   readonly deleteLesson: DeleteLesson;
   readonly findAllLesson: FindAllLesson;
   readonly findLesson: FindLesson;
-  readonly updateLesson: UpdateLesson;
+  readonly updateLesson: Pick<UpdateLesson, 'execute'>;
   readonly addStudents: AddStudents;
   readonly removeStudents: RemoveStudents;
   readonly addDay: AddDay;
@@ -64,7 +64,7 @@ export default class LessonFacade implements LessonFacadeInterface {
   private readonly _deleteLesson: DeleteLesson;
   private readonly _findAllLesson: FindAllLesson;
   private readonly _findLesson: FindLesson;
-  private readonly _updateLesson: UpdateLesson;
+  private readonly _updateLesson: Pick<UpdateLesson, 'execute'>;
   private readonly _addStudents: AddStudents;
   private readonly _removeStudents: RemoveStudents;
   private readonly _addDay: AddDay;
@@ -180,10 +180,7 @@ export default class LessonFacade implements LessonFacadeInterface {
    * @param input Lesson ID and day to add
    * @returns Updated lesson information
    */
-  public async addDay(
-    input: AddDayInputDto,
-    token: TokenData
-  ): Promise<AddDayOutputDto> {
+  public async addDay(input: AddDayInputDto, token: TokenData): Promise<AddDayOutputDto> {
     return await this._addDay.execute(input, token);
   }
 

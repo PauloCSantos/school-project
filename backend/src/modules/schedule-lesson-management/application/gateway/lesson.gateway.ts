@@ -4,7 +4,13 @@ import Lesson from '../../domain/entity/lesson.entity';
  * Interface for lesson operations.
  * Provides methods to interact with lesson data persistence layer.
  */
+export type LessonReplay = { fingerprint: string; result: unknown; expires: number };
+export interface LessonReplayStore {
+  getReplay(scope: string): LessonReplay | undefined;
+  saveReplay(scope: string, replay: LessonReplay): void;
+}
 export default interface LessonGateway {
+  version?(tenant: string, id: string): number;
   write?<T>(work: () => Promise<T>): Promise<T>;
   read?<T>(work: () => Promise<T>): Promise<T>;
   /**

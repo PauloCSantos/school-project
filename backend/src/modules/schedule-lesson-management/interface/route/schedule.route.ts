@@ -205,7 +205,12 @@ export default class ScheduleRoute {
   }
 
   private async findAllSchedules(
-    req: HttpRequest<{}, FindAllScheduleInputDto, {}, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      FindAllScheduleInputDto,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { quantity, offset } = req.query;
@@ -223,7 +228,12 @@ export default class ScheduleRoute {
   }
 
   private async createSchedule(
-    req: HttpRequest<{}, {}, CreateScheduleInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      CreateScheduleInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -235,7 +245,12 @@ export default class ScheduleRoute {
   }
 
   private async findSchedule(
-    req: HttpRequest<FindScheduleInputDto, {}, {}, {}>
+    req: HttpRequest<
+      FindScheduleInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -250,7 +265,12 @@ export default class ScheduleRoute {
   }
 
   private async updateSchedule(
-    req: HttpRequest<{}, {}, UpdateScheduleInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      UpdateScheduleInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -262,7 +282,12 @@ export default class ScheduleRoute {
   }
 
   private async deleteSchedule(
-    req: HttpRequest<DeleteScheduleInputDto, {}, {}, {}>
+    req: HttpRequest<
+      DeleteScheduleInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -274,7 +299,12 @@ export default class ScheduleRoute {
   }
 
   private async addLessons(
-    req: HttpRequest<{}, {}, AddLessonsInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      AddLessonsInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -286,7 +316,12 @@ export default class ScheduleRoute {
   }
 
   private async removeLessons(
-    req: HttpRequest<{}, {}, RemoveLessonsInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      RemoveLessonsInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;

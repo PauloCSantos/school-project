@@ -1,3 +1,5 @@
+import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
+import type { HttpMiddleware } from '@/modules/@shared/infraestructure/http/http.interface';
 import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import supertest from 'supertest';
@@ -7,7 +9,7 @@ import { ExpressAdapter } from '@/modules/@shared/infraestructure/http/express.a
 
 describe('ScheduleRoute with ExpressAdapter', () => {
   let http: ExpressAdapter;
-  let app: any;
+  let app: ReturnType<ExpressAdapter['getNativeServer']>;
   let scheduleController: jest.Mocked<ScheduleController>;
   let middleware: AuthUserMiddleware;
 
@@ -32,14 +34,19 @@ describe('ScheduleRoute with ExpressAdapter', () => {
     } as unknown as jest.Mocked<ScheduleController>;
 
     middleware = {
-      handle: jest.fn((_request: any, next: any) => {
-        _request.tokenData = {
-          email: 'user@example.com',
-          role: 'administrator',
-          masterId: 'validId',
-        };
-        return next();
-      }),
+      handle: jest.fn(
+        (
+          _request: Parameters<HttpMiddleware['handle']>[0],
+          next: Parameters<HttpMiddleware['handle']>[1]
+        ) => {
+          _request.tokenData = {
+            email: 'user@example.com',
+            role: RoleUsersEnum.ADMINISTRATOR,
+            masterId: 'validId',
+          };
+          return next();
+        }
+      ),
     } as unknown as AuthUserMiddleware;
 
     new ScheduleRoute(scheduleController, http, middleware).routes();
@@ -214,7 +221,9 @@ describe('ScheduleRoute with ExpressAdapter', () => {
 
     it('should return 404 when schedule is not found', async () => {
       const id = new Id().value;
-      scheduleController.find.mockResolvedValue(null as any);
+      scheduleController.find.mockResolvedValue(
+        null as unknown as Awaited<ReturnType<ScheduleController['find']>>
+      );
 
       const response = await supertest(app).get(`/schedule/${id}`);
 

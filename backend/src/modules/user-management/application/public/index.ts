@@ -41,6 +41,12 @@ export interface PeopleReferencesFacade {
   ): Promise<ParticipantReference>;
   /** Resolves the actor's profile without consulting a session or credential gateway. */
   ownParticipant(context: TokenData): Promise<ParticipantReference>;
+  /** Minimal labels for relationships already authorized and filtered by an academic caller. */
+  authorizedProfileDisplays(
+    context: TokenData,
+    role: TokenData['role'],
+    profileIds: readonly string[]
+  ): Promise<DisplayReference[]>;
   displayReferences(
     context: TokenData,
     personIds: readonly string[]

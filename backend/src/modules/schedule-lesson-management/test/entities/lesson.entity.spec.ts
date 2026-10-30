@@ -47,6 +47,13 @@ describe('D-035 lesson meetings and snapshot regression', () => {
     expect(e.studentsList).toHaveLength(1);
     expect(e.days).toEqual(['mon']);
     expect(e.times).toEqual(['08:00']);
+    // REGRESSION: exposed collections must not bypass aggregate validation.
+    e.studentsList.push(randomUUID());
+    e.days.push('fri');
+    e.times.push('17:00');
+    expect(e.studentsList).toEqual(students.slice(0, 1));
+    expect(e.days).toEqual(['mon']);
+    expect(e.times).toEqual(['08:00']);
     const repository = new MemoryLessonRepository();
     await repository.create('tenant', e);
     e.addStudent(randomUUID());

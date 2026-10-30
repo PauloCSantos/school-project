@@ -27,7 +27,7 @@ describe('Event unit test', () => {
       };
 
       expect(() => {
-        //@ts-expect-error
+        // @ts-expect-error Deliberately missing fields verifies runtime validation.
         new Event(event);
       }).toThrow('All event fields are mandatory');
     });

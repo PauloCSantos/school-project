@@ -1,6 +1,6 @@
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import Lesson from '@/modules/schedule-lesson-management/domain/entity/lesson.entity';
-import LessonGateway from '../../../application/gateway/lesson.gateway';
+import LessonGateway, { LessonReplay } from '../../../application/gateway/lesson.gateway';
 import { LessonMapper, LessonMapperProps } from '../../mapper/lesson-usecase.mapper';
 import { LessonNotFoundError } from '@/modules/schedule-lesson-management/application/errors/lesson-not-found.error';
 
@@ -17,6 +17,17 @@ export default class MemoryLessonRepository implements LessonGateway {
   }
   read<T>(work: () => Promise<T>): Promise<T> {
     return this.database.read(work);
+  }
+  getReplay(scope: string): LessonReplay | undefined {
+    const replay = this.database
+      .collection<Map<string, LessonReplay>>('lesson.retries', () => new Map())
+      .get(scope);
+    return replay ? structuredClone(replay) : undefined;
+  }
+  saveReplay(scope: string, replay: LessonReplay): void {
+    this.database
+      .collection<Map<string, LessonReplay>>('lesson.retries', () => new Map())
+      .set(scope, structuredClone(replay));
   }
   version(tenant: string, id: string): number {
     return (

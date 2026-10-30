@@ -20,7 +20,11 @@ import { AcademicRecordsService } from '@/modules/evaluation-note-attendance-man
 import { AcademicRecordsRoute } from '@/modules/evaluation-note-attendance-management/interface/route/academic-records.route';
 import MemoryLessonRepository from '@/modules/schedule-lesson-management/infrastructure/repositories/memory-repository/lesson.repository';
 import MemoryEvaluationRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/evaluation.repository';
-import { LessonTeacherCoordinator } from '@/modules/schedule-lesson-management/application/usecases/lesson/teacher-coordinator';
+import { TeacherTransferCoordinator } from '@/application/coordination/teacher-transfer.coordinator';
+import { LessonStructureFacade } from '@/modules/schedule-lesson-management/application/usecases/lesson/structure.facade';
+import { CanonicalLessonService } from '@/modules/schedule-lesson-management/application/usecases/lesson/canonical.service';
+import UpdateLesson from '@/modules/schedule-lesson-management/application/usecases/lesson/update.usecase';
+import { EvaluationTransferFacade } from '@/modules/evaluation-note-attendance-management/application/services/evaluation-transfer.facade';
 import initializeAcademic from './setups/subject-curriculum-management/academic.setup';
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import { PeopleService } from '@/modules/user-management/application/services/people.service';
@@ -228,6 +232,29 @@ export function createApplication(options: { clock?: () => Date } = {}) {
   );
   const lessonRepository = new MemoryLessonRepository(undefined, database);
   const evaluationRepository = new MemoryEvaluationRepository(undefined, database);
+  const lessonService = new CanonicalLessonService(
+    unitOfWork,
+    lessonRepository,
+    policiesService,
+    lessonRepository,
+    peopleReferences
+  );
+  const lessonStructure = new LessonStructureFacade(
+    lessonService,
+    new UpdateLesson(lessonRepository, policiesService),
+    unitOfWork
+  );
+  const evaluationTransfer = new EvaluationTransferFacade(
+    evaluationRepository,
+    lessonStructure,
+    unitOfWork,
+    policiesService
+  );
+  const teacherTransfer = new TeacherTransferCoordinator(
+    lessonStructure,
+    evaluationTransfer,
+    unitOfWork
+  );
   initializeLesson(
     expressHttp,
     tokenService,
@@ -235,7 +262,8 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     isProd,
     database,
     lessonRepository,
-    new LessonTeacherCoordinator(evaluationRepository)
+    lessonService,
+    teacherTransfer
   );
   const scheduleRepository = initializeSchedule(
     expressHttp,

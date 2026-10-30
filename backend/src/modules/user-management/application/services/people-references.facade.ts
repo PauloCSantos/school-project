@@ -122,6 +122,26 @@ export class PeopleReferencesService implements PeopleReferencesFacade {
     });
   }
 
+  authorizedProfileDisplays(
+    context: TokenData,
+    role: TokenData['role'],
+    profileIds: readonly string[]
+  ): Promise<DisplayReference[]> {
+    return this.unitOfWork.read(async () => {
+      await this.context(context);
+      if (role !== 'teacher' && role !== 'student') return notFound();
+      const names = new Map<string, string | null>();
+      for (const id of new Set(profileIds)) {
+        const profile = await this.references.profile(context.masterId, role, id);
+        names.set(
+          id,
+          profile ? await this.references.displayName(profile.personId) : null
+        );
+      }
+      return profileIds.map(id => ({ id, displayName: names.get(id) ?? null }));
+    });
+  }
+
   displayReferences(
     context: TokenData,
     personIds: readonly string[]

@@ -6,9 +6,6 @@ import RemoveDay from '@/modules/schedule-lesson-management/application/usecases
 import Lesson from '@/modules/schedule-lesson-management/domain/entity/lesson.entity';
 
 describe('RemoveDay use case unit test', () => {
-  let policieService: jest.Mocked<PoliciesServiceInterface>;
-  let token: TokenData;
-
   const MockRepository = () => {
     return {
       find: jest.fn(),
@@ -30,8 +27,8 @@ describe('RemoveDay use case unit test', () => {
       verifyPolicies: jest.fn(),
     }) as jest.Mocked<PoliciesServiceInterface>;
 
-  policieService = MockPolicyService();
-  token = {
+  const policieService: jest.Mocked<PoliciesServiceInterface> = MockPolicyService();
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,
@@ -59,13 +56,8 @@ describe('RemoveDay use case unit test', () => {
 
       const usecase = new RemoveDay(lessonRepository, policieService);
 
-      await expect(usecase.execute(input, token)).rejects.toThrow(
-        'Lesson not found'
-      );
-      expect(lessonRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      await expect(usecase.execute(input, token)).rejects.toThrow('Lesson not found');
+      expect(lessonRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(lessonRepository.removeDay).not.toHaveBeenCalled();
     });
     it('should throw an error if the day does not exists in the lesson', async () => {
@@ -83,10 +75,7 @@ describe('RemoveDay use case unit test', () => {
           token
         )
       ).rejects.toThrow(`Day tue is not included in the lesson`);
-      expect(lessonRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      expect(lessonRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(lessonRepository.removeDay).not.toHaveBeenCalled();
     });
   });
@@ -100,10 +89,7 @@ describe('RemoveDay use case unit test', () => {
       const usecase = new RemoveDay(lessonRepository, policieService);
       const result = await usecase.execute(input, token);
 
-      expect(lessonRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      expect(lessonRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(lessonRepository.removeDay).toHaveBeenCalledWith(
         token.masterId,
         input.id,

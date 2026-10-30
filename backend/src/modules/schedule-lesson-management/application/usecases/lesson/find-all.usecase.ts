@@ -7,7 +7,7 @@ import LessonGateway from '@/modules/schedule-lesson-management/application/gate
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { LessonMapper } from '@/modules/schedule-lesson-management/infrastructure/mapper/lesson-usecase.mapper';
+import { LessonOutputMapper as LessonMapper } from './lesson.mapper';
 
 /**
  * Use case responsible for retrieving all lessons with pagination.

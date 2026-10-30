@@ -1,5 +1,4 @@
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
-import { LessonTeacherCoordinator } from '@/modules/schedule-lesson-management/application/usecases/lesson/teacher-coordinator';
 import { CanonicalLessonService } from '@/modules/schedule-lesson-management/application/usecases/lesson/canonical.service';
 import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
 import MemoryLessonRepository from '@/modules/schedule-lesson-management/infrastructure/repositories/memory-repository/lesson.repository';
@@ -29,18 +28,16 @@ export default function initializeLesson(
   _isProd: boolean,
   database = new MemoryDatabase(),
   lessonRepository = new MemoryLessonRepository(undefined, database),
-  coordinator?: LessonTeacherCoordinator
+  canonical?: CanonicalLessonService,
+  coordinator?: Pick<UpdateLesson, 'execute'> & { patch: CanonicalLessonService['patch'] }
 ): MemoryLessonRepository {
   policiesService.registerResource('lesson', lessonRepository);
 
   const createLessonUsecase = new CreateLesson(lessonRepository, policiesService);
   const findLessonUsecase = new FindLesson(lessonRepository, policiesService);
   const findAllLessonUsecase = new FindAllLesson(lessonRepository, policiesService);
-  const updateLessonUsecase = new UpdateLesson(
-    lessonRepository,
-    policiesService,
-    coordinator
-  );
+  const updateLessonUsecase =
+    coordinator ?? new UpdateLesson(lessonRepository, policiesService);
   const deleteLessonUsecase = new DeleteLesson(lessonRepository, policiesService);
   const addStudents = new AddStudents(lessonRepository, policiesService);
   const removeStudents = new RemoveStudents(lessonRepository, policiesService);
@@ -75,7 +72,8 @@ export default function initializeLesson(
     express,
     authUserMiddleware,
     tokenService,
-    new CanonicalLessonService(database, lessonRepository, policiesService, coordinator)
+    canonical,
+    coordinator
   );
   lessonRoute.routes();
   return lessonRepository;

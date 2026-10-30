@@ -44,3 +44,9 @@ export interface AcademicRoutineFacade {
 }
 export type { default as LegacyEvaluationFacade } from '../facade/interface/evaluation.interface';
 export type { default as LegacyNoteFacade } from '../facade/interface/note.interface';
+
+/** Narrow coordination surface implemented before the remaining routine operations. */
+export type EvaluationTeacherTransferFacade = Pick<
+  AcademicRoutineFacade,
+  'transferTeacher'
+>;

@@ -1,9 +1,13 @@
-import {
+import { LessonCommands } from './lesson.commands';
+import type {
   DisplayReference,
-  DisplayReferenceService,
-} from '@/modules/@shared/application/services/display-reference.service';
+  PeopleReferencesFacade,
+} from '@/modules/user-management/application/public';
 import { createHmac, randomBytes, randomUUID } from 'crypto';
-import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
+import { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
+import LessonGateway, { LessonReplayStore } from '../../gateway/lesson.gateway';
+import { ErrorKindEnum } from '@/modules/@shared/enums/enums';
+import { AppError } from '@/modules/@shared/errors/errors';
 import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import {
@@ -17,27 +21,21 @@ import Lesson, {
   MEETING_WEEKDAYS,
   MeetingWeekday,
 } from '../../../domain/entity/lesson.entity';
-import MemoryLessonRepository from '../../../infrastructure/repositories/memory-repository/lesson.repository';
-import { LessonTeacherCoordinator } from './teacher-coordinator';
 
-export class LessonHttpError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string
-  ) {
-    super(message);
+export class LessonError extends AppError {
+  constructor(kind: ErrorKindEnum, code: string, message: string) {
+    super(kind, code, message);
   }
 }
 const bad = (): never => {
-  throw new LessonHttpError(400, 'BAD_REQUEST', 'Pedido inválido.');
+  throw new LessonError(ErrorKindEnum.BAD_REQUEST, 'BAD_REQUEST', 'Pedido inválido.');
 };
 const missing = (): never => {
-  throw new LessonHttpError(404, 'NOT_FOUND', 'Recurso não encontrado.');
+  throw new LessonError(ErrorKindEnum.NOT_FOUND, 'NOT_FOUND', 'Recurso não encontrado.');
 };
 const conflict = (): never => {
-  throw new LessonHttpError(
-    409,
+  throw new LessonError(
+    ErrorKindEnum.CONFLICT,
     'VERSION_CONFLICT',
     'Versão desatualizada. Consulte novamente.'
   );
@@ -66,20 +64,22 @@ type Data = {
   state: string;
   version: number;
 };
-type Envelope = { data: Data; meta: { version: number } };
+export type Envelope = { data: Data; meta: { version: number } };
 type MeetingEnvelope = { data: LessonMeeting };
-type Retry = { fingerprint: string; result: Envelope | MeetingEnvelope; expires: number };
 
 /** Canonical application boundary. All references, authority and versions resolve in the shared candidate. */
 export class CanonicalLessonService {
   private readonly cursorSecret = randomBytes(32);
+  private readonly commands: LessonCommands;
   constructor(
-    private readonly database: MemoryDatabase,
-    private readonly lessons: MemoryLessonRepository,
+    private readonly unitOfWork: UnitOfWork,
+    private readonly lessons: LessonGateway & Required<Pick<LessonGateway, 'version'>>,
     private readonly policies: PoliciesService,
-    private readonly coordinator?: LessonTeacherCoordinator,
-    private readonly display = new DisplayReferenceService(database)
-  ) {}
+    private readonly replays: LessonReplayStore,
+    private readonly people: Pick<PeopleReferencesFacade, 'authorizedProfileDisplays'>
+  ) {
+    this.commands = new LessonCommands(lessons, policies, () => missing());
+  }
   private async authorize(
     t: TokenData,
     action: Action,
@@ -87,8 +87,7 @@ export class CanonicalLessonService {
   ): Promise<void> {
     if (input.id !== undefined && (typeof input.id !== 'string' || !validId(input.id)))
       bad();
-    await this.policies.verifyPolicies(Module.LESSON, action, t);
-    await this.policies.authorizeResource(Module.LESSON, action, input, t);
+    await this.commands.authorize(t, action, input);
   }
   private async find(t: TokenData, id: string): Promise<Lesson> {
     if (!validId(id)) bad();
@@ -119,10 +118,16 @@ export class CanonicalLessonService {
       data: {
         ...rest,
         studentIds: studentsList,
-        teacher: this.display.profiles(t.masterId, RoleUsersEnum.TEACHER, [
-          rest.teacherId,
-        ])[0],
-        students: this.display.profiles(t.masterId, RoleUsersEnum.STUDENT, studentsList),
+        teacher: (
+          await this.people.authorizedProfileDisplays(t, RoleUsersEnum.TEACHER, [
+            rest.teacherId,
+          ])
+        )[0],
+        students: await this.people.authorizedProfileDisplays(
+          t,
+          RoleUsersEnum.STUDENT,
+          studentsList
+        ),
       },
       meta: { version: rest.version },
     };
@@ -184,7 +189,11 @@ export class CanonicalLessonService {
         new Set(meetings.map(m => JSON.stringify([m.weekday, m.startTime]))).size !==
         meetings.length
       )
-        throw new LessonHttpError(409, 'DUPLICATE_MEETING', 'Encontro já existe.');
+        throw new LessonError(
+          ErrorKindEnum.CONFLICT,
+          'DUPLICATE_MEETING',
+          'Encontro já existe.'
+        );
       return { ...b, meetings } as Partial<Write>;
     }
     return b as Partial<Write>;
@@ -210,23 +219,19 @@ export class CanonicalLessonService {
               .map(k => [k, stable((value as Record<string, unknown>)[k])])
           : value;
     const fingerprint = JSON.stringify(stable(raw));
-    const retries = this.database.collection<Map<string, Retry>>(
-      'lesson.retries',
-      () => new Map()
-    );
     const scope = JSON.stringify([t.masterId, t.email, t.role, operation, key]);
-    const previous = retries.get(scope);
+    const previous = this.replays.getReplay(scope);
     if (previous && previous.expires > Date.now()) {
       if (previous.fingerprint !== fingerprint)
-        throw new LessonHttpError(
-          409,
+        throw new LessonError(
+          ErrorKindEnum.CONFLICT,
           'IDEMPOTENCY_CONFLICT',
           'Chave já utilizada com outro pedido.'
         );
       return structuredClone(previous.result) as T;
     }
     const result = await work();
-    retries.set(scope, {
+    this.replays.saveReplay(scope, {
       fingerprint,
       result: structuredClone(result),
       expires: Date.now() + 86400000,
@@ -234,13 +239,13 @@ export class CanonicalLessonService {
     return result;
   }
   async get(t: TokenData, id: string): Promise<Envelope> {
-    return this.database.read(async () => {
+    return this.unitOfWork.read(async () => {
       await this.authorize(t, Action.FIND, { id });
       return this.envelope(t, await this.find(t, id));
     });
   }
   async list(t: TokenData, query: Record<string, unknown>) {
-    return this.database.read(async () => {
+    return this.unitOfWork.read(async () => {
       await this.authorize(t, Action.FIND_ALL);
       if (
         Object.keys(query).some(k => !['page[size]', 'page[after]', 'period'].includes(k))
@@ -321,7 +326,7 @@ export class CanonicalLessonService {
     });
   }
   async create(t: TokenData, raw: unknown, key: unknown): Promise<Envelope> {
-    return this.database.write(async () => {
+    return this.unitOfWork.write(async () => {
       const b = this.input(raw) as Write;
       await this.authorize(t, Action.CREATE, {
         teacher: b.teacherId,
@@ -329,7 +334,7 @@ export class CanonicalLessonService {
         studentsList: b.studentIds ?? [],
       });
       return this.retry(t, 'create', b, key, async () => {
-        const lesson = new Lesson({
+        const { lesson } = await this.commands.create(t, {
           name: b.name,
           duration: b.durationMinutes,
           teacher: b.teacherId,
@@ -340,48 +345,33 @@ export class CanonicalLessonService {
           times: [],
           meetings: (b.meetings ?? []).map(m => ({ ...m, id: randomUUID() })),
         });
-        await this.lessons.create(t.masterId, lesson);
         return this.envelope(t, lesson);
       });
     });
   }
   async patch(t: TokenData, id: string, raw: unknown, match: unknown): Promise<Envelope> {
-    return this.database.write(async () => {
+    return this.unitOfWork.write(async () => {
       const b = this.input(raw, true);
-      await this.authorize(t, Action.UPDATE, {
-        id,
-        teacher: b.teacherId,
-        subject: b.subjectId,
-      });
-      const previous = await this.find(t, id);
-      const next = await this.find(t, id);
-      this.match(t, id, match);
-      if (b.name !== undefined) next.name = b.name;
-      if (b.durationMinutes !== undefined) next.duration = b.durationMinutes;
-      if (b.teacherId !== undefined) next.teacher = b.teacherId;
-      if (b.subjectId !== undefined) next.subject = b.subjectId;
-      if (b.semester !== undefined) next.semester = b.semester;
-      if (
-        next.name === previous.name &&
-        next.duration === previous.duration &&
-        next.teacher === previous.teacher &&
-        next.subject === previous.subject &&
-        next.semester === previous.semester
-      )
-        return this.envelope(t, previous);
-      await this.coordinator?.transfer(t.masterId, previous, next);
-      await this.lessons.update(t.masterId, id, next);
+      if (!validId(id)) bad();
+      const next = await this.commands.patch(
+        t,
+        {
+          id,
+          name: b.name,
+          duration: b.durationMinutes,
+          teacher: b.teacherId,
+          subject: b.subjectId,
+          semester: b.semester,
+        },
+        { beforeChange: () => this.match(t, id, match) }
+      );
       return this.envelope(t, next);
     });
   }
   async deactivate(t: TokenData, id: string, match: unknown): Promise<void> {
-    return this.database.write(async () => {
-      await this.authorize(t, Action.DELETE, { id });
-      const e = await this.find(t, id);
-      this.match(t, id, match);
-      if (!e.isActive) return;
-      e.deactivate();
-      await this.lessons.delete(t.masterId, e);
+    return this.unitOfWork.write(async () => {
+      if (!validId(id)) bad();
+      await this.commands.deactivate(t, id, () => this.match(t, id, match));
     });
   }
   async student(
@@ -391,19 +381,13 @@ export class CanonicalLessonService {
     match: unknown,
     remove: boolean
   ): Promise<void> {
-    return this.database.write(async () => {
+    return this.unitOfWork.write(async () => {
       if (!validId(studentId)) bad();
-      await this.authorize(t, remove ? Action.REMOVE : Action.ADD, {
-        id,
-        studentsList: [studentId],
+      if (!validId(id)) bad();
+      await this.commands.participants(t, id, [studentId], remove, {
+        idempotent: true,
+        beforeChange: () => this.match(t, id, match),
       });
-      const e = await this.find(t, id);
-      this.match(t, id, match);
-      const exists = e.studentsList.includes(studentId);
-      if (remove ? !exists : exists) return;
-      if (remove) e.removeStudent(studentId);
-      else e.addStudent(studentId);
-      await this.lessons.update(t.masterId, id, e);
     });
   }
   async addMeeting(
@@ -413,7 +397,7 @@ export class CanonicalLessonService {
     match: unknown,
     key: unknown
   ): Promise<MeetingEnvelope> {
-    return this.database.write(async () => {
+    return this.unitOfWork.write(async () => {
       const b = this.meeting(raw);
       await this.authorize(t, Action.ADD, { id });
       return this.retry(t, 'meeting:' + id, b, key, async () => {
@@ -432,7 +416,7 @@ export class CanonicalLessonService {
     meetingId: string,
     match: unknown
   ): Promise<void> {
-    return this.database.write(async () => {
+    return this.unitOfWork.write(async () => {
       if (!validId(meetingId)) bad();
       await this.authorize(t, Action.REMOVE, { id });
       const e = await this.find(t, id);

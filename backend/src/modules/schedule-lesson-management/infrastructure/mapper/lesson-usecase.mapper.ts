@@ -2,7 +2,7 @@ import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import Lesson from '@/modules/schedule-lesson-management/domain/entity/lesson.entity';
 import type { IFindLessonOutput as LessonMapperProps } from '../dto/base-lesson.dto';
 import { toStateType } from '@/modules/@shared/utils/formatting';
-import { MapperError } from '@/modules/authentication-authorization-management/application/errors/mapper.error';
+import { ValidationError } from '@/modules/@shared/application/errors/validation.error';
 import { IFindLessonOutput } from '../../application/dto/base-lesson.dto';
 import { FindLessonOutputDto } from '../../application/dto/lesson-usecase.dto';
 
@@ -22,7 +22,7 @@ export class LessonMapper {
    */
   static toObjRepository(input: Lesson): LessonMapperProps {
     if (!input || !(input instanceof Lesson)) {
-      throw new MapperError('Invalid Lesson entity provided to mapper');
+      throw new ValidationError('Invalid Lesson entity provided to mapper');
     }
 
     return {
@@ -46,7 +46,7 @@ export class LessonMapper {
    */
   static toObj(input: Lesson): FindLessonOutputDto {
     if (!input || !(input instanceof Lesson)) {
-      throw new MapperError('Invalid Lesson entity provided to mapper');
+      throw new ValidationError('Invalid Lesson entity provided to mapper');
     }
 
     return {
@@ -70,7 +70,7 @@ export class LessonMapper {
    */
   static toInstance(input: LessonMapperProps): Lesson {
     if (!input || !input.id) {
-      throw new MapperError('Invalid lesson data provided to mapper');
+      throw new ValidationError('Invalid lesson data provided to mapper');
     }
 
     return new Lesson({
@@ -108,7 +108,7 @@ export class LessonMapper {
 
   static toObjUsecase(input: Lesson): IFindLessonOutput {
     if (!input || !(input instanceof Lesson)) {
-      throw new MapperError('Invalid Lesson entity provided to mapper');
+      throw new ValidationError('Invalid Lesson entity provided to mapper');
     }
 
     return {
