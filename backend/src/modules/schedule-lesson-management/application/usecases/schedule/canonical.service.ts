@@ -1,10 +1,18 @@
 import { createHmac, randomBytes } from 'crypto';
-import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
-import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
-import {
+import type { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
+import type {
   DisplayReference,
-  DisplayReferenceService,
-} from '@/modules/@shared/application/services/display-reference.service';
+  PeopleReferencesFacade,
+} from '@/modules/user-management/application/public';
+import type { AcademicStructureFacade } from '@/modules/subject-curriculum-management/application/public';
+import type LessonGateway from '../../gateway/lesson.gateway';
+import type ScheduleGateway from '../../gateway/schedule.gateway';
+import type { ScheduleReplayStore } from '../../gateway/schedule.gateway';
+import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
+import { AppError } from '@/modules/@shared/errors/errors';
+import { ErrorKindEnum } from '@/modules/@shared/enums/enums';
+import { ScheduleCommands } from './schedule.commands';
+import type { LessonEnrollment } from './lesson-enrollment';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import {
   FunctionCalledEnum as Action,
@@ -14,32 +22,28 @@ import {
 import { validId } from '@/modules/@shared/utils/validations';
 import Schedule from '../../../domain/entity/schedule.entity';
 import Lesson from '../../../domain/entity/lesson.entity';
-import MemoryScheduleRepository from '../../../infrastructure/repositories/memory-repository/schedule.repository';
-import MemoryLessonRepository from '../../../infrastructure/repositories/memory-repository/lesson.repository';
-import CurriculumGateway from '@/modules/subject-curriculum-management/application/gateway/curriculum.gateway';
-import SubjectGateway from '@/modules/subject-curriculum-management/application/gateway/subject.gateway';
 
-export class ScheduleHttpError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string
-  ) {
-    super(message);
+export class ScheduleError extends AppError {
+  constructor(kind: ErrorKindEnum, code: string, message: string) {
+    super(kind, code, message);
   }
 }
 const bad = (): never => {
-  throw new ScheduleHttpError(400, 'BAD_REQUEST', 'Pedido inválido.');
+  throw new ScheduleError(ErrorKindEnum.BAD_REQUEST, 'BAD_REQUEST', 'Pedido inválido.');
 };
 const missing = (): never => {
-  throw new ScheduleHttpError(404, 'NOT_FOUND', 'Recurso não encontrado.');
+  throw new ScheduleError(
+    ErrorKindEnum.NOT_FOUND,
+    'NOT_FOUND',
+    'Recurso não encontrado.'
+  );
 };
 const forbidden = (): never => {
-  throw new ScheduleHttpError(403, 'FORBIDDEN', 'Ação não permitida.');
+  throw new ScheduleError(ErrorKindEnum.FORBIDDEN, 'FORBIDDEN', 'Ação não permitida.');
 };
 const ineligible = (): never => {
-  throw new ScheduleHttpError(
-    422,
+  throw new ScheduleError(
+    ErrorKindEnum.VALIDATION,
     'INELIGIBLE_LESSON',
     'Aula ou currículo inelegível para esta grade.'
   );
@@ -54,22 +58,31 @@ type Data = {
   version: number;
 };
 type Envelope = { data: Data; meta: { version: number } };
-type Retry = { fingerprint: string; result: Envelope; expires: number };
 type Write = { studentId: string; curriculumId: string; lessonIds?: string[] };
 
 /** Coordinates the student's own enrollment in one shared candidate, never through lesson administration. */
 export class CanonicalScheduleService {
   private readonly cursorSecret = randomBytes(32);
+  readonly commands: ScheduleCommands;
   constructor(
-    private readonly database: MemoryDatabase,
-    private readonly schedules: MemoryScheduleRepository,
-    private readonly lessons: MemoryLessonRepository,
-    private readonly curricula: CurriculumGateway,
-    private readonly subjects: SubjectGateway,
+    private readonly unitOfWork: UnitOfWork,
+    private readonly schedules: ScheduleGateway &
+      Required<Pick<ScheduleGateway, 'version'>>,
+    private readonly lessons: LessonGateway,
+    private readonly structure: Pick<AcademicStructureFacade, 'get'>,
     private readonly policies: PoliciesService,
-    private readonly clock: () => Date = () => new Date(),
-    private readonly display = new DisplayReferenceService(database)
-  ) {}
+    private readonly replays: ScheduleReplayStore,
+    private readonly enrollment: LessonEnrollment,
+    private readonly people: Pick<PeopleReferencesFacade, 'authorizedProfileDisplays'>,
+    private readonly clock: () => Date = () => new Date()
+  ) {
+    this.commands = new ScheduleCommands(
+      schedules,
+      policies,
+      (t, e) => this.validateCurriculumCombination(t, e),
+      () => missing()
+    );
+  }
   private id(value: unknown): string {
     if (typeof value !== 'string' || !validId(value)) return bad();
     return value;
@@ -121,7 +134,11 @@ export class CanonicalScheduleService {
       data: {
         id: e.id.value,
         studentId: e.student,
-        student: this.display.profiles(t.masterId, RoleUsersEnum.STUDENT, [e.student])[0],
+        student: (
+          await this.people.authorizedProfileDisplays(t, RoleUsersEnum.STUDENT, [
+            e.student,
+          ])
+        )[0],
         curriculumId: e.curriculum,
         lessonIds: scoped.lessonsList,
         state: e.state,
@@ -133,8 +150,8 @@ export class CanonicalScheduleService {
   private match(t: TokenData, id: string, header: unknown): void {
     if (typeof header !== 'string' || !/^"[1-9][0-9]*"$/.test(header)) bad();
     if (header !== '"' + this.schedules.version(t.masterId, id) + '"')
-      throw new ScheduleHttpError(
-        409,
+      throw new ScheduleError(
+        ErrorKindEnum.CONFLICT,
         'VERSION_CONFLICT',
         'Versão desatualizada. Consulte novamente.'
       );
@@ -147,38 +164,33 @@ export class CanonicalScheduleService {
     };
   }
   private async curriculum(t: TokenData, e: Schedule) {
-    const c = await this.curricula.find(t.masterId, e.curriculum);
+    const c = await this.structure
+      .get(t, 'curricula', e.curriculum)
+      .then(result => result.data);
     if (!c) return missing();
     if (c.state !== 'active' || e.state !== 'active') return ineligible();
-    // Also revalidate the profile and membership at enrollment/list time, not only the token's identity.
+    // Revalidate the student reference even when a manager acts and when the grade is not stored yet.
     await this.policies.authorizeResource(
       Module.SCHEDULE,
       Action.FIND,
-      { id: e.id.value, student: e.student },
+      { student: e.student },
       t
     );
     return c;
-  }
-  private async validateFinal(t: TokenData, e: Schedule): Promise<void> {
-    await this.authorize(t, Action.UPDATE, {
-      id: e.id.value,
-      curriculum: e.curriculum,
-      student: e.student,
-      lessonsList: e.lessonsList,
-    });
-    await this.validateCurriculumCombination(t, e);
   }
   private async validateCurriculumCombination(t: TokenData, e: Schedule): Promise<void> {
     const c = await this.curriculum(t, e);
     for (const id of e.lessonsList) {
       const lesson = await this.lessons.find(t.masterId, id);
       if (!lesson) missing();
-      const subject = await this.subjects.find(t.masterId, lesson!.subject);
+      const subject = await this.structure
+        .get(t, 'subjects', lesson!.subject)
+        .then(result => result.data);
       if (!subject) missing();
       if (
         lesson!.state !== 'active' ||
         subject!.state !== 'active' ||
-        !c.subjectList.includes(lesson!.subject)
+        !c.subjectIds!.includes(lesson!.subject)
       )
         ineligible();
     }
@@ -189,15 +201,19 @@ export class CanonicalScheduleService {
     lesson: Lesson,
     semester: number
   ): Promise<boolean> {
-    const c = await this.curricula.find(t.masterId, e.curriculum);
-    const subject = await this.subjects.find(t.masterId, lesson.subject);
+    const c = await this.structure
+      .get(t, 'curricula', e.curriculum)
+      .then(result => result.data);
+    const subject = await this.structure
+      .get(t, 'subjects', lesson.subject)
+      .then(result => result.data);
     return (
       !!c &&
       c.state === 'active' &&
       e.state === 'active' &&
       !!subject &&
       subject.state === 'active' &&
-      c.subjectList.includes(lesson.subject) &&
+      c.subjectIds!.includes(lesson.subject) &&
       lesson.state === 'active' &&
       lesson.semester === semester
     );
@@ -259,7 +275,7 @@ export class CanonicalScheduleService {
     return { data, page: { next } };
   }
   async list(t: TokenData, query: Record<string, unknown>) {
-    return this.database.read(async () => {
+    return this.unitOfWork.read(async () => {
       await this.authorize(t, Action.FIND_ALL);
       const all: Schedule[] = await this.policies.scopeResources(
         Module.SCHEDULE,
@@ -275,13 +291,13 @@ export class CanonicalScheduleService {
     });
   }
   async get(t: TokenData, id: string): Promise<Envelope> {
-    return this.database.read(async () => {
+    return this.unitOfWork.read(async () => {
       await this.authorize(t, Action.FIND, { id });
       return this.envelope(t, await this.find(t, id));
     });
   }
   async listEligible(t: TokenData, id: string, query: Record<string, unknown>) {
-    return this.database.read(async () => {
+    return this.unitOfWork.read(async () => {
       if (!['master', 'administrator', 'student'].includes(t.role)) forbidden();
       await this.authorize(t, Action.FIND, { id });
       const e = await this.find(t, id);
@@ -309,8 +325,8 @@ export class CanonicalScheduleService {
         })),
         ['eligible', id, e.curriculum, period]
       );
-      const teachers = this.display.profiles(
-        t.masterId,
+      const teachers = await this.people.authorizedProfileDisplays(
+        t,
         RoleUsersEnum.TEACHER,
         page.data.map(l => l.teacherId)
       );
@@ -322,7 +338,7 @@ export class CanonicalScheduleService {
     });
   }
   async create(t: TokenData, raw: unknown, key: unknown): Promise<Envelope> {
-    return this.database.write(async () => {
+    return this.unitOfWork.write(async () => {
       this.manager(t);
       const b = this.input(raw) as Write;
       await this.policies.verifyPolicies(Module.SCHEDULE, Action.CREATE, t);
@@ -332,51 +348,27 @@ export class CanonicalScheduleService {
         b.curriculumId,
         b.lessonIds ?? [],
       ]);
-      const retries = this.database.collection<Map<string, Retry>>(
-        'schedule.retries',
-        () => new Map()
-      );
       const scope = JSON.stringify([t.masterId, t.email, t.role, key]);
-      const previous = retries.get(scope);
+      const previous = this.replays.getReplay(scope);
       if (previous && previous.expires > this.clock().getTime()) {
         if (previous.fingerprint !== fingerprint)
-          throw new ScheduleHttpError(
-            409,
+          throw new ScheduleError(
+            ErrorKindEnum.CONFLICT,
             'IDEMPOTENCY_CONFLICT',
             'Chave já utilizada com outro pedido.'
           );
-        await this.authorize(t, Action.FIND, { id: previous.result.data.id });
-        return structuredClone(previous.result);
+        await this.authorize(t, Action.FIND, {
+          id: (previous.result as Envelope).data.id,
+        });
+        return structuredClone(previous.result as Envelope);
       }
-      await this.authorize(t, Action.CREATE, {
-        student: b.studentId,
-        curriculum: b.curriculumId,
-        lessonsList: b.lessonIds ?? [],
-      });
-      const e = new Schedule({
+      const { schedule: e } = await this.commands.create(t, {
         student: b.studentId,
         curriculum: b.curriculumId,
         lessonsList: [...(b.lessonIds ?? [])],
       });
-      // Validate the final combination before publishing; CREATE has no stored schedule to authorize by ID.
-      const c = await this.curricula.find(t.masterId, e.curriculum);
-      if (!c) missing();
-      for (const id of e.lessonsList) {
-        const l = await this.lessons.find(t.masterId, id);
-        if (!l) missing();
-        const subject = await this.subjects.find(t.masterId, l!.subject);
-        if (!subject) missing();
-        if (
-          c!.state !== 'active' ||
-          l!.state !== 'active' ||
-          subject!.state !== 'active' ||
-          !c!.subjectList.includes(l!.subject)
-        )
-          ineligible();
-      }
-      await this.schedules.create(t.masterId, e);
       const result = await this.envelope(t, e);
-      retries.set(scope, {
+      this.replays.saveReplay(scope, {
         fingerprint,
         result: structuredClone(result),
         expires: this.clock().getTime() + 86400000,
@@ -385,28 +377,23 @@ export class CanonicalScheduleService {
     });
   }
   async patch(t: TokenData, id: string, raw: unknown, match: unknown): Promise<Envelope> {
-    return this.database.write(async () => {
+    return this.unitOfWork.write(async () => {
       this.manager(t);
       const b = this.input(raw, true);
-      await this.authorize(t, Action.UPDATE, { id });
-      const e = await this.find(t, id);
-      this.match(t, id, match);
-      const changed = e.curriculum !== b.curriculumId;
-      e.curriculum = b.curriculumId!;
-      await this.validateFinal(t, e);
-      if (changed) await this.schedules.update(t.masterId, e);
+      this.id(id);
+      const e = await this.commands.patch(t, id, b.curriculumId, {
+        beforeChange: () => this.match(t, id, match),
+      });
       return this.envelope(t, e);
     });
   }
   async deactivate(t: TokenData, id: string, match: unknown): Promise<void> {
-    return this.database.write(async () => {
+    return this.unitOfWork.write(async () => {
       this.manager(t);
-      await this.authorize(t, Action.DELETE, { id });
-      const e = await this.find(t, id);
-      this.match(t, id, match);
-      if (e.state === 'inactive') return;
-      e.deactivate();
-      await this.schedules.delete(t.masterId, e);
+      this.id(id);
+      await this.commands.deactivate(t, id, {
+        beforeChange: () => this.match(t, id, match),
+      });
     });
   }
   async lesson(
@@ -416,40 +403,30 @@ export class CanonicalScheduleService {
     match: unknown,
     remove: boolean
   ): Promise<void> {
-    return this.database.write(async () => {
+    return this.unitOfWork.write(async () => {
       this.id(lessonId);
       if (remove || t.role !== 'student') this.manager(t);
-      // Read authority for students is deliberately not generic schedule/lesson edit authority.
-      await this.authorize(
-        t,
-        t.role === 'student' ? Action.FIND : remove ? Action.REMOVE : Action.ADD,
-        { id }
-      );
+      this.id(id);
+      if (t.role !== 'student') {
+        await this.commands.lessons(t, id, [lessonId], remove, {
+          idempotent: true,
+          beforeChange: () => this.match(t, id, match),
+        });
+        return;
+      }
+      await this.authorize(t, Action.FIND, { id });
       const e = await this.find(t, id);
       this.match(t, id, match);
       const exists = e.lessonsList.includes(lessonId);
-      if (remove) {
-        if (!exists) return;
-        e.removeLesson(lessonId);
-        await this.schedules.update(t.masterId, e);
-        return;
-      }
       const l = (await this.lessons.find(t.masterId, lessonId)) ?? missing();
       if (t.role === 'student') {
         if (!(await this.eligible(t, e, l, this.period().semester))) ineligible();
         if (!exists) e.addLesson(lessonId);
         // Validate every retained lesson without granting generic UPDATE authority to the student.
         await this.validateCurriculumCombination(t, e);
-        // Publication of grade and participant is one shared MemoryDatabase.write.
+        // Grade and lesson participate in the same application unit of work.
         if (!exists) await this.schedules.update(t.masterId, e);
-        if (!l.studentsList.includes(e.student)) {
-          l.addStudent(e.student);
-          await this.lessons.update(t.masterId, lessonId, l);
-        }
-      } else {
-        if (!exists) e.addLesson(lessonId);
-        await this.validateFinal(t, e);
-        if (!exists) await this.schedules.update(t.masterId, e);
+        await this.enrollment.enroll(t, lessonId, e.student);
       }
     });
   }

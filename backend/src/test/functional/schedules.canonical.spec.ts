@@ -3,9 +3,9 @@ import { randomUUID } from 'crypto';
 import type { createApplication as Factory } from '@/main/app';
 process.env.JWT_SECRET = 'lessons-test-secret';
 process.env.ENVIRONMENT = 'development';
-const { createApplication } = require('@/main/app') as {
-  createApplication: typeof Factory;
-};
+const { createApplication } = jest.requireActual<{ createApplication: typeof Factory }>(
+  '@/main/app'
+);
 const password = 'Password123!';
 const person = {
   name: { firstName: 'Ana', lastName: 'Martins' },
@@ -844,5 +844,55 @@ describe('FEAT-006 canonical schedules through app.ts', () => {
     expect((await get('lessons/' + next.body.data.id)).body).toEqual(beforeNext.body);
     expect(beforeGrade.body.data.lessonIds).toEqual([retained.body.data.id]);
     expect(beforeNext.body.data.studentIds).toEqual([]);
+  });
+  it('REGRESSION AC-FR-008-02: manager cannot mutate or offer enrollment for an inactive student membership', async () => {
+    const l = await lesson(),
+      g = await grade(),
+      id = g.body.data.id;
+    const beforeLesson = await get('lessons/' + l.body.data.id);
+    const memberships = (await get('memberships')).body.data as Array<{
+      id: string;
+      email: string;
+      version: number;
+    }>;
+    const membership = memberships.find(m => m.email === 'student@example.test')!;
+    expect(
+      (
+        await request(server())
+          .patch('/api/v1/memberships/' + membership.id)
+          .set('Authorization', 'Bearer ' + token)
+          .set('Content-Type', 'application/merge-patch+json')
+          .set('If-Match', '"' + membership.version + '"')
+          .send({ state: 'inactive', reason: 'Revisão institucional' })
+      ).status
+    ).toBe(200);
+    expect((await patchGrade(id, { curriculumId })).status).toBe(404);
+    expect((await association(id, l.body.data.id, 1, token)).status).toBe(404);
+    expect((await get('schedules/' + id + '/eligible-lessons')).status).toBe(404);
+    expect((await get('schedules/' + id)).body).toEqual(g.body);
+    expect((await get('lessons/' + l.body.data.id)).body).toEqual(beforeLesson.body);
+  });
+
+  it('REGRESSION removeLessonFromSchedule: removes inactive lessons and treats absent associations as no-op after matching version', async () => {
+    const l = await lesson(),
+      g = await grade({ lessonIds: [l.body.data.id] }),
+      id = g.body.data.id;
+    expect(
+      (
+        await request(server())
+          .delete('/api/v1/lessons/' + l.body.data.id)
+          .set('Authorization', 'Bearer ' + token)
+          .set('If-Match', '"1"')
+      ).status
+    ).toBe(204);
+    expect((await association(id, l.body.data.id, 1, token, 'delete')).status).toBe(204);
+    const after = await get('schedules/' + id);
+    expect(after.body.data.lessonIds).toEqual([]);
+    expect(after.body.meta.version).toBe(2);
+    const absent = randomUUID();
+    expect((await association(id, absent, 2, token, 'delete')).status).toBe(204);
+    expect((await get('schedules/' + id)).body).toEqual(after.body);
+    expect((await association(id, absent, 1, token, 'delete')).status).toBe(409);
+    expect((await get('lessons/' + l.body.data.id)).body.data.state).toBe('inactive');
   });
 });

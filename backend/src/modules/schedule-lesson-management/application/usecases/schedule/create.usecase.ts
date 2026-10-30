@@ -1,55 +1,34 @@
-import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
-import Schedule from '@/modules/schedule-lesson-management/domain/entity/schedule.entity';
-import {
+import type UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
+import type { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
+import type { TokenData } from '@/modules/@shared/type/sharedTypes';
+import type ScheduleGateway from '../../gateway/schedule.gateway';
+import type {
   CreateScheduleInputDto,
   CreateScheduleOutputDto,
 } from '../../dto/schedule-usecase.dto';
-import ScheduleGateway from '@/modules/schedule-lesson-management/application/gateway/schedule.gateway';
-import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
-import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
+import { ScheduleCommands } from './schedule.commands';
 
-/**
- * Use case responsible for schedule operation.
- */
+/** Compatibility transport adapter using the same mutation rules as the canonical API. */
 export default class CreateSchedule
   implements UseCaseInterface<CreateScheduleInputDto, CreateScheduleOutputDto>
 {
-  private _scheduleRepository: ScheduleGateway;
-
+  private readonly commands: ScheduleCommands;
   constructor(
-    scheduleRepository: ScheduleGateway,
-    private readonly policiesService: PoliciesServiceInterface
+    repository: ScheduleGateway,
+    policies: PoliciesServiceInterface,
+    commands?: ScheduleCommands
   ) {
-    this._scheduleRepository = scheduleRepository;
+    this.commands = commands ?? new ScheduleCommands(repository, policies);
   }
-  /**
-   * Executes the schedule use case.
-   */
   async execute(
-    { curriculum, lessonsList, student }: CreateScheduleInputDto,
+    input: CreateScheduleInputDto,
     token: TokenData
   ): Promise<CreateScheduleOutputDto> {
-    await this.policiesService.verifyPolicies(
-      ModulesNameEnum.SCHEDULE,
-      FunctionCalledEnum.CREATE,
-      token
-    );
-    await this.policiesService.authorizeResource?.(
-      ModulesNameEnum.SCHEDULE,
-      FunctionCalledEnum.CREATE,
-      { curriculum, lessonsList, student },
-      token
-    );
-
-    const schedule = new Schedule({
-      curriculum,
-      lessonsList,
-      student,
+    const { id } = await this.commands.create(token, {
+      student: input.student,
+      curriculum: input.curriculum,
+      lessonsList: input.lessonsList,
     });
-
-    const result = await this._scheduleRepository.create(token.masterId, schedule);
-
-    return { id: result };
+    return { id };
   }
 }

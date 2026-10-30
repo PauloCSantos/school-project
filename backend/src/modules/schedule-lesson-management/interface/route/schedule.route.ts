@@ -1,10 +1,9 @@
 import { randomUUID } from 'crypto';
-import { AppError } from '@/modules/@shared/errors/errors';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import TokenService from '@/modules/authentication-authorization-management/infrastructure/services/token.service';
+import type { ScheduleSessions } from '../../application/gateway/schedule.gateway';
 import {
   CanonicalScheduleService,
-  ScheduleHttpError,
+  ScheduleError,
 } from '../../application/usecases/schedule/canonical.service';
 import {
   HttpServer,
@@ -23,7 +22,11 @@ import {
   DeleteScheduleInputDto,
 } from '../../application/dto/schedule-usecase.dto';
 import { createRequestMiddleware } from '@/modules/@shared/application/middleware/request.middleware';
-import { FunctionCalledEnum, HttpStatus } from '@/modules/@shared/enums/enums';
+import {
+  FunctionCalledEnum,
+  HttpStatus,
+  ErrorKindEnum,
+} from '@/modules/@shared/enums/enums';
 import { mapErrorToHttp } from '@/modules/@shared/infraestructure/http/error.mapper';
 import { ScheduleNotFoundError } from '../../application/errors/schedule-not-found.error';
 
@@ -35,7 +38,7 @@ export default class ScheduleRoute {
     private readonly scheduleController: ScheduleController,
     private readonly httpGateway: HttpServer,
     private readonly authMiddleware: AuthUserMiddleware,
-    private readonly token?: TokenService,
+    private readonly token?: ScheduleSessions,
     private readonly canonical?: CanonicalScheduleService
   ) {}
 
@@ -97,22 +100,16 @@ export default class ScheduleRoute {
           const t = auth?.startsWith('Bearer ')
             ? await this.token!.validateToken(auth.slice(7))
             : null;
-          if (!t) throw new ScheduleHttpError(401, 'UNAUTHORIZED', 'Sessão inválida.');
+          if (!t)
+            throw new ScheduleError(
+              ErrorKindEnum.UNAUTHORIZED,
+              'UNAUTHORIZED',
+              'Sessão inválida.'
+            );
           const response = await handler(r, t);
           return { ...response, headers: { ...headers, ...response.headers } };
         } catch (error) {
-          const mapped =
-            error instanceof ScheduleHttpError
-              ? {
-                  statusCode: error.status,
-                  body: { code: error.code, message: error.message },
-                }
-              : error instanceof AppError
-                ? mapErrorToHttp(error)
-                : {
-                    statusCode: 500,
-                    body: { code: 'INTERNAL_ERROR', message: 'Erro interno.' },
-                  };
+          const mapped = mapErrorToHttp(error);
           return {
             statusCode: mapped.statusCode,
             body: { error: { ...mapped.body, requestId } },
@@ -160,8 +157,8 @@ export default class ScheduleRoute {
           r.headers['content-type']?.split(';')[0].trim() !==
           'application/merge-patch+json'
         )
-          throw new ScheduleHttpError(
-            400,
+          throw new ScheduleError(
+            ErrorKindEnum.BAD_REQUEST,
             'BAD_REQUEST',
             'Use application/merge-patch+json.'
           );
@@ -190,7 +187,11 @@ export default class ScheduleRoute {
               Array.isArray(r.body) ||
               Object.keys(r.body).length)
           )
-            throw new ScheduleHttpError(400, 'BAD_REQUEST', 'Pedido inválido.');
+            throw new ScheduleError(
+              ErrorKindEnum.BAD_REQUEST,
+              'BAD_REQUEST',
+              'Pedido inválido.'
+            );
           await service.lesson(
             t,
             r.params.id,

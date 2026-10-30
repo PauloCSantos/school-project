@@ -222,7 +222,7 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     isProd,
     database
   );
-  initializeAcademic(
+  const academicStructure = initializeAcademic(
     expressHttp,
     tokenService,
     policiesService,
@@ -272,8 +272,8 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     isProd,
     database,
     lessonRepository,
-    curricula,
-    subjects,
+    academicStructure,
+    peopleReferences,
     options.clock
   );
   const eventRepository = initializeEvent(

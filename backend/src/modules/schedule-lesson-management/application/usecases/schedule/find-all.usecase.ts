@@ -7,7 +7,7 @@ import ScheduleGateway from '@/modules/schedule-lesson-management/application/ga
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { ScheduleMapper } from '@/modules/schedule-lesson-management/infrastructure/mapper/schedule.mapper';
+import { ScheduleOutputMapper as ScheduleMapper } from './schedule.mapper';
 
 /**
  * Use case responsible for retrieving a schedule by ID.
@@ -30,41 +30,46 @@ export default class FindAllSchedule
     { quantity, offset }: FindAllScheduleInputDto,
     token: TokenData
   ): Promise<FindAllScheduleOutputDto> {
-    await this.policiesService.verifyPolicies(
-      ModulesNameEnum.SCHEDULE,
-      FunctionCalledEnum.FIND_ALL,
-      token
-    );
-    await this.policiesService.authorizeResource?.(
-      ModulesNameEnum.SCHEDULE,
-      FunctionCalledEnum.FIND_ALL,
-      { quantity, offset },
-      token
-    );
-
-    const needsScope =
-      !!this.policiesService.hasResourceAuthorization &&
-      ['teacher', 'student'].includes(token.role);
-    let results = await this._scheduleRepository.findAll(
-      token.masterId,
-      needsScope ? Number.MAX_SAFE_INTEGER : quantity,
-      needsScope ? 0 : offset
-    );
-
-    if (needsScope) {
-      results = await this.policiesService.scopeResources!(
+    const read =
+      this._scheduleRepository.read?.bind(this._scheduleRepository) ??
+      (async <T>(work: () => Promise<T>) => work());
+    return read(async () => {
+      await this.policiesService.verifyPolicies(
         ModulesNameEnum.SCHEDULE,
-        results,
+        FunctionCalledEnum.FIND_ALL,
         token
       );
-      results = results.slice(offset ?? 0, (offset ?? 0) + (quantity ?? 10));
-    }
-    return this.policiesService.scopeOutput
-      ? this.policiesService.scopeOutput(
+      await this.policiesService.authorizeResource?.(
+        ModulesNameEnum.SCHEDULE,
+        FunctionCalledEnum.FIND_ALL,
+        { quantity, offset },
+        token
+      );
+
+      const needsScope =
+        !!this.policiesService.hasResourceAuthorization &&
+        ['teacher', 'student'].includes(token.role);
+      let results = await this._scheduleRepository.findAll(
+        token.masterId,
+        needsScope ? Number.MAX_SAFE_INTEGER : quantity,
+        needsScope ? 0 : offset
+      );
+
+      if (needsScope) {
+        results = await this.policiesService.scopeResources!(
           ModulesNameEnum.SCHEDULE,
-          ScheduleMapper.toObjList(results),
+          results,
           token
-        )
-      : ScheduleMapper.toObjList(results);
+        );
+        results = results.slice(offset ?? 0, (offset ?? 0) + (quantity ?? 10));
+      }
+      return this.policiesService.scopeOutput
+        ? this.policiesService.scopeOutput(
+            ModulesNameEnum.SCHEDULE,
+            ScheduleMapper.toObjList(results),
+            token
+          )
+        : ScheduleMapper.toObjList(results);
+    });
   }
 }

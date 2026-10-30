@@ -7,7 +7,7 @@ import ScheduleGateway from '@/modules/schedule-lesson-management/application/ga
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { ScheduleMapper } from '@/modules/schedule-lesson-management/infrastructure/mapper/schedule.mapper';
+import { ScheduleOutputMapper as ScheduleMapper } from './schedule.mapper';
 
 /**
  * Use case responsible for schedule operation.
@@ -30,28 +30,33 @@ export default class FindSchedule
     { id }: FindScheduleInputDto,
     token: TokenData
   ): Promise<FindScheduleOutputDto | null> {
-    await this.policiesService.verifyPolicies(
-      ModulesNameEnum.SCHEDULE,
-      FunctionCalledEnum.ADD,
-      token
-    );
-    await this.policiesService.authorizeResource?.(
-      ModulesNameEnum.SCHEDULE,
-      FunctionCalledEnum.ADD,
-      { id },
-      token
-    );
+    const read =
+      this._scheduleRepository.read?.bind(this._scheduleRepository) ??
+      (async <T>(work: () => Promise<T>) => work());
+    return read(async () => {
+      await this.policiesService.verifyPolicies(
+        ModulesNameEnum.SCHEDULE,
+        FunctionCalledEnum.FIND,
+        token
+      );
+      await this.policiesService.authorizeResource?.(
+        ModulesNameEnum.SCHEDULE,
+        FunctionCalledEnum.FIND,
+        { id },
+        token
+      );
 
-    const response = await this._scheduleRepository.find(token.masterId, id);
-    if (response) {
-      return this.policiesService.scopeOutput
-        ? this.policiesService.scopeOutput(
-            ModulesNameEnum.SCHEDULE,
-            ScheduleMapper.toObj(response),
-            token
-          )
-        : ScheduleMapper.toObj(response);
-    }
-    return null;
+      const response = await this._scheduleRepository.find(token.masterId, id);
+      if (response) {
+        return this.policiesService.scopeOutput
+          ? this.policiesService.scopeOutput(
+              ModulesNameEnum.SCHEDULE,
+              ScheduleMapper.toObj(response),
+              token
+            )
+          : ScheduleMapper.toObj(response);
+      }
+      return null;
+    });
   }
 }

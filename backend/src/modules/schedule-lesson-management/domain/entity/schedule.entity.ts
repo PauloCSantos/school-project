@@ -1,5 +1,5 @@
-import { ConflictError } from '@/modules/@shared/application/errors/conflict.error';
-import { ValidationError } from '@/modules/@shared/application/errors/validation.error';
+import { ConflictError } from '@/modules/@shared/domain/errors/conflict.error';
+import { ValidationError } from '@/modules/@shared/domain/errors/validation.error';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import Lifecycle from '@/modules/@shared/domain/value-object/state.value-object';
 import { StatesEnum } from '@/modules/@shared/enums/enums';
@@ -41,7 +41,7 @@ export default class Schedule {
     this._id = input.id || new Id();
     this._student = input.student;
     this._curriculum = input.curriculum;
-    this._lessonsList = input.lessonsList;
+    this._lessonsList = [...input.lessonsList];
     this._lifecycle = Lifecycle.from(input.state ?? StatesEnum.ACTIVE);
   }
 
@@ -112,7 +112,7 @@ export default class Schedule {
    * List of lesson IDs in this schedule
    */
   get lessonsList(): string[] {
-    return this._lessonsList;
+    return [...this._lessonsList];
   }
 
   /**

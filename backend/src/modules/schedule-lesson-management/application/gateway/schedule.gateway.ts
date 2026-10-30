@@ -1,10 +1,23 @@
+import type { TokenData } from '@/modules/@shared/type/sharedTypes';
 import Schedule from '../../domain/entity/schedule.entity';
 
 /**
  * Interface for schedule operations.
  * Provides methods to interact with schedule data persistence layer.
  */
+export type ScheduleReplay = { fingerprint: string; result: unknown; expires: number };
+/** Session validation is supplied by composition; transport never imports Identity infrastructure. */
+export interface ScheduleSessions {
+  validateToken(token: string): Promise<TokenData | null>;
+}
+export interface ScheduleReplayStore {
+  getReplay(scope: string): ScheduleReplay | undefined;
+  saveReplay(scope: string, replay: ScheduleReplay): void;
+}
 export default interface ScheduleGateway {
+  version?(tenant: string, id: string): number;
+  write?<T>(work: () => Promise<T>): Promise<T>;
+  read?<T>(work: () => Promise<T>): Promise<T>;
   /**
    * Finds a schedule by its ID.
    * @param id - The ID of the schedule to search for

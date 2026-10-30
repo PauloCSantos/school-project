@@ -1,6 +1,9 @@
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import Schedule from '@/modules/schedule-lesson-management/domain/entity/schedule.entity';
-import ScheduleGateway from '../../../application/gateway/schedule.gateway';
+import ScheduleGateway, {
+  ScheduleReplay,
+  ScheduleReplayStore,
+} from '../../../application/gateway/schedule.gateway';
 import { ScheduleMapper, ScheduleMapperProps } from '../../mapper/schedule.mapper';
 import { ScheduleNotFoundError } from '@/modules/schedule-lesson-management/application/errors/schedule-not-found.error';
 
@@ -9,7 +12,20 @@ import { ScheduleNotFoundError } from '@/modules/schedule-lesson-management/appl
  * Stores and manipulates schedules in memory.
  * Useful for testing and development purposes.
  */
-export default class MemoryScheduleRepository implements ScheduleGateway {
+export default class MemoryScheduleRepository
+  implements ScheduleGateway, ScheduleReplayStore
+{
+  getReplay(scope: string): ScheduleReplay | undefined {
+    const value = this.database
+      .collection<Map<string, ScheduleReplay>>('schedule.retries', () => new Map())
+      .get(scope);
+    return value && structuredClone(value);
+  }
+  saveReplay(scope: string, replay: ScheduleReplay): void {
+    this.database
+      .collection<Map<string, ScheduleReplay>>('schedule.retries', () => new Map())
+      .set(scope, structuredClone(replay));
+  }
   private get _schedules(): Map<string, Map<string, ScheduleMapperProps>> {
     return this.database.collection('schedule.records', () => new Map());
   }
