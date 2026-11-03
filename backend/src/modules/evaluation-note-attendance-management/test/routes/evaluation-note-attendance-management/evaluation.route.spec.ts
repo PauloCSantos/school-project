@@ -1,3 +1,8 @@
+import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
+import type {
+  HttpRequest,
+  HttpResponseData,
+} from '@/modules/@shared/infraestructure/http/http.interface';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import supertest from 'supertest';
 import { ExpressAdapter } from '@/modules/@shared/infraestructure/http/express.adapter';
@@ -7,7 +12,7 @@ import EvaluationRoute from '@/modules/evaluation-note-attendance-management/int
 
 describe('EvaluationRoute with ExpressAdapter', () => {
   let http: ExpressAdapter;
-  let app: any;
+  let app: ReturnType<ExpressAdapter['getNativeServer']>;
   let evaluationController: jest.Mocked<EvaluationController>;
   let middleware: AuthUserMiddleware;
 
@@ -31,14 +36,19 @@ describe('EvaluationRoute with ExpressAdapter', () => {
     } as unknown as jest.Mocked<EvaluationController>;
 
     middleware = {
-      handle: jest.fn((_request: any, next: any) => {
-        _request.tokenData = {
-          email: 'user@example.com',
-          role: 'administrator',
-          masterId: 'validId',
-        };
-        return next();
-      }),
+      handle: jest.fn(
+        (
+          _request: HttpRequest<unknown, unknown, unknown, unknown>,
+          next: () => Promise<HttpResponseData>
+        ) => {
+          _request.tokenData = {
+            email: 'user@example.com',
+            role: RoleUsersEnum.ADMINISTRATOR,
+            masterId: 'validId',
+          };
+          return next();
+        }
+      ),
     } as unknown as AuthUserMiddleware;
 
     new EvaluationRoute(evaluationController, http, middleware).routes();
@@ -179,7 +189,7 @@ describe('EvaluationRoute with ExpressAdapter', () => {
 
     it('should return 404 when evaluation is not found', async () => {
       const id = new Id().value;
-      evaluationController.find.mockResolvedValue(null as any);
+      evaluationController.find.mockResolvedValue(null);
 
       const response = await supertest(app).get(`/evaluation/${id}`);
 

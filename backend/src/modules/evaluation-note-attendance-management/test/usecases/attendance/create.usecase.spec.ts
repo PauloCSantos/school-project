@@ -6,7 +6,7 @@ import AttendanceGateway from '@/modules/evaluation-note-attendance-management/a
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 
 describe('CreateAttendance usecase unit test', () => {
-  let input: any;
+  let input: import('../../../application/dto/attendance-usecase.dto').CreateAttendanceInputDto;
   let repository: jest.Mocked<AttendanceGateway>;
   let policieService: jest.Mocked<PoliciesServiceInterface>;
   let token: TokenData;
@@ -35,7 +35,7 @@ describe('CreateAttendance usecase unit test', () => {
       day: 'fri' as DayOfWeek,
       hour: '06:50' as Hour,
       lesson: new Id().value,
-      studentsPresent: [new Id().value, new Id().value, new Id().value],
+      studentsPresent: [new Id().value],
     };
     repository = MockRepository();
     policieService = MockPolicyService();

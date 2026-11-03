@@ -1,3 +1,4 @@
+import type { EvaluationCommands } from '../../services/legacy-evaluation.commands';
 import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
 import {
   DeleteEvaluationInputDto,
@@ -27,7 +28,8 @@ export default class DeleteEvaluation
    */
   constructor(
     evaluationRepository: EvaluationGateway,
-    private readonly policiesService: PoliciesServiceInterface
+    private readonly policiesService: PoliciesServiceInterface,
+    private readonly commands?: EvaluationCommands
   ) {
     this._evaluationRepository = evaluationRepository;
   }
@@ -43,6 +45,7 @@ export default class DeleteEvaluation
     input: DeleteEvaluationInputDto,
     token: TokenData
   ): ReturnType<DeleteEvaluation['executeInUnit']> {
+    if (this.commands) return this.commands.deactivate(input, token);
     const work = () => this.executeInUnit(input, token);
     return this._evaluationRepository.write
       ? this._evaluationRepository.write!(work)

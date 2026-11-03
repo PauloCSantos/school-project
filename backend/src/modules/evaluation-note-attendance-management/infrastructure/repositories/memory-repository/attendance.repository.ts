@@ -99,16 +99,13 @@ export default class MemoryAttendanceRepository implements AttendanceGateway {
     const existing = (await this.findAll(masterId, Number.MAX_SAFE_INTEGER, 0)).find(
       e =>
         e.lesson === attendance.lesson &&
+        e.student === attendance.student &&
         e.date.toISOString().slice(0, 10) ===
           attendance.date.toISOString().slice(0, 10) &&
         e.hour === attendance.hour
     );
     if (existing) {
-      if (
-        existing.day === attendance.day &&
-        JSON.stringify([...existing.studentsPresent].sort()) ===
-          JSON.stringify([...attendance.studentsPresent].sort())
-      )
+      if (existing.day === attendance.day && existing.present === attendance.present)
         return existing.id.value;
       throw new ConflictError('Ocorrência já existente.');
     }
@@ -133,6 +130,7 @@ export default class MemoryAttendanceRepository implements AttendanceGateway {
         e =>
           e.id.value !== attendance.id.value &&
           e.lesson === attendance.lesson &&
+          e.student === attendance.student &&
           e.date.toISOString().slice(0, 10) ===
             attendance.date.toISOString().slice(0, 10) &&
           e.hour === attendance.hour

@@ -7,8 +7,6 @@ import EvaluationGateway from '@/modules/evaluation-note-attendance-management/a
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 
 describe('deleteEvaluation usecase unit test', () => {
-  let policieService: jest.Mocked<PoliciesServiceInterface>;
-  let token: TokenData;
   const MockRepository = (): jest.Mocked<EvaluationGateway> => {
     return {
       find: jest.fn(),
@@ -31,8 +29,8 @@ describe('deleteEvaluation usecase unit test', () => {
     value: 10,
   };
 
-  policieService = MockPolicyService();
-  token = {
+  const policieService: jest.Mocked<PoliciesServiceInterface> = MockPolicyService();
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,

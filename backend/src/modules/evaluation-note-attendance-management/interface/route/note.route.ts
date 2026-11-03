@@ -57,7 +57,12 @@ export default class NoteRoute {
   }
 
   private async findAllNotes(
-    req: HttpRequest<{}, FindAllNoteInputDto, {}, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      FindAllNoteInputDto,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { quantity, offset } = req.query;
@@ -72,7 +77,12 @@ export default class NoteRoute {
   }
 
   private async createNote(
-    req: HttpRequest<{}, {}, CreateNoteInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      CreateNoteInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -84,7 +94,12 @@ export default class NoteRoute {
   }
 
   private async findNote(
-    req: HttpRequest<FindNoteInputDto, {}, {}, {}>
+    req: HttpRequest<
+      FindNoteInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -99,7 +114,12 @@ export default class NoteRoute {
   }
 
   private async updateNote(
-    req: HttpRequest<{}, {}, UpdateNoteInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      UpdateNoteInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -111,7 +131,12 @@ export default class NoteRoute {
   }
 
   private async deleteNote(
-    req: HttpRequest<DeleteNoteInputDto, {}, {}, {}>
+    req: HttpRequest<
+      DeleteNoteInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;

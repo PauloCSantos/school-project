@@ -1,3 +1,7 @@
+import type {
+  HttpRequest,
+  HttpResponseData,
+} from '@/modules/@shared/infraestructure/http/http.interface';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import supertest from 'supertest';
 import { ExpressAdapter } from '@/modules/@shared/infraestructure/http/express.adapter';
@@ -7,7 +11,7 @@ import AttendanceRoute from '@/modules/evaluation-note-attendance-management/int
 
 describe('AttendanceRoute with ExpressAdapter', () => {
   let http: ExpressAdapter;
-  let app: any;
+  let app: ReturnType<ExpressAdapter['getNativeServer']>;
   let attendanceController: jest.Mocked<AttendanceController>;
   let middleware: AuthUserMiddleware;
 
@@ -34,14 +38,19 @@ describe('AttendanceRoute with ExpressAdapter', () => {
     } as unknown as jest.Mocked<AttendanceController>;
 
     middleware = {
-      handle: jest.fn((_request: any, next: any) => {
-        _request.tokenData = {
-          email: 'user@example.com',
-          role: 'administrator',
-          masterId: 'validId',
-        };
-        return next();
-      }),
+      handle: jest.fn(
+        (
+          _request: HttpRequest<unknown, unknown, unknown, unknown>,
+          next: () => Promise<HttpResponseData>
+        ) => {
+          _request.tokenData = {
+            email: 'user@example.com',
+            role: 'administrator' as import('@/modules/@shared/type/sharedTypes').TokenData['role'],
+            masterId: 'validId',
+          };
+          return next();
+        }
+      ),
     } as unknown as AuthUserMiddleware;
 
     new AttendanceRoute(attendanceController, http, middleware).routes();
@@ -163,7 +172,7 @@ describe('AttendanceRoute with ExpressAdapter', () => {
 
     it('should add students to an attendance record', async () => {
       const id = new Id().value;
-      const newStudentsList = [new Id().value, new Id().value];
+      const newStudentsList = [new Id().value];
       attendanceController.addStudents.mockResolvedValue({
         message: 'Operation completed successfully',
       });
@@ -186,7 +195,7 @@ describe('AttendanceRoute with ExpressAdapter', () => {
 
     it('should remove students from an attendance record', async () => {
       const id = new Id().value;
-      const studentsListToRemove = [new Id().value, new Id().value];
+      const studentsListToRemove = [new Id().value];
       attendanceController.removeStudents.mockResolvedValue({
         message: 'Operation completed successfully',
       });
@@ -235,7 +244,9 @@ describe('AttendanceRoute with ExpressAdapter', () => {
 
     it('should return 404 when attendance is not found', async () => {
       const id = new Id().value;
-      attendanceController.find.mockResolvedValue(null as any);
+      attendanceController.find.mockResolvedValue(
+        null as unknown as Awaited<ReturnType<AttendanceController['find']>>
+      );
 
       const response = await supertest(app).get(`/attendance/${id}`);
 

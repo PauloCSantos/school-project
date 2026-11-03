@@ -16,13 +16,13 @@ describe('Note unit test', () => {
 
   describe('Failure cases', () => {
     it('should throw an error when input is missing required fields', () => {
-      //@ts-expect-error
+      // @ts-expect-error Deliberately omit mandatory constructor fields.
       expect(() => new Note({})).toThrow('All note fields are mandatory');
     });
 
     it('should throw an error when id is invalid', () => {
       expect(() => {
-        new Note({ ...baseNoteData, id: 'invalid-id' as any });
+        new Note({ ...baseNoteData, id: 'invalid-id' as unknown as Id });
       }).toThrow('Invalid id');
     });
 
@@ -40,7 +40,7 @@ describe('Note unit test', () => {
 
     it('should throw an error when note is not numeric', () => {
       expect(() => {
-        new Note({ ...baseNoteData, note: 'excellent' as any });
+        new Note({ ...baseNoteData, note: 'excellent' as unknown as number });
       }).toThrow('The note field must be finite and nonnegative');
     });
 

@@ -1,3 +1,4 @@
+import type { EvaluationCommands } from '../../services/legacy-evaluation.commands';
 import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
 import {
   UpdateEvaluationInputDto,
@@ -7,7 +8,7 @@ import EvaluationGateway from '@/modules/evaluation-note-attendance-management/a
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { EvaluationMapper } from '@/modules/evaluation-note-attendance-management/infrastructure/mapper/evaluation.mapper';
+import { EvaluationMapper } from '@/modules/evaluation-note-attendance-management/application/mappers/evaluation.mapper';
 import { EvaluationNotFoundError } from '../../errors/evaluation-not-found.error';
 
 /**
@@ -28,7 +29,8 @@ export default class UpdateEvaluation
    */
   constructor(
     evaluationRepository: EvaluationGateway,
-    private readonly policiesService: PoliciesServiceInterface
+    private readonly policiesService: PoliciesServiceInterface,
+    private readonly commands?: EvaluationCommands
   ) {
     this._evaluationRepository = evaluationRepository;
   }
@@ -45,6 +47,7 @@ export default class UpdateEvaluation
     input: UpdateEvaluationInputDto,
     token: TokenData
   ): ReturnType<UpdateEvaluation['executeInUnit']> {
+    if (this.commands) return this.commands.update(input, token);
     const work = () => this.executeInUnit(input, token);
     return this._evaluationRepository.write
       ? this._evaluationRepository.write!(work)

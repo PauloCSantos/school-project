@@ -1,10 +1,20 @@
 import { createHmac, randomBytes } from 'crypto';
-import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
-import {
+import type { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
+import type { AcademicStructureFacade } from '@/modules/schedule-lesson-management/application/public';
+import type {
+  PeopleReferencesFacade,
   DisplayReference,
-  DisplayReferenceService,
-} from '@/modules/@shared/application/services/display-reference.service';
-import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
+} from '@/modules/user-management/application/public';
+import type EvaluationGateway from '../gateway/evaluation.gateway';
+import type NoteGateway from '../gateway/note.gateway';
+import type AttendanceGateway from '../gateway/attendance.gateway';
+import type {
+  RecordsStateGateway,
+  VersionedRecords,
+} from '../gateway/records-state.gateway';
+import { AppError } from '@/modules/@shared/errors/errors';
+import { ErrorKindEnum } from '@/modules/@shared/enums/enums';
+import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import {
   FunctionCalledEnum as Action,
@@ -15,10 +25,6 @@ import { validId } from '@/modules/@shared/utils/validations';
 import Evaluation from '../../domain/entity/evaluation.entity';
 import Note from '../../domain/entity/note.entity';
 import Attendance from '../../domain/entity/attendance.entity';
-import MemoryEvaluationRepository from '../../infrastructure/repositories/memory-repository/evaluation.repository';
-import MemoryNoteRepository from '../../infrastructure/repositories/memory-repository/note.repository';
-import MemoryAttendanceRepository from '../../infrastructure/repositories/memory-repository/attendance.repository';
-import MemoryLessonRepository from '@/modules/schedule-lesson-management/infrastructure/repositories/memory-repository/lesson.repository';
 export type RecordKind = 'evaluation' | 'note' | 'attendance';
 type Entity = Evaluation | Note | Attendance;
 type Data = {
@@ -37,27 +43,25 @@ type Data = {
   occurredOn?: string;
   weekday?: string;
   startTime?: string;
-  presentStudentIds?: string[];
-  presentStudents?: DisplayReference[];
+  present?: boolean;
 };
 type Envelope = { data: Data; meta: { version: number } };
-export class RecordsHttpError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string
-  ) {
-    super(message);
-  }
-}
-const fail = (status: number, code: string, message: string): never => {
-  throw new RecordsHttpError(status, code, message);
+export class RecordsError extends AppError {}
+const fail = (kind: ErrorKindEnum, code: string, message: string): never => {
+  throw new RecordsError(kind, code, message);
 };
-const bad = (): never => fail(400, 'BAD_REQUEST', 'Pedido inválido.');
-const missing = (): never => fail(404, 'NOT_FOUND', 'Recurso não encontrado.');
-const domain = (): never => fail(422, 'INVALID_RECORD', 'Dados acadêmicos inválidos.');
+const bad = (): never =>
+  fail(ErrorKindEnum.BAD_REQUEST, 'BAD_REQUEST', 'Pedido inválido.');
+const missing = (): never =>
+  fail(ErrorKindEnum.NOT_FOUND, 'NOT_FOUND', 'Recurso não encontrado.');
+const domain = (): never =>
+  fail(ErrorKindEnum.VALIDATION, 'INVALID_RECORD', 'Dados acadêmicos inválidos.');
 const collision = (): never =>
-  fail(409, 'RECORD_CONFLICT', 'Registro já existente ou versão desatualizada.');
+  fail(
+    ErrorKindEnum.CONFLICT,
+    'RECORD_CONFLICT',
+    'Registro já existente ou versão desatualizada.'
+  );
 const weekdays = [
   'sunday',
   'monday',
@@ -86,13 +90,14 @@ const stable = (v: unknown): unknown =>
 export class AcademicRecordsService {
   private readonly cursorSecret = randomBytes(32);
   constructor(
-    private readonly database: MemoryDatabase,
-    private readonly evaluations: MemoryEvaluationRepository,
-    private readonly notes: MemoryNoteRepository,
-    private readonly attendances: MemoryAttendanceRepository,
-    private readonly lessons: MemoryLessonRepository,
-    private readonly policies: PoliciesService,
-    private readonly display = new DisplayReferenceService(database)
+    private readonly unitOfWork: UnitOfWork,
+    private readonly evaluations: EvaluationGateway & VersionedRecords,
+    private readonly notes: NoteGateway & VersionedRecords,
+    private readonly attendances: AttendanceGateway & VersionedRecords,
+    private readonly lessons: AcademicStructureFacade,
+    private readonly policies: PoliciesServiceInterface,
+    private readonly people: PeopleReferencesFacade,
+    private readonly state: RecordsStateGateway
   ) {}
   private repo(k: RecordKind) {
     return k === 'evaluation'
@@ -109,36 +114,76 @@ export class AcademicRecordsService {
   ) {
     if (input.id !== undefined && !validId(input.id as string)) bad();
     await this.policies.verifyPolicies(moduleFor[k], action, t);
-    await this.policies.authorizeResource(moduleFor[k], action, input, t);
+    const entity = input.id ? await this.find(k, t, input.id as string) : undefined;
+    const evaluation =
+      k === 'note'
+        ? await this.evaluations.find(
+            t.masterId,
+            (input.evaluation ??
+              (entity instanceof Note ? entity.evaluation : undefined)) as string
+          )
+        : undefined;
+    if (k === 'note' && !evaluation && (entity || input.evaluation)) missing();
+    if (
+      action === Action.CREATE &&
+      evaluation &&
+      (!evaluation.isActive || evaluation.isPending)
+    )
+      missing();
+    const lessonId = (input.lesson ??
+      evaluation?.lesson ??
+      (entity instanceof Evaluation || entity instanceof Attendance
+        ? entity.lesson
+        : undefined)) as string | undefined;
+    if (lessonId) {
+      const lesson = await this.lessons.getLesson(t, lessonId);
+      if (
+        (action === Action.CREATE || input.lesson !== undefined) &&
+        lesson.state !== 'active'
+      )
+        missing();
+      if (
+        t.role === RoleUsersEnum.STUDENT &&
+        entity &&
+        !(entity instanceof Evaluation) &&
+        entity.student !== (await this.people.ownParticipant(t)).profileId
+      )
+        missing();
+      if (input.student !== undefined) {
+        await this.people.participant(t, input.student as string, RoleUsersEnum.STUDENT);
+        if (!lesson.studentIds.includes(input.student as string)) missing();
+      }
+      if (
+        k === 'evaluation' &&
+        ![Action.FIND, Action.FIND_ALL, Action.DELETE].includes(action)
+      ) {
+        const teacher = (input.teacher ??
+          (entity instanceof Evaluation ? entity.teacher : undefined)) as string;
+        await this.people.participant(t, teacher, RoleUsersEnum.TEACHER);
+        if (teacher !== lesson.teacherId) domain();
+      }
+    }
   }
   private async find(k: RecordKind, t: TokenData, id: string): Promise<Entity> {
     if (!validId(id)) bad();
     return (await this.repo(k).find(t.masterId, id)) ?? missing();
   }
-  private project(k: RecordKind, t: TokenData, rows: Data[]): Data[] {
-    const ids = rows.flatMap(row =>
-      k === 'evaluation'
-        ? [row.teacherId!]
-        : k === 'note'
-          ? [row.studentId!]
-          : row.presentStudentIds!
-    );
+  private async project(k: RecordKind, t: TokenData, rows: Data[]): Promise<Data[]> {
+    const ids = rows.map(row => (k === 'evaluation' ? row.teacherId! : row.studentId!));
     const labels = new Map(
-      this.display
-        .profiles(
-          t.masterId,
+      (
+        await this.people.authorizedProfileDisplays(
+          t,
           k === 'evaluation' ? RoleUsersEnum.TEACHER : RoleUsersEnum.STUDENT,
           [...new Set(ids)]
         )
-        .map(reference => [reference.id, reference])
+      ).map(reference => [reference.id, reference])
     );
     return rows.map(row => ({
       ...row,
       ...(k === 'evaluation'
         ? { teacher: labels.get(row.teacherId!)! }
-        : k === 'note'
-          ? { student: labels.get(row.studentId!)! }
-          : { presentStudents: row.presentStudentIds!.map(id => labels.get(id)!) }),
+        : { student: labels.get(row.studentId!)! }),
     }));
   }
   private async envelope(
@@ -161,21 +206,20 @@ export class AcademicRecordsService {
     else if (e instanceof Note)
       data = { ...base, evaluationId: e.evaluation, studentId: e.student, score: e.note };
     else {
-      const scoped: { studentsPresent: string[] } = await this.policies.scopeOutput(
-        Module.ATTENDANCE,
-        { studentsPresent: [...e.studentsPresent] },
-        t
-      );
       data = {
         ...base,
         lessonId: e.lesson,
         occurredOn: e.date.toISOString().slice(0, 10),
         weekday: weekdays[shortDays.indexOf(e.day)],
         startTime: e.hour,
-        presentStudentIds: scoped.studentsPresent,
+        studentId: e.student,
+        present: e.present,
       };
     }
-    return { data: project ? this.project(k, t, [data])[0] : data, meta: { version } };
+    return {
+      data: project ? (await this.project(k, t, [data]))[0] : data,
+      meta: { version },
+    };
   }
   private input(k: RecordKind, raw: unknown, patch = false): Record<string, unknown> {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) bad();
@@ -185,14 +229,14 @@ export class AcademicRecordsService {
         ? ['lessonId', 'teacherId', 'type', 'maxScore']
         : k === 'note'
           ? ['evaluationId', 'studentId', 'score']
-          : ['lessonId', 'occurredOn', 'weekday', 'startTime'];
+          : ['lessonId', 'studentId', 'occurredOn', 'weekday', 'startTime', 'present'];
     const fields = patch
       ? k === 'note'
         ? ['score', 'reason']
         : k === 'attendance'
-          ? ['occurredOn', 'weekday', 'startTime']
+          ? ['occurredOn', 'weekday', 'startTime', 'present']
           : required
-      : [...required, ...(k === 'attendance' ? ['presentStudentIds'] : [])];
+      : required;
     if (
       !Object.keys(b).length ||
       Object.keys(b).some(key => !fields.includes(key)) ||
@@ -221,13 +265,7 @@ export class AcademicRecordsService {
       (b.score !== undefined && (b.score as number) < 0)
     )
       domain();
-    if (
-      b.presentStudentIds !== undefined &&
-      (!Array.isArray(b.presentStudentIds) ||
-        b.presentStudentIds.some(id => !validId(id)) ||
-        new Set(b.presentStudentIds).size !== b.presentStudentIds.length)
-    )
-      bad();
+    if (b.present !== undefined && typeof b.present !== 'boolean') bad();
     if (b.weekday !== undefined && !weekdays.includes(b.weekday as string)) bad();
     if (
       b.startTime !== undefined &&
@@ -249,7 +287,6 @@ export class AcademicRecordsService {
       evaluation: b.evaluationId,
       student: b.studentId,
       score: b.score,
-      studentsPresent: b.presentStudentIds,
     };
   }
   private match(k: RecordKind, t: TokenData, id: string, value: unknown) {
@@ -264,7 +301,7 @@ export class AcademicRecordsService {
       weekdays[date.getUTCDay()] !== b.weekday
     )
       domain();
-    const lesson = (await this.lessons.find(t.masterId, lessonId)) ?? missing();
+    const lesson = await this.lessons.getLesson(t, lessonId);
     if (
       !lesson.meetings.some(m => m.weekday === b.weekday && m.startTime === b.startTime)
     )
@@ -279,6 +316,10 @@ export class AcademicRecordsService {
   ) {
     const evaluation =
       (await this.evaluations.find(t.masterId, evaluationId)) ?? missing();
+    const lesson = await this.lessons.getLesson(t, evaluation.lesson);
+    await this.people.participant(t, studentId, RoleUsersEnum.STUDENT);
+    if (!lesson.studentIds.includes(studentId)) missing();
+    if (!evaluation.isActive || evaluation.isPending) missing();
     if (!Number.isFinite(score) || score < 0 || score > evaluation.value) domain();
     const all = await this.notes.findAll(t.masterId, Number.MAX_SAFE_INTEGER, 0);
     if (
@@ -303,7 +344,8 @@ export class AcademicRecordsService {
         e.id.value !== own &&
         e.lesson === lessonId &&
         e.date.toISOString().slice(0, 10) === b.occurredOn &&
-        e.hour === b.startTime
+        e.hour === b.startTime &&
+        e.student === b.studentId
     );
   }
   private async save(t: TokenData, e: Entity, create: boolean) {
@@ -317,25 +359,60 @@ export class AcademicRecordsService {
       ? this.attendances.create(t.masterId, e)
       : this.attendances.update(t.masterId, e);
   }
+  private async audit(
+    k: RecordKind,
+    t: TokenData,
+    e: Entity,
+    before: Data,
+    reason?: string
+  ) {
+    const after = (await this.envelope(k, t, e, false)).data;
+    this.state.appendAudit({
+      kind: k,
+      id: e.id.value,
+      actor: { masterId: t.masterId, email: t.email, role: t.role },
+      previousVersion: before.version,
+      version: after.version,
+      before,
+      after,
+      ...(reason ? { reason } : {}),
+    });
+  }
+  async all(k: RecordKind, t: TokenData): Promise<Data[]> {
+    return this.unitOfWork.read(async () => {
+      const rows: Data[] = [];
+      let after: string | null = null;
+      do {
+        const page = await this.list(k, t, {
+          'page[size]': '100',
+          ...(after ? { 'page[after]': after } : {}),
+        });
+        rows.push(...page.data);
+        after = page.page.next;
+      } while (after);
+      return rows;
+    });
+  }
   async create(
     k: RecordKind,
     t: TokenData,
     raw: unknown,
     key: unknown
   ): Promise<Envelope> {
-    return this.database.write(async () => {
+    return this.unitOfWork.write(async () => {
       const b = this.input(k, raw);
       await this.authorize(k, t, Action.CREATE, this.refs(b));
       if (typeof key !== 'string' || key.length < 16 || key.length > 128) bad();
-      const retries = this.database.collection<
-        Map<string, { fingerprint: string; id: string; expires: number }>
-      >('records.retries', () => new Map());
       const scope = JSON.stringify([t.masterId, t.email, t.role, k, key]),
         fingerprint = JSON.stringify(stable(b));
-      const previous = retries.get(scope);
+      const previous = this.state.replay(scope);
       if (previous && previous.expires > Date.now()) {
         if (previous.fingerprint !== fingerprint)
-          fail(409, 'IDEMPOTENCY_CONFLICT', 'Chave usada para outro pedido.');
+          fail(
+            ErrorKindEnum.CONFLICT,
+            'IDEMPOTENCY_CONFLICT',
+            'Chave usada para outro pedido.'
+          );
         await this.authorize(k, t, Action.FIND, { id: previous.id });
         return this.envelope(k, t, await this.find(k, t, previous.id));
       }
@@ -362,14 +439,14 @@ export class AcademicRecordsService {
       } else {
         await this.temporal(t, b.lessonId as string, b);
         const existing = await this.attendanceCollision(t, b.lessonId as string, b);
-        const present = (b.presentStudentIds ?? []) as string[];
+        const present = b.present as boolean;
         if (existing) {
           if (
-            JSON.stringify([...existing.studentsPresent].sort()) !==
-            JSON.stringify([...present].sort())
+            existing.present !== present ||
+            existing.day !== shortDays[weekdays.indexOf(b.weekday as string)]
           )
             collision();
-          retries.set(scope, {
+          this.state.remember(scope, {
             fingerprint,
             id: existing.id.value,
             expires: Date.now() + 86400000,
@@ -381,16 +458,21 @@ export class AcademicRecordsService {
           date: new Date(b.occurredOn as string),
           day: shortDays[weekdays.indexOf(b.weekday as string)],
           hour: b.startTime as Hour,
-          studentsPresent: [...present],
+          student: b.studentId as string,
+          present,
         });
       }
       await this.save(t, e, true);
-      retries.set(scope, { fingerprint, id: e.id.value, expires: Date.now() + 86400000 });
+      this.state.remember(scope, {
+        fingerprint,
+        id: e.id.value,
+        expires: Date.now() + 86400000,
+      });
       return this.envelope(k, t, e);
     });
   }
   async get(k: RecordKind, t: TokenData, id: string): Promise<Envelope> {
-    return this.database.read(async () => {
+    return this.unitOfWork.read(async () => {
       await this.authorize(k, t, Action.FIND, { id });
       return this.envelope(k, t, await this.find(k, t, id));
     });
@@ -402,11 +484,12 @@ export class AcademicRecordsService {
     raw: unknown,
     match: unknown
   ): Promise<Envelope> {
-    return this.database.write(async () => {
+    return this.unitOfWork.write(async () => {
       const b = this.input(k, raw, true);
       await this.authorize(k, t, Action.UPDATE, { id });
       const e = await this.find(k, t, id);
       this.match(k, t, id, match);
+      const before = (await this.envelope(k, t, e, false)).data;
       await this.authorize(k, t, Action.UPDATE, { id, ...this.refs(b) });
       if (e instanceof Evaluation) {
         if (
@@ -421,13 +504,11 @@ export class AcademicRecordsService {
         if (b.type !== undefined) e.type = b.type as string;
         if (b.maxScore !== undefined) e.value = b.maxScore as number;
         // Retargeting must preserve every existing grade's academic membership.
-        const lesson = (await this.lessons.find(t.masterId, e.lesson)) ?? missing();
+        const lesson = await this.lessons.getLesson(t, e.lesson);
         if (
           (await this.notes.findAll(t.masterId, Number.MAX_SAFE_INTEGER, 0)).some(
             n =>
-              n.isActive &&
-              n.evaluation === id &&
-              !lesson.studentsList.includes(n.student)
+              n.isActive && n.evaluation === id && !lesson.studentIds.includes(n.student)
           )
         )
           domain();
@@ -439,15 +520,28 @@ export class AcademicRecordsService {
           occurredOn: e.date.toISOString().slice(0, 10),
           weekday: weekdays[shortDays.indexOf(e.day)],
           startTime: e.hour,
+          studentId: e.student,
           ...b,
         };
-        await this.temporal(t, e.lesson, final);
+        if (
+          final.occurredOn !== before.occurredOn ||
+          final.weekday !== before.weekday ||
+          final.startTime !== before.startTime
+        )
+          await this.temporal(t, e.lesson, final);
         if (await this.attendanceCollision(t, e.lesson, final, id)) collision();
         e.date = new Date(final.occurredOn as string);
         e.day = shortDays[weekdays.indexOf(final.weekday as string)];
         e.hour = final.startTime as Hour;
+        if (b.present !== undefined) e.present = b.present as boolean;
       }
+      if (
+        JSON.stringify(stable(before)) ===
+        JSON.stringify(stable((await this.envelope(k, t, e, false)).data))
+      )
+        return this.envelope(k, t, e);
       await this.save(t, e, false);
+      await this.audit(k, t, e, before, b.reason as string | undefined);
       return this.envelope(k, t, e);
     });
   }
@@ -457,13 +551,15 @@ export class AcademicRecordsService {
     id: string,
     match: unknown
   ): Promise<void> {
-    return this.database.write(async () => {
+    return this.unitOfWork.write(async () => {
       await this.authorize(k, t, Action.DELETE, { id });
       const e = await this.find(k, t, id);
       this.match(k, t, id, match);
       if (e.isActive) {
+        const before = (await this.envelope(k, t, e, false)).data;
         e.deactivate();
         await this.save(t, e, false);
+        await this.audit(k, t, e, before);
       }
     });
   }
@@ -474,30 +570,30 @@ export class AcademicRecordsService {
     match: unknown,
     remove: boolean
   ): Promise<void> {
-    return this.database.write(async () => {
+    return this.unitOfWork.write(async () => {
       if (!validId(studentId)) bad();
       await this.authorize('attendance', t, remove ? Action.REMOVE : Action.ADD, {
         id,
-        studentsPresent: [studentId],
       });
       const e = (await this.attendances.find(t.masterId, id)) ?? missing();
       this.match('attendance', t, id, match);
-      const exists = e.studentsPresent.includes(studentId);
-      if (remove ? !exists : exists) return;
-      if (remove) e.removeStudent(studentId);
-      else e.addStudent(studentId);
+      if (e.student !== studentId) missing();
+      if (e.present === !remove) return;
+      const before = (await this.envelope('attendance', t, e, false)).data;
+      e.present = !remove;
       await this.attendances.update(t.masterId, e);
+      await this.audit('attendance', t, e, before);
     });
   }
   async list(k: RecordKind, t: TokenData, query: Record<string, unknown>) {
-    return this.database.read(async () => {
+    return this.unitOfWork.read(async () => {
       await this.authorize(k, t, Action.FIND_ALL);
       const filters =
         k === 'evaluation'
           ? ['lessonId']
           : k === 'note'
             ? ['evaluationId', 'studentId']
-            : ['lessonId', 'dateFrom', 'dateTo'];
+            : ['lessonId', 'dateFrom', 'dateTo', 'studentId'];
       if (
         Object.keys(query).some(
           f => !['page[size]', 'page[after]', ...filters].includes(f)
@@ -562,11 +658,20 @@ export class AcademicRecordsService {
           return bad();
         }
       }
-      const all: Entity[] = await this.policies.scopeResources(
-        moduleFor[k],
-        await this.repo(k).findAll(t.masterId, Number.MAX_SAFE_INTEGER, 0),
-        t
-      );
+      const all: Entity[] = [];
+      for (const entity of await this.repo(k).findAll(
+        t.masterId,
+        Number.MAX_SAFE_INTEGER,
+        0
+      )) {
+        try {
+          await this.authorize(k, t, Action.FIND, { id: entity.id.value });
+          all.push(entity);
+        } catch (error) {
+          if (!(error instanceof AppError) || error.kind !== ErrorKindEnum.NOT_FOUND)
+            throw error;
+        }
+      }
       const data = await Promise.all(all.map(e => this.envelope(k, t, e, false)));
       const filtered = data
         .map(e => e.data)
@@ -574,8 +679,6 @@ export class AcademicRecordsService {
           filters.every(f => {
             const value = query[f];
             if (value === undefined) return true;
-            if (f === 'studentId' && k === 'attendance')
-              return d.presentStudentIds!.includes(value as string);
             if (f === 'dateFrom') return d.occurredOn! >= (value as string);
             if (f === 'dateTo') return d.occurredOn! <= (value as string);
             return d[f as keyof Data] === value;
@@ -595,7 +698,7 @@ export class AcademicRecordsService {
           '.' +
           createHmac('sha256', this.cursorSecret).update(payload).digest('base64url');
       }
-      return { data: this.project(k, t, page), page: { next } };
+      return { data: await this.project(k, t, page), page: { next } };
     });
   }
 }

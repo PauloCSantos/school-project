@@ -5,14 +5,12 @@ import {
   HttpRequest,
   HttpResponseData,
 } from '@/modules/@shared/infraestructure/http/http.interface';
+import { ErrorKindEnum } from '@/modules/@shared/enums/enums';
 import { AppError } from '@/modules/@shared/errors/errors';
 import { mapErrorToHttp } from '@/modules/@shared/infraestructure/http/error.mapper';
 import TokenService from '@/modules/authentication-authorization-management/infrastructure/services/token.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import {
-  AcademicRecordsService,
-  RecordsHttpError,
-} from '../../application/services/academic-records.service';
+import { AcademicRecordsService } from '../../application/services/academic-records.service';
 type Request = HttpRequest<
   Record<string, string>,
   Record<string, unknown>,
@@ -41,21 +39,24 @@ export class AcademicRecordsRoute {
             const t = auth?.startsWith('Bearer ')
               ? await this.token.validateToken(auth.slice(7))
               : null;
-            if (!t) throw new RecordsHttpError(401, 'UNAUTHORIZED', 'Sessão inválida.');
+            if (!t)
+              throw new AppError(
+                ErrorKindEnum.UNAUTHORIZED,
+                'UNAUTHORIZED',
+                'Sessão inválida.'
+              );
             const response = await handler(r, t);
             return { ...response, headers: { ...headers, ...response.headers } };
           };
           return await (readOnly ? this.database.read(work) : this.database.write(work));
         } catch (e) {
           const mapped =
-            e instanceof RecordsHttpError
-              ? { statusCode: e.status, body: { code: e.code, message: e.message } }
-              : e instanceof AppError
-                ? mapErrorToHttp(e)
-                : {
-                    statusCode: 500,
-                    body: { code: 'INTERNAL_ERROR', message: 'Erro interno.' },
-                  };
+            e instanceof AppError
+              ? mapErrorToHttp(e)
+              : {
+                  statusCode: 500,
+                  body: { code: 'INTERNAL_ERROR', message: 'Erro interno.' },
+                };
           return {
             statusCode: mapped.statusCode,
             body: { error: { ...mapped.body, requestId } },
@@ -110,8 +111,8 @@ export class AcademicRecordsRoute {
             r.headers['content-type']?.split(';')[0].trim() !==
             'application/merge-patch+json'
           )
-            throw new RecordsHttpError(
-              400,
+            throw new AppError(
+              ErrorKindEnum.BAD_REQUEST,
               'BAD_REQUEST',
               'Use application/merge-patch+json.'
             );

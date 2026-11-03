@@ -56,7 +56,12 @@ export default class EvaluationRoute {
   }
 
   private async findAllEvaluations(
-    req: HttpRequest<{}, FindAllEvaluationInputDto, {}, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      FindAllEvaluationInputDto,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { quantity, offset } = req.query;
@@ -74,7 +79,12 @@ export default class EvaluationRoute {
   }
 
   private async createEvaluation(
-    req: HttpRequest<{}, {}, CreateEvaluationInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      CreateEvaluationInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -86,7 +96,12 @@ export default class EvaluationRoute {
   }
 
   private async findEvaluation(
-    req: HttpRequest<FindEvaluationInputDto, {}, {}, {}>
+    req: HttpRequest<
+      FindEvaluationInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -101,7 +116,12 @@ export default class EvaluationRoute {
   }
 
   private async updateEvaluation(
-    req: HttpRequest<{}, {}, UpdateEvaluationInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      UpdateEvaluationInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -113,7 +133,12 @@ export default class EvaluationRoute {
   }
 
   private async deleteEvaluation(
-    req: HttpRequest<DeleteEvaluationInputDto, {}, {}, {}>
+    req: HttpRequest<
+      DeleteEvaluationInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;

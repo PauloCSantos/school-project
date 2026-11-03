@@ -1,9 +1,1 @@
-export interface IFindAttendanceOutput {
-  id: string;
-  lesson: string;
-  date: Date;
-  hour: string;
-  day: string;
-  studentsPresent: string[];
-  state: string;
-}
+export type { AttendanceMapperProps as IFindAttendanceOutput } from '../../application/mappers/attendance.mapper';

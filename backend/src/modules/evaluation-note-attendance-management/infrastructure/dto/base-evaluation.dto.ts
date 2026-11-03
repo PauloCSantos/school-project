@@ -1,8 +1,1 @@
-export interface IFindEvaluationOutput {
-  id: string;
-  teacher: string;
-  lesson: string;
-  type: string;
-  value: number;
-  state: string;
-}
+export type { EvaluationMapperProps as IFindEvaluationOutput } from '../../application/mappers/evaluation.mapper';

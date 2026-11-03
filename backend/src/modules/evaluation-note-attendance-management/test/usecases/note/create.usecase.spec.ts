@@ -5,9 +5,6 @@ import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import CreateNote from '@/modules/evaluation-note-attendance-management/application/usecases/note/create.usecase';
 
 describe('createNote usecase unit test', () => {
-  let policieService: jest.Mocked<PoliciesServiceInterface>;
-  let token: TokenData;
-
   const MockRepository = () => {
     return {
       find: jest.fn(),
@@ -23,8 +20,8 @@ describe('createNote usecase unit test', () => {
       verifyPolicies: jest.fn(),
     }) as jest.Mocked<PoliciesServiceInterface>;
 
-  policieService = MockPolicyService();
-  token = {
+  const policieService: jest.Mocked<PoliciesServiceInterface> = MockPolicyService();
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,

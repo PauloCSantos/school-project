@@ -1,3 +1,8 @@
+import { LegacyIndividualRecordsRoute } from '@/modules/evaluation-note-attendance-management/interface/route/legacy-individual-records.route';
+import initializeEvaluation from './setups/evaluation-note-attendance-management/evaluation.setup';
+import { LegacyEvaluationCommands } from '@/modules/evaluation-note-attendance-management/application/services/legacy-evaluation.commands';
+import { AcademicRoutineService } from '@/modules/evaluation-note-attendance-management/application/services/academic-routine.facade';
+import { MemoryRecordsState } from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/records-state.repository';
 import { PeopleCredentialCoordinator } from '@/application/coordination/people-credential.coordinator';
 import { IdentityCredentials } from '@/modules/authentication-authorization-management/application/services/identity-credentials.facade';
 import { MemoryPeopleStore } from '@/modules/user-management/infrastructure/repositories/memory-repository/people-store.repository';
@@ -42,9 +47,6 @@ import initializeCurriculum from './setups/subject-curriculum-management/curricu
 import initializeSchedule from './setups/schedule-lesson-management/schedule.setup';
 import initializeLesson from './setups/schedule-lesson-management/lesson.setup';
 import initializeEvent from './setups/event-calendar-management/event.setup';
-import initializeEvaluation from './setups/evaluation-note-attendance-management/evaluation.setup';
-import initializeNote from './setups/evaluation-note-attendance-management/note.setup';
-import initializeAttendance from './setups/evaluation-note-attendance-management/attendance.setup';
 import initializeAuthUser from './setups/authentication-authorization-management/auth-user.setup';
 import tokenInstance from './config/token-service.instance';
 import { AuthUserService } from '@/modules/authentication-authorization-management/infrastructure/services/user-entity.service';
@@ -285,44 +287,37 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     people,
     options.clock
   );
+  policiesService.registerResource('evaluation', evaluationRepository);
+  const noteRepository = new MemoryNoteRepository(undefined, database);
+  const attendanceRepository = new MemoryAttendanceRepository(undefined, database);
+  policiesService.registerResource('note', noteRepository);
+  policiesService.registerResource('attendance', attendanceRepository);
+  const records = new AcademicRecordsService(
+    unitOfWork,
+    evaluationRepository,
+    noteRepository,
+    attendanceRepository,
+    lessonStructure,
+    policiesService,
+    peopleReferences,
+    new MemoryRecordsState(database)
+  );
   initializeEvaluation(
     expressHttp,
     tokenService,
     policiesService,
     isProd,
     database,
-    evaluationRepository
+    evaluationRepository,
+    new LegacyEvaluationCommands(records, evaluationRepository, unitOfWork)
   );
-  const noteRepository = new MemoryNoteRepository(undefined, database);
-  const attendanceRepository = new MemoryAttendanceRepository(undefined, database);
-  initializeNote(
+  const academicRoutine = new AcademicRoutineService(records, evaluationTransfer);
+  new AcademicRecordsRoute(expressHttp, tokenService, records, database).routes();
+  new LegacyIndividualRecordsRoute(
     expressHttp,
     tokenService,
-    policiesService,
-    isProd,
-    database,
-    noteRepository
-  );
-  initializeAttendance(
-    expressHttp,
-    tokenService,
-    policiesService,
-    isProd,
-    database,
-    attendanceRepository
-  );
-  new AcademicRecordsRoute(
-    expressHttp,
-    tokenService,
-    new AcademicRecordsService(
-      database,
-      evaluationRepository,
-      noteRepository,
-      attendanceRepository,
-      lessonRepository,
-      policiesService
-    ),
-    database
+    records,
+    unitOfWork
   ).routes();
   initializeAcademicView(
     expressHttp,
@@ -375,6 +370,7 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     scheduleRepository,
     eventRepository,
     evaluationRepository,
+    academicRoutine,
   };
 }
 

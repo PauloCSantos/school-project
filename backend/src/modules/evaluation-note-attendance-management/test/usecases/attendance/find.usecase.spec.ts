@@ -36,7 +36,7 @@ describe('FindAttendance usecase unit test', () => {
       day: 'fri',
       hour: '06:50',
       lesson: new Id().value,
-      studentsPresent: [new Id().value, new Id().value, new Id().value],
+      studentsPresent: [new Id().value],
     });
     attendanceRepository = MockRepository();
     policieService = MockPolicyService();

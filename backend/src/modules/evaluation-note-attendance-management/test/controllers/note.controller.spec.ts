@@ -9,7 +9,6 @@ import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 
 describe('NoteController unit test', () => {
-  let token: TokenData;
   // Mock the usecases directly
   const mockCreateNote: jest.Mocked<CreateNote> = {
     execute: jest.fn(),
@@ -44,7 +43,7 @@ describe('NoteController unit test', () => {
 
   // For create, the output should match the expected interface
   const createOutput = { id: id };
-  token = {
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,

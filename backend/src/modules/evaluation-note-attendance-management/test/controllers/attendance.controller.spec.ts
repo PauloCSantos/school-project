@@ -12,8 +12,6 @@ import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 
 describe('AttendanceController unit test', () => {
-  let token: TokenData;
-
   const mockCreateAttendance: jest.Mocked<CreateAttendance> = {
     execute: jest.fn(),
   } as unknown as jest.Mocked<CreateAttendance>;
@@ -59,7 +57,7 @@ describe('AttendanceController unit test', () => {
   };
 
   const createOutput = { id: id };
-  token = {
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,
@@ -109,7 +107,7 @@ describe('AttendanceController unit test', () => {
       day: 'fri' as DayOfWeek,
       hour: '06:50' as Hour,
       lesson: new Id().value,
-      studentsPresent: [new Id().value, new Id().value, new Id().value],
+      studentsPresent: [new Id().value],
     };
 
     const result = await controller.create(createInput, token);
@@ -175,7 +173,7 @@ describe('AttendanceController unit test', () => {
   it('should remove students from the attendance', async () => {
     const removeStudentsInput = {
       id,
-      studentsListToRemove: [new Id().value, new Id().value],
+      studentsListToRemove: [new Id().value],
     };
     const result = await controller.removeStudents(removeStudentsInput, token);
 

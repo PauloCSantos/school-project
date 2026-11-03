@@ -7,7 +7,7 @@ import AttendanceGateway from '@/modules/evaluation-note-attendance-management/a
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { AttendanceMapper } from '@/modules/evaluation-note-attendance-management/infrastructure/mapper/attendance.mapper';
+import { AttendanceMapper } from '@/modules/evaluation-note-attendance-management/application/mappers/attendance.mapper';
 
 /**
  * Use case responsible for retrieving all attendance records with pagination.

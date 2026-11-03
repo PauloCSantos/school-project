@@ -70,7 +70,12 @@ export default class AttendanceRoute {
   }
 
   private async findAllAttendances(
-    req: HttpRequest<{}, FindAllAttendanceInputDto, {}, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      FindAllAttendanceInputDto,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { quantity, offset } = req.query;
@@ -89,7 +94,12 @@ export default class AttendanceRoute {
   }
 
   private async createAttendance(
-    req: HttpRequest<{}, {}, CreateAttendanceInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      CreateAttendanceInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -102,7 +112,12 @@ export default class AttendanceRoute {
   }
 
   private async findAttendance(
-    req: HttpRequest<FindAttendanceInputDto, {}, {}, {}>
+    req: HttpRequest<
+      FindAttendanceInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -119,7 +134,12 @@ export default class AttendanceRoute {
   }
 
   private async updateAttendance(
-    req: HttpRequest<{}, {}, UpdateAttendanceInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      UpdateAttendanceInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -131,7 +151,12 @@ export default class AttendanceRoute {
   }
 
   private async deleteAttendance(
-    req: HttpRequest<DeleteAttendanceInputDto, {}, {}, {}>
+    req: HttpRequest<
+      DeleteAttendanceInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -143,7 +168,12 @@ export default class AttendanceRoute {
   }
 
   private async addStudents(
-    req: HttpRequest<{}, {}, AddStudentsInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      AddStudentsInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -155,7 +185,12 @@ export default class AttendanceRoute {
   }
 
   private async removeStudents(
-    req: HttpRequest<{}, {}, RemoveStudentsInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      RemoveStudentsInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;

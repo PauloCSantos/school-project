@@ -34,11 +34,11 @@ describe('AddStudents use case unit test', () => {
       day: 'fri',
       hour: '06:50',
       lesson: new Id().value,
-      studentsPresent: [new Id().value, new Id().value, new Id().value],
+      studentsPresent: [new Id().value],
     });
     input = {
       id: attendance.id.value,
-      newStudentsList: [new Id().value, new Id().value],
+      newStudentsList: [attendance.student],
     };
     policiesService = MockPolicyService();
     token = {
@@ -59,17 +59,12 @@ describe('AddStudents use case unit test', () => {
 
       const usecase = new AddStudents(attendanceRepository, policiesService);
 
-      await expect(usecase.execute(input, token)).rejects.toThrow(
-        'Attendance not found'
-      );
-      expect(attendanceRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      await expect(usecase.execute(input, token)).rejects.toThrow('Attendance not found');
+      expect(attendanceRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(attendanceRepository.addStudent).not.toHaveBeenCalled();
     });
 
-    it('should throw an error if the student already exists in the attendance', async () => {
+    it('should reject a different owner', async () => {
       const attendanceRepository = MockRepository();
       attendanceRepository.find.mockResolvedValue(attendance);
 
@@ -79,15 +74,12 @@ describe('AddStudents use case unit test', () => {
         usecase.execute(
           {
             ...input,
-            newStudentsList: [attendance.studentsPresent[0]],
+            newStudentsList: [new Id().value],
           },
           token
         )
-      ).rejects.toThrow(`This student is already on the attendance`);
-      expect(attendanceRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      ).rejects.toThrow('Attendance owner is immutable');
+      expect(attendanceRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(attendanceRepository.addStudent).not.toHaveBeenCalled();
     });
   });
@@ -96,17 +88,13 @@ describe('AddStudents use case unit test', () => {
     it('should add students to the attendance', async () => {
       const attendanceRepository = MockRepository();
       attendanceRepository.find.mockResolvedValue(attendance);
-      attendanceRepository.addStudent.mockResolvedValue(
-        '2 values were entered'
-      );
+      attendanceRepository.addStudent.mockResolvedValue('1 value was entered');
 
       const usecase = new AddStudents(attendanceRepository, policiesService);
+      attendance.present = false;
       const result = await usecase.execute(input, token);
 
-      expect(attendanceRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      expect(attendanceRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(attendanceRepository.addStudent).toHaveBeenCalledWith(
         token.masterId,
         input.id,
@@ -117,7 +105,7 @@ describe('AddStudents use case unit test', () => {
           ]),
         })
       );
-      expect(result.message).toBe('2 values were entered');
+      expect(result.message).toBe('1 value was entered');
     });
 
     it('should handle adding a single student correctly', async () => {
@@ -128,8 +116,9 @@ describe('AddStudents use case unit test', () => {
       const usecase = new AddStudents(attendanceRepository, policiesService);
       const singleStudentInput = {
         id: input.id,
-        newStudentsList: [new Id().value],
+        newStudentsList: [attendance.student],
       };
+      attendance.present = false;
       const result = await usecase.execute(singleStudentInput, token);
 
       expect(attendanceRepository.find).toHaveBeenCalledWith(

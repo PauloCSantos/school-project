@@ -37,7 +37,7 @@ describe('UpdateAttendance usecase unit test', () => {
       day: 'fri',
       hour: '06:50',
       lesson: new Id().value,
-      studentsPresent: [new Id().value, new Id().value, new Id().value],
+      studentsPresent: [new Id().value],
     });
     input = {
       id: attendance.id.value,
@@ -62,13 +62,8 @@ describe('UpdateAttendance usecase unit test', () => {
     it('should throw an error if the attendance does not exist', async () => {
       attendanceRepository.find.mockResolvedValue(null);
 
-      await expect(usecase.execute(input, token)).rejects.toThrow(
-        'Attendance not found'
-      );
-      expect(attendanceRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      await expect(usecase.execute(input, token)).rejects.toThrow('Attendance not found');
+      expect(attendanceRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
     });
   });
 
@@ -78,10 +73,7 @@ describe('UpdateAttendance usecase unit test', () => {
       attendanceRepository.update.mockResolvedValue(attendance);
       const result = await usecase.execute(input, token);
 
-      expect(attendanceRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      expect(attendanceRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(attendanceRepository.update).toHaveBeenCalledTimes(1);
 
       expect(result).toEqual(expect.objectContaining(input));

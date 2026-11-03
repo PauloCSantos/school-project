@@ -21,9 +21,9 @@ describe('MemoryAttendanceRepository unit test', () => {
   const day1: DayOfWeek = 'fri';
   const day2: DayOfWeek = 'mon';
   const day3: DayOfWeek = 'wed';
-  const studentsPresent1 = [new Id().value, new Id().value, new Id().value];
-  const studentsPresent2 = [new Id().value, new Id().value, new Id().value];
-  const studentsPresent3 = [new Id().value, new Id().value, new Id().value];
+  const studentsPresent1 = [new Id().value];
+  const studentsPresent2 = [new Id().value];
+  const studentsPresent3 = [new Id().value];
 
   beforeEach(() => {
     attendance1 = new Attendance({
@@ -166,7 +166,9 @@ describe('MemoryAttendanceRepository unit test', () => {
     });
 
     it('should add new students to the attendance and persist changes', async () => {
-      const newStudents = [new Id().value, new Id().value];
+      attendance1.present = false;
+      await repository.update(masterId, attendance1);
+      const newStudents = [attendance1.student];
       const attendanceObj = AttendanceMapper.toObjRepository(attendance1);
       const updatedAttendance = AttendanceMapper.toInstance({
         ...attendanceObj,
@@ -181,7 +183,7 @@ describe('MemoryAttendanceRepository unit test', () => {
         updatedAttendance
       );
 
-      expect(response).toBe('2 values were entered');
+      expect(response).toBe('1 value was entered');
 
       // Verify students were added to the attendance
       const updated = await repository.find(masterId, attendance1.id.value);
@@ -189,7 +191,6 @@ describe('MemoryAttendanceRepository unit test', () => {
         updatedAttendance.studentsPresent.length
       );
       expect(updated!.studentsPresent).toContain(newStudents[0]);
-      expect(updated!.studentsPresent).toContain(newStudents[1]);
     });
 
     it('should remove students from the attendance and persist changes', async () => {

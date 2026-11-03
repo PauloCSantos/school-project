@@ -14,21 +14,21 @@ describe('Attendance facade integration test', () => {
     day: 'fri' as DayOfWeek,
     hour: '06:50' as Hour,
     lesson: new Id().value,
-    studentsPresent: [new Id().value, new Id().value, new Id().value],
+    studentsPresent: [new Id().value],
   };
   const input2 = {
     date: new Date(),
     day: 'fri' as DayOfWeek,
     hour: '06:50' as Hour,
     lesson: new Id().value,
-    studentsPresent: [new Id().value, new Id().value, new Id().value],
+    studentsPresent: [new Id().value],
   };
   const input3 = {
     date: new Date(),
     day: 'fri' as DayOfWeek,
     hour: '06:50' as Hour,
     lesson: new Id().value,
-    studentsPresent: [new Id().value, new Id().value, new Id().value],
+    studentsPresent: [new Id().value],
   };
   const token: TokenData = {
     email: 'teste@teste.com.br',
@@ -95,7 +95,7 @@ describe('Attendance facade integration test', () => {
     const result = await facade.addStudents(
       {
         id: id.id,
-        newStudentsList: [new Id().value],
+        newStudentsList: [input.studentsPresent[0]],
       },
       token
     );

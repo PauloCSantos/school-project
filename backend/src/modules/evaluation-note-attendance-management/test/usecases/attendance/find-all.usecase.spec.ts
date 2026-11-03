@@ -42,14 +42,14 @@ describe('FindAllAttendance usecase unit test', () => {
       day: 'fri',
       hour: '06:50',
       lesson: new Id().value,
-      studentsPresent: [new Id().value, new Id().value, new Id().value],
+      studentsPresent: [new Id().value],
     });
     attendance2 = new Attendance({
       date: new Date(),
       day: 'sat',
       hour: '13:50',
       lesson: new Id().value,
-      studentsPresent: [new Id().value, new Id().value, new Id().value],
+      studentsPresent: [new Id().value],
     });
   });
 
@@ -60,15 +60,9 @@ describe('FindAllAttendance usecase unit test', () => {
   describe('On success', () => {
     it('should find all attendances', async () => {
       const attendanceRepository = MockRepository();
-      attendanceRepository.findAll.mockResolvedValue([
-        attendance1,
-        attendance2,
-      ]);
+      attendanceRepository.findAll.mockResolvedValue([attendance1, attendance2]);
 
-      const usecase = new FindAllAttendance(
-        attendanceRepository,
-        policieService
-      );
+      const usecase = new FindAllAttendance(attendanceRepository, policieService);
 
       const result = await usecase.execute({}, token);
 
@@ -80,10 +74,7 @@ describe('FindAllAttendance usecase unit test', () => {
       const attendanceRepository = MockRepository();
       attendanceRepository.findAll.mockResolvedValue([]);
 
-      const usecase = new FindAllAttendance(
-        attendanceRepository,
-        policieService
-      );
+      const usecase = new FindAllAttendance(attendanceRepository, policieService);
 
       const result = await usecase.execute({}, token);
 
@@ -96,18 +87,11 @@ describe('FindAllAttendance usecase unit test', () => {
   describe('On fail', () => {
     it('should throw an error if repository.findAll fails', async () => {
       const attendanceRepository = MockRepository();
-      attendanceRepository.findAll.mockRejectedValueOnce(
-        new Error('Database error')
-      );
+      attendanceRepository.findAll.mockRejectedValueOnce(new Error('Database error'));
 
-      const usecase = new FindAllAttendance(
-        attendanceRepository,
-        policieService
-      );
+      const usecase = new FindAllAttendance(attendanceRepository, policieService);
 
-      await expect(usecase.execute({}, token)).rejects.toThrow(
-        'Database error'
-      );
+      await expect(usecase.execute({}, token)).rejects.toThrow('Database error');
       expect(attendanceRepository.findAll).toHaveBeenCalled();
     });
   });

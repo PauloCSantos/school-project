@@ -17,15 +17,13 @@ describe('Evaluation unit test', () => {
 
   describe('Failure cases', () => {
     it('should throw an error when input is missing required fields', () => {
-      //@ts-expect-error
-      expect(() => new Evaluation({})).toThrow(
-        'All evaluation fields are mandatory'
-      );
+      // @ts-expect-error Deliberately omit mandatory constructor fields.
+      expect(() => new Evaluation({})).toThrow('All evaluation fields are mandatory');
     });
 
     it('should throw an error when id is invalid', () => {
       expect(() => {
-        new Evaluation({ ...baseEvaluationData, id: 'invalid-id' as any });
+        new Evaluation({ ...baseEvaluationData, id: 'invalid-id' as unknown as Id });
       }).toThrow('Invalid id');
     });
 
@@ -60,7 +58,7 @@ describe('Evaluation unit test', () => {
 
     it('should throw an error when value is not numeric', () => {
       expect(() => {
-        new Evaluation({ ...baseEvaluationData, value: 'ten' as any });
+        new Evaluation({ ...baseEvaluationData, value: 'ten' as unknown as number });
       }).toThrow('The value field must be finite and positive');
     });
 
@@ -140,9 +138,13 @@ describe('Evaluation unit test', () => {
     });
 
     it('D-028: maxScore is positive and accepts scales 5/20', () => {
-      expect(() => { evaluation.value = 0; }).toThrow();
-      evaluation.value = 5; expect(evaluation.value).toBe(5);
-      evaluation.value = 20; expect(evaluation.value).toBe(20);
+      expect(() => {
+        evaluation.value = 0;
+      }).toThrow();
+      evaluation.value = 5;
+      expect(evaluation.value).toBe(5);
+      evaluation.value = 20;
+      expect(evaluation.value).toBe(20);
     });
 
     it('should allow value to be 10', () => {

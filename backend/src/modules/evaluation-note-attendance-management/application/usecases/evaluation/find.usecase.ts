@@ -7,7 +7,7 @@ import EvaluationGateway from '@/modules/evaluation-note-attendance-management/a
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { EvaluationMapper } from '@/modules/evaluation-note-attendance-management/infrastructure/mapper/evaluation.mapper';
+import { EvaluationMapper } from '@/modules/evaluation-note-attendance-management/application/mappers/evaluation.mapper';
 
 /**
  * Use case responsible for finding an evaluation record by id.

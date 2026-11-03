@@ -1,3 +1,4 @@
+import type { EvaluationCommands } from '../../services/legacy-evaluation.commands';
 import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
 import Evaluation from '@/modules/evaluation-note-attendance-management/domain/entity/evaluation.entity';
 import {
@@ -27,7 +28,8 @@ export default class CreateEvaluation
    */
   constructor(
     evaluationRepository: EvaluationGateway,
-    private readonly policiesService: PoliciesServiceInterface
+    private readonly policiesService: PoliciesServiceInterface,
+    private readonly commands?: EvaluationCommands
   ) {
     this._evaluationRepository = evaluationRepository;
   }
@@ -44,6 +46,7 @@ export default class CreateEvaluation
     input: CreateEvaluationInputDto,
     token: TokenData
   ): ReturnType<CreateEvaluation['executeInUnit']> {
+    if (this.commands) return this.commands.create(input, token);
     const work = () => this.executeInUnit(input, token);
     return this._evaluationRepository.write
       ? this._evaluationRepository.write!(work)

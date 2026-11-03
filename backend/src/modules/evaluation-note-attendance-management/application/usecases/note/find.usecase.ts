@@ -4,7 +4,7 @@ import NoteGateway from '@/modules/evaluation-note-attendance-management/applica
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { NoteMapper } from '@/modules/evaluation-note-attendance-management/infrastructure/mapper/note.mapper';
+import { NoteMapper } from '@/modules/evaluation-note-attendance-management/application/mappers/note.mapper';
 
 /**
  * Use case responsible for finding a note by id.
