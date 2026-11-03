@@ -4,6 +4,10 @@ import type {
   LessonContext,
   LessonMutationFacade,
 } from '../../public';
+import type {
+  AcademicLessonContext,
+  AcademicStructureQueryFacade,
+} from '../../academic-query.public';
 import type { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
 import { CanonicalLessonService, Envelope } from './canonical.service';
 import UpdateLesson from './update.usecase';
@@ -14,7 +18,7 @@ import type {
 
 /** Structure owns lesson mutation and exposes only authorized DTOs to other contexts. */
 export class LessonStructureFacade
-  implements LessonMutationFacade, AcademicStructureFacade
+  implements LessonMutationFacade, AcademicStructureFacade, AcademicStructureQueryFacade
 {
   constructor(
     private readonly canonical: CanonicalLessonService,
@@ -31,19 +35,37 @@ export class LessonStructureFacade
       meetings: structuredClone(data.meetings),
     };
   }
+  private academicReference(data: Envelope['data']): AcademicLessonContext {
+    return { ...this.reference(data), name: data.name, semester: data.semester };
+  }
+  async getAcademicLesson(
+    context: TokenData,
+    id: string
+  ): Promise<AcademicLessonContext> {
+    return this.academicReference((await this.canonical.get(context, id)).data);
+  }
+  listAcademicLessons(context: TokenData): Promise<AcademicLessonContext[]> {
+    return this.listReferences(context, data => this.academicReference(data));
+  }
   async getLesson(context: TokenData, id: string): Promise<LessonContext> {
     return this.reference((await this.canonical.get(context, id)).data);
   }
-  async listLessons(context: TokenData): Promise<LessonContext[]> {
+  listLessons(context: TokenData): Promise<LessonContext[]> {
+    return this.listReferences(context, data => this.reference(data));
+  }
+  private listReferences<T extends LessonContext>(
+    context: TokenData,
+    project: (data: Envelope['data']) => T
+  ): Promise<T[]> {
     return this.unitOfWork.read(async () => {
-      const result: LessonContext[] = [];
+      const result: T[] = [];
       let cursor: string | null = null;
       do {
         const page = await this.canonical.list(context, {
           'page[size]': '100',
           ...(cursor ? { 'page[after]': cursor } : {}),
         });
-        result.push(...page.data.map(data => this.reference(data)));
+        result.push(...page.data.map(project));
         cursor = page.page.next;
       } while (cursor);
       return result;
