@@ -2,8 +2,8 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { EMPTY, expand, reduce } from 'rxjs';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
-import { DisplayReference } from '../users/data-access/people-api.service';
-import { Meeting } from '../lessons/lessons-api.service';
+import { DisplayReference } from '../users';
+import { Meeting } from '../lessons';
 export type Schedule = {
   id: string;
   studentId: string;

@@ -17,15 +17,9 @@ import {
   EligiblePage,
   EligibleLesson,
 } from './schedules-api.service';
-import {
-  AcademicApi,
-  Curriculum,
-  Subject,
-  RecordData,
-  Kind,
-} from '../academic-structure/academic-api.service';
-import { LessonsApi, Lesson } from '../lessons/lessons-api.service';
-import { PeopleApi, Profile, Membership } from '../users/data-access/people-api.service';
+import { AcademicApi, Curriculum, Subject, RecordData, Kind } from '../academic-structure';
+import { LessonsApi, Lesson } from '../lessons';
+import { PeopleApi, Profile, Membership } from '../users';
 import { AuthService } from '../../core/services/auth.service';
 const grade: Schedule = {
   id: 'grade',
@@ -72,7 +66,6 @@ const page = (data = [lesson], next: string | null = null): EligiblePage => ({
   period: { semester: 2, year: 2026 },
 });
 const failure = (status: number) => throwError(() => new HttpErrorResponse({ status }));
-const form = () => ({ reportValidity: () => true }) as HTMLFormElement;
 describe('FEAT-006 schedules interface', () => {
   let fixture: ComponentFixture<SchedulesComponent>,
     c: SchedulesComponent,
@@ -154,7 +147,7 @@ describe('FEAT-006 schedules interface', () => {
     context.set({ organizationId: 'A', role: 'master' });
     await c.load();
     await c.begin('create');
-    c.draft = { studentId: 'student', curriculumId: 'curriculum', lessonIds: [] };
+    c.form.setValue({ studentId: 'student', curriculumId: 'curriculum', lessonIds: [] });
   }
   it('AC-FR-008-03 never fetches student or people directories for student/teacher; worker is refused', async () => {
     expect(people.profiles).not.toHaveBeenCalled();
@@ -247,13 +240,13 @@ describe('FEAT-006 schedules interface', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
-    const feedback = fixture.nativeElement.querySelector('dialog .banner') as HTMLElement;
+    const feedback = fixture.nativeElement.querySelector('dialog .notice') as HTMLElement;
     expect(c.state()).toBe('success');
     expect(c.open()).toBeTrue();
     expect(c.pending()).toBeNull();
     expect(feedback.textContent).toContain('Não foi possível consultar as aulas');
-    expect(feedback.classList.contains('error')).toBeTrue();
-    expect(feedback.classList.contains('success')).toBeFalse();
+    expect(feedback.getAttribute('data-tone')).toBe('error');
+    expect(feedback.getAttribute('data-tone')).not.toBe('success');
   });
   it('D037/D038 unknown persists across close/reopen and recovers through BOTH real resources without rewriting', async () => {
     await open();
@@ -329,21 +322,21 @@ describe('FEAT-006 schedules interface', () => {
   });
   it('D046/AC-FR-008-01 creates using IDs, keeps success open and does not impose uniqueness by student', async () => {
     await create();
-    await c.submit(form());
+    await c.submit();
     expect(api.create).toHaveBeenCalledTimes(1);
     expect(c.open()).toBeTrue();
     expect(c.state()).toBe('success');
-    await c.submit(form());
+    await c.submit();
     expect(api.create).toHaveBeenCalledTimes(1);
     c.close();
     await create();
-    await c.submit(form());
+    await c.submit();
     expect(api.create).toHaveBeenCalledTimes(2);
   });
   it('D046 unknown creation consults and recovers same key, never adopts a matching existing grade', async () => {
     await create();
     api.create.and.returnValues(failure(0), of(env({ ...grade, id: 'new' })));
-    await c.submit(form());
+    await c.submit();
     const key = api.create.calls.first().args[1];
     c.close();
     c.resume();
@@ -360,11 +353,11 @@ describe('FEAT-006 schedules interface', () => {
     await c.load();
     await c.begin('edit', { ...grade, lessonIds: ['lesson'] });
     c.curricula.set([curriculum, { ...curriculum, id: 'new' }]);
-    c.draft.curriculumId = 'new';
+    c.form.controls.curriculumId.setValue('new');
     api.patch.and.returnValue(failure(422));
-    await c.submit(form());
+    await c.submit();
     expect(api.patch).toHaveBeenCalledOnceWith('grade', 'new', 1);
-    expect(c.draft.curriculumId).toBe('new');
+    expect(c.form.controls.curriculumId.value).toBe('new');
     expect(c.open()).toBeTrue();
     expect(c.state()).toBe('ready');
   });
@@ -379,7 +372,7 @@ describe('FEAT-006 schedules interface', () => {
     fixture.detectChanges();
     const dialog = fixture.nativeElement.querySelector('dialog') as HTMLDialogElement;
     expect(dialog.open).toBeTrue();
-    expect(document.activeElement).toBe(dialog.querySelector('.close-modal'));
+    expect(document.activeElement).toBe(dialog.querySelector('.close-button'));
     dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('dialog')).toBeNull();
@@ -589,12 +582,12 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
     const f = await load();
     const root = f.nativeElement as HTMLElement;
     expect(button(root, 'Criar grade').classList.contains('primary')).toBeTrue();
-    const trigger = root.querySelector<HTMLButtonElement>('.actions-trigger')!;
+    const trigger = root.querySelector<HTMLButtonElement>('.action-trigger')!;
     expect(trigger.getAttribute('aria-label')).toContain(studentRef.displayName);
     trigger.focus();
     trigger.click();
     await stable(f);
-    let menu = root.querySelector<HTMLElement>('[popover]')!;
+    const menu = root.querySelector<HTMLElement>('[popover]')!;
     expect(menu.matches(':popover-open')).toBeTrue();
     expect(menu.querySelectorAll('button')).toHaveSize(3);
     menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
@@ -610,6 +603,7 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
     http.expectOne(api('schedules/' + row.id)).flush(envelope(row));
     await stable(f);
     expect(root.querySelector('dialog')?.hasAttribute('open')).toBeTrue();
+    expect(document.activeElement).toBe(root.querySelector('select[name=curriculumId]'));
     button(root.querySelector('dialog')!, 'Fechar').click();
     await stable(f);
     expect(document.activeElement).toBe(trigger);
@@ -684,7 +678,7 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
     await stable(f);
     expect(f.componentInstance.pageIndex()).toBe(0);
     expect(root.querySelector('dialog')?.hasAttribute('open')).toBeTrue();
-    expect(root.querySelector('dialog .banner')!.textContent).toContain('Matrícula efetivada');
+    expect(root.querySelector('dialog .notice')!.textContent).toContain('Matrícula efetivada');
     f.destroy();
   });
   it('AC-FR-015-04/D038: catalog error differs from empty and context expiry discards delayed labels', async () => {
@@ -700,7 +694,7 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
       );
     await work;
     await stable(f);
-    expect(f.nativeElement.querySelector('dialog .banner.error')).not.toBeNull();
+    expect(f.nativeElement.querySelector('dialog .notice[data-tone=error]')).not.toBeNull();
     expect(f.nativeElement.querySelector('dialog .empty')).toBeNull();
     const delayed = f.componentInstance.catalog(0);
     const req = http.expectOne((r) => r.url.endsWith('/eligible-lessons'));
@@ -718,21 +712,19 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
     for (const status of [403, 404, 500]) {
       const f = await load();
       const work = f.componentInstance.begin('enroll', row);
-      http
-        .expectOne(api('schedules/' + row.id))
-        .flush(
-          {
-            error: {
-              code: status === 500 ? 'INTERNAL_ERROR' : status === 404 ? 'NOT_FOUND' : 'FORBIDDEN',
-              message: 'Consulta indisponível',
-              requestId: id(98),
-            },
+      http.expectOne(api('schedules/' + row.id)).flush(
+        {
+          error: {
+            code: status === 500 ? 'INTERNAL_ERROR' : status === 404 ? 'NOT_FOUND' : 'FORBIDDEN',
+            message: 'Consulta indisponível',
+            requestId: id(98),
           },
-          { status, statusText: 'Error' },
-        );
+        },
+        { status, statusText: 'Error' },
+      );
       await work;
       await stable(f);
-      expect(f.nativeElement.querySelector('dialog .banner.error')).not.toBeNull();
+      expect(f.nativeElement.querySelector('dialog .notice[data-tone=error]')).not.toBeNull();
       expect(f.nativeElement.querySelector('dialog .empty')).toBeNull();
       http.expectNone((r) => r.url.endsWith('/eligible-lessons'));
       expect(f.componentInstance.open()).toBeTrue();
@@ -744,13 +736,13 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
     const f = await load();
     await f.componentInstance.begin('create');
     await stable(f);
-    f.componentInstance.draft = {
+    f.componentInstance.form.setValue({
       studentId: studentRef.id,
       curriculumId: row.curriculumId,
       lessonIds: [],
-    };
+    });
     await stable(f);
-    const work = f.componentInstance.submit(f.nativeElement.querySelector('form'));
+    const work = f.componentInstance.submit();
     const req = http.expectOne(api('schedules'));
     expect(req.request.method).toBe('POST');
     expect(req.request.body).toEqual({
@@ -774,9 +766,9 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
     await begin(f, 'edit');
     const alternate = { ...curriculum, id: id(14), subjectIds: [lessonRow.subjectId] };
     f.componentInstance.curricula.update((rows) => [...rows, alternate]);
-    f.componentInstance.draft.curriculumId = alternate.id;
+    f.componentInstance.form.controls.curriculumId.setValue(alternate.id);
     await stable(f);
-    const editing = f.componentInstance.submit(f.nativeElement.querySelector('form'));
+    const editing = f.componentInstance.submit();
     const patch = http.expectOne(api('schedules/' + row.id));
     expect(patch.request.method).toBe('PATCH');
     expect(patch.request.body).toEqual({ curriculumId: alternate.id });
@@ -809,6 +801,119 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
     await stable(f);
     expect(f.componentInstance.open()).toBeTrue();
     expect(f.componentInstance.state()).toBe('success');
+    f.destroy();
+  });
+  it('PRD: typed form validates required IDs and resets initial lessons on curriculum change through the rendered controls', async () => {
+    const f = await load();
+    button(f.nativeElement, 'Criar grade').click();
+    await stable(f);
+    button(f.nativeElement.querySelector('form'), 'Criar').click();
+    await stable(f);
+    expect(f.componentInstance.form.invalid).toBeTrue();
+    expect(f.nativeElement.querySelector('#schedule-student-error').textContent).toContain(
+      'Selecione o aluno',
+    );
+    expect(f.nativeElement.querySelector('#schedule-curriculum-error').textContent).toContain(
+      'Selecione o currículo',
+    );
+    expect(
+      f.nativeElement.querySelector('select[name=studentId]').getAttribute('aria-invalid'),
+    ).toBe('true');
+    expect(
+      f.nativeElement.querySelector('select[name=curriculumId]').getAttribute('aria-describedby'),
+    ).toBe('schedule-curriculum-error');
+    expect(f.nativeElement.querySelector('dialog [role=alert]').textContent).toContain(
+      'Selecione o aluno e o currículo',
+    );
+    http.expectNone((r) => r.method === 'POST');
+    const select = (name: string, value: string) => {
+      const control = f.nativeElement.querySelector(`select[name="${name}"]`) as HTMLSelectElement;
+      control.value = value;
+      control.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    select('studentId', studentRef.id);
+    select('curriculumId', row.curriculumId);
+    await stable(f);
+    const checkbox = f.nativeElement.querySelector('input[type=checkbox]') as HTMLInputElement;
+    checkbox.click();
+    await stable(f);
+    expect(f.componentInstance.form.getRawValue().lessonIds).toEqual([lessonRow.id]);
+    select('curriculumId', '');
+    await stable(f);
+    expect(f.componentInstance.form.controls.lessonIds.value).toEqual([]);
+    expect(f.componentInstance.form.invalid).toBeTrue();
+    f.componentInstance.close();
+    await stable(f);
+    expect(f.componentInstance.form.getRawValue()).toEqual({
+      studentId: '',
+      curriculumId: '',
+      lessonIds: [],
+    });
+    f.destroy();
+  });
+  it('PRD: manager composition confirms each PUT/DELETE with current versions and keeps feedback open', async () => {
+    const f = await load();
+    await begin(f, 'compose');
+    let current = row;
+    for (const add of [false, true]) {
+      const work = f.componentInstance.relation(lessonRow.id, add);
+      const req = http.expectOne(api('schedules/' + row.id + '/lessons/' + lessonRow.id));
+      expect(req.request.method).toBe(add ? 'PUT' : 'DELETE');
+      expect(req.request.headers.get('Authorization')).toBe('Bearer synthetic-token');
+      expect(req.request.headers.get('If-Match')).toBe('"' + current.version + '"');
+      req.flush(null, { status: 204, statusText: 'No Content' });
+      await stable(f);
+      current = { ...current, lessonIds: add ? [lessonRow.id] : [], version: current.version + 1 };
+      http.expectOne(api('schedules/' + row.id)).flush(envelope(current));
+      await stable(f);
+      lists([current]);
+      await work;
+      await stable(f);
+      expect(f.componentInstance.state()).toBe('success');
+      expect(f.componentInstance.open()).toBeTrue();
+      f.componentInstance.close();
+      await stable(f);
+      if (!add) await begin(f, 'compose', current);
+    }
+    f.destroy();
+  });
+  it('EDGE CASES: unknown creation survives close and explicit recovery uses its original key without automatic retry', async () => {
+    const f = await load();
+    await f.componentInstance.begin('create');
+    f.componentInstance.form.setValue({
+      studentId: studentRef.id,
+      curriculumId: row.curriculumId,
+      lessonIds: [],
+    });
+    const work = f.componentInstance.submit();
+    const req = http.expectOne(api('schedules'));
+    const key = req.request.headers.get('Idempotency-Key');
+    req.error(new ProgressEvent('error'));
+    await work;
+    await stable(f);
+    expect(f.componentInstance.state()).toBe('unknown');
+    f.componentInstance.close();
+    await stable(f);
+    button(f.nativeElement, 'Retomar operação pendente').click();
+    await stable(f);
+    const checking = f.componentInstance.check();
+    http.expectOne((r) => r.url === api('schedules')).flush({ data: [row], page: { next: null } });
+    await checking;
+    expect(f.componentInstance.state()).toBe('verified');
+    http.expectNone((r) => r.method === 'POST');
+    const retry = f.componentInstance.review();
+    const recovered = http.expectOne(api('schedules'));
+    expect(recovered.request.headers.get('Idempotency-Key')).toBe(key);
+    const created = { ...row, lessonIds: [] };
+    recovered.flush(envelope(created), { status: 201, statusText: 'Created' });
+    await stable(f);
+    http.expectOne(api('schedules/' + row.id)).flush(envelope(created));
+    await stable(f);
+    lists([created]);
+    await retry;
+    await stable(f);
+    expect(f.componentInstance.state()).toBe('success');
+    expect(f.componentInstance.open()).toBeTrue();
     f.destroy();
   });
 });
