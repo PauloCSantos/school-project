@@ -43,7 +43,7 @@ describe('FEAT-007 canonical records transport', () => {
     expect(patch.request.headers.get('Content-Type')).toBe('application/merge-patch+json');
     patch.flush({ data: { id: 'g' }, meta: { version: 4 } });
   });
-  it('uses individual attendance entries preserving other present students', () => {
+  it('uses entries on the individual record with its version', () => {
     api.entry('o', 'a', true, 2).subscribe();
     const add = http.expectOne('/api/v1/attendance-occurrences/o/entries/a');
     expect(add.request.method).toBe('PUT');
@@ -72,10 +72,9 @@ describe('FEAT-007 canonical records transport', () => {
       occurredOn: '2026-10-19',
       weekday: 'monday',
       startTime: '08:00',
-      presentStudentIds: ['a'],
+      present: false,
       teacher: { id: 't', displayName: 'Professor' },
       student: { id: 'a', displayName: 'Aluno' },
-      presentStudents: [{ id: 'a', displayName: 'Aluno' }],
     };
     for (const [kind, create, expected] of [
       ['evaluations', true, { teacherId: 't', lessonId: 'l', type: 'Prova', maxScore: 5 }],
@@ -87,16 +86,17 @@ describe('FEAT-007 canonical records transport', () => {
         true,
         {
           lessonId: 'l',
+          studentId: 'a',
           occurredOn: '2026-10-19',
           weekday: 'monday',
           startTime: '08:00',
-          presentStudentIds: ['a'],
+          present: false,
         },
       ],
       [
         'attendance-occurrences',
         false,
-        { occurredOn: '2026-10-19', weekday: 'monday', startTime: '08:00' },
+        { occurredOn: '2026-10-19', weekday: 'monday', startTime: '08:00', present: false },
       ],
     ] as const) {
       (create

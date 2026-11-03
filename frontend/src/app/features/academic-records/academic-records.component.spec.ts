@@ -1,18 +1,14 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { signal } from '@angular/core';
-import { HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { routes } from '../../app.routes';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
 import { apiErrorInterceptor } from '../../core/interceptors/api-error.interceptor';
 import { authInterceptor } from '../../core/interceptors/auth.interceptor';
-import { of, Subject, throwError } from 'rxjs';
-import { Router } from '@angular/router';
 import { AcademicRecordsComponent } from './academic-records.component';
-import { AcademicRecordsApi, Envelope, RecordData } from './academic-records-api.service';
-import { LessonsApi, Lesson } from '../lessons/lessons-api.service';
-import { PeopleApi } from '../users/data-access/people-api.service';
+import { AcademicRecord, Evaluation, Grade, AttendanceOccurrence } from './academic-records.models';
+import { Lesson } from '../lessons';
 import { AuthService } from '../../core/services/auth.service';
 const lesson: Lesson = {
   id: 'l',
@@ -28,7 +24,7 @@ const lesson: Lesson = {
   studentIds: ['a', 'b'],
   meetings: [{ id: 'm', weekday: 'monday', startTime: '08:00' }],
 };
-const evaluation: RecordData = {
+const evaluation: Evaluation = {
   id: 'e',
   version: 1,
   state: 'active',
@@ -36,16 +32,18 @@ const evaluation: RecordData = {
   teacherId: 't',
   type: 'Prova',
   maxScore: 5,
+  teacher: { id: 't', displayName: null },
 };
-const grade: RecordData = {
+const grade: Grade = {
   id: 'g',
   version: 1,
   state: 'active',
   evaluationId: 'e',
   studentId: 'a',
   score: 0,
+  student: { id: 'a', displayName: null },
 };
-const occurrence: RecordData = {
+const occurrence: AttendanceOccurrence = {
   id: 'o',
   version: 1,
   state: 'active',
@@ -53,317 +51,11 @@ const occurrence: RecordData = {
   occurredOn: '2026-10-19',
   weekday: 'monday',
   startTime: '08:00',
-  presentStudentIds: ['a'],
+  studentId: 'a',
+  student: { id: 'a', displayName: null },
+  present: true,
 };
-const envelope = (data: RecordData): Envelope => ({ data, meta: { version: data.version } });
 const form = { reportValidity: () => true } as HTMLFormElement;
-const fail = (status: number) => throwError(() => new HttpErrorResponse({ status }));
-describe('FEAT-007 contextual academic records', () => {
-  let fixture: ComponentFixture<AcademicRecordsComponent>,
-    c: AcademicRecordsComponent,
-    api: jasmine.SpyObj<AcademicRecordsApi>,
-    lessons: jasmine.SpyObj<LessonsApi>,
-    changes: Subject<void>,
-    context: ReturnType<typeof signal<{ organizationId: string; role: string }>>;
-  beforeEach(async () => {
-    changes = new Subject<void>();
-    context = signal({ organizationId: 'A', role: 'master' });
-    api = jasmine.createSpyObj('records', ['all', 'get', 'create', 'patch', 'deactivate', 'entry']);
-    api.all.and.callFake((kind) =>
-      of(kind === 'evaluations' ? [evaluation] : kind === 'grades' ? [grade] : [occurrence]),
-    );
-    api.get.and.callFake((kind) =>
-      of(envelope(kind === 'evaluations' ? evaluation : kind === 'grades' ? grade : occurrence)),
-    );
-    api.create.and.returnValue(of(envelope(evaluation)));
-    api.patch.and.returnValue(of(envelope(grade)));
-    api.entry.and.returnValue(of(undefined));
-    api.deactivate.and.returnValue(of(undefined));
-    lessons = jasmine.createSpyObj('lessons', ['all', 'get']);
-    lessons.all.and.returnValue(of([lesson]));
-    lessons.get.and.returnValue(of({ data: lesson, meta: { version: 1 } }));
-    const people = jasmine.createSpyObj('people', ['people', 'profiles']);
-    people.people.and.returnValue(of([]));
-    people.profiles.and.returnValue(of([]));
-    await TestBed.configureTestingModule({
-      imports: [AcademicRecordsComponent],
-      providers: [
-        { provide: AcademicRecordsApi, useValue: api },
-        { provide: LessonsApi, useValue: lessons },
-        { provide: PeopleApi, useValue: people },
-        {
-          provide: AuthService,
-          useValue: { context, contextChanged: changes, logout: () => of(true) },
-        },
-        { provide: Router, useValue: { navigate: () => Promise.resolve(true) } },
-      ],
-    }).compileComponents();
-    fixture = TestBed.createComponent(AcademicRecordsComponent);
-    c = fixture.componentInstance;
-    await c.load();
-  });
-  async function startGrade(score: number | null = 0) {
-    await c.begin('grades', 'create');
-    c.draft.evaluationId = 'e';
-    c.draft.studentId = 'a';
-    c.draft.score = score;
-  }
-  it('AC-FR-010-01/02 accepts zero and maximum, rejects out of range and missing values before transport', async () => {
-    await startGrade();
-    api.create.and.returnValue(of(envelope(grade)));
-    await c.submit(form);
-    expect(api.create.calls.mostRecent().args[1].score).toBe(0);
-    expect(c.state()).toBe('success');
-    expect(c.open()).toBeTrue();
-    for (const score of [-1, 6, null, NaN]) {
-      c.close();
-      await startGrade(score);
-      api.create.calls.reset();
-      await c.submit(form);
-      expect(api.create).not.toHaveBeenCalled();
-    }
-    c.close();
-    c.evaluations.set([{ ...evaluation, maxScore: 20 }]);
-    await startGrade(20);
-    api.create.and.returnValue(of(envelope({ ...grade, score: 20 })));
-    api.get.and.returnValue(of(envelope({ ...grade, score: 20 })));
-    await c.submit(form);
-    expect(c.state()).toBe('success');
-  });
-  it('AC-FR-010-03 correction patches the existing identity with its version', async () => {
-    await c.begin('grades', 'edit', grade);
-    c.draft.score = 4;
-    c.draft.reason = 'Correção';
-    api.patch.and.returnValue(of(envelope({ ...grade, version: 2, score: 4 })));
-    api.get.and.returnValue(of(envelope({ ...grade, version: 2, score: 4 })));
-    await c.submit(form);
-    expect(api.patch).toHaveBeenCalledWith('grades', 'g', { score: 4, reason: 'Correção' }, 1);
-    expect(api.create).not.toHaveBeenCalled();
-    expect(c.record?.id).toBe('g');
-  });
-  it('D-030 derives teacher from current authorized lesson and confirms the relation after writing', async () => {
-    await c.begin('evaluations', 'create');
-    c.draft.lessonId = 'l';
-    await c.selectLesson();
-    c.draft.type = 'Prova';
-    c.draft.maxScore = 5;
-    c.draft.teacherId = 'forged';
-    await c.submit(form);
-    expect(api.create.calls.mostRecent().args[1].teacherId).toBe('t');
-    expect(lessons.get.calls.count()).toBe(2);
-    expect(c.state()).toBe('success');
-  });
-  it('D-030 never confirms malformed evaluation or mismatching published teacher', async () => {
-    await c.begin('evaluations', 'create');
-    c.draft.lessonId = 'l';
-    c.draft.type = 'Prova';
-    c.draft.maxScore = 5;
-    lessons.get.and.returnValue(
-      of({ data: { ...lesson, teacherId: 'other' }, meta: { version: 1 } }),
-    );
-    await c.submit(form);
-    expect(c.state()).toBe('unknown');
-    expect(c.pending()).not.toBeNull();
-  });
-  it('D-039 rejects impossible dates, inconsistent weekdays and uncatalogued meetings; permits empty attendance', async () => {
-    await c.begin('attendance-occurrences', 'create');
-    c.draft.lessonId = 'l';
-    c.draft.meeting = 'monday|08:00';
-    for (const date of ['2026-02-30', '2026-10-20', '']) {
-      c.draft.occurredOn = date;
-      await c.submit(form);
-      expect(api.create).not.toHaveBeenCalled();
-    }
-    c.draft.occurredOn = '2026-10-19';
-    c.draft.meeting = 'monday|10:00';
-    await c.submit(form);
-    expect(api.create).not.toHaveBeenCalled();
-    c.draft.meeting = 'monday|08:00';
-    api.create.and.returnValue(of(envelope({ ...occurrence, presentStudentIds: [] })));
-    api.get.and.returnValue(of(envelope({ ...occurrence, presentStudentIds: [] })));
-    await c.submit(form);
-    expect(api.create.calls.mostRecent().args[1].presentStudentIds).toEqual([]);
-    expect(c.record?.id).toBe('o');
-  });
-  it('D-040 temporal correction preserves occurrence identity and excludes attendance snapshots', async () => {
-    await c.begin('attendance-occurrences', 'edit', occurrence);
-    c.draft.occurredOn = '2026-10-26';
-    const current = { ...occurrence, occurredOn: '2026-10-26', version: 2 };
-    api.patch.and.returnValue(of(envelope(current)));
-    api.get.and.returnValue(of(envelope(current)));
-    await c.submit(form);
-    expect(api.patch).toHaveBeenCalledWith(
-      'attendance-occurrences',
-      'o',
-      { occurredOn: '2026-10-26' },
-      1,
-    );
-    expect(c.record?.id).toBe('o');
-  });
-  it('D-040 adjusts one present by PUT/DELETE and verifies published identity', async () => {
-    await c.begin('attendance-occurrences', 'entries', occurrence);
-    api.get.and.returnValue(
-      of(envelope({ ...occurrence, version: 2, presentStudentIds: ['a', 'b'] })),
-    );
-    await c.entry('b', true);
-    expect(api.entry).toHaveBeenCalledWith('o', 'b', true, 1);
-    expect(api.patch).not.toHaveBeenCalled();
-    expect(c.state()).toBe('success');
-  });
-  it('D-046 unknown creation stays pending when closed and cannot repeat before consultation', async () => {
-    await startGrade();
-    api.create.and.returnValue(fail(0));
-    await c.submit(form);
-    const key = c.pending()!.key;
-    expect(c.state()).toBe('unknown');
-    c.close();
-    expect(c.pending()!.key).toBe(key);
-    await c.begin('evaluations', 'create');
-    expect(c.open()).toBeFalse();
-    c.resume();
-    await c.submit(form);
-    expect(api.create.calls.count()).toBe(1);
-    await c.check();
-    expect(c.state()).toBe('verified');
-    api.create.and.returnValue(of(envelope(grade)));
-    api.get.and.returnValue(of(envelope(grade)));
-    await c.review();
-    expect(api.create.calls.mostRecent().args[2]).toBe(key);
-    expect(c.state()).toBe('success');
-  });
-  it('D-046 stale conflict requires consultation and preserves original patch intent', async () => {
-    await c.begin('grades', 'edit', grade);
-    c.draft.score = 4;
-    api.patch.and.returnValue(fail(409));
-    await c.submit(form);
-    expect(c.state()).toBe('conflict');
-    api.get.and.returnValue(of(envelope({ ...grade, version: 3, score: 2 })));
-    await c.check();
-    await c.review();
-    expect(c.record?.version).toBe(3);
-    expect(c.draft.score).toBe(4);
-    expect(c.state()).toBe('ready');
-  });
-  it('D-046 rejects invalid success payload as unknown and keeps pending', async () => {
-    await startGrade();
-    api.create.and.returnValue(of({ data: {} as RecordData, meta: { version: 1 } }));
-    await c.submit(form);
-    expect(c.state()).toBe('unknown');
-    expect(c.pending()).not.toBeNull();
-  });
-  it('D-046 context expiration clears sensitive state and ignores delayed writes', async () => {
-    await startGrade();
-    const late = new Subject<Envelope>();
-    api.create.and.returnValue(late);
-    const writing = c.submit(form);
-    context.set({ organizationId: 'B', role: 'student' });
-    changes.next();
-    late.next(envelope(grade));
-    late.complete();
-    await writing;
-    expect(c.open()).toBeFalse();
-    expect(c.pending()).toBeNull();
-    expect(c.record).toBeNull();
-    expect(c.grades()).toEqual([]);
-    expect(c.draft.studentId).toBe('');
-    expect(c.message()).toBe('');
-  });
-  it('AC permissions student cannot mutate and worker does not query', async () => {
-    context.set({ organizationId: 'A', role: 'student' });
-    await c.begin('grades', 'create');
-    expect(c.open()).toBeFalse();
-    await c.entry('a', true);
-    expect(api.entry).not.toHaveBeenCalled();
-    context.set({ organizationId: 'A', role: 'worker' });
-    api.all.calls.reset();
-    await c.load();
-    expect(api.all).not.toHaveBeenCalled();
-  });
-  it('D-046 close discards confirmed draft and reopened edit reads current data', async () => {
-    await c.begin('grades', 'edit', grade);
-    c.draft.score = 4;
-    c.close();
-    expect(c.draft.score).toBeNull();
-    api.get.and.returnValue(of(envelope({ ...grade, version: 5, score: 3 })));
-    await c.begin('grades', 'edit', grade);
-    expect(c.draft.score).toBe(3);
-    expect(c.record?.version).toBe(5);
-  });
-  it('D-046 delayed edit response after closing cannot repopulate draft', async () => {
-    const late = new Subject<Envelope>();
-    api.get.and.returnValue(late);
-    const opening = c.begin('grades', 'edit', grade);
-    await Promise.resolve();
-    c.close();
-    late.next(envelope(grade));
-    late.complete();
-    await opening;
-    expect(c.record).toBeNull();
-    expect(c.draft.studentId).toBe('');
-  });
-  it('D-030/046 confirmed creation conflict permits revised intent only after current relation consultation', async () => {
-    await c.begin('evaluations', 'create');
-    c.draft.lessonId = 'l';
-    c.draft.type = 'Prova';
-    c.draft.maxScore = 5;
-    api.create.and.returnValue(fail(409));
-    await c.submit(form);
-    const key = c.pending()!.key;
-    lessons.get.and.returnValue(
-      of({ data: { ...lesson, teacherId: 'new' }, meta: { version: 2 } }),
-    );
-    await c.check();
-    api.create.calls.reset();
-    await c.review();
-    expect(api.create).not.toHaveBeenCalled();
-    expect(c.pending()).toBeNull();
-    expect(c.state()).toBe('ready');
-    expect(c.draft.teacherId).toBe('new');
-    api.create.and.returnValue(of(envelope({ ...evaluation, teacherId: 'new' })));
-    api.get.and.returnValue(of(envelope({ ...evaluation, teacherId: 'new' })));
-    await c.submit(form);
-    expect(api.create.calls.mostRecent().args[2]).not.toBe(key);
-    expect(api.create.calls.mostRecent().args[1].teacherId).toBe('new');
-    expect(c.state()).toBe('success');
-  });
-  it('D-046 DELETE 204 confirms inactivation even when subsequent detail is deliberately hidden', async () => {
-    await c.begin('grades', 'deactivate', grade);
-    api.get.and.returnValue(fail(404));
-    await c.deactivate();
-    expect(c.state()).toBe('success');
-    expect(c.pending()).toBeNull();
-    expect(c.open()).toBeTrue();
-  });
-  it('D-046 unknown DELETE consults authorized collection; only matching inactive identity confirms', async () => {
-    await c.begin('grades', 'deactivate', grade);
-    api.deactivate.and.returnValue(fail(0));
-    await c.deactivate();
-    api.get.and.returnValue(fail(404));
-    api.all.and.callFake((kind) => of(kind === 'grades' ? [] : [evaluation]));
-    await c.check();
-    expect(c.state()).toBe('unknown');
-    expect(c.pending()).not.toBeNull();
-    api.all.and.callFake((kind) =>
-      of(kind === 'grades' ? [{ ...grade, state: 'inactive', version: 2 }] : [evaluation]),
-    );
-    await c.check();
-    expect(c.state()).toBe('success');
-    expect(api.deactivate.calls.count()).toBe(1);
-  });
-  it('AC-FR-009-02/FR-010 responsible teacher can confirm inactivation exposed by the API policy', async () => {
-    context.set({ organizationId: 'A', role: 'teacher' });
-    fixture.detectChanges();
-    await fixture.whenStable();
-    fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('Inativar avaliação');
-    await c.begin('evaluations', 'deactivate', evaluation);
-    expect(c.open()).toBeTrue();
-    await c.deactivate();
-    expect(api.deactivate).toHaveBeenCalledWith('evaluations', 'e', 1);
-    expect(c.state()).toBe('success');
-  });
-});
-
 // PRD / REGRESSION FR-015 and listing actions: real frontend, only the API is simulated.
 describe('FEAT-007 HTTP integration, projected names and contextual actions', () => {
   const origin = 'http://academic-api.test';
@@ -381,24 +73,25 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     subjectId: id(5),
     meetings: [{ id: id(6), weekday: 'monday', startTime: '08:00' }],
   };
-  const e: RecordData = {
+  const e: Evaluation = {
     ...evaluation,
     id: id(7),
     lessonId: l.id,
     teacherId: teacher.id,
     teacher,
   };
-  const g: RecordData = { ...grade, id: id(8), evaluationId: e.id, studentId: student.id, student };
-  const o: RecordData = {
+  const g: Grade = { ...grade, id: id(8), evaluationId: e.id, studentId: student.id, student };
+  const o: AttendanceOccurrence = {
     ...occurrence,
     id: id(9),
     lessonId: l.id,
-    presentStudentIds: [student.id],
-    presentStudents: [student],
+    studentId: student.id,
+    student,
+    present: true,
   };
   let http: HttpTestingController, auth: AuthService;
   const url = (path: string) => origin + '/api/v1/' + path;
-  const env = (data: RecordData | Lesson) => ({ data, meta: { version: data.version } });
+  const env = (data: AcademicRecord | Lesson) => ({ data, meta: { version: data.version } });
   const page = (data: unknown[]) => ({ data, page: { next: null } });
   beforeEach(async () => {
     await TestBed.configureTestingModule({
@@ -452,7 +145,7 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     f: ComponentFixture<AcademicRecordsComponent>,
     kind: 'evaluations' | 'grades' | 'attendance-occurrences',
     mode: 'create' | 'edit' | 'deactivate' | 'entries',
-    record: RecordData | null = null,
+    record: AcademicRecord | null = null,
   ) {
     const work = f.componentInstance.begin(kind, mode, record);
     f.detectChanges();
@@ -495,16 +188,16 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
       (root.querySelector('dialog select[name="studentId"]') as HTMLSelectElement)
         .selectedOptions[0].textContent,
     ).toContain('Nome indisponível');
-    f.componentInstance.close();
+    f.componentInstance.model.close();
     await stable(f);
     const historical = { id: id(10), displayName: 'Aluno histórico' };
     await begin(f, 'attendance-occurrences', 'entries', {
       ...o,
-      presentStudentIds: [historical.id],
-      presentStudents: [historical],
+      studentId: historical.id,
+      student: historical,
     });
     expect(root.querySelector('dialog')!.textContent).toContain('Aluno histórico');
-    expect(root.querySelector('dialog')!.textContent).toContain('(histórico)');
+    expect(root.querySelector('dialog')!.textContent).toContain(historical.id);
     f.destroy();
   });
   it('AC-FR-015-05 follows opaque pages and keeps homonymous IDs and unavailable labels distinct', async () => {
@@ -526,7 +219,7 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     http.expectOne((r) => r.url === url('evaluations')).flush(page([e]));
     http.expectOne((r) => r.url === url('attendance-occurrences')).flush(page([o]));
     await stable(f);
-    expect(f.componentInstance.grades()).toHaveSize(3);
+    expect(f.componentInstance.model.grades()).toHaveSize(3);
     const root = f.nativeElement as HTMLElement;
     expect(root.textContent).toContain(other.id);
     expect(root.textContent).toContain(id(13));
@@ -538,7 +231,9 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     const f = await load(),
       root = f.nativeElement as HTMLElement;
     expect(button(root, 'Criar avaliação').classList.contains('primary')).toBeTrue();
-    const trigger = root.querySelector<HTMLButtonElement>('.actions-trigger')!;
+    const trigger = root.querySelector<HTMLButtonElement>(
+      'app-record-actions button[aria-haspopup]',
+    )!;
     expect(trigger.getAttribute('aria-label')).toContain(teacher.displayName);
     trigger.focus();
     trigger.click();
@@ -573,14 +268,14 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     await stable(f);
     http.expectOne(url('evaluations/' + e.id)).flush(env(e));
     await stable(f);
-    expect(document.activeElement).toBe(root.querySelector('[data-cancel-action]'));
+    expect(document.activeElement).toBe(root.querySelector('[data-modal-cancel]'));
     expect(root.querySelector('dialog')!.textContent).toContain(e.id);
     button(root.querySelector('dialog')!, 'Cancelar').click();
     await stable(f);
     expect(document.activeElement).toBe(trigger);
     session('student');
     await stable(f);
-    const reload = f.componentInstance.load();
+    const reload = f.componentInstance.model.load();
     lists();
     await reload;
     await stable(f);
@@ -588,7 +283,7 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     expect(root.querySelector('.list-head button')).toBeNull();
     session('master');
     await stable(f);
-    const inactive = f.componentInstance.load();
+    const inactive = f.componentInstance.model.load();
     lists(
       [{ ...e, state: 'inactive' }],
       [{ ...g, state: 'inactive' }],
@@ -601,20 +296,19 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
   });
   it('D030/FR015 creates with IDs, consults current teacher relation and retains success inside the modal', async () => {
     const f = await load(),
-      c = f.componentInstance;
+      c = f.componentInstance.model;
     await begin(f, 'evaluations', 'create');
-    c.draft.lessonId = l.id;
+    c.evaluationForm.controls.lessonId.setValue(l.id);
     const selecting = c.selectLesson();
     http.expectOne(url('lessons/' + l.id)).flush(env(l));
     await selecting;
-    c.draft.type = 'Prova';
-    c.draft.maxScore = 20;
-    c.draft.teacherId = 'forged';
+    c.evaluationForm.controls.type.setValue('Prova');
+    c.evaluationForm.controls.maxScore.setValue(20);
     await stable(f);
     expect(
       (f.nativeElement.querySelector('input[name="teacherId"]') as HTMLInputElement).value,
     ).toBe(teacher.displayName);
-    const work = c.submit(f.nativeElement.querySelector('form'));
+    const work = c.submit(f.nativeElement.querySelector('dialog form'));
     const request = http.expectOne(url('evaluations'));
     expect(request.request.method).toBe('POST');
     expect(request.request.body).toEqual({
@@ -643,12 +337,12 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
   });
   it('D028/D046 corrects grade identity with merge patch and keeps refused drafts until a current consultation', async () => {
     const f = await load(),
-      c = f.componentInstance;
+      c = f.componentInstance.model;
     await begin(f, 'grades', 'edit', g);
-    c.draft.score = 5;
-    c.draft.reason = 'Correção';
+    c.gradeForm.controls.score.setValue(5);
+    c.gradeForm.controls.reason.setValue('Correção');
     await stable(f);
-    const write = c.submit(f.nativeElement.querySelector('form'));
+    const write = c.submit(f.nativeElement.querySelector('dialog form'));
     const r = http.expectOne(url('grades/' + g.id));
     expect(r.request.method).toBe('PATCH');
     expect(r.request.headers.get('If-Match')).toBe('"1"');
@@ -661,7 +355,7 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     await write;
     expect(c.state()).toBe('conflict');
     expect(c.draft.score).toBe(5);
-    await c.submit(f.nativeElement.querySelector('form'));
+    await c.submit(f.nativeElement.querySelector('dialog form'));
     http.expectNone(url('grades/' + g.id));
     const checking = c.check();
     const current = { ...g, version: 3, score: 2 };
@@ -675,17 +369,19 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     expect(c.open()).toBeTrue();
     f.destroy();
   });
-  it('D039/D040 validates meetings and treats equivalent replay as one occurrence; temporal correction excludes roster', async () => {
+  it('PRD D039/D047 validates meetings, creates one student and patches temporal fields with immutable owner', async () => {
     const f = await load(),
-      c = f.componentInstance;
+      c = f.componentInstance.model;
     await begin(f, 'attendance-occurrences', 'create');
-    c.draft.lessonId = l.id;
-    c.draft.meeting = 'monday|08:00';
-    c.draft.occurredOn = '2026-10-20';
-    await c.submit(form);
-    http.expectNone(url('attendance-occurrences'));
-    c.draft.occurredOn = '2026-10-19';
-    c.draft.presentStudentIds = [student.id];
+    c.attendanceForm.controls.lessonId.setValue(l.id);
+    c.attendanceForm.controls.meeting.setValue('monday|08:00');
+    for (const date of ['', '2026-02-30', '2026-10-20']) {
+      c.attendanceForm.controls.occurredOn.setValue(date);
+      await c.submit(form);
+      http.expectNone(url('attendance-occurrences'));
+    }
+    c.attendanceForm.controls.occurredOn.setValue('2026-10-19');
+    c.attendanceForm.controls.studentId.setValue(student.id);
     const write = c.submit(form);
     const r = http.expectOne(url('attendance-occurrences'));
     expect(r.request.body).toEqual({
@@ -693,11 +389,12 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
       occurredOn: o.occurredOn,
       weekday: 'monday',
       startTime: '08:00',
-      presentStudentIds: [student.id],
+      studentId: student.id,
+      present: false,
     });
-    r.flush(env(o), { status: 201, statusText: 'Created' });
+    r.flush(env({ ...o, present: false }), { status: 201, statusText: 'Created' });
     await stable(f);
-    http.expectOne(url('attendance-occurrences/' + o.id)).flush(env(o));
+    http.expectOne(url('attendance-occurrences/' + o.id)).flush(env({ ...o, present: false }));
     await stable(f);
     lists();
     await write;
@@ -706,7 +403,7 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     c.close();
     await stable(f);
     await begin(f, 'attendance-occurrences', 'edit', o);
-    c.draft.occurredOn = '2026-10-26';
+    c.attendanceForm.controls.occurredOn.setValue('2026-10-26');
     const corrected = { ...o, occurredOn: '2026-10-26', version: 2 };
     const patch = c.submit(form);
     const pr = http.expectOne(url('attendance-occurrences/' + o.id));
@@ -719,56 +416,53 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     lists([e], [g], [corrected]);
     await patch;
     expect(c.record?.id).toBe(o.id);
-    expect(c.record?.presentStudentIds).toEqual([student.id]);
+    expect(c.record && 'studentId' in c.record && c.record.studentId).toBe(student.id);
     f.destroy();
   });
-  it('D040 marks individual present/absent entries with versions, queries identity and preserves unrelated students', async () => {
+  it('PRD D047 entries only target the immutable owner and preserve individual identity on present/absent correction', async () => {
     const f = await load(),
-      c = f.componentInstance;
-    await begin(f, 'attendance-occurrences', 'entries', o);
-    const write = c.entry(other.id, true),
-      path = 'attendance-occurrences/' + o.id + '/entries/' + other.id;
+      c = f.componentInstance.model;
+    await begin(f, 'attendance-occurrences', 'entries', { ...o, present: false });
+    await c.entry(other.id, true);
+    http.expectNone((r) => r.method === 'PUT');
+    const write = c.entry(student.id, true),
+      path = 'attendance-occurrences/' + o.id + '/entries/' + student.id;
     const r = http.expectOne(url(path));
     expect(r.request.method).toBe('PUT');
     expect(r.request.body).toEqual({});
     expect(r.request.headers.get('If-Match')).toBe('"1"');
-    const current = {
-      ...o,
-      version: 2,
-      presentStudentIds: [student.id, other.id],
-      presentStudents: [student, other],
-    };
+    const current = { ...o, version: 2, present: true };
     r.flush(null, { status: 204, statusText: 'No Content' });
     await stable(f);
     http.expectOne(url('attendance-occurrences/' + o.id)).flush(env(current));
     await stable(f);
     lists([e], [g], [current]);
     await write;
-    expect(c.record?.presentStudentIds).toEqual([student.id, other.id]);
+    expect(c.record?.id).toBe(o.id);
     c.close();
     await stable(f);
     await begin(f, 'attendance-occurrences', 'entries', current);
-    const remove = c.entry(other.id, false);
-    const del = http.expectOne(url(path));
+    const remove = c.entry(student.id, false),
+      del = http.expectOne(url(path));
     expect(del.request.method).toBe('DELETE');
     expect(del.request.headers.get('If-Match')).toBe('"2"');
-    const remaining = { ...o, version: 3 };
+    const absent = { ...o, version: 3, present: false };
     del.flush(null, { status: 204, statusText: 'No Content' });
     await stable(f);
-    http.expectOne(url('attendance-occurrences/' + o.id)).flush(env(remaining));
+    http.expectOne(url('attendance-occurrences/' + o.id)).flush(env(absent));
     await stable(f);
-    lists([e], [g], [remaining]);
+    lists([e], [g], [absent]);
     await remove;
-    expect(c.record?.presentStudentIds).toEqual([student.id]);
+    expect(c.record).toEqual(absent);
     f.destroy();
   });
   it('D046 unknown creation cannot repeat before consultation and expiry cancels transport and clears projected labels', async () => {
     const f = await load(),
-      c = f.componentInstance;
+      c = f.componentInstance.model;
     await begin(f, 'grades', 'create');
-    c.draft.evaluationId = e.id;
-    c.draft.studentId = student.id;
-    c.draft.score = 0;
+    c.gradeForm.controls.evaluationId.setValue(e.id);
+    c.gradeForm.controls.studentId.setValue(student.id);
+    c.gradeForm.controls.score.setValue(0);
     const write = c.submit(form);
     http.expectOne(url('grades')).error(new ProgressEvent('network'));
     await write;
@@ -803,7 +497,7 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
   });
   it('AC-FR-015-04 distinguishes failed queries from empty collections and ignores expired detail labels', async () => {
     const f = await load(),
-      c = f.componentInstance;
+      c = f.componentInstance.model;
     const loading = c.load();
     error('evaluations', 500);
     http.match((r) =>
@@ -812,7 +506,7 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     await loading;
     await stable(f);
     expect(f.nativeElement.querySelector('[role="alert"]')).not.toBeNull();
-    expect(f.nativeElement.querySelector('.empty')).toBeNull();
+    expect(f.nativeElement.textContent).not.toContain('Nenhum registro disponível');
     const opening = c.begin('grades', 'edit', g);
     http.expectOne((r) => r.url === url('lessons')).flush(page([l]));
     await stable(f);
@@ -827,9 +521,9 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
   });
   it('FR009/FR010/D046 confirms evaluation patch, grade creation and inactivation through canonical HTTP operations', async () => {
     const f = await load(),
-      c = f.componentInstance;
+      c = f.componentInstance.model;
     await begin(f, 'evaluations', 'edit', e);
-    c.draft.type = 'Trabalho';
+    c.evaluationForm.controls.type.setValue('Trabalho');
     const changed = { ...e, type: 'Trabalho', version: 2 };
     const patch = c.submit(form),
       pr = http.expectOne(url('evaluations/' + e.id));
@@ -848,9 +542,9 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     c.close();
     await stable(f);
     await begin(f, 'grades', 'create');
-    c.draft.evaluationId = e.id;
-    c.draft.studentId = student.id;
-    c.draft.score = 0;
+    c.gradeForm.controls.evaluationId.setValue(e.id);
+    c.gradeForm.controls.studentId.setValue(student.id);
+    c.gradeForm.controls.score.setValue(0);
     const creating = c.submit(form),
       post = http.expectOne(url('grades'));
     expect(post.request.body).toEqual({ evaluationId: e.id, studentId: student.id, score: 0 });
@@ -885,6 +579,282 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
       c.close();
       await stable(f);
     }
+    f.destroy();
+  });
+  it('D046 handles validation refusal without pending intent and rejects a collective or incomplete attendance response', async () => {
+    const f = await load(),
+      c = f.componentInstance.model;
+    await begin(f, 'attendance-occurrences', 'create');
+    c.attendanceForm.patchValue({
+      lessonId: l.id,
+      studentId: student.id,
+      occurredOn: '2026-10-19',
+      meeting: 'monday|08:00',
+      present: false,
+    });
+    const refused = c.submit(form),
+      r = http.expectOne(url('attendance-occurrences'));
+    r.flush(
+      { error: { code: 'VALIDATION_ERROR', message: 'Aluno não elegível', requestId: id(98) } },
+      { status: 422, statusText: 'Unprocessable Entity' },
+    );
+    await refused;
+    expect(c.state()).toBe('ready');
+    expect(c.pending()).toBeNull();
+    expect(c.attendanceForm.controls.studentId.value).toBe(student.id);
+    const malformed = c.submit(form),
+      bad = http.expectOne(url('attendance-occurrences'));
+    bad.flush(
+      {
+        data: { id: o.id, version: 1, state: 'active', lessonId: l.id, occurredOn: o.occurredOn },
+        meta: { version: 1 },
+      },
+      { status: 201, statusText: 'Created' },
+    );
+    await malformed;
+    expect(c.state()).toBe('unknown');
+    expect(c.pending()).not.toBeNull();
+    http.expectNone(url('attendance-occurrences/' + o.id));
+    f.destroy();
+  });
+  // EDGE CASES: form, transport and contextual state are real; only HTTP responses are doubles.
+  it('AC-FR-010-02 accepts zero and maximum and refuses missing, negative, infinite or excessive scores before transport', async () => {
+    const f = await load(),
+      c = f.componentInstance.model;
+    await begin(f, 'grades', 'create');
+    c.gradeForm.patchValue({ evaluationId: e.id, studentId: student.id });
+    for (const score of [null, -1, 6, NaN, Infinity]) {
+      c.gradeForm.controls.score.setValue(score);
+      await c.submit(form);
+      http.expectNone((r) => r.method === 'POST');
+    }
+    c.gradeForm.controls.score.setValue(5);
+    const write = c.submit(form),
+      r = http.expectOne(url('grades'));
+    expect(r.request.body).toEqual({ evaluationId: e.id, studentId: student.id, score: 5 });
+    const max = { ...g, score: 5 };
+    r.flush(env(max), { status: 201, statusText: 'Created' });
+    await stable(f);
+    http.expectOne(url('grades/' + g.id)).flush(env(max));
+    await stable(f);
+    lists([e], [max]);
+    await write;
+    expect(c.state()).toBe('success');
+    f.destroy();
+  });
+  it('AC-FR-011-01/04 creates through the individual UI with one POST, explicit present and no change to another student', async () => {
+    const f = await load(),
+      c = f.componentInstance.model,
+      root = f.nativeElement as HTMLElement;
+    await begin(f, 'attendance-occurrences', 'create');
+    c.attendanceForm.patchValue({
+      lessonId: l.id,
+      occurredOn: '2026-10-19',
+      meeting: 'monday|08:00',
+    });
+    await c.submit(form);
+    http.expectNone((r) => r.method === 'POST');
+    await stable(f);
+    const select = root.querySelector<HTMLSelectElement>('dialog select[name="studentId"]')!;
+    select.value = other.id;
+    select.dispatchEvent(new Event('change'));
+    const checkbox = root.querySelector<HTMLInputElement>('dialog input[name="present"]')!;
+    checkbox.click();
+    await stable(f);
+    expect(c.attendanceForm.controls.studentId.value).toBe(other.id);
+    expect(c.attendanceForm.controls.present.value).toBeTrue();
+    const write = c.submit(root.querySelector('dialog form')!),
+      r = http.expectOne(url('attendance-occurrences'));
+    expect(r.request.body).toEqual({
+      lessonId: l.id,
+      studentId: other.id,
+      occurredOn: '2026-10-19',
+      weekday: 'monday',
+      startTime: '08:00',
+      present: true,
+    });
+    expect(r.request.headers.get('Authorization')).toBe('Bearer synthetic-token');
+    const created = { ...o, id: id(21), studentId: other.id, student: other, version: 1 };
+    r.flush(env(created), { status: 201, statusText: 'Created' });
+    await stable(f);
+    http.expectOne(url('attendance-occurrences/' + created.id)).flush(env(created));
+    await stable(f);
+    lists([e], [g], [o, created]);
+    await write;
+    await stable(f);
+    expect(c.occurrences().find((x) => x.id === o.id)).toEqual(o);
+    expect(c.occurrences().find((x) => x.id === created.id)?.version).toBe(1);
+    expect(root.querySelector('dialog')!.textContent).toContain('Operação confirmada');
+    f.destroy();
+  });
+  it('AC-FR-011-04 corrects only present on a historical meeting and locks the student and lesson controls', async () => {
+    const f = await load(),
+      c = f.componentInstance.model,
+      root = f.nativeElement as HTMLElement;
+    await begin(f, 'attendance-occurrences', 'edit', o);
+    c.lessons.set([{ ...l, meetings: [], studentIds: [], students: [] }]);
+    await stable(f);
+    expect(
+      root.querySelector<HTMLSelectElement>('dialog select[name="studentId"]')!.disabled,
+    ).toBeTrue();
+    expect(
+      root.querySelector<HTMLSelectElement>('dialog select[name="lessonId"]')!.disabled,
+    ).toBeTrue();
+    expect(root.querySelector<HTMLSelectElement>('dialog select[name="meeting"]')!.value).toBe(
+      'monday|08:00',
+    );
+    c.attendanceForm.controls.present.setValue(false);
+    const write = c.submit(root.querySelector('dialog form')!),
+      r = http.expectOne(url('attendance-occurrences/' + o.id));
+    expect(r.request.body).toEqual({ present: false });
+    expect(r.request.headers.get('If-Match')).toBe('"1"');
+    const current = { ...o, present: false, version: 2 };
+    r.flush(env(current));
+    await stable(f);
+    http.expectOne(url('attendance-occurrences/' + o.id)).flush(env(current));
+    await stable(f);
+    lists([e], [g], [current]);
+    await write;
+    expect(c.record).toEqual(current);
+    expect(c.state()).toBe('success');
+    f.destroy();
+  });
+  it('AC-FR-011-04 refuses stale attendance, consults the same individual ID and retains the proposed correction', async () => {
+    const f = await load(),
+      c = f.componentInstance.model;
+    await begin(f, 'attendance-occurrences', 'edit', o);
+    c.attendanceForm.patchValue({ occurredOn: '2026-10-26', present: false });
+    const write = c.submit(form),
+      r = http.expectOne(url('attendance-occurrences/' + o.id));
+    expect(r.request.body).toEqual({ occurredOn: '2026-10-26', present: false });
+    r.flush(
+      { error: { code: 'CONFLICT', message: 'Versão obsoleta', requestId: id(98) } },
+      { status: 409, statusText: 'Conflict' },
+    );
+    await write;
+    expect(c.state()).toBe('conflict');
+    const checking = c.check(),
+      current = { ...o, version: 3 };
+    http.expectOne(url('attendance-occurrences/' + o.id)).flush(env(current));
+    await stable(f);
+    lists([e], [g], [current]);
+    await checking;
+    await c.review();
+    expect(c.record?.id).toBe(o.id);
+    expect(c.record?.version).toBe(3);
+    expect(c.attendanceForm.getRawValue()).toEqual({
+      lessonId: l.id,
+      studentId: student.id,
+      occurredOn: '2026-10-26',
+      meeting: 'monday|08:00',
+      present: false,
+    });
+    expect(c.attendanceForm.controls.studentId.disabled).toBeTrue();
+    f.destroy();
+  });
+  it('D046 preserves individual creation intent and key on unknown result; retry requires consultation', async () => {
+    const f = await load(),
+      c = f.componentInstance.model;
+    await begin(f, 'attendance-occurrences', 'create');
+    c.attendanceForm.patchValue({
+      lessonId: l.id,
+      studentId: student.id,
+      occurredOn: '2026-10-19',
+      meeting: 'monday|08:00',
+      present: false,
+    });
+    const write = c.submit(form),
+      r = http.expectOne(url('attendance-occurrences'));
+    const key = r.request.headers.get('Idempotency-Key'),
+      body = r.request.body;
+    r.error(new ProgressEvent('network'));
+    await write;
+    c.close();
+    await stable(f);
+    c.resume();
+    await stable(f);
+    await c.submit(form);
+    http.expectNone((req) => req.method === 'POST');
+    const checking = c.check();
+    http.expectOne((req) => req.url === url('attendance-occurrences')).flush(page([]));
+    await stable(f);
+    lists();
+    await checking;
+    const retry = c.review(),
+      post = http.expectOne(url('attendance-occurrences'));
+    expect(post.request.headers.get('Idempotency-Key')).toBe(key);
+    expect(post.request.body).toEqual(body);
+    const absent = { ...o, present: false };
+    post.flush(env(absent), { status: 201, statusText: 'Created' });
+    await stable(f);
+    http.expectOne(url('attendance-occurrences/' + o.id)).flush(env(absent));
+    await stable(f);
+    lists([e], [g], [absent]);
+    await retry;
+    expect(c.record).toEqual(absent);
+    expect(c.state()).toBe('success');
+    f.destroy();
+  });
+  it('D046/FR009 rejects an inconsistent teacher relation instead of confirming it', async () => {
+    const f = await load(),
+      c = f.componentInstance.model;
+    await begin(f, 'evaluations', 'create');
+    c.evaluationForm.patchValue({ lessonId: l.id, type: 'Prova', maxScore: 5 });
+    const write = c.submit(form),
+      r = http.expectOne(url('evaluations'));
+    r.flush(env(e), { status: 201, statusText: 'Created' });
+    await stable(f);
+    http.expectOne(url('evaluations/' + e.id)).flush(env(e));
+    await stable(f);
+    http.expectOne(url('lessons/' + l.id)).flush(env({ ...l, teacherId: id(30) }));
+    await write;
+    expect(c.state()).toBe('unknown');
+    expect(c.pending()).not.toBeNull();
+    f.destroy();
+  });
+  it('D046 unknown inactivation requires an authorized inactive identity; a missing detail is not confirmation', async () => {
+    const f = await load(),
+      c = f.componentInstance.model;
+    await begin(f, 'grades', 'deactivate', g);
+    const write = c.deactivate(),
+      r = http.expectOne(url('grades/' + g.id));
+    r.error(new ProgressEvent('network'));
+    await write;
+    const checking = c.check();
+    http.expectOne((req) => req.url === url('grades')).flush(page([]));
+    await checking;
+    expect(c.state()).toBe('unknown');
+    expect(c.pending()).not.toBeNull();
+    const again = c.check(),
+      current = { ...g, state: 'inactive' as const, version: 2 };
+    http.expectOne((req) => req.url === url('grades')).flush(page([current]));
+    await stable(f);
+    lists([e], [current]);
+    await again;
+    expect(c.state()).toBe('success');
+    f.destroy();
+  });
+  it('D046 closing a delayed edit ignores its response; student/worker cannot write and worker cannot query', async () => {
+    const f = await load(),
+      c = f.componentInstance.model;
+    const opening = f.componentInstance.begin('grades', 'edit', g);
+    http.expectOne((req) => req.url === url('lessons')).flush(page([l]));
+    await stable(f);
+    const detail = http.expectOne(url('grades/' + g.id));
+    c.close();
+    detail.flush(env(g));
+    await opening;
+    await stable(f);
+    expect(c.record).toBeNull();
+    expect(c.gradeForm.controls.studentId.value).toBe('');
+    session('student');
+    await c.begin('grades', 'create');
+    await c.entry(student.id, true);
+    http.expectNone((req) => req.method !== 'GET');
+    expect(c.open()).toBeFalse();
+    session('worker');
+    await c.load();
+    http.expectNone((req) => req.url.startsWith(url('')));
     f.destroy();
   });
 });
