@@ -279,6 +279,126 @@ describe('PeopleReferencesFacade integration', () => {
       ).rejects.toThrow('synthetic storage unavailable');
     });
   });
+  describe('PRD — FR-015 authorized event creator labels', () => {
+    it.each(Object.values(Role))(
+      'projects historical creators for an active %s reader without directory access',
+      async role => {
+        const f = await fixture();
+        const [master] = await f.facade.membershipOptions({ email: masterEmail });
+        await f.unit.write(() =>
+          f.organization(f.organizationId, cnpjs[0], [
+            { email: masterEmail, role: Role.MASTER, state: State.ACTIVE },
+            { email: teacherEmail, role, state: State.ACTIVE },
+            { email: otherEmail, role: Role.WORKER, state: State.INACTIVE },
+          ])
+        );
+        const actor = { ...f.context, email: teacherEmail, role };
+        const missing = randomUUID();
+        const ids = [f.otherId, master.personId, missing, f.otherId];
+        const result = await f.facade.authorizedEventCreatorDisplays(actor, ids);
+        expect(result).toEqual([
+          { id: f.otherId, displayName: 'Synthetic Person' },
+          { id: master.personId, displayName: null },
+          { id: missing, displayName: null },
+          { id: f.otherId, displayName: 'Synthetic Person' },
+        ]);
+        result[0].displayName = 'consumer mutation';
+        expect(result[3].displayName).toBe('Synthetic Person');
+        expect(await f.facade.authorizedEventCreatorDisplays(actor, [f.otherId])).toEqual(
+          [{ id: f.otherId, displayName: 'Synthetic Person' }]
+        );
+        expect(await f.facade.authorizedEventCreatorDisplays(actor, [])).toEqual([]);
+        if (role !== Role.MASTER)
+          await expect(
+            f.facade.displayReferences(actor, [master.personId])
+          ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+        // Historical event authors remain resolvable after their membership is removed.
+        await f.unit.write(() =>
+          f.organization(f.organizationId, cnpjs[0], [
+            { email: teacherEmail, role, state: State.ACTIVE },
+          ])
+        );
+        expect(await f.facade.authorizedEventCreatorDisplays(actor, [f.otherId])).toEqual(
+          [{ id: f.otherId, displayName: 'Synthetic Person' }]
+        );
+      }
+    );
+    it('rejects invalid actor contexts before resolving names, including empty requests', async () => {
+      const f = await fixture();
+      const repository = new MemoryPeopleReferencesRepository(f.database);
+      const facade = new PeopleReferencesService(repository, f.unit);
+      const names = jest.spyOn(repository, 'displayName');
+      for (const actor of [
+        { ...f.context, masterId: f.otherOrganizationId },
+        { ...f.context, email: teacherEmail, role: Role.WORKER },
+        { ...f.context, email: teacherEmail, role: Role.STUDENT },
+        { ...f.context, email: 'unknown@synthetic.test' },
+      ])
+        for (const ids of [[], [f.otherId]])
+          await expect(
+            facade.authorizedEventCreatorDisplays(actor, ids)
+          ).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+      expect(names).not.toHaveBeenCalled();
+    });
+    it('deduplicates resolution, preserves blank-name null and propagates adapter failures', async () => {
+      const f = await fixture();
+      const repository = new MemoryPeopleReferencesRepository(f.database);
+      const facade = new PeopleReferencesService(repository, f.unit);
+      const names = jest.spyOn(repository, 'displayName');
+      await f.unit.write(async () => {
+        const people = f.database.collection(
+          'people',
+          () => new Map<string, { name: { fullName: string } }>()
+        );
+        people.get(f.otherId)!.name.fullName = '   ';
+      });
+      expect(
+        await facade.authorizedEventCreatorDisplays(f.context, [f.otherId, f.otherId])
+      ).toEqual([
+        { id: f.otherId, displayName: null },
+        { id: f.otherId, displayName: null },
+      ]);
+      expect(names).toHaveBeenCalledTimes(1);
+      names.mockRejectedValueOnce(new Error('synthetic storage unavailable'));
+      await expect(
+        facade.authorizedEventCreatorDisplays(f.context, [f.otherId])
+      ).rejects.toThrow('synthetic storage unavailable');
+    });
+    it('shares the outer read snapshot and observes renamed authors on the next read', async () => {
+      const f = await fixture();
+      let release!: () => void;
+      let entered!: () => void;
+      const paused = new Promise<void>(resolve => {
+        entered = resolve;
+      });
+      const resumed = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const reading = f.unit.read(async () => {
+        const before = await f.facade.authorizedEventCreatorDisplays(f.context, [
+          f.teacherId,
+        ]);
+        entered();
+        await resumed;
+        expect(
+          await f.facade.authorizedEventCreatorDisplays(f.context, [f.teacherId])
+        ).toEqual(before);
+      });
+      await paused;
+      await f.unit.write(async () => {
+        const people = f.database.collection(
+          'people',
+          () => new Map<string, { name: { fullName: string } }>()
+        );
+        people.get(f.teacherId)!.name.fullName = 'Renamed author';
+      });
+      release();
+      await reading;
+      expect(
+        await f.facade.authorizedEventCreatorDisplays(f.context, [f.teacherId])
+      ).toEqual([{ id: f.teacherId, displayName: 'Renamed author' }]);
+    });
+  });
   describe('EDGE CASES — BR-001/003 and consistent publication', () => {
     it('hides foreign/missing/inactive profiles and rejects ineligible actors and participants', async () => {
       const f = await fixture();
