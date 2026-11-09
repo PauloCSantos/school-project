@@ -322,15 +322,10 @@ export function createApplication(options: { clock?: () => Date } = {}) {
   initializeAcademicView(
     expressHttp,
     tokenService,
-    database,
-    lessonRepository,
-    evaluationRepository,
-    noteRepository,
-    attendanceRepository,
-    userRepository,
-    userStudentRepository,
-    userTeacherRepository,
-    tenantRepository
+    unitOfWork,
+    lessonStructure,
+    academicRoutine,
+    peopleReferences
   );
   const sessionClock = new SystemSessionClock();
   const sessionSecrets = new CryptoSessionSecrets();
