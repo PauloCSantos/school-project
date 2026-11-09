@@ -50,8 +50,7 @@ describe('FEAT-008 contextual academic query', () => {
     }).compileComponents();
     fixture = TestBed.createComponent(AcademicViewComponent);
     c = fixture.componentInstance;
-    c.dateFrom = '2026-10-01';
-    c.dateTo = '2026-10-17';
+    c.form.setValue({ dateFrom: '2026-10-01', dateTo: '2026-10-17' });
   });
   it('AC-FR-012-01/02/03 queries each academic reader without identity or role parameters', () => {
     for (const role of ['master', 'administrator', 'teacher', 'student']) {
@@ -119,13 +118,12 @@ describe('FEAT-008 contextual academic query', () => {
       ['2026-02-30', '2026-10-17'],
       ['2026-10-18', '2026-10-17'],
     ]) {
-      c.dateFrom = from;
-      c.dateTo = to;
+      c.form.setValue({ dateFrom: from, dateTo: to });
       c.consult();
       expect(c.state()).toBe('invalid');
     }
     expect(api.query).not.toHaveBeenCalled();
-    c.dateFrom = c.dateTo = '2026-10-17';
+    c.form.setValue({ dateFrom: '2026-10-17', dateTo: '2026-10-17' });
     c.consult();
     expect(api.query).toHaveBeenCalled();
   });
@@ -146,8 +144,7 @@ describe('FEAT-008 contextual academic query', () => {
     api.query.and.returnValue(late);
     c.consult();
     expect(late.observed).toBeTrue();
-    c.dateFrom = '2026-10-02';
-    c.changeDates();
+    c.form.controls.dateFrom.setValue('2026-10-02');
     expect(late.observed).toBeFalse();
     late.next(page());
     expect(c.rows()).toEqual([]);
@@ -163,8 +160,8 @@ describe('FEAT-008 contextual academic query', () => {
     late.next(page());
     expect(late.observed).toBeFalse();
     expect(c.rows()).toEqual([]);
-    expect(c.dateFrom).toBe('');
-    expect(c.dateTo).toBe('');
+    expect(c.form.controls.dateFrom.value).toBe('');
+    expect(c.form.controls.dateTo.value).toBe('');
     expect(c.state()).toBe('expired');
   });
   it('AC-FR-012-04 ignores response after organization or role changed without notification', () => {
@@ -249,22 +246,22 @@ describe('FEAT-008 contextual academic query', () => {
   });
   it('BR-001 shows the current organization and role and removes the old context on expiry', () => {
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('.context-pill').textContent).toContain(
+    expect(fixture.nativeElement.querySelector('app-context-badge').textContent).toContain(
       'A · master',
     );
     context.set({ organizationId: 'B', role: 'student' });
     changes.next();
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('.context-pill').textContent).toContain(
+    expect(fixture.nativeElement.querySelector('app-context-badge').textContent).toContain(
       'B · student',
     );
-    expect(fixture.nativeElement.querySelector('.context-pill').textContent).not.toContain(
+    expect(fixture.nativeElement.querySelector('app-context-badge').textContent).not.toContain(
       'master',
     );
     context.set(null);
     changes.next();
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('.context-pill')).toBeNull();
+    expect(fixture.nativeElement.querySelector('app-context-badge')).toBeNull();
   });
   it('AC-FR-012-04 destruction cancels pending requests', () => {
     const late = new Subject<AcademicPage>();

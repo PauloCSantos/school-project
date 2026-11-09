@@ -209,6 +209,12 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     ])
       expect(text).toContain(label);
     expect(f.nativeElement.querySelectorAll('tbody tr')).toHaveSize(4);
+    expect(text).toContain('um registro inexistente é não registrado');
+    expect(f.nativeElement.querySelectorAll('tbody tr')[0].textContent).toContain('1 de 2');
+    expect(f.nativeElement.querySelectorAll('tbody tr')[1].textContent).toContain('1 de 2');
+    expect(f.nativeElement.querySelector('app-record-list')).not.toBeNull();
+    expect(f.nativeElement.querySelector('app-context-badge')).not.toBeNull();
+    expect(f.nativeElement.querySelector('app-state-banner')).not.toBeNull();
     expect(f.nativeElement.querySelectorAll('th[scope="col"]')).toHaveSize(4);
     expect(f.nativeElement.querySelector('[role="status"]').getAttribute('aria-live')).toBe(
       'polite',
@@ -266,8 +272,8 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     await stable(f);
     expect(f.componentInstance.rows()).toEqual([]);
     expect(f.componentInstance.next()).toBeNull();
-    expect(f.componentInstance.dateFrom).toBe('');
-    expect(f.componentInstance.dateTo).toBe('');
+    expect(f.componentInstance.form.controls.dateFrom.value).toBe('');
+    expect(f.componentInstance.form.controls.dateTo.value).toBe('');
     expect(f.nativeElement.textContent).toContain(id(98));
     expect(f.nativeElement.textContent).not.toContain(id(99));
     f.destroy();
@@ -300,8 +306,7 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
       ['2026-10-13', period.dateTo],
     ]) {
       // Direct assignment reaches impossible civil values that the browser date input normalizes to empty.
-      f.componentInstance.dateFrom = from;
-      f.componentInstance.dateTo = to;
+      f.componentInstance.form.setValue({ dateFrom: from, dateTo: to });
       submit(f);
       expect(f.componentInstance.state()).toBe('invalid');
       http.expectNone('/api/v1/academic-view');
