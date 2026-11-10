@@ -2,7 +2,8 @@ import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import Event from '../../domain/entity/event.entity';
 import type { IFindEventOutput as EventMapperProps } from '../dto/base-event.dto';
 import { toStateType } from '@/modules/@shared/utils/formatting';
-import { MapperError } from '@/modules/authentication-authorization-management/application/errors/mapper.error';
+import { ErrorKindEnum } from '@/modules/@shared/enums/enums';
+import { EventError } from '../../domain/errors/event.error';
 import { FindEventOutputDto } from '../../application/dto/event-usecase.dto';
 
 /**
@@ -20,7 +21,11 @@ export class EventMapper {
    */
   static toObjRepository(input: Event): EventMapperProps {
     if (!input || !(input instanceof Event)) {
-      throw new MapperError('Invalid Event entity provided to mapper');
+      throw new EventError(
+        ErrorKindEnum.INTEGRATION,
+        'INVALID_MAPPER',
+        'Invalid Event entity provided to mapper'
+      );
     }
 
     return {
@@ -42,7 +47,11 @@ export class EventMapper {
    */
   static toObj(input: Event): FindEventOutputDto {
     if (!input || !(input instanceof Event)) {
-      throw new MapperError('Invalid Event entity provided to mapper');
+      throw new EventError(
+        ErrorKindEnum.INTEGRATION,
+        'INVALID_MAPPER',
+        'Invalid Event entity provided to mapper'
+      );
     }
 
     return {
@@ -65,7 +74,11 @@ export class EventMapper {
    */
   static toInstance(input: EventMapperProps): Event {
     if (!input || !input.id) {
-      throw new MapperError('Invalid Event data provided to mapper');
+      throw new EventError(
+        ErrorKindEnum.INTEGRATION,
+        'INVALID_MAPPER',
+        'Invalid Event data provided to mapper'
+      );
     }
 
     return new Event({
