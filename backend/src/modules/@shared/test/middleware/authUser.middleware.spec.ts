@@ -1,5 +1,5 @@
 import TokenService from '../../../authentication-authorization-management/infrastructure/services/token.service';
-import AuthUserMiddleware from '../../application/middleware/authUser.middleware';
+import AuthUserMiddleware from '../../interface/middleware/authUser.middleware';
 import TokenServiceInterface from '../../../authentication-authorization-management/infrastructure/services/token.service';
 import { RoleUsers } from '../../type/sharedTypes';
 import { HttpRequest } from '../../infraestructure/http/http.interface';
