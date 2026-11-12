@@ -5,7 +5,7 @@ import type { AcademicStructureFacade } from '@/modules/subject-curriculum-manag
 import type { PeopleReferencesFacade } from '@/modules/user-management/application/public';
 import { MemoryUnitOfWork } from '@/modules/@shared/infraestructure/memory/memory-unit-of-work';
 import { StructureLessonEnrollment } from '@/modules/schedule-lesson-management/application/usecases/schedule/lesson-enrollment';
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import MemoryScheduleRepository from '@/modules/schedule-lesson-management/infrastructure/repositories/memory-repository/schedule.repository';
 import CreateSchedule from '@/modules/schedule-lesson-management/application/usecases/schedule/create.usecase';
 import FindSchedule from '@/modules/schedule-lesson-management/application/usecases/schedule/find.usecase';
