@@ -1,4 +1,4 @@
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import CreateUserMaster from '@/modules/user-management/application/usecases/master/createUserMaster.usecase';
 import FindUserMaster from '@/modules/user-management/application/usecases/master/findUserMaster.usecase';
 import UpdateUserMaster from '@/modules/user-management/application/usecases/master/updateUserMaster.usecase';

@@ -3,7 +3,7 @@ import {
   HttpResponseData,
   HttpRequest,
 } from '@/modules/@shared/infraestructure/http/http.interface';
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import { UserWorkerController } from '../controller/worker.controller';
 import {
   CreateUserWorkerInputDto,
@@ -12,7 +12,7 @@ import {
   UpdateUserWorkerInputDto,
   DeleteUserWorkerInputDto,
 } from '../../application/dto/worker-usecase.dto';
-import { createRequestMiddleware } from '@/modules/@shared/application/middleware/request.middleware';
+import { createRequestMiddleware } from '@/modules/@shared/interface/middleware/request.middleware';
 import {
   FunctionCalledEnum,
   HttpStatus,

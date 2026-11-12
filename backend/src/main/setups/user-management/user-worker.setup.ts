@@ -1,4 +1,4 @@
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import CreateUserWorker from '@/modules/user-management/application/usecases/worker/createUserWorker.usecase';
 import DeleteUserWorker from '@/modules/user-management/application/usecases/worker/deleteUserWorker.usecase';
 import FindAllUserWorker from '@/modules/user-management/application/usecases/worker/findAllUserWorker.usecase';

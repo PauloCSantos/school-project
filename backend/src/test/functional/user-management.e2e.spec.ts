@@ -1,4 +1,5 @@
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import type { Application } from 'express';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import CreateUserAdministrator from '@/modules/user-management/application/usecases/administrator/createUserAdministrator.usecase';
 import DeleteUserAdministrator from '@/modules/user-management/application/usecases/administrator/deleteUserAdministrator.usecase';
 import FindAllUserAdministrator from '@/modules/user-management/application/usecases/administrator/findAllUserAdministrator.usecase';
@@ -67,12 +68,7 @@ async function makeToken(): Promise<string> {
     },
     authService
   );
-  return tokenService.generateToken(
-    authUser as any,
-    masterId,
-    RoleUsersEnum.MASTER,
-    '30m'
-  );
+  return tokenService.generateToken(authUser, masterId, RoleUsersEnum.MASTER, '30m');
 }
 
 async function authHeader() {
@@ -80,7 +76,10 @@ async function authHeader() {
   return { authorization: token };
 }
 
-async function createAuthUserInMemory(email: string, repository: any) {
+async function createAuthUserInMemory(
+  email: string,
+  repository: MemoryAuthUserRepository
+) {
   await repository.create(
     new AuthUser(
       {
@@ -93,7 +92,7 @@ async function createAuthUserInMemory(email: string, repository: any) {
   );
 }
 
-async function createTenantInMemory(cnpj: string, repository: any) {
+async function createTenantInMemory(cnpj: string, repository: MemoryTenantRepository) {
   await repository.create(new Tenant({ id: masterId, cnpj }));
 }
 
@@ -104,13 +103,13 @@ describe('User management module end to end test', () => {
   let userTeacherRepository = new MemoryUserTeacherRepository();
   let userWorkerRepository = new MemoryUserWorkerRepository();
   let userRepository = new MemoryUserRepository();
-  let authUserService = new AuthUserService();
+  const authUserService = new AuthUserService();
   let authUserRepository = new MemoryAuthUserRepository(authUserService);
   let emailValidatorService = new EmailAuthValidatorService(authUserRepository);
   let userService = new UserService(userRepository);
   let tenantRepository = new MemoryTenantRepository();
   let tenantService = new TenantService(tenantRepository);
-  let app: any;
+  let app: Application;
   beforeEach(() => {
     userAdministratorRepository = new MemoryUserAdministratorRepository();
     userMasterRepository = new MemoryUserMasterRepository();

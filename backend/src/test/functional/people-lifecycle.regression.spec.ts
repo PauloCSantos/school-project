@@ -3,9 +3,10 @@ import { randomUUID } from 'crypto';
 import type { createApplication as ApplicationFactory } from '@/main/app';
 process.env.JWT_SECRET = 'people-lifecycle-test-secret';
 process.env.ENVIRONMENT = 'development';
-const { createApplication } = require('@/main/app') as {
-  createApplication: typeof ApplicationFactory;
-};
+let createApplication: typeof ApplicationFactory;
+beforeAll(async () => {
+  ({ createApplication } = await import('@/main/app'));
+});
 const password = 'Password123!';
 const person = {
   name: { firstName: 'Ana', lastName: 'Martins' },
