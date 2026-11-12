@@ -6,7 +6,7 @@ import type {
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import supertest from 'supertest';
 import { ExpressAdapter } from '@/modules/@shared/infraestructure/http/express.adapter';
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import EvaluationController from '@/modules/evaluation-note-attendance-management/interface/controller/evaluation.controller';
 import EvaluationRoute from '@/modules/evaluation-note-attendance-management/interface/route/evaluation.route';
 
