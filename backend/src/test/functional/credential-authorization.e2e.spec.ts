@@ -1,3 +1,4 @@
+import type { Application } from 'express';
 import request from 'supertest';
 import { AuthUserService } from '@/modules/authentication-authorization-management/infrastructure/services/user-entity.service';
 import MemoryAuthUserRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/user.repository';
@@ -9,12 +10,15 @@ import { RoleUsers } from '@/modules/@shared/type/sharedTypes';
 
 process.env.JWT_SECRET = 'credential-test-secret';
 process.env.ENVIRONMENT = 'development';
-const { createApplication } = require('@/main/app') as typeof import('@/main/app');
+let createApplication: typeof import('@/main/app').createApplication;
+beforeAll(async () => {
+  ({ createApplication } = await import('@/main/app'));
+});
 
 const password = 'Password123!';
 const email = (name: string) => name + '@credential.example';
 describe('REGRESSION — FEAT-002 FR-003 legacy credential authorization HTTP', () => {
-  let app: any, users: MemoryAuthUserRepository, tenants: MemoryTenantRepository;
+  let app: Application, users: MemoryAuthUserRepository, tenants: MemoryTenantRepository;
   let tenantId: string;
   beforeEach(async () => {
     const composition = createApplication();
@@ -58,7 +62,7 @@ describe('REGRESSION — FEAT-002 FR-003 legacy credential authorization HTTP', 
     action: string,
     target: string,
     access: string,
-    updates: any = { password: 'Changed123!' }
+    updates: Record<string, unknown> = { password: 'Changed123!' }
   ) {
     const operation =
       action === 'patch'

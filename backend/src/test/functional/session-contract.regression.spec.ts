@@ -10,7 +10,10 @@ import Id from '@/modules/@shared/domain/value-object/id.value-object';
 
 process.env.JWT_SECRET = 'session-contract-test-secret';
 process.env.ENVIRONMENT = 'development';
-const { createApplication } = require('@/main/app') as typeof import('@/main/app');
+let createApplication: typeof import('@/main/app').createApplication;
+beforeAll(async () => {
+  ({ createApplication } = await import('@/main/app'));
+});
 const origin = 'http://localhost:4200';
 const email = 'shared@contract.example';
 const password = 'Password123!';

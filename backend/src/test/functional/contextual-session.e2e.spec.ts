@@ -4,7 +4,10 @@ import jwt from 'jsonwebtoken';
 import MemoryTenantRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/tenant.repository';
 process.env.JWT_SECRET = 'session-test-secret';
 process.env.ENVIRONMENT = 'development';
-const { createApplication } = require('@/main/app') as typeof import('@/main/app');
+let createApplication: typeof import('@/main/app').createApplication;
+beforeAll(async () => {
+  ({ createApplication } = await import('@/main/app'));
+});
 
 const email = 'master@session.example',
   password = 'Password123!',
@@ -13,7 +16,7 @@ const email = 'master@session.example',
 describe('FEAT-002 contextual sessions HTTP', () => {
   let app: Application;
   let tenantId: string, tenants: MemoryTenantRepository;
-  const cookie = (r: any) => r.headers['set-cookie'][0].split(';')[0];
+  const cookie = (r: request.Response) => r.headers['set-cookie'][0].split(';')[0];
   const create = () =>
     request(app)
       .post(path + '/sessions')
