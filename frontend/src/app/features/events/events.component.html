@@ -1,25 +1,19 @@
 <section class="top">
-  <span class="context-pill"
-    >{{ auth.context()?.organizationId }} · {{ auth.context()?.role }}</span
-  >
+  <app-context-badge
+    [organization]="auth.context()?.organizationId ?? ''"
+    [role]="auth.context()?.role ?? ''"
+  />
   <h2 tabindex="-1">Eventos institucionais</h2>
   <p>Consulte os eventos da sua organização. O criador é registrado automaticamente.</p>
 </section>
-<form class="card filters" (ngSubmit)="consult()">
-  <label>De<input name="dateFrom" type="date" [(ngModel)]="dateFrom" /></label
-  ><label>Até<input name="dateTo" type="date" [(ngModel)]="dateTo" /></label
+<form class="card filters" [formGroup]="filterForm" (ngSubmit)="consult()">
+  <label>De<input name="dateFrom" type="date" formControlName="dateFrom" /></label
+  ><label>Até<input name="dateTo" type="date" formControlName="dateTo" /></label
   ><button id="consult-events" type="submit" [disabled]="busy() || state() === 'loading'">
     Consultar eventos
   </button>
 </form>
-<p
-  role="status"
-  aria-live="polite"
-  class="notice"
-  [class.error]="['error', 'denied', 'expired', 'invalid'].includes(state())"
->
-  {{ message() }}
-</p>
+<app-state-banner [state]="presentation()" [message]="message()" />
 <div class="actions">
   @if (canCreate()) {
     <button
@@ -39,7 +33,7 @@
   }
 </div>
 @if (rows().length) {
-  <div class="scroll" tabindex="0" aria-label="Eventos da organização">
+  <app-record-list label="Eventos da organização">
     <table>
       <thead>
         <tr>
@@ -75,58 +69,18 @@
             <td>{{ event.startTime }}</td>
             <td>{{ event.place }}</td>
             <td>
-              @let actions = availableActions(event);
-              @if (actions.length === 1) {
-                <button
-                  type="button"
-                  (click)="runAction(actions[0].mode, event)"
-                  [attr.aria-label]="actions[0].label + ': ' + event.name + ' · ' + event.id"
-                  [disabled]="busy()"
-                >
-                  {{ actions[0].label }}
-                </button>
-              } @else if (actions.length > 1) {
-                <button
-                  type="button"
-                  class="actions-trigger"
-                  [attr.popovertarget]="'event-actions-' + event.id"
-                  [attr.aria-controls]="'event-actions-' + event.id"
-                  aria-haspopup="menu"
-                  [attr.aria-expanded]="openActions() === event.id"
-                  [attr.aria-label]="'Ações para ' + event.name + ' · ' + event.id"
-                  [disabled]="busy()"
-                >
-                  ⋯
-                </button>
-                <div
-                  popover="auto"
-                  class="actions-menu"
-                  role="menu"
-                  [id]="'event-actions-' + event.id"
-                  [attr.aria-label]="'Ações para ' + event.name + ' · ' + event.id"
-                  (toggle)="actionsToggle(event.id, $event)"
-                  (keydown)="actionsKeydown($event)"
-                >
-                  @for (action of actions; track action.mode) {
-                    <button
-                      type="button"
-                      role="menuitem"
-                      [attr.autofocus]="$first ? '' : null"
-                      [class.danger]="action.mode === 'deactivate'"
-                      [disabled]="busy() || blocked()"
-                      (click)="runAction(action.mode, event)"
-                    >
-                      {{ action.label }}
-                    </button>
-                  }
-                </div>
-              }
+              <app-record-actions
+                [identity]="'event-actions-' + event.id"
+                [recordLabel]="event.name + ' · ' + event.id"
+                [actions]="availableActions(event)"
+                (actionSelected)="runAction($event, event)"
+              />
             </td>
           </tr>
         }
       </tbody>
     </table>
-  </div>
+  </app-record-list>
   <div class="actions">
     <button
       type="button"
@@ -164,47 +118,34 @@
     <button type="button" (click)="closeDetail()">Fechar detalhes</button>
   </section>
 }
-<dialog
-  #modal
-  id="event-modal"
-  class="record-modal"
-  aria-labelledby="event-modal-title"
-  aria-describedby="event-modal-description"
-  (cancel)="$event.preventDefault(); closeEditor()"
+<app-record-modal
+  identity="event-modal"
+  [title]="selected() ? 'Editar evento' : 'Criar evento'"
+  context="Confira os dados. O criador é definido automaticamente."
+  [variant]="selected() ? 'edit' : 'create'"
+  [opened]="editing()"
+  [state]="modalPresentation()"
+  [tone]="saved() ? 'success' : undefined"
+  (closeRequested)="closeEditor()"
 >
-  <div class="modal-heading">
-    <h2 id="event-modal-title">{{ selected() ? 'Editar evento' : 'Criar evento' }}</h2>
-    <button
-      type="button"
-      id="close-event-modal"
-      (click)="closeEditor()"
-      aria-label="Fechar formulário do evento"
-    >
-      Fechar
-    </button>
+  <div id="event-modal-feedback" tabindex="-1">
+    <app-state-banner
+      [state]="modalPresentation()"
+      [tone]="saved() ? 'success' : undefined"
+      [message]="modalMessage()"
+    />
   </div>
-  <p id="event-modal-description">Confira os dados. O criador é definido automaticamente.</p>
-  <p
-    id="event-modal-message"
-    [hidden]="!modalMessage()"
-    role="status"
-    aria-live="polite"
-    tabindex="-1"
-    [attr.data-tone]="modalState()"
-  >
-    {{ modalMessage() }}
-  </p>
   @if (editing()) {
-    <form id="event-form" (ngSubmit)="save()">
+    <form id="event-form" aria-describedby="event-form-help" [formGroup]="form" (ngSubmit)="save()">
       <div class="form-grid">
         <label
           >Nome<input
             id="event-name"
+            data-modal-initial-focus
             name="name"
-            [(ngModel)]="draft.name"
+            formControlName="name"
             required
-            maxlength="160"
-            [disabled]="busy() || blocked() || saved() || replaying()" /></label
+            maxlength="160" /></label
         ><label
           >Criador — definido automaticamente<input
             name="creator"
@@ -214,73 +155,54 @@
           >Data<input
             name="occurredOn"
             type="date"
-            [(ngModel)]="draft.occurredOn"
-            (ngModelChange)="changeDate()"
+            formControlName="occurredOn"
+            (input)="changeDate()"
             [min]="past() ? '' : today()"
-            required
-            [disabled]="past() || busy() || blocked() || saved() || replaying()" /></label
+            required /></label
         ><label>Dia — calculado pela data<input name="weekday" [value]="day()" readonly /></label
         ><label
-          >Horário<input
-            name="startTime"
-            type="time"
-            [(ngModel)]="draft.startTime"
-            required
-            [disabled]="past() || busy() || blocked() || saved() || replaying()" /></label
-        ><label
-          >Tipo<input
-            name="type"
-            [(ngModel)]="draft.type"
-            maxlength="100"
-            required
-            [disabled]="busy() || blocked() || saved() || replaying()" /></label
-        ><label
-          >Local<input
-            name="place"
-            [(ngModel)]="draft.place"
-            maxlength="300"
-            required
-            [disabled]="busy() || blocked() || saved() || replaying()"
-        /></label>
+          >Horário<input name="startTime" type="time" formControlName="startTime" required /></label
+        ><label>Tipo<input name="type" formControlName="type" maxlength="100" required /></label
+        ><label>Local<input name="place" formControlName="place" maxlength="300" required /></label>
       </div>
-      <p class="hint">
+      <p class="hint" id="event-form-help">
         {{
           past()
             ? 'Evento passado: você pode corrigir nome, tipo e local. Data, dia e horário são preservados.'
             : 'Novos eventos somente de hoje em diante · America/Sao_Paulo. Criador não pode ser alterado.'
         }}
       </p>
-      <div class="actions">
-        <button
-          id="save-event"
-          type="submit"
-          class="primary"
-          [disabled]="busy() || blocked() || saved() || modalState() === 'denied'"
-        >
-          Salvar evento</button
-        ><button type="button" (click)="closeEditor()">
-          {{ saved() ? 'Fechar' : 'Cancelar' }}
-        </button>
-      </div>
     </form>
   }
+  <div modalActions>
+    <button
+      id="save-event"
+      type="submit"
+      form="event-form"
+      class="primary"
+      [disabled]="busy() || blocked() || saved() || modalState() === 'denied'"
+    >
+      Salvar evento</button
+    ><button type="button" (click)="closeEditor()">
+      {{ saved() ? 'Fechar' : 'Cancelar' }}
+    </button>
+  </div>
   @if (blocked()) {
     <button id="modal-consult" type="button" (click)="recover()" [disabled]="busy()">
       Consultar situação vigente
     </button>
   }
-</dialog>
-<dialog
-  #confirmation
-  id="confirm-inactivate"
-  class="record-modal confirm"
-  aria-labelledby="confirm-title"
-  (cancel)="$event.preventDefault(); closeConfirmation()"
+</app-record-modal>
+<app-record-modal
+  identity="confirm-inactivate"
+  title="Inativar evento?"
+  variant="confirmation"
+  [opened]="!!removing()"
+  (closeRequested)="closeConfirmation()"
 >
-  <h2 id="confirm-title">Inativar evento?</h2>
   <p>{{ removing()?.name }}. O registro será preservado no histórico.</p>
-  <p role="status">{{ blocked() ? message() : '' }}</p>
-  <div class="actions">
+  <app-state-banner [state]="modalPresentation()" [message]="blocked() ? message() : ''" />
+  <div modalActions>
     <button
       id="confirm-delete"
       type="button"
@@ -288,7 +210,7 @@
       [disabled]="busy() || blocked()"
     >
       Inativar</button
-    ><button id="cancel-inactivate" type="button" autofocus (click)="closeConfirmation()">
+    ><button id="cancel-inactivate" type="button" data-modal-cancel (click)="closeConfirmation()">
       Cancelar
     </button>
     @if (blocked()) {
@@ -297,4 +219,4 @@
       </button>
     }
   </div>
-</dialog>
+</app-record-modal>

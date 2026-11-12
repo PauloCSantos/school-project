@@ -148,14 +148,14 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
   });
   it('AC-FR-013-02 groups only management actions and keeps event-name details available to readers', async () => {
     const { f } = await create();
-    expect(f.nativeElement.querySelector('[popovertarget]')).not.toBeNull();
+    expect(f.nativeElement.querySelector('[aria-haspopup="menu"]')).not.toBeNull();
     expect(button(f, 'Editar')?.closest('[popover]')).not.toBeNull();
     expect(f.nativeElement.querySelectorAll('[role=menuitem]')).toHaveSize(2);
     expect(button(f, 'Ver detalhes')).toBeUndefined();
     f.destroy();
     session('student');
     const { f: reader } = await create();
-    expect(reader.nativeElement.querySelector('[popovertarget]')).toBeNull();
+    expect(reader.nativeElement.querySelector('[aria-haspopup="menu"]')).toBeNull();
     const title = button(reader, 'Mostra 1');
     expect(title.getAttribute('aria-label')).toBe('Ver detalhes de Mostra 1 · ' + id(1));
     title.focus();
@@ -256,7 +256,7 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
     expect(f.nativeElement.querySelector('#event-modal').open).toBeTrue();
     expect(f.nativeElement.querySelector('[name=creator]').value).toBe('Ana atualizada');
     expect(f.nativeElement.querySelector('#save-event').disabled).toBeTrue();
-    f.nativeElement.querySelector('#close-event-modal').click();
+    f.nativeElement.querySelector('#event-modal .close-button').click();
     await stable(f);
     expect(document.activeElement).toBe(opener);
     f.destroy();
@@ -267,7 +267,7 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
     const { f } = await create([event(), other]);
     const c = f.componentInstance;
     const rows = f.nativeElement.querySelectorAll('tbody tr');
-    expect(rows[0].querySelector('[popovertarget]')).toBeNull();
+    expect(rows[0].querySelector('[aria-haspopup="menu"]')).toBeNull();
     const editOwn = rows[0].querySelector('td:last-child button') as HTMLButtonElement;
     expect(editOwn.textContent?.trim()).toBe('Editar');
     expect(editOwn.getAttribute('aria-label')).toContain('Mostra 1');
@@ -276,10 +276,10 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
     request('GET', '/api/v1/events/' + id(1)).flush(envelope());
     await stable(f);
     expect(f.nativeElement.querySelector('#event-modal').open).toBeTrue();
-    f.nativeElement.querySelector('#close-event-modal').click();
+    f.nativeElement.querySelector('#event-modal .close-button').click();
     await stable(f);
     expect(document.activeElement).toBe(editOwn);
-    expect(rows[1].querySelector('[popovertarget]')).toBeNull();
+    expect(rows[1].querySelector('[aria-haspopup="menu"]')).toBeNull();
     expect(rows[1].querySelector('td:last-child button')).toBeNull();
     expect(rows[1].querySelector('.event-name')?.textContent?.trim()).toBe('Mostra 2');
     expect(rows[0].textContent).not.toContain('Inativar');
@@ -325,7 +325,7 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
       session(role);
       const { f } = await create();
       const trigger = (f.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
-        '[popovertarget]',
+        '[aria-haspopup="menu"]',
       )!;
       trigger.focus();
       trigger.click();
@@ -485,8 +485,8 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
     await refresh(f, [current]);
     await recovering;
     await stable(f);
-    expect(f.componentInstance.draft.place).toBe('Sala concorrente');
-    expect(f.componentInstance.draft.name).toBe('Nome local');
+    expect(f.componentInstance.form.getRawValue().place).toBe('Sala concorrente');
+    expect(f.componentInstance.form.getRawValue().name).toBe('Nome local');
     save(f);
     const retry = request('PATCH', '/api/v1/events/' + id(1));
     expect(retry.request.headers.get('If-Match')).toBe('"2"');
@@ -505,7 +505,7 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
     save(f);
     failure(request('PATCH', '/api/v1/events/' + id(1)), 422);
     await stable(f);
-    expect(f.componentInstance.draft.name).toBe('Preservar');
+    expect(f.componentInstance.form.getRawValue().name).toBe('Preservar');
     expect(f.componentInstance.blocked()).toBeFalse();
     expect(f.componentInstance.modalState()).toBe('invalid');
     expect(f.nativeElement.querySelector('#event-modal').open).toBeTrue();
@@ -523,7 +523,7 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
   it('D-046 menus support focus navigation, Escape, edit and explicit modal close back to the trigger', async () => {
     const { f } = await create();
     const trigger = (f.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
-      '[popovertarget]',
+      '[aria-haspopup="menu"]',
     )!;
     expect(trigger.getAttribute('aria-label')).toContain('Mostra 1');
     trigger.focus();
@@ -557,7 +557,7 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
   it('AC-FR-015-05 cancels pending list/detail requests and clears forms, menu, identity and labels on context change', async () => {
     const { f } = await create();
     const trigger = (f.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
-      '[popovertarget]',
+      '[aria-haspopup="menu"]',
     )!;
     trigger.click();
     await stable(f);
@@ -681,7 +681,7 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
           kind === 'create' ? '/api/v1/events' : '/api/v1/events/' + id(1),
         );
         if (kind === 'delete') f.nativeElement.querySelector('#cancel-inactivate').click();
-        else f.nativeElement.querySelector('#close-event-modal').click();
+        else f.nativeElement.querySelector('#event-modal .close-button').click();
         await stable(f);
         failure(pending, status);
         await stable(f);

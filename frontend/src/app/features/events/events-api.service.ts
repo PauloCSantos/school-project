@@ -1,7 +1,7 @@
 import { inject, Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { map } from 'rxjs';
-import type { DisplayReference } from '../users/data-access/people-api.service';
+import type { DisplayReference } from '../users';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
 export const weekdays = [
   'sunday',
