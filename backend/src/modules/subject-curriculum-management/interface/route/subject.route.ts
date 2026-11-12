@@ -4,7 +4,7 @@ import {
   HttpRequest,
 } from '@/modules/@shared/infraestructure/http/http.interface';
 import { SubjectController } from '../controller/subject.controller';
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import {
   CreateSubjectInputDto,
   FindAllSubjectInputDto,
@@ -12,7 +12,7 @@ import {
   UpdateSubjectInputDto,
   DeleteSubjectInputDto,
 } from '../../application/dto/subject-usecase.dto';
-import { createRequestMiddleware } from '@/modules/@shared/application/middleware/request.middleware';
+import { createRequestMiddleware } from '@/modules/@shared/interface/middleware/request.middleware';
 import { FunctionCalledEnum, HttpStatus } from '@/modules/@shared/enums/enums';
 import { mapErrorToHttp } from '@/modules/@shared/infraestructure/http/error.mapper';
 import { SubjectNotFoundError } from '../../application/errors/subject-not-found.error';

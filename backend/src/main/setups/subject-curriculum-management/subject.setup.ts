@@ -1,5 +1,5 @@
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import MemorySubjectRepository from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/subject.repository';
 import CreateSubject from '@/modules/subject-curriculum-management/application/usecases/subject/create.usecase';
 import FindSubject from '@/modules/subject-curriculum-management/application/usecases/subject/find.usecase';
