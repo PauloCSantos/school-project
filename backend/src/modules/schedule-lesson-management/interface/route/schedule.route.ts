@@ -11,7 +11,7 @@ import {
   HttpRequest,
 } from '@/modules/@shared/infraestructure/http/http.interface';
 import { ScheduleController } from '../controller/schedule.controller';
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import {
   CreateScheduleInputDto,
   FindAllScheduleInputDto,
@@ -21,7 +21,7 @@ import {
   FindScheduleInputDto,
   DeleteScheduleInputDto,
 } from '../../application/dto/schedule-usecase.dto';
-import { createRequestMiddleware } from '@/modules/@shared/application/middleware/request.middleware';
+import { createRequestMiddleware } from '@/modules/@shared/interface/middleware/request.middleware';
 import {
   FunctionCalledEnum,
   HttpStatus,

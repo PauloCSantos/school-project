@@ -1,6 +1,7 @@
+import type { Application } from 'express';
 import supertest from 'supertest';
 import { ExpressAdapter } from '@/modules/@shared/infraestructure/http/express.adapter';
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
@@ -45,12 +46,7 @@ async function makeToken(): Promise<string> {
     authService
   );
   const masterId = new Id().value;
-  return tokenService.generateToken(
-    authUser as any,
-    masterId,
-    RoleUsersEnum.MASTER,
-    '30m'
-  );
+  return tokenService.generateToken(authUser, masterId, RoleUsersEnum.MASTER, '30m');
 }
 
 async function authHeader() {
@@ -61,7 +57,7 @@ async function authHeader() {
 describe('Schedule lesson management module end to end test', () => {
   let scheduleRepository: MemoryScheduleRepository;
   let lessonRepository: MemoryLessonRepository;
-  let app: any;
+  let app: Application;
 
   beforeEach(() => {
     scheduleRepository = new MemoryScheduleRepository();

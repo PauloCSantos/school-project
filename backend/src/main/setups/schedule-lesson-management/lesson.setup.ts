@@ -1,6 +1,6 @@
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import { CanonicalLessonService } from '@/modules/schedule-lesson-management/application/usecases/lesson/canonical.service';
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import MemoryLessonRepository from '@/modules/schedule-lesson-management/infrastructure/repositories/memory-repository/lesson.repository';
 import CreateLesson from '@/modules/schedule-lesson-management/application/usecases/lesson/create.usecase';
 import FindLesson from '@/modules/schedule-lesson-management/application/usecases/lesson/find.usecase';
