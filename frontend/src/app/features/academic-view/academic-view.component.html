@@ -2,13 +2,17 @@
   <h2>Consulta acadêmica</h2>
   <p>Acompanhe a situação acadêmica no seu recorte.</p>
   @if (auth.context(); as context) {
-    <span class="context-pill" aria-label="Contexto atual"
-      >{{ context.organizationId }} · {{ context.role }}</span
-    >
+    <app-context-badge [organization]="context.organizationId" [role]="context.role" />
   }
 </header>
 @if (allowed()) {
-  <form class="card query" (ngSubmit)="consult()" aria-describedby="period-help query-status">
+  <form
+    class="card query"
+    [formGroup]="form"
+    (ngSubmit)="consult()"
+    aria-describedby="period-help query-status"
+    novalidate
+  >
     <label for="academic-from"
       >Início do período
       <input
@@ -16,8 +20,7 @@
         name="dateFrom"
         type="date"
         required
-        [ngModel]="dateFrom"
-        (ngModelChange)="dateFrom = $event; changeDates()"
+        formControlName="dateFrom"
         [attr.aria-invalid]="state() === 'invalid' ? true : null"
       />
     </label>
@@ -28,8 +31,7 @@
         name="dateTo"
         type="date"
         required
-        [ngModel]="dateTo"
-        (ngModelChange)="dateTo = $event; changeDates()"
+        formControlName="dateTo"
         [attr.aria-invalid]="state() === 'invalid' ? true : null"
       />
     </label>
@@ -40,17 +42,9 @@
   <p id="period-help" class="hint">
     O intervalo de datas filtra somente as presenças. Avaliações e notas mostram a situação vigente.
   </p>
-  <p
-    id="query-status"
-    class="notice"
-    role="status"
-    aria-live="polite"
-    [class.error]="['invalid', 'error', 'denied', 'expired', 'unknown'].includes(state())"
-  >
-    {{ message() }}
-  </p>
+  <app-state-banner id="query-status" [state]="presentation()" [message]="message()" />
   @if (state() === 'result') {
-    <div class="scroll" role="region" aria-label="Resultado da consulta acadêmica" tabindex="0">
+    <app-record-list label="Resultado da consulta acadêmica">
       <table>
         <caption class="sr-only">
           Situação acadêmica vigente e presenças no período consultado
@@ -96,21 +90,23 @@
           }
         </tbody>
       </table>
-    </div>
+    </app-record-list>
   }
   <p class="hint">
     Recorte aplicado no servidor conforme organização, atuação ou identidade. Os totais de presença
-    de uma aula/aluno se repetem por avaliação; não devem ser somados.
+    de uma aula/aluno se repetem por avaliação; não devem ser somados. A diferença entre ocorrências
+    e presenças não informa faltas: um registro inexistente é não registrado.
   </p>
   <button type="button" (click)="nextPage()" [disabled]="!next() || state() === 'loading'">
     Próxima página
   </button>
 } @else {
-  <p class="notice error" role="status">
-    {{
+  <app-state-banner
+    [state]="auth.context() ? 'denied' : 'expired'"
+    [message]="
       auth.context()
         ? 'Consulta não permitida neste contexto.'
         : 'Sua sessão terminou. Entre novamente.'
-    }}
-  </p>
+    "
+  />
 }

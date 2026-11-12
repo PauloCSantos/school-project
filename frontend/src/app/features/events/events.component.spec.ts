@@ -5,7 +5,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { EventsComponent } from './events.component';
 import { EventsApi, SchoolEvent } from './events-api.service';
 import { AuthService } from '../../core/services/auth.service';
-import { PeopleApi } from '../users/data-access/people-api.service';
+import { PeopleApi } from '../users';
 const sample = (): SchoolEvent => ({
   id: '00000000-0000-4000-8000-000000000001',
   creatorId: '00000000-0000-4000-8000-000000000090',
@@ -82,14 +82,14 @@ describe('FEAT-009 interface — AC-FR-013-01/02/03 and D-043/044/045/046', () =
   it('opens a native modal with read-only creator and retains confirmed success until explicit close', async () => {
     await c.openEditor();
     fixture.detectChanges();
-    c.draft = {
+    c.form.setValue({
       name: 'Novo',
       occurredOn: '2099-12-01',
       weekday: 'tuesday',
       startTime: '10:00',
       type: 'Encontro',
       place: 'Sala A',
-    };
+    });
     await c.save();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('#event-modal').open).toBeTrue();
@@ -97,6 +97,8 @@ describe('FEAT-009 interface — AC-FR-013-01/02/03 and D-043/044/045/046', () =
     expect(fixture.nativeElement.querySelector('#save-event').disabled).toBeTrue();
     expect(c.saved()).toBeTrue();
     c.closeEditor();
+    fixture.detectChanges();
+    await fixture.whenStable();
     expect(fixture.nativeElement.querySelector('#event-modal').open).toBeFalse();
   });
   it('past corrections omit every temporal field and creator', async () => {
@@ -108,13 +110,13 @@ describe('FEAT-009 interface — AC-FR-013-01/02/03 and D-043/044/045/046', () =
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('[name=occurredOn]').disabled).toBeTrue();
     expect(fixture.nativeElement.querySelector('[name=startTime]').disabled).toBeTrue();
-    c.draft.name = 'Correção';
+    c.form.controls.name.setValue('Correção');
     await c.save();
     expect(api.patch.calls.mostRecent().args[1]).toEqual({ name: 'Correção' });
   });
   it('regression: conflict reapplies only original user intent over concurrent values', async () => {
     await c.openEditor(sample());
-    c.draft.name = 'Nome local';
+    c.form.controls.name.setValue('Nome local');
     api.patch.and.returnValue(throwError(() => new HttpErrorResponse({ status: 409 })));
     await c.save();
     expect(c.blocked()).toBeTrue();
@@ -122,22 +124,22 @@ describe('FEAT-009 interface — AC-FR-013-01/02/03 and D-043/044/045/046', () =
     const current = { ...sample(), place: 'Sala concorrente', version: 2 };
     api.get.and.returnValue(of(current));
     await c.recover();
-    expect(c.draft.name).toBe('Nome local');
-    expect(c.draft.place).toBe('Sala concorrente');
+    expect(c.form.getRawValue().name).toBe('Nome local');
+    expect(c.form.getRawValue().place).toBe('Sala concorrente');
     api.patch.and.returnValue(of({ ...current, name: 'Nome local', version: 3 }));
     await c.save();
     expect(api.patch.calls.mostRecent().args).toEqual([current, { name: 'Nome local' }]);
   });
   it('regression: unknown create stays contextual across query/close and replays exact key/body despite natural duplicates', async () => {
     await c.openEditor();
-    c.draft = {
+    c.form.setValue({
       name: 'Duplicado',
       occurredOn: '2099-12-01',
       weekday: 'tuesday',
       startTime: '10:00',
       type: 'Encontro',
       place: 'Sala A',
-    };
+    });
     api.create.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
     await c.save();
     const original = api.create.calls.mostRecent().args;
@@ -150,7 +152,7 @@ describe('FEAT-009 interface — AC-FR-013-01/02/03 and D-043/044/045/046', () =
     await c.openEditor();
     expect(c.editing()).toBeFalse();
     await c.recover();
-    c.draft.name = 'Adulterado';
+    c.form.controls.name.setValue('Adulterado');
     api.create.and.returnValue(of({ ...sample(), name: 'Duplicado' }));
     await c.save();
     expect(api.create.calls.mostRecent().args).toEqual(original);
@@ -158,20 +160,20 @@ describe('FEAT-009 interface — AC-FR-013-01/02/03 and D-043/044/045/046', () =
   });
   it('retains the draft on confirmed validation failure and refuses invalid/future-calendar input', async () => {
     await c.openEditor();
-    c.draft = {
+    c.form.setValue({
       name: 'Teste',
       occurredOn: '2026-02-30',
       weekday: '',
       startTime: '10:00',
       type: 'Encontro',
       place: 'Sala',
-    };
+    });
     await c.save();
     expect(api.create).not.toHaveBeenCalled();
-    c.draft.occurredOn = '2099-12-01';
+    c.form.controls.occurredOn.setValue('2099-12-01');
     api.create.and.returnValue(throwError(() => new HttpErrorResponse({ status: 422 })));
     await c.save();
-    expect(c.draft.name).toBe('Teste');
+    expect(c.form.getRawValue().name).toBe('Teste');
     expect(c.blocked()).toBeFalse();
     expect(c.modalState()).toBe('invalid');
   });
@@ -179,14 +181,14 @@ describe('FEAT-009 interface — AC-FR-013-01/02/03 and D-043/044/045/046', () =
     await c.openEditor();
     const response = new Subject<SchoolEvent>();
     api.create.and.returnValue(response);
-    c.draft = {
+    c.form.setValue({
       name: 'Anterior',
       occurredOn: '2099-12-01',
       weekday: 'tuesday',
       startTime: '10:00',
       type: 'E',
       place: 'A',
-    };
+    });
     const saving = c.save();
     context.set(null);
     changes.next();
@@ -209,8 +211,8 @@ describe('FEAT-009 interface — AC-FR-013-01/02/03 and D-043/044/045/046', () =
     api.list.and.returnValue(throwError(() => new HttpErrorResponse({ status: 403 })));
     await c.consult();
     expect(c.state()).toBe('denied');
-    c.dateFrom = '2099-12-02';
-    c.dateTo = '2099-12-01';
+    c.filterForm.controls.dateFrom.setValue('2099-12-02');
+    c.filterForm.controls.dateTo.setValue('2099-12-01');
     await c.consult();
     expect(c.state()).toBe('invalid');
   });

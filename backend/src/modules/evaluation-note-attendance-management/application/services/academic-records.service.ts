@@ -25,6 +25,7 @@ import { validId } from '@/modules/@shared/utils/validations';
 import Evaluation from '../../domain/entity/evaluation.entity';
 import Note from '../../domain/entity/note.entity';
 import Attendance from '../../domain/entity/attendance.entity';
+import type { AttendanceOccurrenceQuery } from '../academic-query.public';
 export type RecordKind = 'evaluation' | 'note' | 'attendance';
 type Entity = Evaluation | Note | Attendance;
 type Data = {
@@ -376,6 +377,45 @@ export class AcademicRecordsService {
       before,
       after,
       ...(reason ? { reason } : {}),
+    });
+  }
+  async countAttendanceOccurrences(
+    t: TokenData,
+    input: AttendanceOccurrenceQuery
+  ): Promise<number> {
+    return this.unitOfWork.read(async () => {
+      if (
+        !input ||
+        typeof input !== 'object' ||
+        Array.isArray(input) ||
+        Object.keys(input).some(
+          key => !['lessonId', 'dateFrom', 'dateTo'].includes(key)
+        ) ||
+        !validId(input.lessonId)
+      )
+        bad();
+      for (const value of [input.dateFrom, input.dateTo]) {
+        if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) bad();
+        const date = new Date(value);
+        if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value)
+          bad();
+      }
+      if (input.dateFrom > input.dateTo) domain();
+      await this.policies.verifyPolicies(Module.ATTENDANCE, Action.FIND_ALL, t);
+      await this.lessons.getLesson(t, input.lessonId);
+      const occurrences = new Set<string>();
+      for (const record of await this.attendances.findAll(
+        t.masterId,
+        Number.MAX_SAFE_INTEGER,
+        0
+      )) {
+        if (record.lesson !== input.lessonId || !record.isActive || record.isPending)
+          continue;
+        const date = record.date.toISOString().slice(0, 10);
+        if (date >= input.dateFrom && date <= input.dateTo)
+          occurrences.add(JSON.stringify([record.lesson, date, record.hour]));
+      }
+      return occurrences.size;
     });
   }
   async all(k: RecordKind, t: TokenData): Promise<Data[]> {

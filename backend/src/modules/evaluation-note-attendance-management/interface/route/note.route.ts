@@ -13,7 +13,7 @@ import {
   FindAllNoteInputDto,
   DeleteNoteInputDto,
 } from '../../application/dto/note-usecase.dto';
-import { createRequestMiddleware } from '@/modules/@shared/application/middleware/request.middleware';
+import { createRequestMiddleware } from '@/modules/@shared/interface/middleware/request.middleware';
 import { FunctionCalledEnum, HttpStatus } from '@/modules/@shared/enums/enums';
 import { mapErrorToHttp } from '@/modules/@shared/infraestructure/http/error.mapper';
 import { NoteNotFoundError } from '../../application/errors/note-not-found.error';

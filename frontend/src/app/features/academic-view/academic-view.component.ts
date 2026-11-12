@@ -1,5 +1,17 @@
 import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
-import { FormsModule } from '@angular/forms';
+import {
+  FormControl,
+  FormGroup,
+  ReactiveFormsModule,
+  ValidatorFn,
+  Validators,
+} from '@angular/forms';
+import { ContextBadgeComponent } from '../../shared/ui/context-badge/context-badge.component';
+import {
+  PresentationState,
+  StateBannerComponent,
+} from '../../shared/ui/state-banner/state-banner.component';
+import { RecordListComponent } from '../../shared/ui/record-list/record-list.component';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Subscription } from 'rxjs';
@@ -12,6 +24,16 @@ import {
   InvalidAcademicResponse,
   civilDate,
 } from './academic-view-api.service';
+
+const civilDateValidator: ValidatorFn = (control) =>
+  typeof control.value === 'string' && civilDate(control.value) ? null : { civilDate: true };
+const orderedPeriod: ValidatorFn = (control) => {
+  const from: unknown = control.get('dateFrom')?.value;
+  const to: unknown = control.get('dateTo')?.value;
+  return typeof from === 'string' && typeof to === 'string' && from > to
+    ? { periodOrder: true }
+    : null;
+};
 
 type State =
   | 'ready'
@@ -27,7 +49,7 @@ type State =
 @Component({
   selector: 'app-academic-view',
   standalone: true,
-  imports: [FormsModule],
+  imports: [ReactiveFormsModule, ContextBadgeComponent, StateBannerComponent, RecordListComponent],
   templateUrl: './academic-view.component.html',
   styleUrl: './academic-view.component.scss',
 })
@@ -41,8 +63,23 @@ export class AcademicViewComponent {
   readonly next = signal<string | null>(null);
   readonly state = signal<State>('ready');
   readonly message = signal('Informe o início e o fim do período para consultar.');
-  dateFrom = '';
-  dateTo = '';
+  readonly form = new FormGroup(
+    {
+      dateFrom: new FormControl('', {
+        nonNullable: true,
+        validators: [Validators.required, civilDateValidator],
+      }),
+      dateTo: new FormControl('', {
+        nonNullable: true,
+        validators: [Validators.required, civilDateValidator],
+      }),
+    },
+    { validators: orderedPeriod },
+  );
+  readonly presentation = computed<PresentationState>(() => {
+    const state = this.state();
+    return state === 'result' ? 'ready' : state === 'invalid' ? 'error' : state;
+  });
   private request?: Subscription;
   private revision = 0;
   private period: AcademicPeriod | null = null;
@@ -50,11 +87,11 @@ export class AcademicViewComponent {
     const destroy = inject(DestroyRef);
     this.auth.contextChanged.pipe(takeUntilDestroyed(destroy)).subscribe(() => {
       this.reset();
-      this.dateFrom = '';
-      this.dateTo = '';
+      this.form.reset(undefined, { emitEvent: false });
       this.state.set('expired');
       this.message.set('O contexto foi encerrado. Entre novamente ou consulte no contexto atual.');
     });
+    this.form.valueChanges.pipe(takeUntilDestroyed(destroy)).subscribe(() => this.changeDates());
     destroy.onDestroy(() => this.reset());
   }
   changeDates() {
@@ -73,12 +110,13 @@ export class AcademicViewComponent {
       );
       return;
     }
-    if (!civilDate(this.dateFrom) || !civilDate(this.dateTo) || this.dateFrom > this.dateTo) {
+    if (this.form.invalid) {
+      this.form.markAllAsTouched();
       this.state.set('invalid');
       this.message.set('Informe datas válidas; o início deve ser anterior ou igual ao fim.');
       return;
     }
-    this.period = { dateFrom: this.dateFrom, dateTo: this.dateTo };
+    this.period = this.form.getRawValue();
     this.load();
   }
   nextPage() {

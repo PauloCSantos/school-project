@@ -1,7 +1,7 @@
 import MemorySubjectRepository from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/subject.repository';
 import { MemoryAcademicHistory } from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/academic-history.repository';
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import MemoryCurriculumRepository from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/curriculum.repository';
 import CreateCurriculum from '@/modules/subject-curriculum-management/application/usecases/curriculum/create.usecase';
 import FindCurriculum from '@/modules/subject-curriculum-management/application/usecases/curriculum/find.usecase';

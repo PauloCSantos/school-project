@@ -6,7 +6,7 @@ import {
   HttpResponseData,
 } from '../../infraestructure/http/http.interface';
 import { ErrorBody } from '../../type/sharedTypes';
-import { InternalError } from '../errors/internal.error';
+import { InternalError } from '../../application/errors/internal.error';
 
 const buildError = (
   status: HttpStatus,

@@ -14,16 +14,6 @@ h2 {
 .top {
   margin-bottom: 1.5rem;
 }
-.context-pill {
-  display: inline-flex;
-  max-width: 100%;
-  padding: 0.25rem 0.65rem;
-  border: 1px solid var(--color-border);
-  border-radius: 999px;
-  color: var(--color-muted);
-  font-size: 0.75rem;
-  overflow-wrap: anywhere;
-}
 .top p,
 .hint {
   color: var(--color-muted);
@@ -59,12 +49,9 @@ input {
   padding: 0.65rem 0.8rem;
   background: var(--color-surface);
   color: var(--color-text);
-  border: 1px solid #7b879e;
+  border: 1px solid var(--color-control-border);
   border-radius: var(--radii-sm);
   font: inherit;
-}
-:host-context([data-theme='dark']) input {
-  border-color: #8795ad;
 }
 button {
   cursor: pointer;
@@ -85,39 +72,19 @@ button:disabled {
   cursor: not-allowed;
 }
 button:focus-visible,
-input:focus-visible,
-.scroll:focus-visible {
+input:focus-visible {
   outline: 3px solid var(--color-focus);
   outline-offset: 3px;
 }
 .primary {
   background: var(--color-primary);
-  color: #fff;
+  color: var(--color-on-primary);
   border-color: var(--color-primary);
   grid-column: 1 / -1;
   justify-self: start;
 }
-:host-context([data-theme='dark']) .primary {
-  color: var(--color-background);
-}
 .hint {
   font-size: 0.875rem;
-}
-.notice {
-  padding: 1rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radii-sm);
-  background: var(--color-surface);
-}
-.notice.error {
-  color: var(--color-error);
-  border-color: var(--color-error);
-}
-.scroll {
-  overflow-x: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radii-sm);
-  background: var(--color-surface);
 }
 table {
   width: 100%;

@@ -6,15 +6,27 @@ import type {
   AttendanceRecord,
   EvaluationTeacherTransferFacade,
 } from '../public';
+import type {
+  AcademicRoutineQueryFacade,
+  AttendanceOccurrenceQuery,
+} from '../academic-query.public';
 import type { AcademicRecordsService } from './academic-records.service';
 import type { Weekday } from '@/modules/schedule-lesson-management/application/public';
 
 /** Routine exposes complete authorized DTO sets; persistence and entities stay private. */
-export class AcademicRoutineService implements AcademicRoutineFacade {
+export class AcademicRoutineService
+  implements AcademicRoutineFacade, AcademicRoutineQueryFacade
+{
   constructor(
     private readonly records: AcademicRecordsService,
     private readonly transfers: EvaluationTeacherTransferFacade
   ) {}
+  countAttendanceOccurrences(
+    context: TokenData,
+    input: AttendanceOccurrenceQuery
+  ): Promise<number> {
+    return this.records.countAttendanceOccurrences(context, input);
+  }
   async listEvaluations(context: TokenData): Promise<EvaluationReference[]> {
     return (await this.records.all('evaluation', context)).map(row => ({
       id: row.id,

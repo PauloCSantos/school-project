@@ -142,6 +142,21 @@ export class PeopleReferencesService implements PeopleReferencesFacade {
     });
   }
 
+  authorizedEventCreatorDisplays(
+    context: TokenData,
+    personIds: readonly string[]
+  ): Promise<DisplayReference[]> {
+    return this.unitOfWork.read(async () => {
+      await this.context(context);
+      // The event caller has already filtered and authorized these relationships.
+      // Historical authors need not retain a current membership or complete profile.
+      const names = new Map<string, string | null>();
+      for (const id of new Set(personIds))
+        names.set(id, await this.references.displayName(id));
+      return personIds.map(id => ({ id, displayName: names.get(id) ?? null }));
+    });
+  }
+
   displayReferences(
     context: TokenData,
     personIds: readonly string[]

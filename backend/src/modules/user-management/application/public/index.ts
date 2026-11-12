@@ -47,6 +47,13 @@ export interface PeopleReferencesFacade {
     role: TokenData['role'],
     profileIds: readonly string[]
   ): Promise<DisplayReference[]>;
+  /** Minimal labels for creator person IDs from tenant-filtered, authorized events.
+   * The caller owns event authorization; this is not a person-directory lookup.
+   */
+  authorizedEventCreatorDisplays(
+    context: TokenData,
+    personIds: readonly string[]
+  ): Promise<DisplayReference[]>;
   displayReferences(
     context: TokenData,
     personIds: readonly string[]

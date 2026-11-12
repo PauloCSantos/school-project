@@ -37,16 +37,19 @@ describe('FEAT-002 REGRESSION', () => {
       student: new Id().value,
       note: 4,
     });
-    const repository: any = {
+    const repository = {
       find: jest.fn().mockResolvedValue(note),
       update: jest.fn().mockResolvedValue(note),
     };
-    const policy: any = {
+    const policy = {
       verifyPolicies: jest.fn(async (_module: string, action: string) => {
         if (action !== 'update') throw new Error('Permission denied');
       }),
     };
-    const result = await new UpdateNote(repository, policy).execute(
+    const result = await new UpdateNote(
+      repository as unknown as ConstructorParameters<typeof UpdateNote>[0],
+      policy
+    ).execute(
       { id: note.id.value, note: 5 },
       {
         email: 'teacher@example.test',
@@ -62,7 +65,7 @@ import Lesson from '@/modules/schedule-lesson-management/domain/entity/lesson.en
 import FindLesson from '@/modules/schedule-lesson-management/application/usecases/lesson/find.usecase';
 describe('FEAT-002 REGRESSION: contextual gate integration', () => {
   it('AC-FR-003-02/03: a resource denial must run before returning a lesson', async () => {
-    const repository: any = {
+    const repository = {
       find: jest.fn().mockResolvedValue(
         new Lesson({
           name: 'Math',
@@ -76,12 +79,15 @@ describe('FEAT-002 REGRESSION: contextual gate integration', () => {
         })
       ),
     };
-    const policies: any = {
+    const policies = {
       verifyPolicies: jest.fn(),
       authorizeResource: jest.fn().mockRejectedValue(new Error('Resource not found')),
     };
     await expect(
-      new FindLesson(repository, policies).execute(
+      new FindLesson(
+        repository as unknown as ConstructorParameters<typeof FindLesson>[0],
+        policies
+      ).execute(
         { id: new Id().value },
         {
           email: 'teacher@example.test',
@@ -101,16 +107,20 @@ describe('FEAT-002 REGRESSION: other update permissions', () => {
     ['schedule', UpdateSchedule],
   ] as const) {
     it(name + ' update checks UPDATE before accessing its resource', async () => {
-      const repository: any = {
+      const repository = {
         find: jest.fn().mockRejectedValue(new Error('Authorized lookup')),
       };
-      const policy: any = {
+      const policy = {
         verifyPolicies: jest.fn(async (_module: string, action: string) => {
           if (action !== 'update') throw new Error('Permission denied');
         }),
       };
       await expect(
-        new UseCase(repository, policy).execute(
+        new UseCase(
+          repository as unknown as ConstructorParameters<typeof UpdateEvaluation>[0] &
+            ConstructorParameters<typeof UpdateSchedule>[0],
+          policy
+        ).execute(
           { id: new Id().value },
           {
             email: 'master@example.test',

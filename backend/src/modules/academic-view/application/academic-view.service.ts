@@ -1,56 +1,32 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
-import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
-import { TokenData } from '@/modules/@shared/type/sharedTypes';
+import type { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
+import { ErrorKindEnum, RoleUsersEnum } from '@/modules/@shared/enums/enums';
+import { AppError } from '@/modules/@shared/errors/errors';
+import type { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { validId } from '@/modules/@shared/utils/validations';
-import LessonGateway from '@/modules/schedule-lesson-management/application/gateway/lesson.gateway';
-import EvaluationGateway from '@/modules/evaluation-note-attendance-management/application/gateway/evaluation.gateway';
-import NoteGateway from '@/modules/evaluation-note-attendance-management/application/gateway/note.gateway';
-import AttendanceGateway from '@/modules/evaluation-note-attendance-management/application/gateway/attendance.gateway';
-import UserGateway from '@/modules/user-management/application/gateway/user.gateway';
-import StudentGateway from '@/modules/user-management/application/gateway/student.gateway';
-import TeacherGateway from '@/modules/user-management/application/gateway/teacher.gateway';
-import TenantGateway from '@/modules/authentication-authorization-management/application/gateway/tenant.gateway';
-import { LessonMeeting } from '@/modules/schedule-lesson-management/domain/entity/lesson.entity';
+import type { AcademicStructureQueryFacade } from '@/modules/schedule-lesson-management/application/academic-query.public';
+import type { AcademicRoutineFacade } from '@/modules/evaluation-note-attendance-management/application/public';
+import type { AcademicRoutineQueryFacade } from '@/modules/evaluation-note-attendance-management/application/academic-query.public';
+import type { PeopleReferencesFacade } from '@/modules/user-management/application/public';
+import type { AcademicQueryFacade, AcademicQueryRow } from './public';
 
-type Versioned<T> = T & { version(tenant: string, id: string): number };
-export type AcademicViewRow = {
-  rowId: string;
-  lesson: { id: string; name: string; semester: 1 | 2; meetings: LessonMeeting[] };
-  student: { id: string; displayName: string } | null;
-  evaluation: { id: string; type: string; maxScore: number } | null;
-  grade: { id: string; score: number } | null;
-  attendance: { occurrenceCount: number; presentCount: number };
-};
-export class AcademicViewError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string
-  ) {
-    super(message);
-  }
-}
+export type AcademicViewRow = AcademicQueryRow;
 const bad = (): never => {
-  throw new AcademicViewError(400, 'BAD_REQUEST', 'Pedido inválido.');
+  throw new AppError(ErrorKindEnum.BAD_REQUEST, 'BAD_REQUEST', 'Pedido inválido.');
 };
 const missing = (): never => {
-  throw new AcademicViewError(404, 'NOT_FOUND', 'Recurso não encontrado.');
+  throw new AppError(ErrorKindEnum.NOT_FOUND, 'NOT_FOUND', 'Recurso não encontrado.');
 };
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** Read model over the same gateways/root used by the academic commands. */
-export class AcademicViewService {
+/** Read-only composition of public application DTOs in one consistent view. */
+export class AcademicViewService implements AcademicQueryFacade {
   private readonly cursorSecret = randomBytes(32);
   constructor(
-    private readonly database: MemoryDatabase,
-    private readonly lessons: Versioned<LessonGateway>,
-    private readonly evaluations: Versioned<EvaluationGateway>,
-    private readonly notes: Versioned<NoteGateway>,
-    private readonly attendances: Versioned<AttendanceGateway>,
-    private readonly users: UserGateway,
-    private readonly students: StudentGateway,
-    private readonly teachers: TeacherGateway,
-    private readonly tenants: TenantGateway
+    private readonly unitOfWork: UnitOfWork,
+    private readonly structure: AcademicStructureQueryFacade,
+    private readonly routine: AcademicRoutineFacade & AcademicRoutineQueryFacade,
+    private readonly people: PeopleReferencesFacade
   ) {}
   private date(value: unknown): string {
     if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return bad();
@@ -93,9 +69,9 @@ export class AcademicViewService {
     }
   }
   async list(token: TokenData, query: Record<string, unknown>) {
-    return this.database.read(async () => {
+    return this.unitOfWork.read(async () => {
       if (!['master', 'administrator', 'teacher', 'student'].includes(token.role))
-        throw new AcademicViewError(403, 'FORBIDDEN', 'Acesso não permitido.');
+        throw new AppError(ErrorKindEnum.FORBIDDEN, 'FORBIDDEN', 'Acesso não permitido.');
       if (
         Object.keys(query).some(
           k =>
@@ -106,8 +82,8 @@ export class AcademicViewService {
       const dateFrom = this.date(query.dateFrom),
         dateTo = this.date(query.dateTo);
       if (dateFrom > dateTo)
-        throw new AcademicViewError(
-          422,
+        throw new AppError(
+          ErrorKindEnum.VALIDATION,
           'INVALID_PERIOD',
           'Intervalo de datas inválido.'
         );
@@ -143,105 +119,91 @@ export class AcademicViewService {
         query['page[after]'] === undefined
           ? null
           : this.cursor(query['page[after]'], scope);
-      const tenant = (await this.tenants.find(token.masterId)) ?? missing();
-      const eligible = (email: string, role: string) =>
-        (tenant.tenantUserRolesMap.get(email) ?? []).some(
-          m => m.role === role && m.isActive && !m.isPending
-        );
-      let identity: string | undefined;
-      if (token.role === 'teacher' || token.role === 'student') {
-        const user = (await this.users.findByEmail(token.email)) ?? missing();
-        const profile =
-          token.role === 'teacher'
-            ? await this.teachers.findByBaseUserId(token.masterId, user.id.value)
-            : await this.students.findByBaseUserId(token.masterId, user.id.value);
-        if (
-          !profile ||
-          !profile.isActive ||
-          profile.isPending ||
-          !eligible(user.email, token.role)
-        )
-          missing();
-        identity = profile!.id.value;
-      }
-      if (
-        token.role === 'student' &&
-        requestedStudent !== undefined &&
-        requestedStudent !== identity
-      )
+      const identity =
+        token.role === 'student'
+          ? (await this.people.ownParticipant(token)).profileId
+          : undefined;
+      if (identity && requestedStudent !== undefined && requestedStudent !== identity)
         missing();
-      const selectedStudent = token.role === 'student' ? identity : requestedStudent;
-      const permittedStudents = new Map<string, { id: string; displayName: string }>();
-      for (const profile of await this.students.findAll(
-        token.masterId,
-        Number.MAX_SAFE_INTEGER,
-        0
-      )) {
-        if (!profile.isActive || profile.isPending) continue;
-        const user = await this.users.find(profile.userId);
-        if (user && eligible(user.email, 'student'))
-          permittedStudents.set(profile.id.value, {
-            id: profile.id.value,
-            displayName: user.name.fullName(),
-          });
-      }
-      const lessons = (
-        await this.lessons.findAll(token.masterId, Number.MAX_SAFE_INTEGER, 0)
-      )
-        .filter(
-          l =>
-            l.isActive &&
-            !l.isPending &&
-            (token.role !== 'teacher' || l.teacher === identity) &&
-            (token.role !== 'student' || l.studentsList.includes(identity!))
-        )
-        .sort((a, b) => compare(a.id.value, b.id.value));
+      const selectedStudent =
+        token.role === 'student' ? identity : (requestedStudent as string | undefined);
+      if (selectedStudent !== undefined)
+        await this.people.participant(token, selectedStudent, RoleUsersEnum.STUDENT);
+      // Suppliers own lesson authority and return the complete authorized set.
+      const lessons = (await this.structure.listAcademicLessons(token))
+        .filter(lesson => lesson.state === 'active')
+        .sort((a, b) => compare(a.id, b.id));
       if (
+        token.role === 'teacher' &&
         selectedStudent !== undefined &&
-        (!permittedStudents.has(selectedStudent as string) ||
-          (token.role === 'teacher' &&
-            !lessons.some(l => l.studentsList.includes(selectedStudent as string))))
+        !lessons.some(lesson => lesson.studentIds.includes(selectedStudent))
       )
         missing();
       const selectedLessons = lessons.filter(
-        l =>
-          selectedStudent === undefined ||
-          l.studentsList.includes(selectedStudent as string)
+        lesson =>
+          selectedStudent === undefined || lesson.studentIds.includes(selectedStudent)
       );
-      const lessonIds = new Set(selectedLessons.map(l => l.id.value));
-      const evaluations = (
-        await this.evaluations.findAll(token.masterId, Number.MAX_SAFE_INTEGER, 0)
-      )
-        .filter(e => e.isActive && !e.isPending && lessonIds.has(e.lesson))
-        .sort((a, b) => compare(a.id.value, b.id.value));
-      const evaluationIds = new Set(evaluations.map(e => e.id.value));
-      const notes = (
-        await this.notes.findAll(token.masterId, Number.MAX_SAFE_INTEGER, 0)
-      ).filter(
-        n =>
-          n.isActive &&
-          !n.isPending &&
-          evaluationIds.has(n.evaluation) &&
-          (selectedStudent === undefined || n.student === selectedStudent)
+      const permittedStudents = new Map<string, { id: string; displayName: string }>();
+      const candidates = new Set(
+        selectedLessons
+          .flatMap(lesson => lesson.studentIds)
+          .filter(id => selectedStudent === undefined || selectedStudent === id)
       );
-      const attendances = (
-        await this.attendances.findAll(token.masterId, Number.MAX_SAFE_INTEGER, 0)
-      ).filter(a => a.isActive && !a.isPending && lessonIds.has(a.lesson));
+      for (const id of candidates) {
+        try {
+          await this.people.participant(token, id, RoleUsersEnum.STUDENT);
+        } catch (error) {
+          // An ineligible participant is omitted; infrastructure failures remain failures.
+          if (error instanceof AppError && error.kind === ErrorKindEnum.NOT_FOUND)
+            continue;
+          throw error;
+        }
+        const [display] = await this.people.authorizedProfileDisplays(
+          token,
+          RoleUsersEnum.STUDENT,
+          [id]
+        );
+        // Eligible People profiles supply a name; absence is an inconsistent producer result.
+        if (display.displayName === null) throw new Error('Missing participant display');
+        permittedStudents.set(id, { id, displayName: display.displayName });
+      }
+      const lessonIds = new Set(selectedLessons.map(lesson => lesson.id));
+      const evaluations = (await this.routine.listEvaluations(token))
+        .filter(
+          evaluation =>
+            evaluation.state === 'active' && lessonIds.has(evaluation.lessonId)
+        )
+        .sort((a, b) => compare(a.id, b.id));
+      const evaluationIds = new Set(evaluations.map(evaluation => evaluation.id));
+      const notes = (await this.routine.listGrades(token)).filter(
+        note =>
+          note.state === 'active' &&
+          evaluationIds.has(note.evaluationId) &&
+          (selectedStudent === undefined || note.studentId === selectedStudent)
+      );
+      const attendances = (await this.routine.listAttendance(token)).filter(
+        attendance => attendance.state === 'active' && lessonIds.has(attendance.lessonId)
+      );
       const rows: AcademicViewRow[] = [];
       for (const lesson of selectedLessons) {
-        const studentIds = lesson.studentsList
+        const studentIds = lesson.studentIds
           .filter(
             id =>
               permittedStudents.has(id) &&
               (selectedStudent === undefined || selectedStudent === id)
           )
           .sort(compare);
-        const lessonEvaluations = evaluations.filter(e => e.lesson === lesson.id.value);
+        const lessonEvaluations = evaluations.filter(e => e.lessonId === lesson.id);
+        const occurrenceCount = await this.routine.countAttendanceOccurrences(token, {
+          lessonId: lesson.id,
+          dateFrom,
+          dateTo,
+        });
         const occurrences = attendances.filter(
-          a =>
-            a.lesson === lesson.id.value &&
-            a.date.toISOString().slice(0, 10) >= dateFrom &&
-            a.date.toISOString().slice(0, 10) <= dateTo
+          attendance =>
+            attendance.lessonId === lesson.id &&
+            attendance.occurredOn >= dateFrom &&
+            attendance.occurredOn <= dateTo
         );
         // Explicit null markers make identity independent of display values, grades and indices.
         for (const studentId of studentIds.length
@@ -255,15 +217,15 @@ export class AcademicViewService {
             const note =
               evaluation && studentId
                 ? notes.find(
-                    n => n.evaluation === evaluation.id.value && n.student === studentId
+                    n => n.evaluationId === evaluation.id && n.studentId === studentId
                   )
                 : null;
             rows.push({
-              rowId: `${lesson.id.value}/${studentId ?? '~no-student'}/${
-                evaluation?.id.value ?? '~no-evaluation'
+              rowId: `${lesson.id}/${studentId ?? '~no-student'}/${
+                evaluation?.id ?? '~no-evaluation'
               }`,
               lesson: {
-                id: lesson.id.value,
+                id: lesson.id,
                 name: lesson.name,
                 semester: lesson.semester,
                 meetings: lesson.meetings.map(m => ({
@@ -275,44 +237,46 @@ export class AcademicViewService {
               student: studentId ? permittedStudents.get(studentId)! : null,
               evaluation: evaluation
                 ? {
-                    id: evaluation.id.value,
+                    id: evaluation.id,
                     type: evaluation.type,
-                    maxScore: evaluation.value,
+                    maxScore: evaluation.maxScore,
                   }
                 : null,
-              grade: note ? { id: note.id.value, score: note.note } : null,
+              grade: note ? { id: note.id, score: note.score } : null,
               attendance: {
-                occurrenceCount: occurrences.length,
+                occurrenceCount,
                 presentCount: studentId
-                  ? occurrences.filter(a => a.studentsPresent.includes(studentId)).length
+                  ? new Set(
+                      occurrences
+                        .filter(a => a.studentId === studentId && a.present)
+                        .map(a => JSON.stringify([a.occurredOn, a.startTime]))
+                    ).size
                   : 0,
               },
             });
           }
         }
       }
-      const versions = <T extends { id: { value: string } }>(
-        records: T[],
-        repo: { version(tenant: string, id: string): number }
-      ) =>
+      // Versions invalidate the cursor even when a correction keeps visible values equal.
+      const versions = (records: { id: string; version: number }[]) =>
         records
-          .map(r => [r.id.value, repo.version(token.masterId, r.id.value)])
-          .sort((a, b) => compare(String(a[0]), String(b[0])));
+          .map(record => [record.id, record.version] as const)
+          .sort((a, b) => compare(a[0], b[0]));
       const base = createHash('sha256')
         .update(
           JSON.stringify([
             rows,
-            selectedLessons.map(l => [l.id.value, l.teacher]),
-            versions(selectedLessons, this.lessons),
-            versions(evaluations, this.evaluations),
-            versions(notes, this.notes),
-            versions(attendances, this.attendances),
+            selectedLessons.map(lesson => [lesson.id, lesson.teacherId]),
+            versions(selectedLessons),
+            versions(evaluations),
+            versions(notes),
+            versions(attendances),
           ])
         )
         .digest('hex');
       if (cursor && cursor.base !== base)
-        throw new AcademicViewError(
-          409,
+        throw new AppError(
+          ErrorKindEnum.CONFLICT,
           'QUERY_CONFLICT',
           'Os dados foram alterados. Reinicie a consulta.'
         );

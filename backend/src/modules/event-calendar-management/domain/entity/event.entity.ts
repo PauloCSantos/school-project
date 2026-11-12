@@ -1,4 +1,4 @@
-import { ValidationError } from '@/modules/@shared/application/errors/validation.error';
+import { ValidationError } from '@/modules/@shared/domain/errors/validation.error';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import Lifecycle from '@/modules/@shared/domain/value-object/state.value-object';
 import { StatesEnum } from '@/modules/@shared/enums/enums';
@@ -30,6 +30,9 @@ type EventProps = {
 };
 
 /**
+ * Legacy value representation retained for isolated fixtures and mapper compatibility.
+ * HTTP commands use CalendarEvent; this class is never assembled into application routes.
+ *
  * Entity representing an event in the calendar system
  *
  * Responsible for validating and managing event details

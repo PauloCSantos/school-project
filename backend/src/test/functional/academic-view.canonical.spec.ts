@@ -4,9 +4,10 @@ import type { createApplication as Factory } from '@/main/app';
 import type { AcademicViewRow } from '@/modules/academic-view/application/academic-view.service';
 process.env.JWT_SECRET = 'academic-view-test-secret';
 process.env.ENVIRONMENT = 'development';
-const { createApplication } = require('@/main/app') as {
-  createApplication: typeof Factory;
-};
+let createApplication: typeof Factory;
+beforeAll(async () => {
+  ({ createApplication } = await import('@/main/app'));
+});
 const password = 'Password123!';
 const person = {
   name: { firstName: 'Ana', lastName: 'Martins' },
@@ -159,18 +160,19 @@ describe('FEAT-008 B1 academic view through the real app.ts composition', () => 
       201
     );
     for (const occurredOn of ['2026-09-28', '2026-10-05', '2026-10-12', '2026-11-02'])
-      expect(
-        (
-          await post('attendance-occurrences', {
-            lessonId: id,
-            occurredOn,
-            weekday: 'monday',
-            startTime: '08:00',
-            presentStudentIds:
-              occurredOn === '2026-10-12' ? [] : [studentId, otherStudentId],
-          })
-        ).status
-      ).toBe(201);
+      for (const attendee of [studentId, otherStudentId])
+        expect(
+          (
+            await post('attendance-occurrences', {
+              lessonId: id,
+              occurredOn,
+              weekday: 'monday',
+              startTime: '08:00',
+              studentId: attendee,
+              present: occurredOn !== '2026-10-12',
+            })
+          ).status
+        ).toBe(201);
     const before = snapshot();
     const result = await get(
       { dateFrom: '2026-10-05', dateTo: '2026-10-12' },
@@ -220,28 +222,109 @@ describe('FEAT-008 B1 academic view through the real app.ts composition', () => 
     expect(snapshot()).toBe(before);
   });
 
+  it('D-047 REGRESSION: individual tuples, explicit absence and unrecorded student preserve the lesson aggregate without exposing classmates', async () => {
+    const id = await lesson({
+      studentIds: [studentId, otherStudentId],
+      meetings: [
+        { weekday: 'monday', startTime: '08:00' },
+        { weekday: 'monday', startTime: '10:00' },
+      ],
+    });
+    await evaluation(id);
+    await evaluation(id);
+    const mark = async (
+      attendee: string,
+      occurredOn: string,
+      startTime: string,
+      present: boolean
+    ) => {
+      const result = await post('attendance-occurrences', {
+        lessonId: id,
+        studentId: attendee,
+        occurredOn,
+        weekday: 'monday',
+        startTime,
+        present,
+      });
+      expect(result.status).toBe(201);
+      return result.body.data as { id: string; version: number };
+    };
+    await mark(otherStudentId, '2026-10-05', '08:00', true);
+    const unrecorded = await get({ studentId }, studentToken);
+    expect(rows(unrecorded)).toHaveLength(2);
+    expect(
+      rows(unrecorded).every(
+        row => row.attendance.occurrenceCount === 1 && row.attendance.presentCount === 0
+      )
+    ).toBe(true);
+    expect(JSON.stringify(unrecorded.body)).not.toContain(otherStudentId);
+    const absence = await mark(studentId, '2026-10-12', '08:00', false);
+    await mark(otherStudentId, '2026-10-12', '08:00', true);
+    await mark(studentId, '2026-10-12', '10:00', true);
+    const before = snapshot();
+    for (const access of [token, teacherToken, studentToken]) {
+      const result = await get({ studentId }, access);
+      expect(result.status).toBe(200);
+      expect(rows(result)).toHaveLength(2);
+      for (const row of rows(result))
+        expect(row.attendance).toEqual({ occurrenceCount: 3, presentCount: 1 });
+    }
+    expect(snapshot()).toBe(before);
+    const first = await get({ studentId, 'page[size]': 1 }, studentToken);
+    let version = absence.version;
+    for (const present of [true, false]) {
+      const changed = await request(server())
+        .patch('/api/v1/attendance-occurrences/' + absence.id)
+        .set('Authorization', 'Bearer ' + token)
+        .set('Content-Type', 'application/merge-patch+json')
+        .set('If-Match', '"' + version + '"')
+        .send({ present });
+      expect(changed.status).toBe(200);
+      version = changed.body.data.version;
+    }
+    expect(
+      (
+        await get(
+          { studentId, 'page[size]': 1, 'page[after]': first.body.page.next },
+          studentToken
+        )
+      ).status
+    ).toBe(409);
+    expect(rows(await get({ studentId }, studentToken))[0].attendance).toEqual({
+      occurrenceCount: 3,
+      presentCount: 1,
+    });
+    for (const attendee of [studentId, otherStudentId]) {
+      const current = await request(server())
+        .get('/api/v1/lessons/' + id)
+        .set('Authorization', 'Bearer ' + token);
+      expect(current.status).toBe(200);
+      const removed = await request(server())
+        .delete('/api/v1/lessons/' + id + '/students/' + attendee)
+        .set('Authorization', 'Bearer ' + token)
+        .set('If-Match', '"' + current.body.data.version + '"');
+      expect(removed.status).toBe(204);
+    }
+    const withoutStudents = await get();
+    expect(rows(withoutStudents)).toHaveLength(2);
+    for (const row of rows(withoutStudents)) {
+      expect(row.student).toBeNull();
+      expect(row.attendance).toEqual({ occurrenceCount: 3, presentCount: 0 });
+    }
+    expect(rows(await get({}, studentToken))).toEqual([]);
+  });
+
   it('AC-FR-012-01/03: keeps lessons without students/evaluations/occurrences, no invented grade or presence', async () => {
     const noStudents = await lesson({ studentIds: [] }),
       noEvaluation = await lesson();
     await evaluation(noStudents);
     await evaluation(noStudents);
-    expect(
-      (
-        await post('attendance-occurrences', {
-          lessonId: noStudents,
-          occurredOn: '2026-10-05',
-          weekday: 'monday',
-          startTime: '08:00',
-          presentStudentIds: [],
-        })
-      ).status
-    ).toBe(201);
     const emptyLesson = await lesson({ studentIds: [] });
     const r = await get();
     expect(r.status).toBe(200);
     const emptyRows = rows(r).filter(row => row.lesson.id === noStudents);
     expect(emptyRows).toHaveLength(2);
-    expect(emptyRows.every(row => row.attendance.occurrenceCount === 1)).toBe(true);
+    expect(emptyRows.every(row => row.attendance.occurrenceCount === 0)).toBe(true);
     expect(
       emptyRows.every(
         row =>
@@ -330,7 +413,8 @@ describe('FEAT-008 B1 academic view through the real app.ts composition', () => 
             occurredOn: '2026-10-05',
             weekday: 'monday',
             startTime: '08:00',
-            presentStudentIds: [studentId],
+            studentId,
+            present: true,
           })
         ).status
       ).toBe(201);
@@ -454,7 +538,8 @@ describe('FEAT-008 B1 academic view through the real app.ts composition', () => 
           occurredOn: '2026-10-05',
           weekday: 'monday',
           startTime: '08:00',
-          presentStudentIds: [studentId],
+          studentId,
+          present: true,
         })
       ).status
     ).toBe(201);

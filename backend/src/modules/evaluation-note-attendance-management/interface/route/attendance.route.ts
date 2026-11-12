@@ -13,8 +13,8 @@ import {
   DeleteAttendanceInputDto,
   FindAllAttendanceInputDto,
 } from '../../application/dto/attendance-usecase.dto';
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
-import { createRequestMiddleware } from '@/modules/@shared/application/middleware/request.middleware';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
+import { createRequestMiddleware } from '@/modules/@shared/interface/middleware/request.middleware';
 import { FunctionCalledEnum, HttpStatus } from '@/modules/@shared/enums/enums';
 import { mapErrorToHttp } from '@/modules/@shared/infraestructure/http/error.mapper';
 import { AttendanceNotFoundError } from '../../application/errors/attendance-not-found.error';

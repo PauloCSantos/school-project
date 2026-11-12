@@ -11,8 +11,8 @@ module.exports = {
       // Existing dynamic HTTP/resource contracts migrate with their owning B1 tasks.
       // Keep this debt visible without weakening checks for the new foundation APIs.
       files: [
-        'src/modules/@shared/application/middleware/authUser.middleware.ts',
-        'src/modules/@shared/application/middleware/request.middleware.ts',
+        'src/modules/@shared/interface/middleware/authUser.middleware.ts',
+        'src/modules/@shared/interface/middleware/request.middleware.ts',
         'src/modules/@shared/application/services/contextual-authorization.service.ts',
         'src/modules/@shared/application/services/policies.service.ts',
         'src/modules/@shared/infraestructure/http/http.interface.ts',

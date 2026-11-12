@@ -1,9 +1,10 @@
+import type { Application } from 'express';
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import { MemoryUnitOfWork } from '@/modules/@shared/infraestructure/memory/memory-unit-of-work';
 import { MemoryAcademicHistory } from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/academic-history.repository';
 import supertest from 'supertest';
 import { ExpressAdapter } from '@/modules/@shared/infraestructure/http/express.adapter';
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
@@ -42,12 +43,7 @@ async function makeToken(): Promise<string> {
     authService
   );
   const masterId = new Id().value;
-  return tokenService.generateToken(
-    authUser as any,
-    masterId,
-    RoleUsersEnum.MASTER,
-    '30m'
-  );
+  return tokenService.generateToken(authUser, masterId, RoleUsersEnum.MASTER, '30m');
 }
 
 async function authHeader() {
@@ -58,7 +54,7 @@ async function authHeader() {
 describe('Subject curriculum management module end to end test', () => {
   let subjectRepository: MemorySubjectRepository;
   let curriculumRepository: MemoryCurriculumRepository;
-  let app: any;
+  let app: Application;
 
   beforeEach(() => {
     const database = new MemoryDatabase();
@@ -821,7 +817,7 @@ describe('FEAT-004 canonical composition through app.ts', () => {
   beforeEach(async () => {
     process.env.JWT_SECRET = 'academic-test-secret';
     process.env.ENVIRONMENT = 'development';
-    const { createApplication } = require('@/main/app') as typeof import('@/main/app');
+    const { createApplication } = await import('@/main/app');
     const application = createApplication();
     app = application.http.getNativeServer();
     database = application.database;

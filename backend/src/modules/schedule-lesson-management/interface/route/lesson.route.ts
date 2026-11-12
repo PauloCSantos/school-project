@@ -9,7 +9,7 @@ import {
   HttpRequest,
 } from '@/modules/@shared/infraestructure/http/http.interface';
 import { LessonController } from '../controller/lesson.controller';
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import {
   CreateLessonInputDto,
   FindAllLessonInputDto,
@@ -23,7 +23,7 @@ import {
   AddTimeInputDto,
   RemoveTimeInputDto,
 } from '../../application/dto/lesson-usecase.dto';
-import { createRequestMiddleware } from '@/modules/@shared/application/middleware/request.middleware';
+import { createRequestMiddleware } from '@/modules/@shared/interface/middleware/request.middleware';
 import {
   ErrorKindEnum,
   FunctionCalledEnum,

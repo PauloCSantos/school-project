@@ -161,7 +161,7 @@ describe('FEAT-002 contextual resource integration', () => {
       await repo.create(tenant, mine);
       scope.register('teacher', {
         find: async () => ({ id: { value: otherTeacher }, isActive: true }),
-      } as any);
+      });
       await expect(
         scope.authorize(
           M.LESSON,
@@ -179,14 +179,14 @@ describe('FEAT-002 contextual resource integration', () => {
         noteId = new Id().value;
       scope.register('evaluation', {
         find: async () => ({ lesson: mine.id.value, isActive: true }),
-      } as any);
+      });
       scope.register('note', {
         find: async () => ({
           evaluation: evaluationId,
           student: otherStudent,
           isActive: true,
         }),
-      } as any);
+      });
       await expect(
         scope.authorize(M.NOTE, A.FIND, { id: noteId }, student)
       ).rejects.toMatchObject({ kind: 'NOT_FOUND' });
@@ -194,8 +194,8 @@ describe('FEAT-002 contextual resource integration', () => {
     it('AC-FR-003-03: curriculum relations cannot reference a foreign subject', async () => {
       scope.register('curriculum', {
         find: async () => ({ id: { value: new Id().value }, isActive: true }),
-      } as any);
-      scope.register('subject', { find: async () => null } as any);
+      });
+      scope.register('subject', { find: async () => null });
       await expect(
         scope.authorize(
           M.CURRICULUM,

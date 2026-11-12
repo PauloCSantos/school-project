@@ -1,5 +1,6 @@
 import {
   Component,
+  OnInit,
   Injector,
   afterNextRender,
   DestroyRef,
@@ -7,15 +8,26 @@ import {
   computed,
   inject,
   signal,
-  viewChild,
+  effect,
 } from '@angular/core';
-import { FormsModule } from '@angular/forms';
+import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { RecordModalComponent } from '../../shared/ui/record-modal/record-modal.component';
+import {
+  RecordActionsComponent,
+  RecordAction,
+} from '../../shared/ui/record-actions/record-actions.component';
+import {
+  StateBannerComponent,
+  PresentationState,
+} from '../../shared/ui/state-banner/state-banner.component';
+import { ContextBadgeComponent } from '../../shared/ui/context-badge/context-badge.component';
+import { RecordListComponent } from '../../shared/ui/record-list/record-list.component';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom, forkJoin } from 'rxjs';
 import { AuthService } from '../../core/services/auth.service';
 import { ApiError } from '../../core/interceptors/api-error.interceptor';
-import { PeopleApi, Membership, DisplayReference } from '../users/data-access/people-api.service';
+import { PeopleApi, Membership, DisplayReference } from '../users';
 import {
   EventsApi,
   SchoolEvent,
@@ -25,6 +37,8 @@ import {
   weekday,
   today,
 } from './events-api.service';
+type EventState = PresentationState | 'result' | 'success' | 'invalid';
+
 type Pending = {
   kind: 'create' | 'edit' | 'delete';
   record: SchoolEvent | null;
@@ -34,18 +48,24 @@ type Pending = {
 @Component({
   selector: 'app-events',
   standalone: true,
-  imports: [FormsModule],
+  imports: [
+    ReactiveFormsModule,
+    RecordModalComponent,
+    RecordActionsComponent,
+    StateBannerComponent,
+    ContextBadgeComponent,
+    RecordListComponent,
+  ],
   templateUrl: './events.component.html',
   styleUrl: './events.component.scss',
 })
-export class EventsComponent {
+export class EventsComponent implements OnInit {
   readonly auth = inject(AuthService);
   private readonly api = inject(EventsApi);
   private readonly peopleApi = inject(PeopleApi);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
-  readonly modal = viewChild<ElementRef<HTMLDialogElement>>('modal');
-  readonly confirmation = viewChild<ElementRef<HTMLDialogElement>>('confirmation');
+
   readonly manager = computed(() =>
     ['master', 'administrator'].includes(this.auth.context()?.role ?? ''),
   );
@@ -54,11 +74,10 @@ export class EventsComponent {
   readonly next = signal<string | null>(null);
   readonly message = signal('');
   readonly modalMessage = signal('');
-  readonly state = signal('loading');
-  readonly modalState = signal('ready');
+  readonly state = signal<EventState>('loading');
+  readonly modalState = signal<EventState>('ready');
   readonly identity = signal('');
   readonly ownCreator = signal<DisplayReference | null>(null);
-  readonly openActions = signal<string | null>(null);
   readonly busy = signal(false);
   readonly blocked = signal(false);
   readonly saved = signal(false);
@@ -67,9 +86,47 @@ export class EventsComponent {
   readonly detail = signal<SchoolEvent | null>(null);
   readonly removing = signal<SchoolEvent | null>(null);
   readonly editing = signal(false);
-  dateFrom = '';
-  dateTo = '';
-  draft: EventWrite = this.emptyDraft();
+  readonly filterForm = new FormGroup({
+    dateFrom: new FormControl('', { nonNullable: true }),
+    dateTo: new FormControl('', { nonNullable: true }),
+  });
+  readonly form = new FormGroup({
+    name: new FormControl('', {
+      nonNullable: true,
+      validators: [Validators.required, Validators.maxLength(160)],
+    }),
+    occurredOn: new FormControl(today(), {
+      nonNullable: true,
+      validators: [
+        Validators.required,
+        (control) => (civilDate(control.value) ? null : { civilDate: true }),
+      ],
+    }),
+    weekday: new FormControl(weekday(today()), { nonNullable: true }),
+    startTime: new FormControl('10:00', {
+      nonNullable: true,
+      validators: [Validators.required, Validators.pattern(/^([01][0-9]|2[0-3]):[0-5][0-9]$/)],
+    }),
+    type: new FormControl('', {
+      nonNullable: true,
+      validators: [Validators.required, Validators.maxLength(100)],
+    }),
+    place: new FormControl('', {
+      nonNullable: true,
+      validators: [Validators.required, Validators.maxLength(300)],
+    }),
+  });
+  readonly presentation = computed<PresentationState>(() => this.presentationFor(this.state()));
+  readonly modalPresentation = computed<PresentationState>(() =>
+    this.presentationFor(this.modalState()),
+  );
+  private presentationFor(state: EventState): PresentationState {
+    return state === 'invalid'
+      ? 'error'
+      : state === 'result' || state === 'success'
+        ? 'ready'
+        : state;
+  }
   private key: string = crypto.randomUUID();
   private pending: Pending | null = null;
   private opener: HTMLElement | null = null;
@@ -90,12 +147,20 @@ export class EventsComponent {
     saturday: 'sábado',
   };
   constructor() {
+    effect(() => {
+      const locked = this.busy() || this.blocked() || this.saved() || this.replaying();
+      const past = this.past();
+      for (const [name, control] of Object.entries(this.form.controls)) {
+        const disabled = locked || (past && ['occurredOn', 'weekday', 'startTime'].includes(name));
+        if (disabled) control.disable({ emitEvent: false });
+        else control.enable({ emitEvent: false });
+      }
+    });
     const destroy = inject(DestroyRef);
     this.auth.contextChanged.pipe(takeUntilDestroyed(destroy)).subscribe(() => {
       this.revision++;
       this.rows.set([]);
       this.ownCreator.set(null);
-      this.closeActions();
       this.identity.set('');
       this.next.set(null);
       this.detail.set(null);
@@ -103,15 +168,13 @@ export class EventsComponent {
       this.replaying.set(false);
       this.blocked.set(false);
       this.busy.set(false);
-      this.dateFrom = '';
-      this.dateTo = '';
+      this.filterForm.reset();
       this.closeEditor(false);
       this.closeConfirmation(false);
       this.state.set('expired');
       this.message.set('O contexto foi encerrado. Consulte novamente no contexto atual.');
     });
     destroy.onDestroy(() => {
-      this.closeActions();
       this.revision++;
     });
   }
@@ -138,58 +201,30 @@ export class EventsComponent {
   creator(event: SchoolEvent | null) {
     return (event?.creator ?? this.ownCreator())?.displayName || 'Nome indisponível';
   }
-  availableActions(event: SchoolEvent) {
+  availableActions(event: SchoolEvent): RecordAction[] {
     return [
-      ...(this.canEdit(event) ? [{ mode: 'edit' as const, label: 'Editar' }] : []),
-      ...(this.manager() ? [{ mode: 'deactivate' as const, label: 'Inativar' }] : []),
+      ...(this.canEdit(event)
+        ? [{ id: 'edit', label: 'Editar', disabled: this.busy() || this.blocked() }]
+        : []),
+      ...(this.manager()
+        ? [
+            {
+              id: 'deactivate',
+              label: 'Inativar',
+              tone: 'danger' as const,
+              disabled: this.busy() || this.blocked(),
+            },
+          ]
+        : []),
     ];
   }
-  actionsToggle(id: string, event: Event) {
-    if ((event.target as HTMLElement).matches(':popover-open')) this.openActions.set(id);
-    else if (this.openActions() === id) this.openActions.set(null);
-  }
-  private closeActions(restore = false) {
-    const menu = this.host.nativeElement.querySelector<HTMLElement>('[popover]:popover-open');
-    menu?.hidePopover();
-    if (menu && restore)
-      this.host.nativeElement.querySelector<HTMLElement>(`[popovertarget="${menu.id}"]`)?.focus();
-    this.openActions.set(null);
-  }
-  actionsKeydown(event: KeyboardEvent) {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      this.closeActions(true);
-      return;
-    }
-    if (event.key === 'Tab') {
-      this.closeActions(true);
-      return;
-    }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    const buttons = [
-      ...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>(
-        'button:not(:disabled)',
-      ),
-    ];
-    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    const index =
-      event.key === 'Home'
-        ? 0
-        : event.key === 'End'
-          ? buttons.length - 1
-          : (current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
-    buttons[index]?.focus();
-  }
-  runAction(mode: 'edit' | 'deactivate', event: SchoolEvent) {
+  runAction(mode: string, event: SchoolEvent) {
     if (
       this.busy() ||
       this.blocked() ||
-      !this.availableActions(event).some((action) => action.mode === mode)
+      !this.availableActions(event).some((action) => action.id === mode)
     )
       return;
-    this.closeActions(true);
     if (mode === 'edit') void this.openEditor(event);
     else this.askDeactivate(event);
   }
@@ -205,10 +240,10 @@ export class EventsComponent {
     return !!this.selected() && this.selected()!.occurredOn < today();
   }
   day() {
-    return this.labels[weekday(this.draft.occurredOn)] || 'Data inválida';
+    return this.labels[weekday(this.form.controls.occurredOn.value)] || 'Data inválida';
   }
   changeDate() {
-    this.draft.weekday = weekday(this.draft.occurredOn);
+    this.form.controls.weekday.setValue(weekday(this.form.controls.occurredOn.value));
   }
   private ownEmail() {
     try {
@@ -240,10 +275,11 @@ export class EventsComponent {
       this.message.set('Sua sessão terminou. Entre novamente.');
       return;
     }
+    const { dateFrom, dateTo } = this.filterForm.getRawValue();
     if (
-      (this.dateFrom && !civilDate(this.dateFrom)) ||
-      (this.dateTo && !civilDate(this.dateTo)) ||
-      (this.dateFrom && this.dateTo && this.dateFrom > this.dateTo)
+      (dateFrom && !civilDate(dateFrom)) ||
+      (dateTo && !civilDate(dateTo)) ||
+      (dateFrom && dateTo && dateFrom > dateTo)
     ) {
       this.state.set('invalid');
       this.message.set('Informe datas válidas; o início deve ser anterior ou igual ao fim.');
@@ -251,15 +287,14 @@ export class EventsComponent {
     }
     if (!navigation) {
       this.filters = {
-        ...(this.dateFrom ? { dateFrom: this.dateFrom } : {}),
-        ...(this.dateTo ? { dateTo: this.dateTo } : {}),
+        ...(dateFrom ? { dateFrom: dateFrom } : {}),
+        ...(dateTo ? { dateTo: dateTo } : {}),
       };
       this.cursors = [undefined];
       this.page = 0;
     }
     const revision = ++this.revision,
       generation = this.auth.generation;
-    this.closeActions();
     this.rows.set([]);
     this.identity.set('');
     this.ownCreator.set(null);
@@ -341,9 +376,8 @@ export class EventsComponent {
     this.saved.set(false);
     this.editing.set(true);
     this.selected.set(event);
-    this.draft = event ? this.input(event) : this.emptyDraft();
+    this.form.reset(event ? this.input(event) : this.emptyDraft());
     this.key = crypto.randomUUID();
-    this.modal()?.nativeElement.showModal();
     if (event) {
       const revision = this.revision,
         generation = this.auth.generation;
@@ -357,7 +391,7 @@ export class EventsComponent {
           return;
         }
         this.selected.set(fresh);
-        this.draft = this.input(fresh);
+        this.form.reset(this.input(fresh));
         this.modalState.set('ready');
       } catch (error) {
         if (this.current(revision, generation)) this.failure(error, true);
@@ -384,10 +418,9 @@ export class EventsComponent {
   }
   closeEditor(restore = true) {
     if (this.pending) this.blocked.set(true);
-    this.modal()?.nativeElement.close();
     this.editing.set(false);
     this.selected.set(null);
-    this.draft = this.emptyDraft();
+    this.form.reset(this.emptyDraft());
     this.modalMessage.set('');
     this.saved.set(false);
     if (restore) this.returnFocus(this.opener);
@@ -421,17 +454,15 @@ export class EventsComponent {
       return;
     }
     this.changeDate();
+    const draft = this.form.getRawValue();
     if (
-      !this.draft.name.trim() ||
-      this.draft.name.length > 160 ||
-      !this.draft.type.trim() ||
-      this.draft.type.length > 100 ||
-      !this.draft.place.trim() ||
-      this.draft.place.length > 300 ||
-      !civilDate(this.draft.occurredOn) ||
-      !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(this.draft.startTime) ||
-      (!this.past() && this.draft.occurredOn < today())
+      this.form.invalid ||
+      !draft.name.trim() ||
+      !draft.type.trim() ||
+      !draft.place.trim() ||
+      (!this.past() && draft.occurredOn < today())
     ) {
+      this.form.markAllAsTouched();
       this.modalMessage.set(
         'Preencha nome, tipo e local, uma data válida de hoje em diante e horário válido.',
       );
@@ -440,10 +471,10 @@ export class EventsComponent {
     }
     const selected = this.selected();
     const candidate: EventWrite = {
-      ...this.draft,
-      name: this.draft.name.trim(),
-      type: this.draft.type.trim(),
-      place: this.draft.place.trim(),
+      ...draft,
+      name: draft.name.trim(),
+      type: draft.type.trim(),
+      place: draft.place.trim(),
     };
     const input: Partial<EventWrite> = selected
       ? Object.fromEntries(
@@ -504,8 +535,8 @@ export class EventsComponent {
       }
       if (this.current(revision, generation) && command.kind !== 'delete')
         setTimeout(() => {
-          if (this.modal()?.nativeElement.open)
-            this.host.nativeElement.querySelector<HTMLElement>('#event-modal-message')?.focus();
+          if (this.editing())
+            this.host.nativeElement.querySelector<HTMLElement>('#event-modal-feedback')?.focus();
         });
     } catch (error) {
       if (!this.current(revision, generation)) return;
@@ -528,7 +559,7 @@ export class EventsComponent {
         this.pending = null;
         this.replaying.set(false);
         this.blocked.set(false);
-        this.failure(error, command.kind !== 'delete' && !!this.modal()?.nativeElement.open);
+        this.failure(error, command.kind !== 'delete' && this.editing());
         if (command.kind === 'delete') this.closeConfirmation();
       }
     } finally {
@@ -573,11 +604,10 @@ export class EventsComponent {
         } while (cursor);
         this.replaying.set(true);
         this.selected.set(null);
-        this.draft = { ...command.input } as EventWrite;
+        this.form.reset(command.input as EventWrite);
         this.key = command.key;
         this.saved.set(false);
         this.editing.set(true);
-        if (!this.modal()?.nativeElement.open) this.modal()?.nativeElement.showModal();
         this.modalMessage.set(
           'Consulta concluída. O resultado da criação ainda não foi confirmado. Salvar repete a mesma operação com a mesma chave, sem criar duplicidade.',
         );
@@ -605,10 +635,9 @@ export class EventsComponent {
                 (fresh.occurredOn >= today() || ['name', 'type', 'place'].includes(key)),
             ),
           );
-          this.draft = { ...this.input(fresh), ...intended };
+          this.form.reset({ ...this.input(fresh), ...intended });
           this.saved.set(false);
           this.editing.set(true);
-          if (!this.modal()?.nativeElement.open) this.modal()?.nativeElement.showModal();
           this.modalMessage.set(
             'Situação vigente consultada. Revise os dados atuais antes de salvar.',
           );
@@ -635,10 +664,8 @@ export class EventsComponent {
     this.deleteOpener =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     this.removing.set(event);
-    this.confirmation()?.nativeElement.showModal();
   }
   closeConfirmation(restore = true) {
-    this.confirmation()?.nativeElement.close();
     this.removing.set(null);
     if (restore) this.returnFocus(this.deleteOpener);
     this.deleteOpener = null;
@@ -690,7 +717,6 @@ export class EventsComponent {
       this.detail.set(null);
       this.identity.set('');
       this.ownCreator.set(null);
-      this.closeActions();
       this.pending = null;
       this.replaying.set(false);
       this.blocked.set(false);

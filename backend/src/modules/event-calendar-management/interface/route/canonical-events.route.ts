@@ -1,3 +1,4 @@
+import { ErrorKindEnum } from '@/modules/@shared/enums/enums';
 import { randomUUID } from 'crypto';
 import {
   HttpServer,
@@ -6,7 +7,8 @@ import {
 } from '@/modules/@shared/infraestructure/http/http.interface';
 import { AppError } from '@/modules/@shared/errors/errors';
 import { mapErrorToHttp } from '@/modules/@shared/infraestructure/http/error.mapper';
-import { EventHttpError, EventsService } from '../../application/services/events.service';
+import type { EventFacade } from '../../application/public';
+import { EventError } from '../../domain/errors/event.error';
 type Request = HttpRequest<
   Record<string, string>,
   Record<string, unknown>,
@@ -16,7 +18,7 @@ type Request = HttpRequest<
 export class CanonicalEventsRoute {
   constructor(
     private readonly server: HttpServer,
-    private readonly events: EventsService
+    private readonly events: EventFacade
   ) {}
   routes() {
     const handle =
@@ -31,7 +33,11 @@ export class CanonicalEventsRoute {
         try {
           const auth = r.headers.authorization;
           if (!auth?.startsWith('Bearer '))
-            throw new EventHttpError(401, 'UNAUTHORIZED', 'Sessão inválida.');
+            throw new EventError(
+              ErrorKindEnum.UNAUTHORIZED,
+              'UNAUTHORIZED',
+              'Sessão inválida.'
+            );
           const result = await work(r, auth.slice(7));
           return {
             statusCode: status,
@@ -40,14 +46,13 @@ export class CanonicalEventsRoute {
           };
         } catch (e) {
           const mapped = e instanceof AppError ? mapErrorToHttp(e) : undefined;
-          const known = e instanceof EventHttpError;
           return {
-            statusCode: mapped?.statusCode ?? (known ? e.status : 500),
+            statusCode: mapped?.statusCode ?? 500,
             headers,
             body: {
               error: {
-                code: mapped?.body.code ?? (known ? e.code : 'INTERNAL_ERROR'),
-                message: mapped?.body.message ?? (known ? e.message : 'Erro interno.'),
+                code: mapped?.body.code ?? 'INTERNAL_ERROR',
+                message: mapped?.body.message ?? 'Erro interno.',
                 requestId,
               },
             },
@@ -79,8 +84,8 @@ export class CanonicalEventsRoute {
           r.headers['content-type']?.split(';')[0].trim() !==
           'application/merge-patch+json'
         )
-          throw new EventHttpError(
-            400,
+          throw new EventError(
+            ErrorKindEnum.BAD_REQUEST,
             'BAD_REQUEST',
             'Use application/merge-patch+json.'
           );
@@ -109,7 +114,11 @@ export class CanonicalEventsRoute {
             !Number.isInteger(offset) ||
             offset < 0
           )
-            throw new EventHttpError(400, 'BAD_REQUEST', 'Paginação inválida.');
+            throw new EventError(
+              ErrorKindEnum.BAD_REQUEST,
+              'BAD_REQUEST',
+              'Paginação inválida.'
+            );
           let cursor: string | null = null;
           const rows: unknown[] = [];
           do {
@@ -192,7 +201,11 @@ export class CanonicalEventsRoute {
       typeof value !== 'object' ||
       typeof (value as Record<string, unknown>).id !== 'string'
     )
-      throw new EventHttpError(400, 'BAD_REQUEST', 'Identificador inválido.');
+      throw new EventError(
+        ErrorKindEnum.BAD_REQUEST,
+        'BAD_REQUEST',
+        'Identificador inválido.'
+      );
     return (value as Record<string, unknown>).id as string;
   }
   private legacyInput(value: unknown) {
@@ -216,13 +229,13 @@ export class CanonicalEventsRoute {
           ].includes(k)
       )
     )
-      throw new EventHttpError(400, 'BAD_REQUEST', 'Pedido inválido.');
+      throw new EventError(ErrorKindEnum.BAD_REQUEST, 'BAD_REQUEST', 'Pedido inválido.');
     if (
       body.creator !== undefined &&
       body.creatorId !== undefined &&
       body.creator !== body.creatorId
     )
-      throw new EventHttpError(400, 'BAD_REQUEST', 'Criador inválido.');
+      throw new EventError(ErrorKindEnum.BAD_REQUEST, 'BAD_REQUEST', 'Criador inválido.');
     const result: Record<string, unknown> = {};
     for (const [old, key] of [
       ['name', 'name'],
