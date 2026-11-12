@@ -4,9 +4,10 @@ import type { createApplication as Factory } from '@/main/app';
 import type { AcademicViewRow } from '@/modules/academic-view/application/academic-view.service';
 process.env.JWT_SECRET = 'academic-view-test-secret';
 process.env.ENVIRONMENT = 'development';
-const { createApplication } = require('@/main/app') as {
-  createApplication: typeof Factory;
-};
+let createApplication: typeof Factory;
+beforeAll(async () => {
+  ({ createApplication } = await import('@/main/app'));
+});
 const password = 'Password123!';
 const person = {
   name: { firstName: 'Ana', lastName: 'Martins' },
