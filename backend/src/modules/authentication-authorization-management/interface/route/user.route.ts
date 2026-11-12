@@ -13,7 +13,7 @@ import {
   LoginAuthUserInputDto,
   UpdateAuthUserInputDto,
 } from '../../application/dto/user-usecase.dto';
-import { createRequestMiddleware } from '@/modules/@shared/application/middleware/request.middleware';
+import { createRequestMiddleware } from '@/modules/@shared/interface/middleware/request.middleware';
 import {
   FunctionCalledEnum,
   HttpStatus,

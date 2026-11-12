@@ -4,7 +4,7 @@ import supertest from 'supertest';
 import { ExpressAdapter } from '@/modules/@shared/infraestructure/http/express.adapter';
 import AuthUserRoute from '../../interface/route/user.route';
 import AuthUserController from '../../interface/controller/user.controller';
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import { RoleUsers } from '@/modules/@shared/type/sharedTypes';
 
 describe('AuthUserRoute with ExpressAdapter', () => {
