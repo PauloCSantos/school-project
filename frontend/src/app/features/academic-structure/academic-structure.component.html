@@ -23,9 +23,9 @@
   @if (pending() && !open()) {
     <app-state-banner
       state="unknown"
-      message="Existe uma operação pendente de confirmação."
-      [recoveryLabel]="model.canResumePending() ? 'Retomar operação' : ''"
-      (recoveryRequested)="resume()"
+      [message]="model.pendingReceiptLookup() ? message() : 'Existe uma operação pendente de confirmação.'"
+      [recoveryLabel]="model.pendingReceiptLookup() ? 'Consultar recibo' : model.canResumePending() ? 'Retomar operação' : ''"
+      (recoveryRequested)="model.pendingReceiptLookup() ? check() : resume()"
     />
   }
   @if (message() && !open() && !pending()) {
@@ -847,7 +847,9 @@
       @if (
         pending() && (state() === 'unknown' || state() === 'conflict' || state() === 'verified')
       ) {
-        <button (click)="check()">Consultar situação vigente</button>
+        <button (click)="check()">
+          {{ model.pendingReceiptLookup() ? 'Consultar recibo' : 'Consultar situação vigente' }}
+        </button>
         @if (model.canStopTracking()) {
           <button type="button" (click)="model.stopTracking()">Encerrar acompanhamento</button>
         }

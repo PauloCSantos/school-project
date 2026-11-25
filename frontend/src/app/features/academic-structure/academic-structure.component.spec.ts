@@ -1,7 +1,12 @@
 import { TestBed, ComponentFixture } from '@angular/core/testing';
 import { signal } from '@angular/core';
-import { of, Subject as Stream, throwError } from 'rxjs';
-import { HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { map, of, Subject as Stream, throwError } from 'rxjs';
+import {
+  HttpErrorResponse,
+  HttpResponse,
+  provideHttpClient,
+  withInterceptors,
+} from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { routes } from '../../app.routes';
@@ -62,6 +67,7 @@ describe('FEAT-004 academic interface', () => {
       'patch',
       'deactivate',
       'relation',
+      'prepareCurriculumWrite',
     ]);
     api.all.and.callFake(<T extends RecordData>(kind: Kind) =>
       of((kind === 'subjects' ? [subject, historical] : [curriculum]) as T[]),
@@ -71,6 +77,16 @@ describe('FEAT-004 academic interface', () => {
     api.patch.and.returnValue(of(envelope({ ...subject, name: 'Novo', version: 2 })));
     api.deactivate.and.returnValue(of(undefined));
     api.relation.and.returnValue(of(undefined));
+    api.prepareCurriculumWrite.and.callFake((id, version, action) => {
+      if (action.method === 'PATCH') throw new Error('Unexpected curriculum patch in this suite');
+      const response = action.subjectId
+        ? api.relation(id, action.subjectId, action.method === 'PUT', version)
+        : api.deactivate('curricula', id, version);
+      return {
+        command: { key: 'test-command', method: action.method, path: '/api/v1/curricula/' + id },
+        response: response.pipe(map(() => new HttpResponse<Envelope<Curriculum>>({ status: 204 }))),
+      };
+    });
     await TestBed.configureTestingModule({
       imports: [AcademicStructureComponent],
       providers: [
@@ -280,6 +296,12 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
     id: '33333333-3333-4333-8333-333333333333',
     subjectIds: [inactive.id],
   };
+  const linkedCourse = {
+    ...course,
+    academicStructureId: '55555555-5555-4555-8555-555555555555',
+  } satisfies Curriculum;
+  const receiptId = '66666666-6666-4666-8666-666666666666';
+  const receiptPath = '/api/v1/operation-receipts';
   let http: HttpTestingController, auth: AuthService;
   beforeEach(async () => {
     await TestBed.configureTestingModule({
@@ -351,6 +373,210 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
     await pending;
     await stable(f);
   }
+
+  function curriculumReceipt(operationId: string, result: Curriculum, subjectId?: string) {
+    return {
+      data: {
+        receiptId,
+        operationId,
+        state: 'committed',
+        committedAt: '2026-11-25T10:00:00Z',
+        expiresAt: '2026-11-26T10:00:00Z',
+        resourceIds: subjectId ? [result.id, subjectId] : [result.id],
+        result,
+      },
+      meta: { version: 1 },
+    };
+  }
+
+  it('AC-R12-002 REGRESSION: a lost linked PATCH keeps receipt lookup after discarding the editor', async () => {
+    const f = await load([active, inactive], [linkedCourse]);
+    const c = f.componentInstance;
+    await begin(f, 'curricula', 'edit', linkedCourse);
+    c.curriculumForm.controls.name.setValue('Nome editado');
+    const submitting = c.submit();
+    const path = '/api/v1/curricula/' + linkedCourse.id;
+    const write = http.expectOne({ method: 'PATCH', url: origin + path });
+    const key = write.request.headers.get('Idempotency-Key');
+    expect(key).toBeTruthy();
+    expect(write.request.headers.get('If-Match')).toBe('"1"');
+    expect(write.request.headers.get('Content-Type')).toBe('application/merge-patch+json');
+    expect(write.request.body).toEqual({ name: 'Nome editado' });
+    write.error(new ProgressEvent('error'));
+    await submitting;
+    await stable(f);
+
+    const editor = f.nativeElement.querySelector('#academic-editor') as HTMLDialogElement;
+    expect(button(editor, 'Consultar recibo')).toBeDefined();
+    editor.dispatchEvent(new Event('cancel', { cancelable: true }));
+    button(editor, 'Descartar edição').click();
+    await stable(f);
+    expect(c.open()).toBeFalse();
+    expect(c.curriculumForm.controls.name.value).toBe('');
+    expect(button(f.nativeElement, 'Consultar recibo')).toBeDefined();
+
+    const published = { ...linkedCourse, name: 'Nome editado', version: 2 };
+    for (const [status, code] of [
+      [409, 'OPERATION_PENDING'],
+      [404, 'RECEIPT_UNAVAILABLE'],
+      [200, 'wrong operation'],
+      [200, 'updateCurriculum'],
+    ] as const) {
+      const checking = c.check();
+      const lookup = http.expectOne((request) => request.url === origin + receiptPath);
+      expect(lookup.request.method).toBe('GET');
+      expect(lookup.request.headers.get('Idempotency-Key')).toBe(key);
+      expect(lookup.request.params.get('method')).toBe('PATCH');
+      expect(lookup.request.params.get('path')).toBe(path);
+      expect(lookup.request.body).toBeNull();
+      if (status === 200) lookup.flush(curriculumReceipt(code, published));
+      else lookup.flush(error(status, code), { status, statusText: 'Not confirmed' });
+      await stable(f);
+      http.expectNone((request) => request.method !== 'GET');
+      if (code === 'updateCurriculum') flushLists([active, inactive], [published]);
+      await checking;
+      await stable(f);
+      expect(c.state()).toBe(code === 'updateCurriculum' ? 'success' : 'unknown');
+    }
+    expect(c.pending()).toBeNull();
+    expect(c.open()).toBeFalse();
+    expect(c.curricula()).toEqual([published]);
+  });
+
+  it('AC-R12-002: linked PATCH waits for explicit conflict review and keeps confirmed refusals editable', async () => {
+    const f = await load([active, inactive], [linkedCourse]);
+    const c = f.componentInstance;
+    await begin(f, 'curricula', 'edit', linkedCourse);
+    c.curriculumForm.controls.name.setValue('Nome concorrente');
+    const path = origin + '/api/v1/curricula/' + linkedCourse.id;
+    const submitting = c.submit();
+    const first = http.expectOne({ method: 'PATCH', url: path });
+    first.flush(error(409, 'VERSION_CONFLICT'), { status: 409, statusText: 'Conflict' });
+    await submitting;
+    expect(c.state()).toBe('conflict');
+    expect(c.model.pendingReceiptLookup()).toBeFalse();
+
+    const current = { ...linkedCourse, name: 'Nome concorrente', yearsToComplete: 3, version: 4 };
+    const checking = c.check();
+    http.expectOne({ method: 'GET', url: path }).flush(envelope(current));
+    await stable(f);
+    flushLists([active, inactive], [current]);
+    await checking;
+    expect(c.state()).toBe('verified');
+    http.expectNone((request) => request.method !== 'GET');
+    c.review();
+    expect(c.curriculumForm.controls.name.value).toBe('Nome concorrente');
+    expect(c.curriculumForm.controls.yearsToComplete.value).toBe(3);
+    expect(c.state()).toBe('ready');
+    await stable(f);
+    expect(
+      button(f.nativeElement.querySelector('#academic-editor'), 'Salvar alterações').disabled,
+    ).toBeFalse();
+    http.expectNone((request) => request.method !== 'GET');
+
+    c.curriculumForm.controls.name.setValue('Novo nome local');
+    const retry = c.submit();
+    const write = http.expectOne({ method: 'PATCH', url: path });
+    expect(write.request.headers.get('If-Match')).toBe('"4"');
+    expect(write.request.headers.get('Idempotency-Key'))
+      .not.toBe(first.request.headers.get('Idempotency-Key'));
+    expect(write.request.body).toEqual({ name: 'Novo nome local' });
+    write.flush(error(409, 'OFFERING_CONCLUDED'), { status: 409, statusText: 'Conflict' });
+    await retry;
+    expect(c.state()).toBe('ready');
+    expect(c.pending()).toBeNull();
+    expect(c.open()).toBeTrue();
+    expect(c.curriculumForm.controls.name.value).toBe('Novo nome local');
+  });
+
+  it('REGRESSION: PATCH that discovers a concurrent curriculum mapping needs a matching receipt', async () => {
+    const f = await load();
+    const c = f.componentInstance;
+    await begin(f, 'curricula', 'edit', course);
+    const published = { ...linkedCourse, name: 'Mapeado durante a edição', version: 2 };
+    c.curriculumForm.controls.name.setValue(published.name);
+    const submitting = c.submit();
+    const write = http.expectOne({ method: 'PATCH', url: origin + '/api/v1/curricula/' + course.id });
+    write.flush(envelope(published), { headers: { ETag: '"2"' } });
+    await submitting;
+    expect(c.state()).toBe('unknown');
+    expect(c.model.pendingReceiptLookup()).toBeTrue();
+
+    const checking = c.check();
+    const lookup = http.expectOne((request) => request.url === origin + receiptPath);
+    expect(lookup.request.headers.get('Idempotency-Key'))
+      .toBe(write.request.headers.get('Idempotency-Key'));
+    lookup.flush(curriculumReceipt('updateCurriculum', published));
+    await stable(f);
+    flushLists([active, inactive], [published]);
+    await checking;
+    expect(c.state()).toBe('success');
+  });
+
+  for (const operation of [
+    { mode: 'relations', method: 'PUT', subjectId: active.id, operationId: 'addSubjectToCurriculum' },
+    { mode: 'relations', method: 'DELETE', subjectId: inactive.id, operationId: 'removeSubjectFromCurriculum' },
+    { mode: 'deactivate', method: 'DELETE', subjectId: undefined, operationId: 'deactivateCurriculum' },
+  ] as const) {
+    it('AC-R12-002: a linked 204 resolves through its receipt for ' + operation.operationId, async () => {
+      const original = operation.mode === 'relations'
+        ? { ...linkedCourse, subjectIds: [active.id] }
+        : linkedCourse;
+      const f = await load([active, inactive], [original]);
+      const c = f.componentInstance;
+      await begin(f, 'curricula', operation.mode, original);
+      const writing = operation.subjectId
+        ? c.relation(operation.subjectId, operation.method === 'PUT')
+        : c.deactivate();
+      const path = '/api/v1/curricula/' + linkedCourse.id;
+      const target = operation.subjectId ? path + '/subjects/' + operation.subjectId : path;
+      const write = http.expectOne({ method: operation.method, url: origin + target });
+      expect(write.request.headers.get('If-Match')).toBe('"1"');
+      expect(write.request.headers.get('Idempotency-Key')).toBeTruthy();
+      expect(write.request.body).toEqual(operation.method === 'PUT' ? {} : null);
+      write.flush(null, {
+        status: 204,
+        statusText: 'No Content',
+        headers: { 'Operation-Receipt': receiptPath + '/' + receiptId },
+      });
+      await stable(f);
+      http.expectNone({ method: 'GET', url: origin + path });
+      const published: Curriculum = operation.mode === 'deactivate'
+        ? { ...original, state: 'inactive', version: 2 }
+        : original;
+      http
+        .expectOne({ method: 'GET', url: origin + receiptPath + '/' + receiptId })
+        .flush(curriculumReceipt(operation.operationId, published, operation.subjectId));
+      await stable(f);
+      flushLists([active, inactive], [published]);
+      await writing;
+      expect(c.state()).toBe('success');
+      expect(c.pending()).toBeNull();
+      expect(c.curricula()).toEqual([published]);
+      http.expectNone((request) => request.method !== 'GET');
+    });
+  }
+
+  it('AC-R12-004: a material relation rejection leaves the linked curriculum editor open', async () => {
+    const f = await load([active, inactive], [linkedCourse]);
+    const c = f.componentInstance;
+    await begin(f, 'curricula', 'relations', linkedCourse);
+    c.model.relationControl.setValue(active.id);
+    const saving = c.relation(active.id, true);
+    const target = origin + '/api/v1/curricula/' + linkedCourse.id + '/subjects/' + active.id;
+    http.expectOne({ method: 'PUT', url: target }).flush(error(422, 'ACADEMIC_MAPPING_REQUIRED'), {
+      status: 422,
+      statusText: 'Unprocessable Entity',
+    });
+    await saving;
+    expect(c.state()).toBe('ready');
+    expect(c.pending()).toBeNull();
+    expect(c.open()).toBeTrue();
+    expect(c.model.relationControl.value).toBe(active.id);
+    expect(c.relations()).toEqual([inactive.id]);
+    http.expectNone((request) => request.method !== 'PUT');
+  });
+
   it('AC-FR-006-01 listing-actions: several actions use one disclosure, one uses a neutral button, read-only roles have none', async () => {
     const f = await load();
     const rows: HTMLElement[] = [...f.nativeElement.querySelectorAll('.item')];
@@ -953,6 +1179,41 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
     await stable(f);
   }
 
+  it('REGRESSION: confirmed linked PATCH refreshes the open catalog and selected offering version', async () => {
+    const f = await load([active, inactive], [linkedCourse]);
+    const c = f.componentInstance;
+    const offered: ReadyCurriculum = {
+      ...option,
+      structureId: linkedCourse.academicStructureId,
+    };
+    await openCatalog(f, [activeOffer], [offered]);
+    const lessonsPath = 'academic/offerings/' + activeOffer.id + '/lessons';
+    const selecting = c.model.selectOffering(activeOffer);
+    apiRequest('GET', lessonsPath).flush({ data: [], page: { next: null } });
+    await selecting;
+    await begin(f, 'curricula', 'edit', linkedCourse);
+    const updated = { ...linkedCourse, name: 'Currículo atualizado', version: 2 };
+    c.curriculumForm.controls.name.setValue(updated.name);
+    const save = c.submit();
+    const write = apiRequest('PATCH', 'curricula/' + linkedCourse.id);
+    write.flush(envelope(updated), {
+      headers: { ETag: '"2"', 'Operation-Receipt': receiptPath + '/' + receiptId },
+    });
+    await stable(f);
+    expect(c.state()).toBe('success');
+    expect(c.pending()).toBeNull();
+    flushLists([active, inactive], [updated]);
+    await stable(f);
+    const refreshed = { ...activeOffer, version: activeOffer.version + 1 };
+    flushCatalog([shift], [refreshed], [{ ...offered, name: updated.name }]);
+    await stable(f);
+    apiRequest('GET', lessonsPath).flush({ data: [], page: { next: null } });
+    await save;
+    expect(c.model.offering()).toEqual(refreshed);
+    expect(c.model.readyCurricula()[0].name).toBe(updated.name);
+    http.expectNone((request) => request.method !== 'GET');
+  });
+
   it('AC-R12-004: shows ten explicit periods, saves partial and excludes it from offering options', async () => {
     const listed = { ...course, yearsToComplete: 4, subjectIds: [] };
     const longer = { ...listed, yearsToComplete: 5 };
@@ -1211,6 +1472,7 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
     expect(model.lessonId.value).toBe(lesson.lessonId);
     expect(model.confirmSchedule.value).toBeTrue();
     expect(model.offering()?.id).toBe(activeOffer.id);
+    expect(model.catalogState()).toBe('conflict');
     http.expectNone((r) => r.method === 'POST');
   });
 
@@ -1430,6 +1692,39 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
     await save;
     expect(model.offerings()).toEqual([activeOffer, created]);
     expect(model.catalogHasDraft()).toBeFalse();
+  });
+
+  it('AC-R12-002 REGRESSION: a confirmed duplicate offering keeps the draft editable', async () => {
+    const f = await load();
+    await openCatalog(f, [activeOffer], [option]);
+    button(f.nativeElement, 'Criar realização').click();
+    const model = f.componentInstance.model;
+    const draft = {
+      curriculumId: option.curriculumId,
+      ordinal: activeOffer.ordinal,
+      year: activeOffer.calendar.year,
+      calendarPeriod: activeOffer.calendar.calendarPeriod,
+      cohort: activeOffer.cohort,
+      startsOn: activeOffer.startsOn,
+      endsOn: activeOffer.endsOn,
+    };
+    model.offeringForm.setValue(draft);
+
+    const save = model.saveCatalog();
+    apiRequest('POST', 'academic/offerings').flush(error(409, 'OFFERING_EXISTS'), {
+      status: 409,
+      statusText: 'Conflict',
+    });
+    await save;
+    await stable(f);
+
+    const dialog: HTMLElement = f.nativeElement.querySelector('#academic-catalog-editor');
+    expect(model.catalogPending()).toBeNull();
+    expect(model.offeringForm.getRawValue()).toEqual(draft);
+    expect(dialog.textContent).toContain('Recusa sintética');
+    expect(button(dialog, 'Salvar')).toBeDefined();
+    expect(button(dialog, 'Consultar dados vigentes')).toBeUndefined();
+    http.expectNone(() => true);
   });
 
   it('AC-R12-005: teacher reads only scoped offerings and never issues configuration requests', async () => {

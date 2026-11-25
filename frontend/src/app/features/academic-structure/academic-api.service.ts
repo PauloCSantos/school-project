@@ -2,9 +2,14 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { EMPTY, expand, reduce } from 'rxjs';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
-import { AcademicOperationReceipts } from '../../core/services/academic-operation-receipts.service';
+import {
+  AcademicCommand,
+  AcademicOperationReceipts,
+} from '../../core/services/academic-operation-receipts.service';
 import {
   Kind,
+  Curriculum,
+  CurriculumPatch,
   RecordData,
   Write,
   Patch,
@@ -36,6 +41,11 @@ export type {
   Envelope,
   Page,
 } from './academic.models';
+type CurriculumWriteCommand =
+  | { method: 'PATCH'; body: CurriculumPatch }
+  | { method: 'PUT'; subjectId: string }
+  | { method: 'DELETE'; subjectId?: string };
+
 @Injectable({ providedIn: 'root' })
 export class AcademicApi {
   private readonly http = inject(HttpClient);
@@ -75,9 +85,32 @@ export class AcademicApi {
     });
   }
   relation(curriculum: string, subject: string, add: boolean, version: number) {
-    const url = this.base + 'curricula/' + curriculum + '/subjects/' + subject;
+    const path = this.curriculumSubjectPath('curricula/' + encodeURIComponent(curriculum), subject);
+    const url = this.base + path;
     const options = { headers: { 'If-Match': '"' + version + '"' } };
     return add ? this.http.put<void>(url, {}, options) : this.http.delete<void>(url, options);
+  }
+
+  prepareCurriculumWrite(curriculumId: string, version: number, action: CurriculumWriteCommand) {
+    const path = 'curricula/' + encodeURIComponent(curriculumId);
+    switch (action.method) {
+      case 'PATCH':
+        return this.prepare<Curriculum>('PATCH', path, action.body, version);
+      case 'PUT':
+        return this.prepare<Curriculum>(
+          'PUT',
+          this.curriculumSubjectPath(path, action.subjectId),
+          {},
+          version,
+        );
+      case 'DELETE':
+        return this.prepare<Curriculum>(
+          'DELETE',
+          action.subjectId ? this.curriculumSubjectPath(path, action.subjectId) : path,
+          undefined,
+          version,
+        );
+    }
   }
 
   shifts() {
@@ -130,9 +163,13 @@ export class AcademicApi {
     return this.prepare<Offering>('PUT', path, body, offering.version);
   }
 
-  private prepare<T>(method: 'POST' | 'PUT', path: string, body: unknown, version?: number) {
+  private prepare<T>(method: AcademicCommand['method'], path: string, body: unknown, version?: number) {
     const command = this.receipts.command(method, path);
     return { command, response: this.receipts.send<Envelope<T>>(command, body, version) };
+  }
+
+  private curriculumSubjectPath(curriculumPath: string, subjectId: string) {
+    return curriculumPath + '/subjects/' + encodeURIComponent(subjectId);
   }
 
   private structurePath(curriculumId: string) {
