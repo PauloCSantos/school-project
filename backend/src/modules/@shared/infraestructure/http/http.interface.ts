@@ -6,6 +6,7 @@ export interface HttpRequest<P = any, Q = any, B = any, H = any> {
   body: B;
   headers: H;
   tokenData?: TokenData;
+  readonly jsonNumberLexemes?: ReadonlyMap<string, string>;
 }
 
 export interface HttpResponseData {
@@ -33,7 +34,8 @@ export interface HttpServer {
   get(
     path: string,
     handler: (req: HttpRequest<any, any, any, any>) => Promise<HttpResponseData>,
-    middlewares: HttpMiddleware<any, any, any, any>[]
+    middlewares: HttpMiddleware<any, any, any, any>[],
+    options?: { transaction: 'read' }
   ): void;
   post(
     path: string,

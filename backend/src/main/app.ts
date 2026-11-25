@@ -1,3 +1,5 @@
+import { AcademicStructureOperations } from '@/modules/subject-curriculum-management/application/services/academic-structure-operations';
+import type { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { LegacyIndividualRecordsRoute } from '@/modules/evaluation-note-attendance-management/interface/route/legacy-individual-records.route';
 import initializeEvaluation from './setups/evaluation-note-attendance-management/evaluation.setup';
 import { LegacyEvaluationCommands } from '@/modules/evaluation-note-attendance-management/application/services/legacy-evaluation.commands';
@@ -17,10 +19,16 @@ import {
 import { MemorySessionRepository } from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/session.repository';
 import { ExistingPeopleIdentityFacade } from '@/modules/user-management/application/public';
 import { MemoryUnitOfWork } from '@/modules/@shared/infraestructure/memory/memory-unit-of-work';
+import { AcademicOperationReceipts } from '@/modules/@shared/application/operation-receipts';
+import { AcademicOperationReceiptsRoute } from '@/modules/@shared/infraestructure/http/operation-receipts.route';
+import { MemoryAcademicReceiptRepository } from '@/modules/@shared/infraestructure/memory/operation-receipts.repository';
 import { allowedSessionOrigins } from './config/http';
 import initializeAcademicView from './setups/academic-view/academic-view.setup';
 import MemoryNoteRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/note.repository';
 import MemoryAttendanceRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/attendance.repository';
+import { AcademicPolicyService } from '@/modules/evaluation-note-attendance-management/application/services/academic-policy.service';
+import { AcademicPolicyRoute } from '@/modules/evaluation-note-attendance-management/interface/route/academic-policy.route';
+import { MemoryAcademicPolicyRepository } from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/academic-policy.repository';
 import { AcademicRecordsService } from '@/modules/evaluation-note-attendance-management/application/services/academic-records.service';
 import { AcademicRecordsRoute } from '@/modules/evaluation-note-attendance-management/interface/route/academic-records.route';
 import MemoryLessonRepository from '@/modules/schedule-lesson-management/infrastructure/repositories/memory-repository/lesson.repository';
@@ -30,7 +38,10 @@ import { LessonStructureFacade } from '@/modules/schedule-lesson-management/appl
 import { CanonicalLessonService } from '@/modules/schedule-lesson-management/application/usecases/lesson/canonical.service';
 import UpdateLesson from '@/modules/schedule-lesson-management/application/usecases/lesson/update.usecase';
 import { EvaluationTransferFacade } from '@/modules/evaluation-note-attendance-management/application/services/evaluation-transfer.facade';
-import initializeAcademic from './setups/subject-curriculum-management/academic.setup';
+import initializeAcademic, {
+  initializeR12Academic,
+} from './setups/subject-curriculum-management/academic.setup';
+import { MemoryAcademicStateRepository } from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/academic-state.repository';
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import { PeopleService } from '@/modules/user-management/application/services/people.service';
 import { PeopleRoute } from '@/modules/user-management/interface/route/people.route';
@@ -112,6 +123,26 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     new MemoryPeopleReferencesRepository(database),
     unitOfWork
   );
+  const activePersonId = (context: TokenData) => peopleReferences.activePersonId(context);
+  const academicOperationReceipts = new AcademicOperationReceipts(
+    new MemoryAcademicReceiptRepository(database),
+    unitOfWork,
+    activePersonId,
+    options.clock
+  );
+  new AcademicOperationReceiptsRoute(expressHttp, academicOperationReceipts, bearer =>
+    tokenService.validateToken(bearer)
+  ).routes();
+  const academicPolicies = new AcademicPolicyService(
+    unitOfWork,
+    new MemoryAcademicPolicyRepository(database),
+    academicOperationReceipts,
+    activePersonId,
+    options.clock
+  );
+  new AcademicPolicyRoute(expressHttp, academicPolicies, bearer =>
+    tokenService.validateToken(bearer)
+  ).routes();
   const resourceAuthorization = new ContextualAuthorizationService(peopleReferences);
   policiesService.configureResources(resourceAuthorization);
   for (const [module, gateway] of Object.entries({
@@ -217,20 +248,25 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     isProd,
     database
   );
+  const academicState = new MemoryAcademicStateRepository(database);
   const curricula = initializeCurriculum(
     expressHttp,
     tokenService,
     policiesService,
     isProd,
-    database
+    database,
+    academicState
   );
+  const operations = new AcademicStructureOperations(academicOperationReceipts, activePersonId);
   const academicStructure = initializeAcademic(
     expressHttp,
     tokenService,
     policiesService,
     database,
     subjects,
-    curricula
+    curricula,
+    academicState,
+    operations
   );
   const lessonRepository = new MemoryLessonRepository(undefined, database);
   const evaluationRepository = new MemoryEvaluationRepository(undefined, database);
@@ -312,6 +348,18 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     new LegacyEvaluationCommands(records, evaluationRepository, unitOfWork)
   );
   const academicRoutine = new AcademicRoutineService(records, evaluationTransfer);
+  initializeR12Academic(
+    expressHttp,
+    tokenService,
+    database,
+    { subjects, curricula, state: academicState },
+    {
+      operations,
+      policies: academicPolicies,
+      lessons: lessonStructure,
+      routine: academicRoutine,
+    }
+  );
   new AcademicRecordsRoute(expressHttp, tokenService, records, database).routes();
   new LegacyIndividualRecordsRoute(
     expressHttp,
@@ -366,6 +414,7 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     eventRepository,
     evaluationRepository,
     academicRoutine,
+    academicOperationReceipts,
   };
 }
 

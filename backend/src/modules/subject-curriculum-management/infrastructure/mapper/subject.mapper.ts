@@ -29,6 +29,7 @@ export class SubjectMapper {
       name: input.name,
       description: input.description,
       state: input.state,
+      ...(input.gradeCeiling === undefined ? {} : { gradeCeiling: input.gradeCeiling }),
     };
   }
 
@@ -64,6 +65,7 @@ export class SubjectMapper {
       name: input.name,
       description: input.description,
       state: toStateType(input.state),
+      gradeCeiling: input.gradeCeiling,
     });
   }
 

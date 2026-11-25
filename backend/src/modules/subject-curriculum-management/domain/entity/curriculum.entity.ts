@@ -74,6 +74,12 @@ export default class Curriculum {
     this._yearsToComplete = input;
   }
 
+  setCompositionSubjectIds(subjectIds: string[]): void {
+    if (!this.validateSubjects(subjectIds))
+      throw new ValidationError('Subject IDs do not match pattern');
+    this._subjectsList = [...subjectIds];
+  }
+
   addSubject(input: string): void {
     if (!validId(input)) throw new ValidationError('This subject id is invalid');
     if (this.findIndex(input) === -1) {

@@ -1,3 +1,4 @@
+import type { AcademicStateGateway } from '@/modules/subject-curriculum-management/application/gateway/academic-state.gateway';
 import MemorySubjectRepository from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/subject.repository';
 import { MemoryAcademicHistory } from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/academic-history.repository';
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
@@ -23,7 +24,8 @@ export default function initializeCurriculum(
   tokenService: TokenService,
   policiesService: PoliciesService,
   _isProd: boolean,
-  database?: MemoryDatabase
+  database?: MemoryDatabase,
+  structure?: AcademicStateGateway
 ): MemoryCurriculumRepository {
   const sharedDatabase = database ?? new MemoryDatabase();
   const curriculumRepository = new MemoryCurriculumRepository(undefined, sharedDatabase);
@@ -43,20 +45,34 @@ export default function initializeCurriculum(
   const updateCurriculumUsecase = new UpdateCurriculum(
     curriculumRepository,
     policiesService,
-    subjects
+    subjects,
+    undefined,
+    undefined,
+    structure
   );
   const deleteCurriculumUsecase = new DeleteCurriculum(
     curriculumRepository,
     policiesService,
-    subjects
+    subjects,
+    undefined,
+    undefined,
+    structure
   );
-  const addSubjects = new AddSubjects(curriculumRepository, policiesService, subjects);
+  const addSubjects = new AddSubjects(
+    curriculumRepository,
+    policiesService,
+    subjects,
+    undefined,
+    undefined,
+    structure
+  );
   const removeSubjects = new RemoveSubjects(
     curriculumRepository,
     policiesService,
     subjects,
     new MemoryAcademicHistory(sharedDatabase),
-    (organization, id) => curriculumRepository.version(organization, id)
+    (organization, id) => curriculumRepository.version(organization, id),
+    structure
   );
 
   const curriculumController = new CurriculumController(

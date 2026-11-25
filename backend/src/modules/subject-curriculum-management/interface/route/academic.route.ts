@@ -7,7 +7,11 @@ import {
 } from '@/modules/@shared/infraestructure/http/http.interface';
 import { mapErrorToHttp } from '@/modules/@shared/infraestructure/http/error.mapper';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import { AcademicSessions, AcademicStructureFacade } from '../../application/public';
+import {
+  AcademicEnvelope,
+  AcademicSessions,
+  AcademicStructureFacade,
+} from '../../application/public';
 import { AcademicError } from '../../application/services/academic.service';
 
 type Request = HttpRequest<
@@ -31,7 +35,8 @@ export class AcademicRoute {
           statusCode: 200,
           body: await this.academic.list(t, kind, r.query),
         })),
-        []
+        [],
+        { transaction: 'read' }
       );
       this.server.post(
         path,
@@ -48,7 +53,8 @@ export class AcademicRoute {
         this.safe(async (r, t) =>
           this.response(await this.academic.get(t, kind, r.params.id))
         ),
-        []
+        [],
+        { transaction: 'read' }
       );
       this.server.patch(
         path + '/:id',
@@ -63,7 +69,14 @@ export class AcademicRoute {
               'Use application/merge-patch+json.'
             );
           return this.response(
-            await this.academic.patch(t, kind, r.params.id, r.body, r.headers['if-match'])
+            await this.academic.patch(
+              t,
+              kind,
+              r.params.id,
+              r.body,
+              r.headers['if-match'],
+              r.headers['idempotency-key']
+            )
           );
         }),
         []
@@ -71,8 +84,14 @@ export class AcademicRoute {
       this.server.delete(
         path + '/:id',
         this.safe(async (r, t) => {
-          await this.academic.deactivate(t, kind, r.params.id, r.headers['if-match']);
-          return { statusCode: 204, body: undefined };
+          const result = await this.academic.deactivate(
+            t,
+            kind,
+            r.params.id,
+            r.headers['if-match'],
+            r.headers['idempotency-key']
+          );
+          return this.noContent(result?.receiptId);
         }),
         []
       );
@@ -82,24 +101,37 @@ export class AcademicRoute {
       this.server[method](
         relationship,
         this.safe(async (r, t) => {
-          await this.academic.associate(
+          const result = await this.academic.associate(
             t,
             r.params.curriculumId,
             r.params.subjectId,
             r.headers['if-match'],
-            method === 'delete'
+            method === 'delete',
+            r.headers['idempotency-key']
           );
-          return { statusCode: 204, body: undefined };
+          return this.noContent(result?.receiptId);
         }),
         []
       );
     }
   }
   private response(
-    body: { meta: { version: number } },
+    { receiptId, ...body }: AcademicEnvelope & { receiptId?: string },
     statusCode = 200
   ): HttpResponseData {
-    return { statusCode, body, headers: { ETag: '"' + body.meta.version + '"' } };
+    return {
+      statusCode,
+      body,
+      headers: { ETag: '"' + body.meta.version + '"', ...this.receiptHeader(receiptId) },
+    };
+  }
+  private noContent(receiptId?: string): HttpResponseData {
+    return { statusCode: 204, body: undefined, headers: this.receiptHeader(receiptId) };
+  }
+  private receiptHeader(receiptId?: string): Record<string, string> {
+    return receiptId
+      ? { 'Operation-Receipt': '/api/v1/operation-receipts/' + receiptId }
+      : {};
   }
   private safe(handler: (r: Request, t: TokenData) => Promise<HttpResponseData>) {
     return async (r: Request): Promise<HttpResponseData> => {

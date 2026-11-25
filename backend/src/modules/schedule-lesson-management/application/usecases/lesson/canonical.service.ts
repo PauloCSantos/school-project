@@ -390,6 +390,21 @@ export class CanonicalLessonService {
       });
     });
   }
+  async initializeOfferingMeetings(
+    context: TokenData,
+    id: string,
+    version: number,
+    meetings: ReadonlyArray<MeetingWrite>
+  ): Promise<Envelope> {
+    return this.unitOfWork.write(async () => {
+      await this.authorize(context, Action.UPDATE, { id });
+      const lesson = await this.find(context, id);
+      this.match(context, id, '"' + version + '"');
+      for (const meeting of meetings) lesson.addMeeting({ ...meeting, id: randomUUID() });
+      await this.lessons.update(context.masterId, id, lesson);
+      return this.envelope(context, lesson);
+    });
+  }
   async addMeeting(
     t: TokenData,
     id: string,

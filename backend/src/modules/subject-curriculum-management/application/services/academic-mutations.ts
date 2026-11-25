@@ -5,6 +5,7 @@ import Subject from '../../domain/entity/subject.entity';
 import Curriculum from '../../domain/entity/curriculum.entity';
 import SubjectGateway from '../gateway/subject.gateway';
 import CurriculumGateway from '../gateway/curriculum.gateway';
+import type { AcademicStateGateway } from '../gateway/academic-state.gateway';
 import { AcademicHistory } from '../gateway/academic-history.gateway';
 import { AcademicError } from '../errors/academic.error';
 
@@ -14,7 +15,8 @@ export class AcademicMutations {
     private readonly subjects?: SubjectGateway,
     private readonly curricula?: CurriculumGateway,
     private readonly history?: AcademicHistory,
-    private readonly version?: (organization: string, id: string) => number
+    private readonly version?: (organization: string, id: string) => number,
+    private readonly structure?: AcademicStateGateway
   ) {}
 
   private async validateSubjects(t: TokenData, ids: string[], curriculum?: Curriculum) {
@@ -37,7 +39,10 @@ export class AcademicMutations {
     }
   }
 
-  async createSubject(t: TokenData, input: { name: string; description: string }) {
+  async createSubject(
+    t: TokenData,
+    input: { name: string; description: string; gradeCeiling?: string }
+  ) {
     const entity = new Subject(input);
     const id = await this.subjects!.create(t.masterId, entity);
     return { entity, id };
@@ -54,13 +59,21 @@ export class AcademicMutations {
   async updateSubject(
     t: TokenData,
     entity: Subject,
-    input: { name?: string; description?: string },
+    input: { name?: string; description?: string; gradeCeiling?: string },
     verifyPending = true
   ) {
     if (input.name !== undefined) entity.name = input.name;
     if (input.description !== undefined) entity.description = input.description;
+    if (input.gradeCeiling !== undefined) entity.gradeCeiling = input.gradeCeiling;
     if (verifyPending && entity.isPending) entity.markVerified();
     return this.subjects!.update(t.masterId, entity);
+  }
+  private rejectLegacyComposition(): never {
+    throw new AcademicError(
+      ErrorKindEnum.VALIDATION,
+      'ACADEMIC_MAPPING_REQUIRED',
+      'Use a operação acadêmica versionada para o currículo vinculado.'
+    );
   }
   async updateCurriculum(
     t: TokenData,
@@ -68,6 +81,13 @@ export class AcademicMutations {
     input: { name?: string; yearsToComplete?: number },
     verifyPending = true
   ) {
+    if (
+      this.structure?.findStructure(t.masterId, entity.id.value) &&
+      (verifyPending ||
+        (input.yearsToComplete !== undefined &&
+          input.yearsToComplete !== entity.yearsToComplete))
+    )
+      this.rejectLegacyComposition();
     if (input.name !== undefined) entity.name = input.name;
     if (input.yearsToComplete !== undefined) entity.year = input.yearsToComplete;
     if (verifyPending && entity.isPending) entity.markVerified();
@@ -78,7 +98,9 @@ export class AcademicMutations {
     entity.deactivate();
     return this.subjects!.delete(t.masterId, entity);
   }
-  async deactivateCurriculum(t: TokenData, entity: Curriculum) {
+  async deactivateCurriculum(t: TokenData, entity: Curriculum, legacy = true) {
+    if (legacy && this.structure?.findStructure(t.masterId, entity.id.value))
+      this.rejectLegacyComposition();
     if (!entity.isActive) return 'Operation completed successfully';
     entity.deactivate();
     return this.curricula!.delete(t.masterId, entity);
@@ -96,6 +118,8 @@ export class AcademicMutations {
       ? ids.filter(id => remove === entity.subjectList.includes(id))
       : ids;
     if (!changed.length) return 'Operation completed successfully';
+    if (this.structure?.findStructure(t.masterId, entity.id.value))
+      this.rejectLegacyComposition();
     if (remove && (!this.history || previousVersion === undefined))
       throw new InternalError('Relationship history is not configured');
     for (const id of changed) {

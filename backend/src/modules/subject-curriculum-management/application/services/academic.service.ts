@@ -1,3 +1,5 @@
+import type { AcademicReceiptCommand } from '@/modules/@shared/application/operation-receipts';
+import type { AcademicStructureOperations } from './academic-structure-operations';
 import { AcademicMutations } from './academic-mutations';
 import { ErrorKindEnum } from '@/modules/@shared/enums/enums';
 import { ModulesNameEnum, FunctionCalledEnum } from '@/modules/@shared/enums/enums';
@@ -5,7 +7,8 @@ import { createHmac, randomBytes } from 'crypto';
 import { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
-import Subject from '../../domain/entity/subject.entity';
+import Subject, { isAcademicScaleMaximum } from '../../domain/entity/subject.entity';
+import type { AcademicStateGateway } from '../gateway/academic-state.gateway';
 import Curriculum from '../../domain/entity/curriculum.entity';
 import {
   AcademicSubjects,
@@ -47,14 +50,29 @@ export class AcademicService implements AcademicStructureFacade {
     private readonly curricula: AcademicCurricula,
     private readonly policies: PoliciesServiceInterface,
     private readonly replays: AcademicReplays,
-    history: AcademicHistory
+    history: AcademicHistory,
+    private readonly state?: AcademicStateGateway,
+    private readonly operations?: AcademicStructureOperations
   ) {
     this.mutations = new AcademicMutations(
       subjects,
       curricula,
       history,
-      (organization, id) => curricula.version(organization, id)
+      (organization, id) => curricula.version(organization, id),
+      state
     );
+    for (const operation of [
+      'updateCurriculum',
+      'deactivateCurriculum',
+      'addSubjectToCurriculum',
+      'removeSubjectFromCurriculum',
+    ]) {
+      operations?.register(operation, async (context, [curriculumId, subjectId]) => {
+        await this.authorize(context, 'curricula', true);
+        await this.find(context, 'curricula', curriculumId);
+        if (subjectId) await this.find(context, 'subjects', subjectId);
+      });
+    }
   }
   private readonly mutations: AcademicMutations;
   private async authorize(
@@ -76,14 +94,25 @@ export class AcademicService implements AcademicStructureFacade {
     return (await this.repo(kind).find(t.masterId, id)) ?? missing();
   }
   private data(t: TokenData, kind: AcademicKind, e: Entity): Data {
+    const structure =
+      e instanceof Curriculum
+        ? this.state?.findStructure(t.masterId, e.id.value)
+        : undefined;
     return {
       id: e.id.value,
       name: e.name,
       state: e.state,
       version: this.repo(kind).version(t.masterId, e.id.value),
       ...(e instanceof Subject
-        ? { description: e.description }
-        : { yearsToComplete: e.yearsToComplete, subjectIds: [...e.subjectList] }),
+        ? {
+            description: e.description,
+            ...(e.gradeCeiling === undefined ? {} : { gradeCeiling: e.gradeCeiling }),
+          }
+        : {
+            yearsToComplete: e.yearsToComplete,
+            subjectIds: [...e.subjectList],
+            ...(structure ? { academicStructureId: structure.id } : {}),
+          }),
     };
   }
   private envelope(t: TokenData, kind: AcademicKind, e: Entity): Envelope {
@@ -99,7 +128,7 @@ export class AcademicService implements AcademicStructureFacade {
     const b = raw as Record<string, unknown>;
     const allowed =
       kind === 'subjects'
-        ? ['name', 'description']
+        ? ['name', 'description', 'gradeCeiling']
         : ['name', 'yearsToComplete', ...(!patch ? ['subjectIds'] : [])];
     if (!Object.keys(b).length || Object.keys(b).some(k => !allowed.includes(k)))
       return bad();
@@ -114,6 +143,16 @@ export class AcademicService implements AcademicStructureFacade {
       (typeof b.description !== 'string' || b.description.length > 1000)
     )
       return bad();
+    if (
+      kind === 'subjects' &&
+      'gradeCeiling' in b &&
+      !isAcademicScaleMaximum(b.gradeCeiling)
+    )
+      throw new AcademicError(
+        ErrorKindEnum.VALIDATION,
+        'ACADEMIC_SCALE_INVALID',
+        'O teto deve ser positivo e ter até duas casas decimais.'
+      );
     if (
       kind === 'curricula' &&
       (!patch || b.yearsToComplete !== undefined) &&
@@ -244,6 +283,7 @@ export class AcademicService implements AcademicStructureFacade {
           ? await this.mutations.createSubject(t, {
               name: b.name as string,
               description: b.description as string,
+              gradeCeiling: b.gradeCeiling as string | undefined,
             })
           : await this.mutations.createCurriculum(t, {
               name: b.name as string,
@@ -259,53 +299,146 @@ export class AcademicService implements AcademicStructureFacade {
       return result;
     });
   }
+  private linked(context: TokenData, kind: AcademicKind, id: string): boolean {
+    return kind === 'curricula' && !!this.state?.findStructure(context.masterId, id);
+  }
+
+  private bumpAffectedOfferingVersions(context: TokenData, curriculumId: string): void {
+    if (!this.state) return;
+    const affected = this.state
+      .listOfferings(context.masterId)
+      .filter(offering => offering.curriculumId === curriculumId);
+    if (affected.some(offering => offering.state === 'concluded'))
+      throw new AcademicError(
+        ErrorKindEnum.CONFLICT,
+        'OFFERING_CONCLUDED',
+        'A realização concluída permanece preservada.'
+      );
+    for (const offering of affected)
+      this.state.saveOffering(context.masterId, {
+        ...offering,
+        version: offering.version + 1,
+      });
+  }
+
+  private publishCurriculum<
+    T extends Awaited<ReturnType<AcademicReceiptCommand['apply']>>['result'],
+  >(
+    context: TokenData,
+    curriculumId: string,
+    command: {
+      operationId: string;
+      method: AcademicReceiptCommand['address']['method'];
+      payload: AcademicReceiptCommand['payload'];
+      match: unknown;
+      key: unknown;
+      subjectId?: string;
+      apply: () => Promise<T>;
+    }
+  ) {
+    const subjectId = command.subjectId;
+    return this.operations!.publish(context, {
+      ...command,
+      path:
+        '/api/v1/curricula/' + curriculumId + (subjectId ? '/subjects/' + subjectId : ''),
+      authorize: async active => {
+        await this.authorize(active, 'curricula', true);
+        await this.find(active, 'curricula', curriculumId);
+        if (subjectId) await this.find(active, 'subjects', subjectId);
+      },
+      apply: async () => ({
+        resourceIds: subjectId ? [curriculumId, subjectId] : [curriculumId],
+        result: await command.apply(),
+      }),
+    });
+  }
   async patch(
     t: TokenData,
     kind: AcademicKind,
     id: string,
     raw: unknown,
-    match: unknown
-  ): Promise<Envelope> {
+    match: unknown,
+    key?: unknown
+  ): Promise<Envelope & { receiptId?: string }> {
     return this.unitOfWork.write(async () => {
       await this.authorize(t, kind, true);
       const b = this.input(kind, raw, true);
-      const e = await this.find(t, kind, id);
-      this.match(this.repo(kind).version(t.masterId, id), match);
-      if (e instanceof Subject)
-        await this.mutations.updateSubject(
-          t,
-          e,
-          {
-            name: b.name as string | undefined,
-            description: b.description as string | undefined,
-          },
-          false
-        );
-      else
-        await this.mutations.updateCurriculum(
-          t,
-          e,
-          {
-            name: b.name as string | undefined,
-            yearsToComplete: b.yearsToComplete as number | undefined,
-          },
-          false
-        );
-      return this.envelope(t, kind, e);
+      const entity = await this.find(t, kind, id);
+      const apply = async () => {
+        this.match(this.repo(kind).version(t.masterId, id), match);
+        if (entity instanceof Subject)
+          await this.mutations.updateSubject(
+            t,
+            entity,
+            {
+              name: b.name as string | undefined,
+              description: b.description as string | undefined,
+              gradeCeiling: b.gradeCeiling as string | undefined,
+            },
+            false
+          );
+        else {
+          this.bumpAffectedOfferingVersions(t, id);
+          await this.mutations.updateCurriculum(
+            t,
+            entity,
+            {
+              name: b.name as string | undefined,
+              yearsToComplete: b.yearsToComplete as number | undefined,
+            },
+            false
+          );
+        }
+        return this.data(t, kind, entity);
+      };
+      if (!this.linked(t, kind, id)) {
+        const data = await apply();
+        return { data, meta: { version: data.version } };
+      }
+      const { data, receiptId } = await this.publishCurriculum(t, id, {
+        operationId: 'updateCurriculum',
+        method: 'PATCH',
+        payload: b as AcademicReceiptCommand['payload'],
+        match,
+        key,
+        apply,
+      });
+      return { data, meta: { version: data.version }, receiptId };
     });
   }
   async deactivate(
     t: TokenData,
     kind: AcademicKind,
     id: string,
-    match: unknown
-  ): Promise<void> {
+    match: unknown,
+    key?: unknown
+  ): Promise<{ receiptId?: string } | void> {
     return this.unitOfWork.write(async () => {
       await this.authorize(t, kind, true);
-      const e = await this.find(t, kind, id);
-      this.match(this.repo(kind).version(t.masterId, id), match);
-      if (e instanceof Subject) await this.mutations.deactivateSubject(t, e);
-      else await this.mutations.deactivateCurriculum(t, e);
+      const entity = await this.find(t, kind, id);
+      const apply = async () => {
+        this.match(this.repo(kind).version(t.masterId, id), match);
+        if (entity instanceof Subject) {
+          await this.mutations.deactivateSubject(t, entity);
+        } else {
+          if (entity.isActive) this.bumpAffectedOfferingVersions(t, id);
+          await this.mutations.deactivateCurriculum(t, entity, false);
+        }
+        return this.data(t, kind, entity);
+      };
+      if (!this.linked(t, kind, id)) {
+        await apply();
+        return;
+      }
+      const receipt = await this.publishCurriculum(t, id, {
+        operationId: 'deactivateCurriculum',
+        method: 'DELETE',
+        payload: null,
+        match,
+        key,
+        apply,
+      });
+      return { receiptId: receipt.receiptId };
     });
   }
   async associate(
@@ -313,15 +446,32 @@ export class AcademicService implements AcademicStructureFacade {
     curriculumId: string,
     subjectId: string,
     match: unknown,
-    remove = false
-  ): Promise<void> {
+    remove = false,
+    key?: unknown
+  ): Promise<{ receiptId?: string } | void> {
     return this.unitOfWork.write(async () => {
       await this.authorize(t, 'curricula', true);
-      const c = (await this.find(t, 'curricula', curriculumId)) as Curriculum;
+      const curriculum = (await this.find(t, 'curricula', curriculumId)) as Curriculum;
       await this.find(t, 'subjects', subjectId);
-      const previousVersion = this.curricula.version(t.masterId, curriculumId);
-      this.match(previousVersion, match);
-      await this.mutations.changeSubjects(t, c, [subjectId], remove, true);
+      const apply = async () => {
+        this.match(this.curricula.version(t.masterId, curriculumId), match);
+        await this.mutations.changeSubjects(t, curriculum, [subjectId], remove, true);
+        return this.data(t, 'curricula', curriculum);
+      };
+      if (!this.linked(t, 'curricula', curriculumId)) {
+        await apply();
+        return;
+      }
+      const receipt = await this.publishCurriculum(t, curriculumId, {
+        operationId: remove ? 'removeSubjectFromCurriculum' : 'addSubjectToCurriculum',
+        method: remove ? 'DELETE' : 'PUT',
+        payload: null,
+        match,
+        key,
+        subjectId,
+        apply,
+      });
+      return { receiptId: receipt.receiptId };
     });
   }
 }
