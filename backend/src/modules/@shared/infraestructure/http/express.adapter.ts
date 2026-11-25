@@ -7,7 +7,13 @@ import { HttpServer, HttpRequest, HttpResponseData } from './http.interface';
 
 const corsOptions: CorsOptions = {
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'If-Match', 'Idempotency-Key'],
+  allowedHeaders: [
+    'Content-Type',
+    'Authorization',
+    'If-Match',
+    'Idempotency-Key',
+    'X-Context-Transition-Proof',
+  ],
   exposedHeaders: ['ETag', 'X-Request-Id'],
   credentials: true,
   optionsSuccessStatus: 204,
@@ -84,7 +90,10 @@ export class ExpressAdapter implements HttpServer {
           '/api/v1/auth/sessions',
           '/api/v1/auth/sessions/refresh',
         ].includes(path)) ||
-      (req.method === 'DELETE' && path === '/api/v1/auth/sessions/current')
+      (req.method === 'DELETE' && path === '/api/v1/auth/sessions/current') ||
+      (req.method === 'PUT' && path === '/api/v1/auth/credentials/password') ||
+      (req.method === 'GET' && path === '/api/v1/auth/context-options') ||
+      /^\/api\/v1\/auth\/context-transitions(?:\/|$)/.test(path)
     );
   }
 

@@ -1,4 +1,5 @@
 import type { RoleUsers } from '@/modules/@shared/type/sharedTypes';
+import type { ContextTransition } from '../../domain/entity/context-transition.entity';
 import type { Session } from '../../domain/entity/session.entity';
 
 export type CredentialProof = { fingerprint: string; active: boolean };
@@ -27,11 +28,24 @@ export interface SessionTokens {
   verify(token: string): SessionClaims;
 }
 export type RefreshReference = { sessionId: string; consumed: boolean };
+export type ExpiredTransitionReference = Pick<
+  ContextTransition,
+  'email' | 'sourceSessionId' | 'authExpiresAt'
+>;
 export interface SessionRepository {
   find(id: string): Session | undefined;
   save(session: Session): void;
   refresh(hash: string): RefreshReference | undefined;
   saveRefresh(hash: string, reference: RefreshReference): void;
+  refreshGeneration(sessionId: string): string | undefined;
+  findTransition(id: string): ContextTransition | undefined;
+  expiredTransition(id: string): ExpiredTransitionReference | undefined;
+  findPreparation(
+    sessionId: string,
+    generation: string,
+    key: string
+  ): ContextTransition | undefined;
+  saveTransition(transition: ContextTransition): void;
   prune(now: number): void;
   invalidate(organizationId: string, email: string, role?: RoleUsers): void;
 }
