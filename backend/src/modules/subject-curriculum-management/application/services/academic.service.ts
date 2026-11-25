@@ -303,6 +303,24 @@ export class AcademicService implements AcademicStructureFacade {
     return kind === 'curricula' && !!this.state?.findStructure(context.masterId, id);
   }
 
+  private bumpAffectedOfferingVersions(context: TokenData, curriculumId: string): void {
+    if (!this.state) return;
+    const affected = this.state
+      .listOfferings(context.masterId)
+      .filter(offering => offering.curriculumId === curriculumId);
+    if (affected.some(offering => offering.state === 'concluded'))
+      throw new AcademicError(
+        ErrorKindEnum.CONFLICT,
+        'OFFERING_CONCLUDED',
+        'A realização concluída permanece preservada.'
+      );
+    for (const offering of affected)
+      this.state.saveOffering(context.masterId, {
+        ...offering,
+        version: offering.version + 1,
+      });
+  }
+
   private publishCurriculum<
     T extends Awaited<ReturnType<AcademicReceiptCommand['apply']>>['result'],
   >(
@@ -359,7 +377,8 @@ export class AcademicService implements AcademicStructureFacade {
             },
             false
           );
-        else
+        else {
+          this.bumpAffectedOfferingVersions(t, id);
           await this.mutations.updateCurriculum(
             t,
             entity,
@@ -369,6 +388,7 @@ export class AcademicService implements AcademicStructureFacade {
             },
             false
           );
+        }
         return this.data(t, kind, entity);
       };
       if (!this.linked(t, kind, id)) {
@@ -401,25 +421,7 @@ export class AcademicService implements AcademicStructureFacade {
         if (entity instanceof Subject) {
           await this.mutations.deactivateSubject(t, entity);
         } else {
-          const affected =
-            this.state
-              ?.listOfferings(t.masterId)
-              .filter(offering => offering.curriculumId === id) ?? [];
-          if (
-            entity.isActive &&
-            affected.some(offering => offering.state === 'concluded')
-          )
-            throw new AcademicError(
-              ErrorKindEnum.CONFLICT,
-              'OFFERING_CONCLUDED',
-              'A realização concluída permanece preservada.'
-            );
-          if (entity.isActive)
-            for (const offering of affected)
-              this.state!.saveOffering(t.masterId, {
-                ...offering,
-                version: offering.version + 1,
-              });
+          if (entity.isActive) this.bumpAffectedOfferingVersions(t, id);
           await this.mutations.deactivateCurriculum(t, entity, false);
         }
         return this.data(t, kind, entity);

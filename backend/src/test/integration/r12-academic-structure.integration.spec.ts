@@ -609,4 +609,75 @@ describe('R1.2 academic structure and historical offerings', () => {
       subjects: mapping.subjects,
     });
   });
+
+  // REGRESSION | EGM-011-BE-01, AC-R12-005-04
+  it('versions every affected offering on a mapped curriculum update and blocks a new write after closure', async () => {
+    await create(policyPath, noMinimum).expect(201);
+    const [mathematics, physics, shiftId] = await Promise.all([
+      subject('Matemática', '10'),
+      subject('Física', '10'),
+      shift(),
+    ]);
+    const id = await curriculum('Civil', 1);
+    const path = base + '/curricula/' + id;
+    await put(
+      structure(id),
+      { shiftId, subjects: [place(mathematics, 1), place(physics, 2)] },
+      1
+    ).expect(200);
+    const first = await create(offeringPath, offerInput(id)).expect(201);
+    const second = await create(offeringPath, offerInput(id, 2027)).expect(201);
+    const firstUrl = offeringPath + '/' + first.body.data.id;
+    const secondUrl = offeringPath + '/' + second.body.data.id;
+    const rename = (name: string, version: number, key: string) =>
+      http()
+        .patch(path)
+        .auth(bearer, { type: 'bearer' })
+        .set('Content-Type', 'application/merge-patch+json')
+        .set('If-Match', etag(version))
+        .set('Idempotency-Key', key)
+        .send({ name });
+
+    const key = randomUUID();
+    const committed = await rename('Engenharia Civil', 3, key)
+      .expect(200)
+      .expect('ETag', '"4"');
+    await read(firstUrl).expect(200, {
+      data: { ...first.body.data, version: 2 },
+      meta: { version: 2 },
+    });
+    const unaffectedByRefusal = await read(secondUrl).expect(200, {
+      data: { ...second.body.data, version: 2 },
+      meta: { version: 2 },
+    });
+
+    // FEAT-015 owns the closure command. Seed its final state in the real database.
+    const repository = new MemoryAcademicStateRepository(app.database);
+    await app.database.write(async () => {
+      const row = repository.findOffering(organizationId, first.body.data.id)!;
+      repository.saveOffering(organizationId, {
+        ...row,
+        state: 'concluded',
+        version: row.version + 1,
+        closedAt: '2026-06-30T20:00:00Z',
+      });
+    });
+    const concluded = await read(firstUrl).expect(200).expect('ETag', '"3"');
+
+    await rename('Engenharia Civil', 3, key)
+      .expect(200, committed.body)
+      .expect('Operation-Receipt', committed.headers['operation-receipt']);
+    const refusedKey = randomUUID();
+    await rename('Civil atualizado', 4, refusedKey)
+      .expect(409)
+      .expect(response => expect(response.body.error.code).toBe('OFFERING_CONCLUDED'));
+    await read(path).expect(200, committed.body);
+    await read(firstUrl).expect(200, concluded.body);
+    await read(secondUrl).expect(200, unaffectedByRefusal.body);
+    await read(base + '/operation-receipts')
+      .set('Idempotency-Key', refusedKey)
+      .query({ method: 'PATCH', path })
+      .expect(404)
+      .expect(response => expect(response.body.error.code).toBe('RECEIPT_UNAVAILABLE'));
+  });
 });
