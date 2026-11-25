@@ -62,7 +62,7 @@ export function initializeR12Academic(
     lessons: OfferingLessonFacade;
     routine: AcademicRoutineFacade;
   }
-): void {
+): Pick<AcademicCurriculumService, 'get' | 'isReadyForEnrollment'> {
   const { subjects, curricula, state } = repositories;
   const unitOfWork = new MemoryUnitOfWork(database);
   const { operations } = dependencies;
@@ -97,4 +97,5 @@ export function initializeR12Academic(
       activation.configure(context, id, body, match, key),
     offerings
   ).routes();
+  return curriculumStructure;
 }

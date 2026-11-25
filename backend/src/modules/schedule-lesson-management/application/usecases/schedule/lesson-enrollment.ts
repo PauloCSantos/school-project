@@ -1,16 +1,40 @@
 import type { TokenData } from '@/modules/@shared/type/sharedTypes';
 import type LessonGateway from '../../gateway/lesson.gateway';
+import type { AcademicEnrollmentLessons } from '../../public';
 import type { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
 
 export interface LessonEnrollment {
   enroll(context: TokenData, lessonId: string, studentId: string): Promise<void>;
 }
 /** Structure's internal participant command, called only after grade authority and final eligibility validation. */
-export class StructureLessonEnrollment implements LessonEnrollment {
+export class StructureLessonEnrollment
+  implements LessonEnrollment, AcademicEnrollmentLessons
+{
   constructor(
     private readonly lessons: LessonGateway,
     private readonly unitOfWork: UnitOfWork
   ) {}
+  listEnrollmentLessons(context: TokenData) {
+    return this.unitOfWork.read(async () => {
+      const lessons = await this.lessons.findAll(
+        context.masterId,
+        Number.MAX_SAFE_INTEGER,
+        0
+      );
+      return lessons.map(lesson => ({
+        id: lesson.id.value,
+        version: this.lessons.version?.(context.masterId, lesson.id.value) ?? 0,
+        state: lesson.state,
+        teacherId: lesson.teacher,
+        studentIds: [...lesson.studentsList],
+        meetings: lesson.meetings,
+        name: lesson.name,
+        subjectId: lesson.subject,
+        durationMinutes: lesson.duration,
+      }));
+    });
+  }
+
   enroll(context: TokenData, lessonId: string, studentId: string): Promise<void> {
     return this.unitOfWork.write(async () => {
       const lesson = await this.lessons.find(context.masterId, lessonId);

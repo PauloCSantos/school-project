@@ -1,0 +1,1111 @@
+import { randomUUID } from 'crypto';
+import {
+  type AcademicReceiptCommand,
+  AcademicOperationReceipts,
+  isAcademicCommandKey,
+} from '@/modules/@shared/application/operation-receipts';
+import type { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
+import { ErrorKindEnum, RoleUsersEnum } from '@/modules/@shared/enums/enums';
+import type { TokenData } from '@/modules/@shared/type/sharedTypes';
+import type { AcademicCatalogService } from '@/modules/academic-view/application/academic-catalog.service';
+import type { AcademicRoutineFacade } from '@/modules/evaluation-note-attendance-management/application/public';
+import type { AcademicEnrollmentLessons } from '@/modules/schedule-lesson-management/application/public';
+import type { PeopleReferencesFacade } from '@/modules/user-management/application/public';
+import type {
+  AcademicAttempt,
+  AcademicJourney,
+  AcademicJourneyRecord,
+  AcademicObligation,
+  AcademicParticipation,
+  AcademicPlacement,
+} from '../../domain/entity/academic-journey.entity';
+import { AcademicError } from '../errors/academic.error';
+import type { AcademicJourneyGateway } from '../gateway/academic-journey.gateway';
+import type { AcademicStateGateway } from '../gateway/academic-state.gateway';
+import type CurriculumGateway from '../gateway/curriculum.gateway';
+import type SubjectGateway from '../gateway/subject.gateway';
+import type { AcademicCurriculumSubject, AcademicOffering } from '../public';
+import type { AcademicCurriculumService } from './academic-curriculum.service';
+import {
+  academicBadRequest,
+  academicBase,
+  academicConflict,
+  academicId,
+  academicInvalid,
+  academicNotFound,
+  type AcademicStructureOperations,
+  checkVersion,
+  integerInRange,
+  nonblankText,
+  recordWithFields,
+} from './academic-structure-operations';
+
+export const journeyPath = academicBase + '/academic/journeys';
+export const attemptPath = academicBase + '/academic/attempts';
+export const journeyAdditionsPath = (id: string) =>
+  academicBase + '/curricula/' + id + '/journey-additions';
+
+type Query = Record<string, unknown>;
+type Effect = Awaited<ReturnType<AcademicReceiptCommand['apply']>>['result'];
+type Command = {
+  operationId: string;
+  path: string;
+  method?: 'POST' | 'PUT';
+  body: AcademicReceiptCommand['payload'];
+  key: unknown;
+  match?: unknown;
+  authorize: () => Promise<unknown>;
+};
+
+type JourneyDependencies = {
+  unitOfWork: UnitOfWork;
+  journeys: AcademicJourneyGateway;
+  state: AcademicStateGateway;
+  curricula: CurriculumGateway;
+  subjects: SubjectGateway;
+  curriculumStructure: Pick<AcademicCurriculumService, 'get' | 'isReadyForEnrollment'>;
+  operations: AcademicStructureOperations;
+  receipts: AcademicOperationReceipts;
+  people: Pick<PeopleReferencesFacade, 'participant' | 'ownParticipant'>;
+  lessons: AcademicEnrollmentLessons;
+  routine: Pick<
+    AcademicRoutineFacade,
+    'listEvaluations' | 'listGrades' | 'listAttendance'
+  >;
+  catalog: Pick<AcademicCatalogService, 'accepts' | 'project'>;
+  clock?: () => Date;
+};
+
+type ParticipationInput = AcademicParticipation & {
+  localEvaluationIds: string[];
+  coveredEvaluationIds: string[];
+};
+
+const participationFields = [
+  'participationFrom',
+  'participationTo',
+  'localEvaluationIds',
+  'coveredEvaluationIds',
+] as const;
+
+function id(value: unknown): string {
+  return academicId(value) ? value.toLowerCase() : academicBadRequest();
+}
+
+function date(value: unknown): string {
+  if (typeof value !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value))
+    return academicBadRequest();
+  const parsed = new Date(value + 'T00:00:00Z');
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value)
+    return academicBadRequest();
+  return value;
+}
+
+function periodIndex(date: string): number {
+  return Number(date.slice(0, 4)) * 2 + (Number(date.slice(5, 7)) >= 8 ? 1 : 0);
+}
+
+function version(value: unknown): number {
+  return integerInRange(value, 1, Number.MAX_SAFE_INTEGER) ? value : academicBadRequest();
+}
+
+function ordinal(value: unknown): number {
+  return integerInRange(value, 1, 40) ? value : academicBadRequest();
+}
+
+function reason(value: unknown): string {
+  return nonblankText(value, 500) ? value.trim() : academicBadRequest();
+}
+
+function ids(value: unknown): string[] {
+  if (!Array.isArray(value)) return academicBadRequest();
+  const result = value.map(id);
+  if (new Set(result).size !== result.length) return academicBadRequest();
+  return result;
+}
+
+function participation(raw: Record<string, unknown>): ParticipationInput {
+  return {
+    participationFrom: date(raw.participationFrom),
+    ...(raw.participationTo === undefined
+      ? {}
+      : { participationTo: date(raw.participationTo) }),
+    localEvaluationIds: ids(raw.localEvaluationIds),
+    coveredEvaluationIds: ids(raw.coveredEvaluationIds),
+  };
+}
+
+function manager(context: TokenData): boolean {
+  return context.role === 'administrator' || context.role === 'master';
+}
+
+function forbidden(): never {
+  throw new AcademicError(ErrorKindEnum.FORBIDDEN, 'FORBIDDEN', 'Ação não permitida.');
+}
+
+function currentVersion(expected: number, current: number): void {
+  if (expected !== current)
+    academicConflict('VERSION_CONFLICT', 'Versão desatualizada. Consulte novamente.');
+}
+
+export class AcademicJourneyService {
+  private readonly clock: () => Date;
+
+  constructor(private readonly d: JourneyDependencies) {
+    this.clock = d.clock ?? (() => new Date());
+    d.receipts.registerAuthorization(
+      'createAcademicJourney',
+      async (context, [journeyId]) => {
+        await d.operations.management(context);
+        await this.visibleJourney(context, journeyId);
+      }
+    );
+    d.receipts.registerAuthorization(
+      'adjustAcademicPlacement',
+      async (context, [journeyId]) => {
+        await d.operations.management(context);
+        await this.visibleJourney(context, journeyId);
+      }
+    );
+    d.receipts.registerAuthorization(
+      'applyFutureJourneySubjects',
+      async (context, [curriculumId]) => {
+        await d.operations.management(context);
+        await d.curriculumStructure.get(context, curriculumId);
+      }
+    );
+    d.receipts.registerAuthorization(
+      'createAcademicAttempt',
+      async (context, [attemptId]) => {
+        if (!manager(context) && context.role !== 'student') forbidden();
+        await this.visibleAttempt(context, attemptId);
+      }
+    );
+    d.receipts.registerAuthorization(
+      'updateAcademicParticipation',
+      async (context, [attemptId]) => {
+        await d.operations.management(context);
+        await this.visibleAttempt(context, attemptId);
+      }
+    );
+  }
+
+  private async publish<T extends Effect>(
+    context: TokenData,
+    command: Command,
+    apply: () => Promise<{ resourceIds: string[]; result: T }>
+  ) {
+    if (!isAcademicCommandKey(command.key)) return academicBadRequest();
+    const receipt = await this.d.receipts.execute(context, {
+      operationId: command.operationId,
+      address: {
+        key: command.key,
+        method: command.method ?? 'POST',
+        path: command.path,
+      },
+      payload: command.body,
+      preconditions: typeof command.match === 'string' ? command.match : null,
+      authorize: async () => {
+        await command.authorize();
+      },
+      apply,
+    });
+    return { data: receipt.result as T, receiptId: receipt.receiptId };
+  }
+
+  private scoped(context: TokenData, resource: string, filters: unknown = null) {
+    return [context.masterId, context.role, context.email, resource, filters];
+  }
+
+  private today(): string {
+    return this.clock().toISOString().slice(0, 10);
+  }
+
+  private projectJourney(record: AcademicJourneyRecord): AcademicJourney {
+    const { shiftId: _shiftId, obligations: _obligations, ...journey } = record;
+    return {
+      ...journey,
+      currentOrdinal:
+        journey.baseOrdinal +
+        Math.max(0, periodIndex(this.today()) - periodIndex(journey.baseDate)),
+    };
+  }
+
+  private async readableAttempts(context: TokenData): Promise<AcademicAttempt[]> {
+    await this.d.operations.identity(context);
+    const rows = this.d.journeys.listAttempts(context.masterId);
+    if (manager(context)) return rows;
+    if (context.role === 'student') {
+      const actor = await this.d.people.ownParticipant(context);
+      return rows.filter(row => row.studentId === actor.profileId);
+    }
+    if (context.role === 'teacher') {
+      const actor = await this.d.people.ownParticipant(context);
+      const ownLessons = new Set(
+        (await this.d.lessons.listEnrollmentLessons(context))
+          .filter(row => row.teacherId === actor.profileId)
+          .map(row => row.id)
+      );
+      return rows.filter(row => ownLessons.has(row.lessonId));
+    }
+    return [];
+  }
+
+  private async readableJourneys(context: TokenData): Promise<AcademicJourneyRecord[]> {
+    await this.d.operations.identity(context);
+    const rows = this.d.journeys.listJourneys(context.masterId);
+    if (manager(context)) return rows;
+    if (context.role === 'student') {
+      const actor = await this.d.people.ownParticipant(context);
+      return rows.filter(row => row.studentId === actor.profileId);
+    }
+    const ids = new Set((await this.readableAttempts(context)).map(row => row.journeyId));
+    return rows.filter(row => ids.has(row.id));
+  }
+
+  private async visibleJourney(context: TokenData, journeyId: string) {
+    const key = id(journeyId);
+    return (
+      (await this.readableJourneys(context)).find(row => row.id === key) ??
+      academicNotFound()
+    );
+  }
+
+  private async visibleAttempt(context: TokenData, attemptId: string) {
+    const key = id(attemptId);
+    return (
+      (await this.readableAttempts(context)).find(row => row.id === key) ??
+      academicNotFound()
+    );
+  }
+
+  listJourneys(context: TokenData, query: Query) {
+    return this.d.unitOfWork.read(async () => {
+      const rows = await this.readableJourneys(context);
+      const studentId = query.studentId === undefined ? undefined : id(query.studentId);
+      const hasHistory = rows.some(row => row.studentId === studentId);
+      if (studentId && manager(context) && !hasHistory)
+        await this.d.people.participant(context, studentId, RoleUsersEnum.STUDENT);
+      if (studentId && !manager(context)) {
+        const actor = await this.d.people.ownParticipant(context);
+        if (context.role === 'student' ? actor.profileId !== studentId : !hasHistory)
+          return academicNotFound();
+      }
+      return this.d.operations.page(
+        rows
+          .filter(row => !studentId || row.studentId === studentId)
+          .map(row => this.projectJourney(row))
+          .sort((a, b) => a.id.localeCompare(b.id)),
+        query,
+        this.scoped(context, 'journeys', studentId),
+        ['studentId']
+      );
+    });
+  }
+
+  getJourney(context: TokenData, journeyId: string) {
+    return this.d.unitOfWork.read(async () =>
+      this.projectJourney(await this.visibleJourney(context, journeyId))
+    );
+  }
+
+  listObligations(context: TokenData, journeyId: string, query: Query) {
+    return this.d.unitOfWork.read(async () => {
+      const row = await this.visibleJourney(context, journeyId);
+      const ordered = [...row.obligations].sort(
+        (a, b) => a.ordinal - b.ordinal || a.id.localeCompare(b.id)
+      );
+      return this.d.operations.page(
+        ordered,
+        query,
+        this.scoped(context, 'obligations', row.id)
+      );
+    });
+  }
+
+  listPlacements(context: TokenData, journeyId: string, query: Query) {
+    return this.d.unitOfWork.read(async () => {
+      await this.d.operations.management(context);
+      const row = await this.visibleJourney(context, journeyId);
+      return this.d.operations.page(
+        this.d.journeys.listPlacements(context.masterId, row.id),
+        query,
+        this.scoped(context, 'placements', row.id)
+      );
+    });
+  }
+
+  private async snapshot(
+    context: TokenData,
+    member: AcademicCurriculumSubject
+  ): Promise<AcademicObligation> {
+    const subject = await this.d.subjects.find(context.masterId, member.subjectId);
+    if (!subject || subject.state !== 'active' || !subject.gradeCeiling)
+      return academicInvalid(
+        'ACADEMIC_SCALE_MAPPING_REQUIRED',
+        'Configure o teto das disciplinas.'
+      );
+    return {
+      ...member,
+      id: randomUUID(),
+      subjectName: subject.name,
+      gradeCeiling: subject.gradeCeiling,
+    };
+  }
+
+  async createJourney(context: TokenData, body: unknown, key: unknown) {
+    const raw =
+      recordWithFields(body, ['studentId', 'curriculumId', 'enteredOn']) ??
+      academicBadRequest();
+    const studentId = id(raw.studentId);
+    const curriculumId = id(raw.curriculumId);
+    const enteredOn = date(raw.enteredOn);
+    return this.publish(
+      context,
+      {
+        operationId: 'createAcademicJourney',
+        path: journeyPath,
+        key,
+        body: { studentId, curriculumId, enteredOn },
+        authorize: async () => {
+          await this.d.operations.management(context);
+          await this.d.people.participant(context, studentId, RoleUsersEnum.STUDENT);
+          await this.d.curriculumStructure.get(context, curriculumId);
+        },
+      },
+      async () => {
+        const { state, journeys, curriculumStructure } = this.d;
+        const school = context.masterId;
+        const curriculum = await this.d.curricula.find(school, curriculumId);
+        const structure = await curriculumStructure.get(context, curriculumId);
+        if (
+          curriculum?.state !== 'active' ||
+          structure.readiness !== 'ready' ||
+          !structure.shiftId
+        )
+          return academicInvalid(
+            'CURRICULUM_NOT_READY',
+            'Use um currículo ativo e pronto.'
+          );
+        const { policyId, shiftId } = structure;
+        if (!policyId)
+          return academicInvalid(
+            'ACADEMIC_POLICY_REQUIRED',
+            'Configure a política acadêmica.'
+          );
+        if (enteredOn > this.today())
+          return academicInvalid(
+            'INVALID_ENTRY_DATE',
+            'O ingresso não pode estar no futuro.'
+          );
+        if (
+          journeys
+            .listJourneys(school)
+            .some(
+              row =>
+                row.studentId === studentId &&
+                row.curriculumId === curriculumId &&
+                row.status === 'ongoing'
+            )
+        )
+          return academicConflict(
+            'JOURNEY_ALREADY_ACTIVE',
+            'Já existe um percurso ativo neste currículo.'
+          );
+        const obligations = await Promise.all(
+          structure.subjects.map(member => this.snapshot(context, member))
+        );
+        const row: AcademicJourneyRecord = {
+          id: randomUUID(),
+          version: 1,
+          studentId,
+          curriculumId,
+          enteredOn,
+          baseDate: enteredOn,
+          baseOrdinal: 1,
+          status: 'ongoing',
+          policyId,
+          shiftId,
+          obligations,
+        };
+        if (!structure.shiftLocked) {
+          const shift = state.findShift(school, shiftId) ?? academicNotFound();
+          if (!shift.frozen)
+            state.saveShift(school, {
+              ...shift,
+              frozen: true,
+              version: shift.version + 1,
+            });
+          const definition =
+            state.findStructure(school, curriculumId) ?? academicNotFound();
+          state.saveStructure(school, { ...definition, shiftLocked: true });
+          await this.d.curricula.update(school, curriculum);
+        }
+        journeys.saveJourney(school, row);
+        return { resourceIds: [row.id], result: this.projectJourney(row) };
+      }
+    );
+  }
+
+  async adjustPlacement(
+    context: TokenData,
+    journeyId: string,
+    body: unknown,
+    key: unknown,
+    match: unknown
+  ) {
+    const raw =
+      recordWithFields(body, ['baseDate', 'baseOrdinal', 'reason']) ??
+      academicBadRequest();
+    const input = {
+      baseDate: date(raw.baseDate),
+      baseOrdinal: ordinal(raw.baseOrdinal),
+      reason: reason(raw.reason),
+    };
+    const journey = id(journeyId);
+    const result = await this.publish(
+      context,
+      {
+        operationId: 'adjustAcademicPlacement',
+        path: journeyPath + '/' + journey + '/adjustments',
+        key,
+        match,
+        body: input,
+        authorize: async () => {
+          await this.d.operations.management(context);
+          await this.visibleJourney(context, journey);
+        },
+      },
+      async () => {
+        const actorId = await this.d.operations.identity(context);
+        const row = await this.visibleJourney(context, journey);
+        this.ongoing(row);
+        checkVersion(match, row.version);
+        if (input.baseDate < row.enteredOn || input.baseDate > this.today())
+          return academicInvalid(
+            'INVALID_PLACEMENT_DATE',
+            'Use uma data entre o ingresso e hoje.'
+          );
+        const placement: AcademicPlacement = {
+          ...input,
+          id: randomUUID(),
+          journeyId: journey,
+          version: 1,
+          beforeDate: row.baseDate,
+          beforeOrdinal: row.baseOrdinal,
+          actorId,
+          recordedAt: this.clock().toISOString(),
+        };
+        this.d.journeys.saveJourney(context.masterId, {
+          ...row,
+          version: row.version + 1,
+          baseDate: placement.baseDate,
+          baseOrdinal: placement.baseOrdinal,
+        });
+        this.d.journeys.appendPlacement(context.masterId, placement);
+        return { resourceIds: [journey, placement.id], result: placement };
+      }
+    );
+    // A committed write increments the exact If-Match version once, also on replay.
+    return { ...result, journeyVersion: Number((match as string).slice(1, -1)) + 1 };
+  }
+
+  private ongoing(row: AcademicJourneyRecord): void {
+    if (row.status !== 'ongoing')
+      academicConflict('JOURNEY_COMPLETED', 'O percurso concluído permanece preservado.');
+  }
+
+  async addFutureSubjects(
+    context: TokenData,
+    curriculumId: string,
+    body: unknown,
+    key: unknown,
+    match: unknown
+  ) {
+    const raw =
+      recordWithFields(body, ['journeys', 'subjects', 'reason']) ?? academicBadRequest();
+    if (
+      !Array.isArray(raw.journeys) ||
+      !raw.journeys.length ||
+      raw.journeys.length > 100 ||
+      !Array.isArray(raw.subjects) ||
+      !raw.subjects.length
+    )
+      return academicBadRequest();
+    const targets = raw.journeys.map(item => {
+      const row = recordWithFields(item, ['id', 'version']) ?? academicBadRequest();
+      return { id: id(row.id), version: version(row.version) };
+    });
+    const members = raw.subjects.map(item => {
+      const row =
+        recordWithFields(item, ['subjectId', 'ordinal']) ?? academicBadRequest();
+      return { subjectId: id(row.subjectId), ordinal: ordinal(row.ordinal) };
+    });
+    if (
+      new Set(targets.map(row => row.id)).size !== targets.length ||
+      new Set(members.map(row => row.subjectId)).size !== members.length
+    )
+      return academicBadRequest();
+    const curriculum = id(curriculumId);
+    const school = context.masterId;
+    const motive = reason(raw.reason);
+    return this.publish(
+      context,
+      {
+        operationId: 'applyFutureJourneySubjects',
+        path: journeyAdditionsPath(curriculum),
+        key,
+        match,
+        body: { journeys: targets, subjects: members, reason: motive },
+        authorize: async () => {
+          await this.d.operations.management(context);
+          await this.d.curriculumStructure.get(context, curriculum);
+          for (const target of targets) {
+            const journey = await this.visibleJourney(context, target.id);
+            if (journey.curriculumId !== curriculum) academicNotFound();
+          }
+        },
+      },
+      async () => {
+        const structure = await this.d.curriculumStructure.get(context, curriculum);
+        checkVersion(match, structure.version);
+        if (structure.readiness !== 'ready')
+          return academicInvalid(
+            'CURRICULUM_NOT_READY',
+            'Use um currículo ativo e pronto.'
+          );
+        if (
+          members.some(
+            member =>
+              !structure.subjects.some(
+                row =>
+                  row.subjectId === member.subjectId && row.ordinal === member.ordinal
+              )
+          )
+        )
+          return academicInvalid(
+            'INVALID_OBLIGATION',
+            'Use disciplinas do currículo vigente.'
+          );
+        const entity =
+          (await this.d.curricula.find(school, curriculum)) ?? academicNotFound();
+        if (entity.state !== 'active')
+          return academicInvalid(
+            'CURRICULUM_NOT_READY',
+            'Use um currículo ativo e pronto.'
+          );
+        const affected = [];
+        for (const target of targets) {
+          const row = await this.visibleJourney(context, target.id);
+          this.ongoing(row);
+          currentVersion(target.version, row.version);
+          if (
+            members.some(
+              member =>
+                member.ordinal <= this.projectJourney(row).currentOrdinal ||
+                row.obligations.some(existing => existing.subjectId === member.subjectId)
+            )
+          )
+            return academicInvalid(
+              'INVALID_OBLIGATION',
+              'Selecione disciplinas de períodos futuros.'
+            );
+          const obligations = await Promise.all(
+            members.map(member => this.snapshot(context, member))
+          );
+          const journeyVersion = row.version + 1;
+          this.d.journeys.saveJourney(school, {
+            ...row,
+            version: journeyVersion,
+            obligations: [...row.obligations, ...obligations],
+          });
+          affected.push({
+            journeyId: row.id,
+            journeyVersion,
+            obligationIds: obligations.map(item => item.id),
+          });
+        }
+        this.d.journeys.appendJourneyAddition(school, {
+          id: randomUUID(),
+          curriculumId: curriculum,
+          reason: motive,
+          affected,
+          actorId: await this.d.operations.identity(context),
+          recordedAt: this.clock().toISOString(),
+        });
+        await this.d.curricula.update(school, entity);
+        const current = await this.d.curriculumStructure.get(context, curriculum);
+        return {
+          resourceIds: [curriculum, ...targets.map(target => target.id)],
+          result: {
+            ...current,
+            subjects: current.subjects.map(({ subjectId, ordinal }) => ({
+              subjectId,
+              ordinal,
+            })),
+          },
+        };
+      }
+    );
+  }
+
+  private associated(context: TokenData, lessonId: string) {
+    const school = context.masterId;
+    return this.d.state
+      .offerIds(school, lessonId)
+      .map(id => this.d.state.findOffering(school, id) ?? academicNotFound());
+  }
+
+  private async grid(context: TokenData) {
+    const school = context.masterId;
+    const lessons = await this.d.lessons.listEnrollmentLessons(context);
+    const attempts = this.d.journeys.listAttempts(school);
+    const openOfferings = this.d.state
+      .listOfferings(school)
+      .filter(row => row.state === 'open');
+    const eligibleCurricula = new Set<string>();
+    const curriculumIds = new Set(openOfferings.map(row => row.curriculumId));
+    for (const curriculumId of curriculumIds) {
+      if (await this.d.curriculumStructure.isReadyForEnrollment(context, curriculumId))
+        eligibleCurricula.add(curriculumId);
+    }
+    const occupations = lessons
+      .filter(row => row.state === 'active')
+      .flatMap(lesson => {
+        const related = attempts.filter(row => row.lessonId === lesson.id);
+        // Participants migrated to a journey occupy only their actual attempt interval.
+        // Unmapped participants keep the association's explicit calendar date range.
+        const unmapped = lesson.studentIds.filter(
+          studentId => !related.some(row => row.studentId === studentId)
+        );
+        return this.associated(context, lesson.id)
+          .filter(row => row.state === 'open')
+          .flatMap(offering => [
+            { lesson, dates: offering, teacher: true, studentIds: unmapped },
+            ...related
+              .filter(row => row.state === 'active' && row.offeringId === offering.id)
+              .map(row => ({
+                lesson,
+                teacher: false,
+                studentIds: [row.studentId],
+                dates: {
+                  startsOn: row.participationFrom,
+                  endsOn: row.participationTo ?? offering.endsOn,
+                },
+              })),
+          ]);
+      });
+    return { lessons, attempts, occupations, eligibleCurricula };
+  }
+
+  private eligible(
+    context: TokenData,
+    journey: AcademicJourneyRecord,
+    offering: AcademicOffering,
+    lesson: Awaited<
+      ReturnType<AcademicEnrollmentLessons['listEnrollmentLessons']>
+    >[number],
+    grid: Awaited<ReturnType<AcademicJourneyService['grid']>>,
+    participationDates: { startsOn: string; endsOn: string }
+  ) {
+    const school = context.masterId;
+    const associated = this.associated(context, lesson.id);
+    if (
+      journey.status !== 'ongoing' ||
+      offering.state !== 'open' ||
+      offering.endsOn < journey.enteredOn ||
+      !grid.eligibleCurricula.has(offering.curriculumId) ||
+      offering.ordinal % 2 !== offering.calendar.calendarPeriod % 2 ||
+      !journey.obligations.some(row => row.subjectId === lesson.subjectId) ||
+      !associated.some(row => row.id === offering.id) ||
+      associated.some(row => row.state !== 'open') ||
+      grid.attempts.some(
+        row =>
+          row.journeyId === journey.id &&
+          row.offeringId === offering.id &&
+          row.lessonId === lesson.id &&
+          row.state === 'active'
+      )
+    )
+      return false;
+    const shifts = new Set([journey.shiftId, ...associated.map(row => row.shiftId)]);
+    const ranges = [...shifts].map(
+      id => this.d.state.findShift(school, id) ?? academicNotFound()
+    );
+    return this.d.catalog.accepts(
+      lesson,
+      participationDates,
+      journey.studentId,
+      ranges,
+      grid.occupations
+    );
+  }
+
+  listEligibleLessons(context: TokenData, journeyId: string, query: Query) {
+    return this.d.unitOfWork.read(async () => {
+      if (!manager(context) && context.role !== 'student') return forbidden();
+      const journey = await this.visibleJourney(context, journeyId);
+      const { year, calendarPeriod } = query;
+      if (
+        typeof year !== 'string' ||
+        !/^[1-9][0-9]{0,3}$/.test(year) ||
+        (calendarPeriod !== '1' && calendarPeriod !== '2')
+      )
+        return academicBadRequest();
+      const grid = await this.grid(context);
+      const rows = [];
+      for (const lesson of grid.lessons) {
+        for (const offering of this.associated(context, lesson.id)) {
+          if (
+            offering.calendar.year !== Number(year) ||
+            offering.calendar.calendarPeriod !== Number(calendarPeriod)
+          )
+            continue;
+          const startsOn =
+            journey.enteredOn > offering.startsOn ? journey.enteredOn : offering.startsOn;
+          if (
+            !this.eligible(context, journey, offering, lesson, grid, {
+              startsOn,
+              endsOn: offering.endsOn,
+            })
+          )
+            continue;
+          const row = this.d.catalog.project(offering, lesson);
+          if (row) rows.push(row);
+        }
+      }
+      rows.sort(
+        (a, b) =>
+          a.lessonId.localeCompare(b.lessonId) || a.offeringId.localeCompare(b.offeringId)
+      );
+      return this.d.operations.page(
+        rows,
+        query,
+        this.scoped(context, 'eligible', [journey.id, year, calendarPeriod]),
+        ['year', 'calendarPeriod']
+      );
+    });
+  }
+
+  listAttempts(context: TokenData, query: Query) {
+    return this.d.unitOfWork.read(async () => {
+      const journeyId = query.journeyId === undefined ? undefined : id(query.journeyId);
+      const offeringId =
+        query.offeringId === undefined ? undefined : id(query.offeringId);
+      if (journeyId) await this.visibleJourney(context, journeyId);
+      const available = await this.readableAttempts(context);
+      if (
+        offeringId &&
+        (!this.d.state.findOffering(context.masterId, offeringId) ||
+          (!manager(context) && !available.some(row => row.offeringId === offeringId)))
+      )
+        return academicNotFound();
+      const rows = available
+        .filter(
+          row =>
+            (!journeyId || row.journeyId === journeyId) &&
+            (!offeringId || row.offeringId === offeringId)
+        )
+        .sort((a, b) => a.id.localeCompare(b.id));
+      return this.d.operations.page(
+        rows,
+        query,
+        this.scoped(context, 'attempts', [journeyId, offeringId]),
+        ['journeyId', 'offeringId']
+      );
+    });
+  }
+
+  getAttempt(context: TokenData, attemptId: string) {
+    return this.d.unitOfWork.read(() => this.visibleAttempt(context, attemptId));
+  }
+
+  private dates(
+    input: AcademicParticipation,
+    offering: AcademicOffering,
+    journey: AcademicJourneyRecord
+  ) {
+    const from = input.participationFrom;
+    const to = input.participationTo ?? offering.endsOn;
+    if (
+      from < offering.startsOn ||
+      from < journey.enteredOn ||
+      to > offering.endsOn ||
+      to < from
+    )
+      return academicInvalid(
+        'INVALID_PARTICIPATION',
+        'Use datas compatíveis com oferta e ingresso.'
+      );
+    return { startsOn: from, endsOn: to };
+  }
+
+  private openOfferings(context: TokenData, lessonId: string) {
+    const rows = this.associated(context, lessonId);
+    if (rows.some(row => row.state !== 'open'))
+      return academicConflict(
+        'OFFERING_CONCLUDED',
+        'A realização concluída permanece preservada.'
+      );
+    return rows;
+  }
+
+  private bumpOfferings(context: TokenData, rows: AcademicOffering[]) {
+    for (const row of rows)
+      this.d.state.saveOffering(context.masterId, { ...row, version: row.version + 1 });
+  }
+
+  private async validateEvaluations(
+    context: TokenData,
+    lessonId: string,
+    input: AcademicParticipation
+  ) {
+    const active = (await this.d.routine.listEvaluations(context)).filter(
+      row => row.lessonId === lessonId && row.state === 'active'
+    );
+    const supplied = [...input.localEvaluationIds, ...input.coveredEvaluationIds];
+    const selected = new Set(supplied);
+    if (
+      selected.size !== supplied.length ||
+      selected.size !== active.length ||
+      active.some(row => !selected.has(row.id))
+    )
+      return academicInvalid(
+        'INVALID_EVALUATION_COVERAGE',
+        'Cubra cada avaliação regular uma única vez.'
+      );
+  }
+
+  async createAttempt(context: TokenData, body: unknown, key: unknown) {
+    const raw =
+      recordWithFields(body, [
+        'journeyId',
+        'journeyVersion',
+        'offeringId',
+        'offeringVersion',
+        'lessonId',
+        'lessonVersion',
+        'obligationId',
+        ...participationFields,
+      ]) ?? academicBadRequest();
+    const input = {
+      journeyId: id(raw.journeyId),
+      journeyVersion: version(raw.journeyVersion),
+      offeringId: id(raw.offeringId),
+      offeringVersion: version(raw.offeringVersion),
+      lessonId: id(raw.lessonId),
+      lessonVersion: version(raw.lessonVersion),
+      obligationId: id(raw.obligationId),
+      ...participation(raw),
+    };
+    const school = context.masterId;
+    return this.publish(
+      context,
+      {
+        operationId: 'createAcademicAttempt',
+        path: attemptPath,
+        key,
+        body: input,
+        authorize: async () => {
+          if (!manager(context) && context.role !== 'student') forbidden();
+          await this.visibleJourney(context, input.journeyId);
+        },
+      },
+      async () => {
+        const journey = await this.visibleJourney(context, input.journeyId);
+        this.ongoing(journey);
+        await this.d.people.participant(
+          context,
+          journey.studentId,
+          RoleUsersEnum.STUDENT
+        );
+        const grid = await this.grid(context);
+        const lesson =
+          grid.lessons.find(row => row.id === input.lessonId) ?? academicNotFound();
+        const offering =
+          this.associated(context, lesson.id).find(row => row.id === input.offeringId) ??
+          academicNotFound();
+        const obligation =
+          journey.obligations.find(row => row.id === input.obligationId) ??
+          academicNotFound();
+        if (
+          obligation.subjectId !== lesson.subjectId ||
+          !this.d.catalog.project(offering, lesson)
+        )
+          return academicNotFound();
+        const affected = this.openOfferings(context, lesson.id);
+        currentVersion(input.journeyVersion, journey.version);
+        currentVersion(input.offeringVersion, offering.version);
+        currentVersion(input.lessonVersion, lesson.version);
+        const dates = this.dates(input, offering, journey);
+        if (
+          !manager(context) &&
+          (dates.startsOn !== offering.startsOn ||
+            dates.endsOn !== offering.endsOn ||
+            input.coveredEvaluationIds.length)
+        )
+          return forbidden();
+        if (input.coveredEvaluationIds.length && dates.startsOn === offering.startsOn)
+          return academicInvalid(
+            'INVALID_EVALUATION_COVERAGE',
+            'A equivalência exige ingresso parcial.'
+          );
+        if (!this.eligible(context, journey, offering, lesson, grid, dates))
+          return academicConflict(
+            'ATTEMPT_NOT_ELIGIBLE',
+            'A aula não está disponível para esta tentativa.'
+          );
+        await this.d.lessons.enroll(context, lesson.id, journey.studentId);
+        await this.validateEvaluations(context, lesson.id, input);
+        const attempt = {
+          id: randomUUID(),
+          version: 1,
+          studentId: journey.studentId,
+          journeyId: journey.id,
+          obligationId: obligation.id,
+          destinationCurriculumId: journey.curriculumId,
+          originCurriculumId: offering.curriculumId,
+          offeringId: offering.id,
+          lessonId: lesson.id,
+          participationFrom: input.participationFrom,
+          ...(input.participationTo === undefined
+            ? {}
+            : { participationTo: input.participationTo }),
+          localEvaluationIds: input.localEvaluationIds,
+          coveredEvaluationIds: input.coveredEvaluationIds,
+          state: 'active',
+        } satisfies AcademicAttempt;
+        this.d.journeys.saveAttempt(school, attempt);
+        this.d.journeys.saveJourney(school, { ...journey, version: journey.version + 1 });
+        this.bumpOfferings(context, affected);
+        return {
+          resourceIds: [attempt.id, journey.id, offering.id, lesson.id],
+          result: attempt,
+        };
+      }
+    );
+  }
+
+  async updateParticipation(
+    context: TokenData,
+    attemptId: string,
+    body: unknown,
+    key: unknown,
+    match: unknown
+  ) {
+    const raw =
+      recordWithFields(body, [...participationFields, 'reason']) ?? academicBadRequest();
+    const input = participation(raw);
+    const motive = reason(raw.reason);
+    const attempt = id(attemptId);
+    return this.publish(
+      context,
+      {
+        operationId: 'updateAcademicParticipation',
+        path: attemptPath + '/' + attempt + '/participation',
+        method: 'PUT',
+        key,
+        match,
+        body: { ...input, reason: motive },
+        authorize: async () => {
+          await this.d.operations.management(context);
+          await this.visibleAttempt(context, attempt);
+        },
+      },
+      async () => {
+        const actorId = await this.d.operations.identity(context);
+        const row = await this.visibleAttempt(context, attempt);
+        const journey = await this.visibleJourney(context, row.journeyId);
+        this.ongoing(journey);
+        if (row.state !== 'active')
+          return academicConflict(
+            'ATTEMPT_ENDED',
+            'A tentativa encerrada permanece preservada.'
+          );
+        checkVersion(match, row.version);
+        const affected = this.openOfferings(context, row.lessonId);
+        const offering =
+          affected.find(offer => offer.id === row.offeringId) ?? academicNotFound();
+        const dates = this.dates(input, offering, journey);
+        if (input.coveredEvaluationIds.length && dates.startsOn === offering.startsOn)
+          return academicInvalid(
+            'INVALID_EVALUATION_COVERAGE',
+            'A equivalência exige ingresso parcial.'
+          );
+        await this.validateEvaluations(context, row.lessonId, input);
+        const covered = new Set(input.coveredEvaluationIds);
+        const grades = await this.d.routine.listGrades(context);
+        if (
+          grades.some(
+            grade =>
+              grade.state === 'active' &&
+              grade.studentId === row.studentId &&
+              covered.has(grade.evaluationId)
+          )
+        )
+          return academicConflict(
+            'PARTICIPATION_HAS_RECORDS',
+            'A alteração excluiria registros locais.'
+          );
+        const attendance = await this.d.routine.listAttendance(context);
+        if (
+          attendance.some(
+            mark =>
+              mark.state === 'active' &&
+              mark.studentId === row.studentId &&
+              mark.lessonId === row.lessonId &&
+              (mark.occurredOn < dates.startsOn || mark.occurredOn > dates.endsOn)
+          )
+        )
+          return academicConflict(
+            'PARTICIPATION_HAS_RECORDS',
+            'A alteração excluiria presenças locais.'
+          );
+        const grid = await this.grid(context);
+        const lesson =
+          grid.lessons.find(item => item.id === row.lessonId) ?? academicNotFound();
+        if (
+          !this.eligible(
+            context,
+            journey,
+            offering,
+            lesson,
+            {
+              ...grid,
+              attempts: grid.attempts.filter(item => item.id !== row.id),
+            },
+            dates
+          )
+        )
+          return academicConflict(
+            'ATTEMPT_NOT_ELIGIBLE',
+            'A aula não está disponível neste intervalo.'
+          );
+        const { participationTo: _end, ...stored } = row;
+        const updated = { ...stored, ...input, version: row.version + 1 };
+        this.d.journeys.saveAttempt(context.masterId, updated);
+        this.d.journeys.appendParticipationAdjustment(context.masterId, {
+          attemptId: attempt,
+          version: updated.version,
+          before: {
+            participationFrom: row.participationFrom,
+            ...(row.participationTo === undefined
+              ? {}
+              : { participationTo: row.participationTo }),
+            localEvaluationIds: row.localEvaluationIds,
+            coveredEvaluationIds: row.coveredEvaluationIds,
+          },
+          after: input,
+          reason: motive,
+          actorId,
+          recordedAt: this.clock().toISOString(),
+        });
+        this.bumpOfferings(context, affected);
+        return {
+          resourceIds: [attempt, row.journeyId, row.offeringId, row.lessonId],
+          result: updated,
+        };
+      }
+    );
+  }
+}

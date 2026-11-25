@@ -67,3 +67,9 @@ export interface OfferingLessonFacade {
     meetings: ReadonlyArray<Omit<LessonMeeting, 'id'>>
   ): Promise<OfferingLessonReference>;
 }
+
+/** Internal lesson facts and enrollment used after the coordinator authorizes the journey. */
+export interface AcademicEnrollmentLessons {
+  listEnrollmentLessons(context: TokenData): Promise<OfferingLessonReference[]>;
+  enroll(context: TokenData, lessonId: string, studentId: string): Promise<void>;
+}

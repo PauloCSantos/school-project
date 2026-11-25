@@ -1,0 +1,714 @@
+import { randomUUID } from 'crypto';
+import request from 'supertest';
+import { MemoryAcademicJourneyRepository } from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/academic-journey.repository';
+
+process.env.JWT_SECRET = 'academic-journey-test-secret';
+process.env.ENVIRONMENT = 'development';
+
+let createApplication: typeof import('@/main/app').createApplication;
+beforeAll(async () => {
+  ({ createApplication } = await import('@/main/app'));
+});
+
+const base = '/api/v1';
+const journeys = base + '/academic/journeys';
+const offers = base + '/academic/offerings';
+const attempts = base + '/academic/attempts';
+const shifts = base + '/academic/shifts';
+const password = 'Password123!';
+const etag = (version: number) => '"' + version + '"';
+const structure = (id: string) => base + '/curricula/' + id + '/academic-structure';
+const member = (subjectId: string, ordinal: number) => ({ subjectId, ordinal });
+const participation = (participationFrom: string) => ({
+  participationFrom,
+  localEvaluationIds: [] as string[],
+  coveredEvaluationIds: [] as string[],
+});
+
+describe('R1.2 academic journeys and enrollment attempts', () => {
+  let app: ReturnType<typeof createApplication>;
+  let schoolId: string;
+  let bearer: string;
+  let shiftId: string;
+  let today: string;
+
+  const http = () => request(app.http.getNativeServer());
+  const read = (path: string, access = bearer) =>
+    http().get(path).auth(access, { type: 'bearer' });
+  const publish = (
+    path: string,
+    body: object,
+    {
+      access = bearer,
+      key = randomUUID() as string,
+      version,
+    }: {
+      access?: string;
+      key?: string;
+      version?: number;
+    } = {}
+  ) => {
+    const command = http()
+      .post(path)
+      .auth(access, { type: 'bearer' })
+      .set('Idempotency-Key', key)
+      .send(body);
+    return version === undefined ? command : command.set('If-Match', etag(version));
+  };
+  const put = (path: string, body: object, version: number, access = bearer) =>
+    http()
+      .put(path)
+      .auth(access, { type: 'bearer' })
+      .set('Idempotency-Key', randomUUID())
+      .set('If-Match', etag(version))
+      .send(body);
+  const login = async (email: string, role: string, organizationId: string) =>
+    (
+      await http()
+        .post(base + '/auth/sessions')
+        .set('Origin', 'http://localhost:4200')
+        .send({ email, password, role, organizationId })
+        .expect(201)
+    ).body.accessToken as string;
+  const school = async (email: string, cnpj: string) => {
+    const response = await http()
+      .post('/registerTenant')
+      .send({ email, password, role: 'master', cnpj })
+      .expect(201);
+    const id: string = response.body.masterId;
+    return { id, access: await login(email, 'master', id) };
+  };
+  const person = async (name: string, role: 'student' | 'teacher') => {
+    const email = name + '@journey.example.test';
+    const response = await publish(base + '/people/registrations', {
+      mode: 'complete',
+      role,
+      credential: { email, initialPassword: password },
+      person: {
+        name: { firstName: name, lastName: 'Martins' },
+        address: {
+          street: 'Rua Escola',
+          avenue: 'Centro',
+          city: 'São Paulo',
+          zip: '01001000',
+          number: 12,
+          state: 'SP',
+        },
+        birthday: '1990-01-30',
+      },
+      profile:
+        role === 'student'
+          ? { paymentYear: 1200 }
+          : {
+              graduation: 'Matemática',
+              academicTitle: 'Mestrado',
+              salary: { amount: 5000 },
+            },
+    }).expect(201);
+    return {
+      id: response.body.data.profileId as string,
+      access: await login(email, role, schoolId),
+    };
+  };
+  const subject = async (name: string) =>
+    (
+      await publish(base + '/subjects', {
+        name,
+        description: '',
+        gradeCeiling: '10',
+      }).expect(201)
+    ).body.data.id as string;
+  const curriculum = async (name: string, subjects: ReturnType<typeof member>[]) => {
+    const id = (
+      await publish(base + '/curricula', {
+        name,
+        yearsToComplete: subjects.length / 2,
+        subjectIds: [],
+      }).expect(201)
+    ).body.data.id as string;
+    await put(structure(id), { shiftId, subjects }, 1).expect(200);
+    return id;
+  };
+  const offer = async (
+    curriculumId: string,
+    ordinal: number,
+    year: number,
+    cohort = 'A'
+  ) => {
+    const firstPeriod = ordinal % 2 === 1;
+    const startsOn = year + (firstPeriod ? '-02-01' : '-08-01');
+    const endsOn = year + (firstPeriod ? '-07-31' : '-12-31');
+    const response = await publish(offers, {
+      curriculumId,
+      ordinal,
+      cohort,
+      startsOn,
+      endsOn,
+      calendar: { year, calendarPeriod: firstPeriod ? 1 : 2 },
+    }).expect(201);
+    return { id: response.body.data.id as string, startsOn, endsOn };
+  };
+  const lesson = async (
+    offeringId: string,
+    subjectId: string,
+    teacherId: string,
+    semester: number,
+    startMinute = 480,
+    name = 'Álgebra aplicada'
+  ) => {
+    const startTime =
+      String(Math.floor(startMinute / 60)).padStart(2, '0') +
+      ':' +
+      String(startMinute % 60).padStart(2, '0');
+    const response = await publish(base + '/lessons', {
+      name,
+      subjectId,
+      teacherId,
+      durationMinutes: 60,
+      semester,
+      meetings: [{ weekday: 'monday', startTime }],
+    }).expect(201);
+    const id = response.body.data.id as string;
+    const meetingId = response.body.data.meetings[0].id as string;
+    await put(
+      offers + '/' + offeringId + '/lessons/' + id,
+      {
+        lessonVersion: 1,
+        initialSchedule: {
+          teacherId,
+          durationMinutes: 60,
+          meetings: [
+            { weekday: 'monday', startMinute, endMinute: startMinute + 60, meetingId },
+          ],
+        },
+      },
+      1
+    ).expect(200);
+    return id;
+  };
+  const createJourney = async (
+    studentId: string,
+    curriculumId: string,
+    enteredOn: string
+  ) =>
+    (
+      await publish(journeys, { studentId, curriculumId, enteredOn })
+        .expect(201)
+        .expect('ETag', '"1"')
+    ).body.data;
+
+  beforeEach(async () => {
+    today = '2026-07-31';
+    app = createApplication({ clock: () => new Date(today + 'T12:00:00Z') });
+    const own = await school('master@journey.example.test', '12345678000111');
+    schoolId = own.id;
+    bearer = own.access;
+    await publish(base + '/academic/policies', {
+      requireGrade: false,
+      requireAttendance: false,
+      recoveryMode: 'none',
+    }).expect(201);
+    shiftId = (
+      await publish(shifts, { name: 'Manhã', startMinute: 420, endMinute: 720 }).expect(
+        201
+      )
+    ).body.data.id;
+  });
+
+  it('AC-R12-005-03/04 and AC-R12-006-01 preserve obligations across January/August, adjustments and explicit additions', async () => {
+    const student = await person('Alice', 'student');
+    const subjects = await Promise.all(
+      Array.from({ length: 8 }, (_, index) => subject('Disciplina ' + (index + 1)))
+    );
+    const originalMapping = subjects
+      .slice(0, 6)
+      .map((id, index) => member(id, index + 1));
+    const destination = await curriculum('Currículo histórico', originalMapping);
+    const first = await createJourney(student.id, destination, '2026-07-31');
+    const path = journeys + '/' + first.id;
+    expect(first).toMatchObject({ baseOrdinal: 1, currentOrdinal: 1, enteredOn: today });
+    const history = (await read(path + '/obligations', student.access).expect(200)).body
+      .data;
+    expect(history).toHaveLength(6);
+    expect(history[0]).toMatchObject({
+      subjectId: subjects[0],
+      ordinal: 1,
+      subjectName: 'Disciplina 1',
+      gradeCeiling: '10',
+    });
+    for (const [date, ordinal] of [
+      ['2026-08-01', 2],
+      ['2026-12-31', 2],
+      ['2027-01-01', 3],
+    ] as const) {
+      today = date;
+      expect(
+        (await read(path, student.access).expect(200)).body.data.currentOrdinal
+      ).toBe(ordinal);
+    }
+
+    const input = {
+      baseDate: today,
+      baseOrdinal: 5,
+      reason: 'Reenquadramento administrativo',
+    };
+    const key = randomUUID();
+    const adjusted = await publish(path + '/adjustments', input, { version: 1, key })
+      .expect(201)
+      .expect('ETag', '"2"');
+    await publish(path + '/adjustments', input, { version: 1, key }).expect(
+      201,
+      adjusted.body
+    );
+    await publish(path + '/adjustments', input, { version: 1 }).expect(409);
+    const changes = (await read(path + '/adjustments').expect(200)).body.data;
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({
+      ...input,
+      beforeOrdinal: 1,
+      beforeDate: '2026-07-31',
+    });
+    expect((await read(path + '/obligations').expect(200)).body.data).toEqual(history);
+
+    const liveStructure = (await read(structure(destination)).expect(200)).body.data;
+    const newer = await put(
+      structure(destination),
+      {
+        shiftId,
+        subjects: [...originalMapping, member(subjects[6], 5), member(subjects[7], 6)],
+      },
+      liveStructure.version
+    ).expect(200);
+    const targets = [{ id: first.id, version: 2 }];
+    const reason = 'Inclusão futura explícita';
+    const additions = base + '/curricula/' + destination + '/journey-additions';
+    await publish(
+      additions,
+      { journeys: targets, subjects: [member(subjects[6], 5)], reason },
+      { version: newer.body.data.version }
+    ).expect(422);
+    expect((await read(path + '/obligations').expect(200)).body.data).toEqual(history);
+    await publish(
+      additions,
+      { journeys: targets, subjects: [member(subjects[7], 6)], reason },
+      { version: newer.body.data.version }
+    )
+      .expect(201)
+      .expect('Operation-Receipt', /operation-receipts/);
+    const after = (await read(path + '/obligations').expect(200)).body.data;
+    expect(after).toHaveLength(7);
+    expect(after).toEqual(expect.arrayContaining(history));
+    expect(after).toContainEqual(
+      expect.objectContaining({ subjectId: subjects[7], ordinal: 6 })
+    );
+    expect(after).not.toContainEqual(expect.objectContaining({ subjectId: subjects[6] }));
+
+    // Completion belongs to FEAT-015. Prepare a concluded fixture in the real repository.
+    const repository = new MemoryAcademicJourneyRepository(app.database);
+    const stored = repository.listJourneys(schoolId).find(row => row.id === first.id)!;
+    repository.saveJourney(schoolId, { ...stored, status: 'completed' });
+    await publish(path + '/adjustments', input, { version: stored.version }).expect(409);
+    expect((await read(path + '/obligations').expect(200)).body.data).toEqual(after);
+  });
+
+  it('AC-R12-005-02 and AC-R12-006-02/03/04 authorize an unenrolled student catalog and retain attempts across offerings', async () => {
+    const [student, other, teacher] = await Promise.all([
+      person('Beatriz', 'student'),
+      person('Carla', 'student'),
+      person('Davi', 'teacher'),
+    ]);
+    const foreign = await school('outside@journey.example.test', '12345678000122');
+    const [algebra, physics] = await Promise.all([subject('Álgebra'), subject('Física')]);
+    const mapping = [member(algebra, 1), member(physics, 2)];
+    const destination = await curriculum('Destino', mapping);
+    const origin = await curriculum('Origem', mapping);
+    const own = await offer(destination, 1, 2026);
+    const external = await offer(origin, 1, 2026);
+    const even = await offer(destination, 2, 2026);
+    const firstLesson = await lesson(external.id, algebra, teacher.id, 1);
+    const secondLesson = await lesson(
+      own.id,
+      algebra,
+      teacher.id,
+      1,
+      540,
+      'Álgebra seguinte'
+    );
+    const evenLesson = await lesson(even.id, physics, teacher.id, 2);
+    const firstLessonVersion = (await read(base + '/lessons/' + firstLesson).expect(200))
+      .body.data.version;
+    await put(
+      offers + '/' + own.id + '/lessons/' + firstLesson,
+      { lessonVersion: firstLessonVersion },
+      2
+    ).expect(200);
+    await read(base + '/lessons/' + firstLesson, student.access).expect(404);
+    const journey = await createJourney(student.id, destination, '2026-01-01');
+    const path = journeys + '/' + journey.id;
+    await read(journeys)
+      .query({ studentId: other.id })
+      .expect(200, {
+        data: [],
+        page: { next: null },
+      });
+    for (const [access, studentId] of [
+      [bearer, foreign.id],
+      [student.access, other.id],
+    ]) {
+      await read(journeys, access)
+        .query({ studentId, 'page[after]': 'invalid-cursor' })
+        .expect(404);
+    }
+    const catalog = path + '/eligible-lessons';
+    const query = { year: '2026', calendarPeriod: '1' };
+    const expected = {
+      offeringId: external.id,
+      lessonId: firstLesson,
+      lessonName: 'Álgebra aplicada',
+      subjectId: algebra,
+      subjectName: 'Álgebra',
+      gradeCeiling: '10',
+      lessonVersion: firstLessonVersion,
+    };
+    const eligible = (await read(catalog, student.access).query(query).expect(200)).body;
+    expect(eligible.data).toHaveLength(3);
+    expect(eligible.data).toContainEqual(expected);
+    expect(eligible.data).toContainEqual({ ...expected, offeringId: own.id });
+    expect(eligible.data.map((row: { lessonId: string }) => row.lessonId)).not.toContain(
+      evenLesson
+    );
+    expect(
+      (
+        await read(catalog, student.access)
+          .query({ ...query, calendarPeriod: '2' })
+          .expect(200)
+      ).body.data
+    ).toEqual([expect.objectContaining({ offeringId: even.id, lessonId: evenLesson })]);
+    const firstPage = (
+      await read(catalog, student.access)
+        .query({ ...query, 'page[size]': '2' })
+        .expect(200)
+    ).body;
+    expect(typeof firstPage.page.next).toBe('string');
+    const rest = (
+      await read(catalog, student.access)
+        .query({
+          ...query,
+          'page[size]': '2',
+          'page[after]': firstPage.page.next,
+        })
+        .expect(200)
+    ).body;
+    expect([...firstPage.data, ...rest.data]).toEqual(eligible.data);
+    for (const access of [other.access, foreign.access]) {
+      const denial = await read(catalog, access)
+        .query({ ...query, 'page[after]': 'invalid-cursor' })
+        .expect(404);
+      expect(denial.body).toEqual({
+        error: expect.objectContaining({ code: 'NOT_FOUND' }),
+      });
+    }
+    await read(catalog, teacher.access).query(query).expect(403);
+
+    const obligation = (
+      await read(path + '/obligations', student.access).expect(200)
+    ).body.data.find((item: { subjectId: string }) => item.subjectId === algebra);
+    const firstInput = {
+      journeyId: journey.id,
+      journeyVersion: 1,
+      offeringId: external.id,
+      offeringVersion: (await read(offers + '/' + external.id).expect(200)).body.data
+        .version,
+      lessonId: firstLesson,
+      lessonVersion: expected.lessonVersion,
+      obligationId: obligation.id,
+      ...participation(external.startsOn),
+    };
+    const key = randomUUID();
+    const recover = () =>
+      read(base + '/operation-receipts', student.access)
+        .set('Idempotency-Key', key)
+        .query({ method: 'POST', path: attempts });
+    await recover()
+      .expect(404)
+      .expect(response => expect(response.body.error.code).toBe('RECEIPT_UNAVAILABLE'));
+    const first = await publish(attempts, firstInput, { access: student.access, key })
+      .expect(201)
+      .expect('ETag', '"1"');
+    expect(first.body.data).toMatchObject({
+      destinationCurriculumId: destination,
+      originCurriculumId: origin,
+      offeringId: external.id,
+      lessonId: firstLesson,
+      journeyId: journey.id,
+    });
+    await read(first.headers['operation-receipt'], student.access)
+      .expect(200)
+      .expect(response => expect(response.body.data.result).toEqual(first.body.data));
+    await recover()
+      .expect(200)
+      .expect(response => expect(response.body.data.result).toEqual(first.body.data));
+    await read(first.headers['operation-receipt'], other.access).expect(404);
+    await publish(attempts, firstInput, { access: student.access, key }).expect(
+      201,
+      first.body
+    );
+    await publish(attempts, firstInput, { access: student.access })
+      .expect(409)
+      .expect(response => expect(response.body.error.code).toBe('VERSION_CONFLICT'));
+    const stale = await read(catalog, student.access)
+      .query({
+        ...query,
+        'page[size]': '2',
+        'page[after]': firstPage.page.next,
+      })
+      .expect(409);
+    expect(stale.body.error.code).toBe('CURSOR_STALE');
+
+    const second = await publish(
+      attempts,
+      {
+        ...firstInput,
+        journeyVersion: 2,
+        offeringId: own.id,
+        offeringVersion: (await read(offers + '/' + own.id).expect(200)).body.data
+          .version,
+        lessonId: secondLesson,
+        lessonVersion: (await read(base + '/lessons/' + secondLesson).expect(200)).body
+          .data.version,
+      },
+      { access: student.access }
+    ).expect(201);
+    expect(second.body.data.id).not.toBe(first.body.data.id);
+    const listed = (
+      await read(attempts, student.access).query({ journeyId: journey.id }).expect(200)
+    ).body.data;
+    expect(listed).toHaveLength(2);
+    expect(listed).toEqual(expect.arrayContaining([first.body.data, second.body.data]));
+    expect(
+      (await read(attempts + '/' + first.body.data.id, student.access).expect(200)).body
+    ).toEqual(first.body);
+    expect((await read(path, student.access).expect(200)).body.data.curriculumId).toBe(
+      destination
+    );
+
+    const currentOrigin = (await read(structure(origin)).expect(200)).body.data;
+    const partialOrigin = await put(
+      structure(origin),
+      {
+        shiftId,
+        subjects: [member(algebra, 1)],
+      },
+      currentOrigin.version
+    ).expect(200);
+    expect(partialOrigin.body.data.readiness).toBe('partial');
+    const otherJourney = await createJourney(other.id, destination, '2026-01-01');
+    const otherPath = journeys + '/' + otherJourney.id;
+    const stillEligible = (
+      await read(otherPath + '/eligible-lessons', other.access)
+        .query(query)
+        .expect(200)
+    ).body.data;
+    expect(stillEligible).toContainEqual(expect.objectContaining({ offeringId: own.id }));
+    expect(stillEligible).not.toContainEqual(
+      expect.objectContaining({ offeringId: external.id })
+    );
+    const otherObligations = (
+      await read(otherPath + '/obligations', other.access).expect(200)
+    ).body.data;
+    await publish(
+      attempts,
+      {
+        ...firstInput,
+        journeyId: otherJourney.id,
+        obligationId: otherObligations[0].id,
+        offeringVersion: (await read(offers + '/' + external.id).expect(200)).body.data
+          .version,
+        lessonVersion: (await read(base + '/lessons/' + firstLesson).expect(200)).body
+          .data.version,
+      },
+      { access: other.access }
+    )
+      .expect(409)
+      .expect(response => expect(response.body.error.code).toBe('ATTEMPT_NOT_ELIGIBLE'));
+    await read(attempts + '/' + first.body.data.id, student.access).expect(
+      200,
+      first.body
+    );
+  });
+
+  it('AC-R12-006-02/05 considers complete meeting intervals only after the current journey starts', async () => {
+    const [student, previousTeacher, currentTeacher] = await Promise.all([
+      person('Giovana', 'student'),
+      person('Henrique', 'teacher'),
+      person('Isabel', 'teacher'),
+    ]);
+    const [algebra, physics] = await Promise.all([subject('Álgebra'), subject('Física')]);
+    const mapping = [member(algebra, 1), member(physics, 2)];
+    const previous = await curriculum('Primeiro percurso', mapping);
+    const current = await curriculum('Segundo percurso', mapping);
+    const previousOffering = await offer(previous, 1, 2026);
+    const currentOffering = await offer(current, 1, 2026);
+    const previousLesson = await lesson(
+      previousOffering.id,
+      algebra,
+      previousTeacher.id,
+      1
+    );
+    const currentLesson = await lesson(currentOffering.id, algebra, currentTeacher.id, 1);
+    const previousJourney = await createJourney(student.id, previous, '2026-01-01');
+    const previousObligation = (
+      await read(journeys + '/' + previousJourney.id + '/obligations').expect(200)
+    ).body.data[0];
+    const started = await publish(attempts, {
+      journeyId: previousJourney.id,
+      journeyVersion: previousJourney.version,
+      offeringId: previousOffering.id,
+      offeringVersion: 2,
+      lessonId: previousLesson,
+      lessonVersion: (await read(base + '/lessons/' + previousLesson).expect(200)).body
+        .data.version,
+      obligationId: previousObligation.id,
+      ...participation(previousOffering.startsOn),
+      participationTo: '2026-02-28',
+    }).expect(201);
+    const currentJourney = await createJourney(student.id, current, '2026-03-01');
+    const catalog = () =>
+      read(
+        journeys + '/' + currentJourney.id + '/eligible-lessons',
+        student.access
+      ).query({ year: '2026', calendarPeriod: '1' });
+    const candidate = expect.objectContaining({
+      offeringId: currentOffering.id,
+      lessonId: currentLesson,
+    });
+    expect((await catalog().expect(200)).body.data).toContainEqual(candidate);
+
+    await put(
+      attempts + '/' + started.body.data.id + '/participation',
+      {
+        ...participation(previousOffering.startsOn),
+        participationTo: '2026-03-02',
+        reason: 'Estender participação anterior até o próximo encontro',
+      },
+      1
+    ).expect(200);
+    expect((await catalog().expect(200)).body.data).not.toContainEqual(candidate);
+  });
+
+  it('AC-R12-006-05 keeps partial participation explicit and leaves existing R1 schedules without inferred journeys', async () => {
+    const [student, teacher] = await Promise.all([
+      person('Elisa', 'student'),
+      person('Felipe', 'teacher'),
+    ]);
+    const [algebra, physics] = await Promise.all([subject('Álgebra'), subject('Física')]);
+    const destination = await curriculum('Currículo', [
+      member(algebra, 1),
+      member(physics, 2),
+    ]);
+    const schedule = await publish(base + '/schedules', {
+      studentId: student.id,
+      curriculumId: destination,
+      lessonIds: [],
+    }).expect(201);
+    expect((await read(journeys, student.access).expect(200)).body).toEqual({
+      data: [],
+      page: { next: null },
+    });
+    const legacy = await read(
+      base + '/schedules/' + schedule.body.data.id,
+      student.access
+    ).expect(200);
+    expect(legacy.body).toEqual(schedule.body);
+    const offering = await offer(destination, 1, 2026);
+    const lessonId = await lesson(offering.id, algebra, teacher.id, 1);
+    const createEvaluation = async (type: string) =>
+      (
+        await publish(
+          base + '/evaluations',
+          { lessonId, teacherId: teacher.id, type, maxScore: 5 },
+          { access: teacher.access }
+        ).expect(201)
+      ).body.data.id as string;
+    const [prior, local] = await Promise.all([
+      createEvaluation('Prova anterior'),
+      createEvaluation('Prova local'),
+    ]);
+    const journey = await createJourney(student.id, destination, '2026-03-01');
+    const obligationId = (
+      await read(journeys + '/' + journey.id + '/obligations').expect(200)
+    ).body.data[0].id;
+    const partial = {
+      journeyId: journey.id,
+      journeyVersion: 1,
+      offeringId: offering.id,
+      offeringVersion: (await read(offers + '/' + offering.id).expect(200)).body.data
+        .version,
+      lessonId,
+      lessonVersion: (await read(base + '/lessons/' + lessonId).expect(200)).body.data
+        .version,
+      obligationId,
+      ...participation('2026-03-01'),
+      localEvaluationIds: [local],
+      coveredEvaluationIds: [prior],
+    };
+    await publish(attempts, partial, { access: student.access }).expect(403);
+    for (const coveredEvaluationIds of [[randomUUID()], [local], []]) {
+      await publish(attempts, { ...partial, coveredEvaluationIds }).expect(422);
+    }
+    expect((await read(journeys + '/' + journey.id).expect(200)).body.data.version).toBe(
+      1
+    );
+    await read(base + '/lessons/' + lessonId, student.access).expect(404);
+    const created = await publish(attempts, partial).expect(201);
+    expect(created.body.data).toMatchObject({
+      participationFrom: '2026-03-01',
+      localEvaluationIds: [local],
+      coveredEvaluationIds: [prior],
+    });
+    expect(created.body.data).not.toHaveProperty('grade');
+    await publish(
+      base + '/attendance-occurrences',
+      {
+        lessonId,
+        studentId: student.id,
+        occurredOn: '2026-03-09',
+        weekday: 'monday',
+        startTime: '08:00',
+        present: true,
+      },
+      { access: teacher.access }
+    ).expect(201);
+    const changes = {
+      ...participation('2026-03-03'),
+      participationTo: '2026-06-30',
+      localEvaluationIds: [local],
+      coveredEvaluationIds: [prior],
+      reason: 'Ajuste de datas solicitado pela escola',
+    };
+    const path = attempts + '/' + created.body.data.id + '/participation';
+    await put(path, changes, 1, student.access).expect(403);
+    await put(path, { ...changes, participationFrom: '2026-03-10' }, 1)
+      .expect(409)
+      .expect(response =>
+        expect(response.body.error.code).toBe('PARTICIPATION_HAS_RECORDS')
+      );
+    const updated = await put(path, changes, 1).expect(200).expect('ETag', '"2"');
+    expect(updated.body.data).toEqual({
+      ...created.body.data,
+      version: 2,
+      participationFrom: '2026-03-03',
+      participationTo: '2026-06-30',
+      localEvaluationIds: [local],
+      coveredEvaluationIds: [prior],
+    });
+    await put(path, changes, 1).expect(409);
+    expect(
+      (
+        await read(base + '/schedules/' + schedule.body.data.id, student.access).expect(
+          200
+        )
+      ).body
+    ).toEqual(legacy.body);
+  });
+});

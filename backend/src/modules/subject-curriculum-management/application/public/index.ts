@@ -93,3 +93,11 @@ export interface AcademicCurriculumActivationFacade {
     policyForFirstUse: (context: TokenData) => Promise<string>
   ): Promise<{ policyId: string; shiftId: string; subjects: AcademicOfferingSubject[] }>;
 }
+
+export type {
+  AcademicAttempt,
+  AcademicJourney,
+  AcademicObligation,
+  AcademicParticipation,
+  AcademicPlacement,
+} from '../../domain/entity/academic-journey.entity';
