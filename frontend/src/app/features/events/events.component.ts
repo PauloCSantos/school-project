@@ -422,7 +422,7 @@ export class EventsComponent implements OnInit {
       place: event.place,
     };
   }
-  hasDraftChanges(): boolean {
+  private hasDraftChanges(): boolean {
     return this.editing() && !this.saved() && this.draft.hasChanges(this.draftInput());
   }
 
@@ -437,6 +437,10 @@ export class EventsComponent implements OnInit {
     };
   }
 
+  requestEditorClose(): void {
+    if (this.hasDraftChanges() && !window.confirm('Descartar alterações não salvas?')) return;
+    this.closeEditor();
+  }
   closeEditor() {
     this.editorRevision++;
     if (this.pending) this.blocked.set(true);

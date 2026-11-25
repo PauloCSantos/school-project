@@ -439,8 +439,9 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
     expect(f.componentInstance.blocked()).toBeTrue();
     expect(f.componentInstance.saved()).toBeFalse();
     expect(f.componentInstance.modalState()).toBe('unknown');
+    const confirm = spyOn(window, 'confirm').and.returnValue(true);
     f.nativeElement.querySelector('#event-modal .close-button').click();
-    button(f, 'Descartar edição').click();
+    expect(confirm).toHaveBeenCalledTimes(1);
     await stable(f);
     expect(f.componentInstance.editing()).toBeFalse();
     expect(f.componentInstance.form.controls.name.value).toBe('');
@@ -486,18 +487,21 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
     http.expectNone((req) => req.method !== 'GET');
   });
 
-  it('AC-R12-002-01: contextual loss closes the editor and the open discard confirmation', async () => {
+  it('AC-R12-002-01: contextual loss clears an event draft after native cancel', async () => {
     const { f } = await create();
     await edit(f);
     fill(f, 'name', 'Rascunho anterior');
     await stable(f);
     const editor = f.nativeElement.querySelector('#event-modal') as HTMLDialogElement;
+    const confirm = spyOn(window, 'confirm').and.returnValue(false);
     editor.dispatchEvent(new Event('cancel', { cancelable: true }));
-    expect(editor.querySelector('dialog[open]')).not.toBeNull();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(editor.open).toBeTrue();
+    expect(f.componentInstance.form.controls.name.value).toBe('Rascunho anterior');
     session('teacher', id(199));
     await stable(f);
     expect(editor.open).toBeFalse();
-    expect(editor.querySelector('dialog[open]')).toBeNull();
+    expect(confirm).toHaveBeenCalledTimes(1);
     expect(f.componentInstance.form.controls.name.value).toBe('');
     expect(f.componentInstance.selected()).toBeNull();
     http.expectNone((req) => req.method !== 'GET');
@@ -712,6 +716,7 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
   });
   // REGRESSION: closing a dialog does not cancel a write; a confirmed refusal resolves its pending state.
   it('D-046 confirmed refusals after closing a pending create/edit/delete release writes and show page feedback', async () => {
+    spyOn(window, 'confirm').and.returnValue(true);
     for (const kind of ['create', 'edit', 'delete'] as const) {
       for (const status of [400, 404, 422]) {
         const { f } = await create();
@@ -740,7 +745,6 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
           f.nativeElement.querySelector('#cancel-inactivate').click();
         } else {
           f.nativeElement.querySelector('#event-modal .close-button').click();
-          button(f, 'Descartar edição').click();
         }
         await stable(f);
         failure(pending, status);

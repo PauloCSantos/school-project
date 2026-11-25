@@ -121,7 +121,6 @@
 <app-record-modal
   #editor
   identity="event-modal"
-  [draftChanged]="hasDraftChanges()"
   [fallbackFocus]="editorFallback"
   [title]="selected() ? 'Editar evento' : 'Criar evento'"
   context="Confira os dados. O criador é definido automaticamente."
@@ -129,7 +128,7 @@
   [opened]="editing()"
   [state]="modalPresentation()"
   [tone]="saved() ? 'success' : undefined"
-  (closeRequested)="closeEditor()"
+  (closeRequested)="requestEditorClose()"
 >
   <div id="event-modal-feedback" tabindex="-1">
     <app-state-banner

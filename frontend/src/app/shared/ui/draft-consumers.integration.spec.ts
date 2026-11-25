@@ -176,11 +176,41 @@ describe('FEAT-010/F03 — proteção compartilhada nos consumidores existentes'
     }));
   });
 
-  it('AC-R12-001-01/02/03 — Eventos protege o formulário de criação', async () => {
-    await exerciseEditor(EventsComponent, 'Criar evento', '#event-modal', (page) => ({
-      read: () => page.form.controls.name.value,
-      update: (value) => page.form.controls.name.setValue(value),
-    }));
+  it('AC-R12-001-01/02/03 — Eventos usa confirmação nativa e restaura o foco', async () => {
+    const fixture = await mount(EventsComponent);
+    const root = fixture.nativeElement as HTMLElement;
+    const trigger = button(root, 'Criar evento');
+    trigger.focus();
+    trigger.click();
+    await render(fixture);
+
+    const editor = root.querySelector<HTMLDialogElement>('#event-modal')!;
+    const name = fixture.componentInstance.form.controls.name;
+    name.setValue('Mostra sintética');
+    fixture.detectChanges();
+    const confirm = spyOn(window, 'confirm').and.returnValue(false);
+    button(editor, 'Cancelar').click();
+    expect(confirm).toHaveBeenCalledOnceWith('Descartar alterações não salvas?');
+    expect(editor.open).toBeTrue();
+    expect(name.value).toBe('Mostra sintética');
+
+    confirm.and.returnValue(true);
+    editor.dispatchEvent(new Event('cancel', { cancelable: true }));
+    await render(fixture);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(editor.open).toBeFalse();
+    expect(name.value).toBe('');
+    expect(document.activeElement).toBe(trigger);
+
+    trigger.click();
+    await render(fixture);
+    name.setValue('Outro rascunho sintético');
+    auth.clearToken();
+    await render(fixture);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(editor.open).toBeFalse();
+    expect(name.value).toBe('');
+    http.expectNone((request) => request.method !== 'GET');
   });
 
   it('AC-R12-001-02/03 — Pessoas preserva a etapa e limpa o wizard ao perder o contexto', async () => {
