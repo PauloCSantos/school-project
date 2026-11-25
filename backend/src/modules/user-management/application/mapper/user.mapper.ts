@@ -2,7 +2,10 @@ import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import Name from '../../domain/@shared/value-object/name.value-object';
 import Address from '../../domain/@shared/value-object/address.value-object';
 import { UserBase } from '../../domain/entity/user.entity';
-import type { IFindUserOutput as UserMapperProps } from '../dto/persistence-base-user.dto';
+import type {
+  IFindUserOutput as UserMapperProps,
+  PersonNameParts,
+} from '../dto/persistence-base-user.dto';
 import { MapperError } from '@/modules/user-management/application/errors/mapper.error';
 
 /**
@@ -49,11 +52,12 @@ export class UserMapper {
    * @returns User instance
    * @throws Error if the input is invalid
    */
-  static toInstance(input: UserMapperProps): UserBase {
+  static toInstance(input: UserMapperProps & { nameParts?: PersonNameParts }): UserBase {
     if (!input || !input.id) {
       throw new MapperError('Invalid User data provided to mapper');
     }
-    const { firstName, middleName, lastName } = this.parseName(input.name.fullName);
+    const { firstName, middleName, lastName } =
+      input.nameParts ?? this.parseName(input.name.fullName);
 
     return new UserBase({
       id: new Id(input.id),

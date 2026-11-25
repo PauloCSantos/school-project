@@ -166,15 +166,18 @@ describe('FEAT-003 HTTP', () => {
         expect((await login(role + '@example.test', role)).status).toBe(201);
       }
     );
-    it('AC-FR-004-06/AC-FR-014-01/02: partial new has no invented person/profile, only validated complete activates it', async () => {
+    it('AC-FR-004-06/AC-FR-014-01/02: partial stores a shared person and defers the role profile', async () => {
       const partial = await register({
         mode: 'partial',
         role: 'teacher',
         credential: { email: 'teacher@example.test', initialPassword: password },
+        person,
       });
       expect(partial.status).toBe(201);
       expect(partial.body.data).toMatchObject({ state: 'pending', profileId: null });
-      expect((await get('people/' + partial.body.data.personId)).status).toBe(404);
+      expect((await get('people/' + partial.body.data.personId)).body.data).toMatchObject(
+        { birthday: person.birthday }
+      );
       expect((await get('profiles/teacher')).body.data).toEqual([]);
       expect((await login('teacher@example.test', 'teacher')).status).toBe(403);
       const invalid = await register({
@@ -242,7 +245,7 @@ describe('FEAT-003 HTTP', () => {
       ).toBe(401);
       expect((await get('people')).status).toBe(200);
     });
-    it('AC-FR-004-01/02/04/BR-001: own person/profile allowed, peers and external organization IDs invisible', async () => {
+    it('AC-FR-004-01/02/04/BR-001: own person/profile are readable, but cadastral edits require management', async () => {
       const own = await register(complete('teacher'));
       const peer = await register(complete('teacher', 'peer@example.test'));
       const token = (await login('teacher@example.test', 'teacher')).body.accessToken;
@@ -256,7 +259,7 @@ describe('FEAT-003 HTTP', () => {
             token
           )
         ).status
-      ).toBe(200);
+      ).toBe(403);
       expect((await get('people/' + peer.body.data.personId, token)).status).toBe(404);
       expect(
         (await get('profiles/teacher/' + peer.body.data.profileId, token)).status
@@ -289,14 +292,14 @@ describe('FEAT-003 HTTP', () => {
       const key = randomUUID(),
         body = complete('worker');
       const results = await Promise.all([register(body, key), register(body, key)]);
-      expect(results.map(r => r.status).sort()).toEqual([200, 201]);
+      expect(results.map(r => r.status).sort()).toEqual([201, 201]);
       expect(results[0].body).toEqual(results[1].body);
       const result = await register(
         { ...body, profile: { salary: { amount: 3100 } } },
         key
       );
       expect(result.status).toBe(409);
-      expect(result.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
+      expect(result.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
       expect(
         (await get('memberships')).body.data.filter(
           (m: { role: string }) => m.role === 'worker'
@@ -308,6 +311,7 @@ describe('FEAT-003 HTTP', () => {
         mode: 'partial',
         role: 'student',
         credential: { email: 'student@example.test', initialPassword: password },
+        person,
       });
       const create = jest
         .spyOn(credentials, 'create')
@@ -329,7 +333,7 @@ describe('FEAT-003 HTTP', () => {
         ...input,
         person: { ...person, name: { firstName: 'J0hn', lastName: 'Martins' } },
       });
-      expect(failed.status).toBe(422);
+      expect(failed.status).toBe(400);
       expect(await credentials.find('teacher@example.test')).toBeNull();
       expect((await get('profiles/teacher')).body.data).toEqual([]);
     });
@@ -609,7 +613,7 @@ describe('FEAT-003 HTTP', () => {
             self
           )
         ).status
-      ).toBe(409);
+      ).toBe(403);
       expect(await credentials.find('shared@example.test')).toEqual(before);
       expect((await get('people', self)).status).toBe(200);
       const update = jest
@@ -685,7 +689,7 @@ describe('FEAT-003 HTTP', () => {
       });
       expect(invalid.status).toBe(400);
       expect((await get('memberships/' + id)).body.data.state).toBe('inactive');
-      expect((await register(input)).status).toBe(409);
+      expect((await register(input)).status).toBe(422);
       expect(
         (
           await patch(
@@ -766,6 +770,7 @@ describe('FEAT-003 HTTP', () => {
           creationMode: 'partial',
           email: 'teacher@example.test',
           initialPassword: password,
+          ...person,
         });
       expect(partial.status).toBe(201);
       expect(partial.body.profileId).toBeNull();

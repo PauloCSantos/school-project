@@ -1,6 +1,9 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient, HttpParams } from '@angular/common/http';
-import { Observable, expand, reduce, EMPTY } from 'rxjs';
+import { HttpBackend, HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
+import { Observable, expand, reduce, EMPTY, catchError, switchMap, takeUntil, throwError } from 'rxjs';
+import { ApiError } from '../../../core/interceptors/api-error.interceptor';
+import { mapHttpError } from '../../../core/mappers/http-error.mapper';
+import { AuthService } from '../../../core/services/auth.service';
 import { API_BASE_URL } from '../../../core/tokens/api-base-url.token';
 import { Role } from '../../../domain/users/role.type';
 import {
@@ -14,12 +17,14 @@ import {
   PersonPatch,
   ProfileInput,
   PersonInput,
+  PersonRegistrationData,
 } from './dto/people.dto';
 export type {
   NameInput,
   Address,
   PersonInput,
   PersonPatch,
+  PersonRegistrationData,
   Salary,
   ProfileInput,
   Person,
@@ -34,6 +39,8 @@ export type {
 @Injectable({ providedIn: 'root' })
 export class PeopleApi {
   private readonly http = inject(HttpClient);
+  private readonly passwordHttp = new HttpClient(inject(HttpBackend));
+  private readonly passwordAuth = inject(AuthService);
   private readonly origin = inject(API_BASE_URL);
   private readonly base = this.origin + '/api/v1';
   private all<T>(path: string): Observable<T[]> {
@@ -52,6 +59,14 @@ export class PeopleApi {
   }
   memberships() {
     return this.all<Membership>('memberships');
+  }
+  membershipRecord(id: string) {
+    return this.http.get<Envelope<Membership>>(this.base + '/memberships/' + encodeURIComponent(id));
+  }
+  registrationData(membershipId: string) {
+    return this.http.get<Envelope<PersonRegistrationData>>(
+      this.base + '/memberships/' + encodeURIComponent(membershipId) + '/registration-data',
+    );
   }
   profiles(role: Role) {
     return this.all<Profile>('profiles/' + role);
@@ -91,11 +106,23 @@ export class PeopleApi {
   completeMaster(input: PersonInput & { email: string; creationMode: 'full' }) {
     return this.http.post<{ id: string }>(this.origin + '/user-master', input);
   }
-  changePassword(email: string, password: string) {
-    return this.http.patch<unknown>(this.origin + '/authUser', {
-      email,
-      authUserDataToUpdate: { password },
-    });
+  changePassword(currentPassword: string, newPassword: string) {
+    return this.passwordAuth.ensureSession().pipe(
+      switchMap((active) => {
+        if (!active) return throwError(() => new Error('Entre novamente para alterar a senha.'));
+        // A 401 may be an incorrect current password. Do not refresh or retry this request.
+        return this.passwordHttp.put<void>(this.base + '/auth/credentials/password', {
+          currentPassword,
+          newPassword,
+        }, {
+          headers: { Authorization: `Bearer ${this.passwordAuth.getToken()}` },
+          withCredentials: true,
+        });
+      }),
+      takeUntil(this.passwordAuth.contextChanged),
+      catchError((error: unknown) => throwError(() =>
+        error instanceof HttpErrorResponse ? new ApiError(mapHttpError(error)) : error)),
+    );
   }
   private headers(version: number) {
     return {

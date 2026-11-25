@@ -4,7 +4,6 @@ import type { RoleUsers, TokenData } from '@/modules/@shared/type/sharedTypes';
 import type { IdentityMaintenanceFacade } from '@/modules/authentication-authorization-management/application/public';
 import {
   PeopleError,
-  validateRegistration,
   validatePerson,
   type PeopleMaintenanceFacade,
 } from '@/modules/user-management/application/public';
@@ -50,16 +49,29 @@ export class PeopleCredentialCoordinator {
   resolveAuthenticatedPerson(raw: string) {
     return this.read(raw, token => this.people.resolveAuthenticatedPerson(token));
   }
-  register(raw: string, value: unknown, key: unknown) {
-    validateRegistration(value);
+  register(
+    raw: string,
+    value: unknown,
+    key: unknown,
+    route = '/api/v1/people/registrations'
+  ) {
     return this.write(raw, async token => {
-      const email = normalize(value.credential.email);
+      this.people.requireManager(token);
+      const request = this.people.registrationRequest(token, value, key, route);
+      const { email, initialPassword } = request.input.credential;
+      await this.people.authorizeRegistration(token, email);
+      const replay = await this.people.replayRegistration(
+        token,
+        request.replayKey,
+        request.digest
+      );
+      if (replay) return replay;
       const existing = await this.identity.lookup(email);
-      const result = await this.people.register(token, value, key, Boolean(existing));
-      if (!existing) {
+      const result = await this.people.register(token, request, Boolean(existing));
+      if (!existing && initialPassword !== undefined) {
         const candidate = await this.identity.prepareNew({
           email,
-          password: value.credential.initialPassword!,
+          password: initialPassword,
         });
         await this.identity.publish(candidate);
       }
@@ -75,6 +87,9 @@ export class PeopleCredentialCoordinator {
   getMembership(raw: string, id: string) {
     return this.read(raw, token => this.people.getMembership(token, id));
   }
+  getMembershipRegistrationData(raw: string, id: string) {
+    return this.read(raw, token => this.people.getMembershipRegistrationData(token, id));
+  }
   list(
     raw: string,
     kind: 'people' | 'profiles' | 'memberships',
@@ -86,11 +101,64 @@ export class PeopleCredentialCoordinator {
   patchPerson(raw: string, id: string, value: unknown, expectedVersion: unknown) {
     validatePerson(value, true);
     return this.write(raw, async token => {
-      const previous = await this.people.getPerson(token, id);
-      const result = await this.people.patchPerson(token, id, value, expectedVersion);
-      if (normalize(previous.data.email) !== normalize(result.data.email))
-        await this.identity.rename(previous.data.email, result.data.email);
-      return result;
+      return this.patchPersonWithIdentity(token, id, value, expectedVersion);
+    });
+  }
+  private async patchPersonWithIdentity(
+    token: TokenData,
+    id: string,
+    value: unknown,
+    expectedVersion: unknown
+  ) {
+    const { result, previousEmail } = await this.people.patchPerson(
+      token,
+      id,
+      value,
+      expectedVersion
+    );
+    if (normalize(previousEmail) !== normalize(result.data.email))
+      await this.identity.rename(previousEmail, result.data.email);
+    return result;
+  }
+  updateLegacyProfile(
+    raw: string,
+    role: RoleUsers,
+    id: string,
+    person: Record<string, unknown>,
+    profile: Record<string, unknown>,
+    expectedVersion?: number
+  ) {
+    return this.write(raw, async token => {
+      this.people.requireManager(token);
+      const { data: current } = await this.people.getProfile(token, role, id);
+      await this.people.authorizePerson(current.personId, token);
+      if (expectedVersion !== undefined && expectedVersion !== current.version)
+        throw new PeopleError(
+          ErrorKindEnum.CONFLICT,
+          'VERSION_CONFLICT',
+          'O registro foi alterado. Confira antes de retomar.'
+        );
+      if (Object.keys(person).length) validatePerson(person, true);
+      if (Object.keys(profile).length)
+        await this.people.patchProfile(
+          token,
+          role,
+          id,
+          profile,
+          expectedVersion ?? current.version
+        );
+      if (Object.keys(person).length) {
+        const snapshot = await this.people.getPerson(token, current.personId);
+        const updated = await this.patchPersonWithIdentity(
+          token,
+          current.personId,
+          person,
+          snapshot.meta.version
+        );
+        if (snapshot.data.email === token.email)
+          token = { ...token, email: updated.data.email };
+      }
+      return (await this.people.getProfile(token, role, id)).data;
     });
   }
   patchProfile(
@@ -139,7 +207,11 @@ export class PeopleCredentialCoordinator {
       );
     return this.write(raw, async token => {
       const email = normalize(input.email as string);
-      const members = await this.people.credentialTarget(token, email);
+      const members = await this.people.credentialTarget(
+        token,
+        email,
+        patch.email !== undefined || patch.role !== undefined
+      );
       if (patch.password !== undefined && normalize(token.email) !== email)
         throw new PeopleError(
           ErrorKindEnum.FORBIDDEN,

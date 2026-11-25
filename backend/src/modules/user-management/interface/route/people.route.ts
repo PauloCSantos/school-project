@@ -37,8 +37,15 @@ export class PeopleRoute {
           r.body,
           r.headers['idempotency-key']
         );
-        return this.response(registration.result, registration.created ? 201 : 200);
-      }),
+        const { result, created } = registration;
+        return created
+          ? {
+              statusCode: 201,
+              body: result,
+              headers: { Location: '/api/v1/memberships/' + result.data.membershipId },
+            }
+          : { statusCode: 200, body: result };
+      }, true),
       []
     );
     for (const kind of ['people', 'memberships'] as const) {
@@ -125,6 +132,22 @@ export class PeopleRoute {
       ),
       []
     );
+    this.server.get(
+      path + '/memberships/:membershipId/registration-data',
+      this.safe(async (r, t) => {
+        if (Object.keys(r.query).length)
+          throw new PeopleError(
+            ErrorKindEnum.BAD_REQUEST,
+            'BAD_REQUEST',
+            'Use somente o identificador do vínculo.'
+          );
+        return {
+          statusCode: 200,
+          body: await this.people.getMembershipRegistrationData(t, r.params.membershipId),
+        };
+      }),
+      []
+    );
     this.server.patch(
       path + '/memberships/:membershipId',
       this.safe(async (r, t) => {
@@ -164,7 +187,10 @@ export class PeopleRoute {
   private response<T>(body: Envelope<T>, statusCode = 200): HttpResponseData {
     return { statusCode, body, headers: { ETag: '"' + body.meta.version + '"' } };
   }
-  private safe(handler: (req: Request, raw: string) => Promise<HttpResponseData>) {
+  private safe(
+    handler: (req: Request, raw: string) => Promise<HttpResponseData>,
+    registration = false
+  ) {
     return async (req: Request): Promise<HttpResponseData> => {
       const requestId = randomUUID();
       const headers = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
@@ -184,7 +210,15 @@ export class PeopleRoute {
         const mapped = mapErrorToHttp(error);
         return {
           statusCode: mapped.statusCode,
-          body: { error: { ...mapped.body, requestId } },
+          body: {
+            error: {
+              ...mapped.body,
+              ...(registration && mapped.statusCode === 500
+                ? { code: 'INTERNAL_SERVER_ERROR' }
+                : {}),
+              requestId,
+            },
+          },
           headers,
         };
       }
@@ -248,12 +282,13 @@ export class PeopleRoute {
       RoleUsersEnum.STUDENT,
       RoleUsersEnum.WORKER,
     ]) {
+      const path = '/user-' + role;
       this.server.post(
-        '/user-' + role,
+        path,
         this.safe(async (r, t) => {
           const b = this.legacyBody(r);
-          const mode = b.creationMode === 'partial' ? 'partial' : 'complete';
-          const allowed = [
+          const mode = b.creationMode === 'full' ? 'complete' : b.creationMode;
+          this.allowLegacy(b, [
             'creationMode',
             'email',
             'initialPassword',
@@ -264,44 +299,19 @@ export class PeopleRoute {
             'graduation',
             'academicDegrees',
             'paymentYear',
-          ];
-          this.allowLegacy(b, allowed);
+          ]);
           const profile = this.legacyProfile(b);
-          const input = {
-            mode,
-            role,
-            credential: {
-              email: b.email,
-              ...(b.initialPassword !== undefined
-                ? { initialPassword: b.initialPassword }
-                : {}),
-            },
-            ...(mode === 'complete'
-              ? {
-                  person: {
-                    name: b.name,
-                    address: b.address,
-                    birthday: this.date(b.birthday),
-                  },
-                  profile,
-                }
-              : {}),
-          };
-          if (
-            mode === 'partial' &&
-            Object.keys(b).some(
-              k => !['creationMode', 'email', 'initialPassword'].includes(k)
-            )
-          )
-            throw new PeopleError(
-              ErrorKindEnum.BAD_REQUEST,
-              'BAD_REQUEST',
-              'Cadastro parcial aceita somente credencial.'
-            );
           const registration = await this.people.register(
             t,
-            input,
-            r.headers['idempotency-key'] ?? randomUUID()
+            {
+              mode,
+              role,
+              credential: { email: b.email, initialPassword: b.initialPassword },
+              person: this.legacyPerson(b),
+              ...(mode === 'complete' || Object.keys(profile).length ? { profile } : {}),
+            },
+            r.headers['idempotency-key'] ?? randomUUID(),
+            path
           );
           return {
             statusCode: registration.created ? 201 : 200,
@@ -310,50 +320,9 @@ export class PeopleRoute {
         }),
         []
       );
-      const update = this.safe(async (r, t) => {
-        const b = this.legacyBody(r);
-        this.allowLegacy(b, [
-          'id',
-          'name',
-          'address',
-          'birthday',
-          'email',
-          'salary',
-          'graduation',
-          'academicDegrees',
-          'paymentYear',
-        ]);
-        const id = r.params.id ?? String(b.id ?? '');
-        const { data: profile } = await this.people.getProfile(t, role, id);
-        const personPatch: Record<string, unknown> = {};
-        for (const key of ['name', 'address', 'birthday', 'email'])
-          if (b[key] !== undefined)
-            personPatch[key] = key === 'birthday' ? this.date(b[key]) : b[key];
-        if (Object.keys(personPatch).length) {
-          const person = await this.people.getPerson(t, profile.personId);
-          await this.people.patchPerson(
-            t,
-            profile.personId,
-            personPatch,
-            person.meta.version
-          );
-        }
-        const patch = this.legacyProfile(b);
-        const response = Object.keys(patch).length
-          ? await this.people.patchProfile(
-              t,
-              role,
-              id,
-              patch,
-              r.headers['if-match'] === undefined
-                ? profile.version
-                : this.expectedVersion(r.headers['if-match'])
-            )
-          : await this.people.getProfile(t, role, id);
-        return { statusCode: 200, body: response.data };
-      });
-      this.server.patch('/user-' + role, update, []);
-      this.server.patch('/user-' + role + '/:id', update, []);
+      const update = this.legacyProfileUpdate(role);
+      this.server.patch(path, update, []);
+      this.server.patch(path + '/:id', update, []);
       this.server.delete(
         '/user-' + role + '/:id',
         this.safe(async (r, t) => {
@@ -383,12 +352,27 @@ export class PeopleRoute {
         []
       );
     }
+    this.server.patch('/user-master', this.legacyProfileUpdate(RoleUsersEnum.MASTER), []);
+    this.server.patch(
+      '/user-master/:id',
+      this.legacyProfileUpdate(RoleUsersEnum.MASTER),
+      []
+    );
     for (const path of ['/register', '/authUser/add'])
       this.server.post(
         path,
         this.safe(async (r, t) => {
           const b = this.legacyBody(r);
-          this.allowLegacy(b, ['email', 'role', 'password', 'initialPassword']);
+          this.allowLegacy(b, [
+            'email',
+            'role',
+            'password',
+            'initialPassword',
+            'name',
+            'address',
+            'birthday',
+            'person',
+          ]);
           const result = await this.people.register(
             t,
             {
@@ -400,13 +384,51 @@ export class PeopleRoute {
                   ? { initialPassword: b.initialPassword ?? b.password }
                   : {}),
               },
+              person: b.person ?? this.legacyPerson(b),
             },
-            r.headers['idempotency-key'] ?? randomUUID()
+            r.headers['idempotency-key'] ?? randomUUID(),
+            path
           );
           return { statusCode: result.created ? 201 : 200, body: result.result.data };
         }),
         []
       );
+  }
+  private legacyProfileUpdate(role: RoleUsers) {
+    return this.safe(async (r, t) => {
+      const b = this.legacyBody(r);
+      this.allowLegacy(b, [
+        'id',
+        'name',
+        'address',
+        'birthday',
+        'email',
+        ...(role === RoleUsersEnum.MASTER
+          ? ['cnpj']
+          : ['salary', 'graduation', 'academicDegrees', 'paymentYear']),
+      ]);
+      const id = r.params.id ?? String(b.id ?? '');
+      const person = this.legacyPerson(b);
+      if (b.email !== undefined) person.email = b.email;
+      const body = await this.people.updateLegacyProfile(
+        t,
+        role,
+        id,
+        person,
+        this.legacyProfile(b),
+        r.headers['if-match'] === undefined
+          ? undefined
+          : this.expectedVersion(r.headers['if-match'])
+      );
+      return { statusCode: 200, body };
+    });
+  }
+  private legacyPerson(body: Record<string, unknown>) {
+    const person: Record<string, unknown> = {};
+    for (const key of ['name', 'address', 'birthday'])
+      if (body[key] !== undefined)
+        person[key] = key === 'birthday' ? this.date(body[key]) : body[key];
+    return person;
   }
   private date(value: unknown) {
     return typeof value === 'string' ? value.slice(0, 10) : value;
@@ -426,7 +448,7 @@ export class PeopleRoute {
   }
   private legacyProfile(b: Record<string, unknown>): ProfileInput {
     const profile: Record<string, unknown> = {};
-    for (const key of ['graduation', 'paymentYear'])
+    for (const key of ['graduation', 'paymentYear', 'cnpj'])
       if (b[key] !== undefined) profile[key] = b[key];
     if (b.academicDegrees !== undefined) profile.academicTitle = b.academicDegrees;
     if (b.salary !== undefined) {

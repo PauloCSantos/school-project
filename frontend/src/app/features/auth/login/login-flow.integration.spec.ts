@@ -242,8 +242,32 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
     });
   }
 
-  for (const label of ['Trocar contexto', 'Sair']) {
-    it(`AC-FR-003-01/03: ${label} clears the actual page and pending HTTP even when server logout is unconfirmed`, async () => {
+  it('AC-R12-003-01/02: Trocar contexto cancels the previous page requests and opens the authenticated selector', async () => {
+    auth.setSession(session());
+    await harness.navigateByUrl('/users');
+    const pending = http.match(
+      (req) => req.url === base + '/api/v1/people' || req.url === base + '/api/v1/memberships',
+    );
+    expect(pending.length).toBe(2);
+    const entering = firstValueFrom(TestBed.inject(Router).events.pipe(
+      filter((event): event is NavigationEnd => event instanceof NavigationEnd &&
+        event.urlAfterRedirects === '/context-switch'),
+    ));
+    harness.detectChanges();
+    Array.from(root().querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent?.trim() === 'Trocar contexto')!.click();
+    await entering;
+    harness.detectChanges();
+    expect(auth.context()).toBeNull();
+    expect(auth.getToken()).toBeNull();
+    expect(pending.every((request) => request.cancelled)).toBeTrue();
+    http.expectOne({ method: 'GET', url: base + '/api/v1/auth/context-options' })
+      .flush({ data: [{ organizationId: orgA, roles: ['master'] }] });
+    http.expectNone(base + '/api/v1/auth/sessions/current');
+    http.expectNone(base + '/api/v1/auth/sessions/refresh');
+  });
+
+  it('AC-FR-003-01/03: Sair clears the actual page and pending HTTP even when server logout is unconfirmed', async () => {
       auth.setSession(session());
       await harness.navigateByUrl('/users');
       const pending = http.match(
@@ -252,7 +276,7 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
       expect(pending.length).toBe(2);
       harness.detectChanges();
       Array.from(root().querySelectorAll<HTMLButtonElement>('button'))
-        .find((button) => button.textContent?.trim() === label)!
+        .find((button) => button.textContent?.trim() === 'Sair')!
         .click();
       expect(auth.context()).toBeNull();
       expect(auth.getToken()).toBeNull();
@@ -269,6 +293,5 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
         'Não foi possível confirmar o encerramento no servidor',
       );
       http.expectNone(base + '/api/v1/auth/sessions/refresh');
-    });
-  }
+  });
 });

@@ -6,7 +6,7 @@
       formControlName="street"
       required
       maxlength="160"
-      [readOnly]="readonly"
+      [readOnly]="readonly || preserved.has('street')"
   /></label>
   <label class="field"
     >Complemento / avenida<input
@@ -15,7 +15,7 @@
       formControlName="avenue"
       required
       maxlength="160"
-      [readOnly]="readonly"
+      [readOnly]="readonly || preserved.has('avenue')"
   /></label>
   <label class="field"
     >Cidade<input
@@ -24,7 +24,7 @@
       formControlName="city"
       required
       maxlength="120"
-      [readOnly]="readonly"
+      [readOnly]="readonly || preserved.has('city')"
   /></label>
   <label class="field"
     >CEP<input
@@ -34,7 +34,7 @@
       required
       pattern="[0-9]{8}"
       maxlength="8"
-      [readOnly]="readonly"
+      [readOnly]="readonly || preserved.has('zip')"
   /></label>
   <label class="field"
     >Número<input
@@ -44,7 +44,7 @@
       required
       min="0"
       step="1"
-      [readOnly]="readonly"
+      [readOnly]="readonly || preserved.has('number')"
   /></label>
   <label class="field"
     >Estado<input
@@ -54,6 +54,6 @@
       required
       pattern="[A-Z]{2}"
       maxlength="2"
-      [readOnly]="readonly"
+      [readOnly]="readonly || preserved.has('state')"
   /></label>
 </div>

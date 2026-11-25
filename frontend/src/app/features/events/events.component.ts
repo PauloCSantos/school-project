@@ -12,6 +12,7 @@ import {
 } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { RecordModalComponent } from '../../shared/ui/record-modal/record-modal.component';
+import { DraftCloseState } from '../../shared/ui/record-modal/draft-close.state';
 import {
   RecordActionsComponent,
   RecordAction,
@@ -127,9 +128,10 @@ export class EventsComponent implements OnInit {
         ? 'ready'
         : state;
   }
+  private readonly draft = new DraftCloseState();
+  private editorRevision = 0;
   private key: string = crypto.randomUUID();
   private pending: Pending | null = null;
-  private opener: HTMLElement | null = null;
   private deleteOpener: HTMLElement | null = null;
   private detailOpener: HTMLElement | null = null;
   private detailRevision = 0;
@@ -169,7 +171,7 @@ export class EventsComponent implements OnInit {
       this.blocked.set(false);
       this.busy.set(false);
       this.filterForm.reset();
-      this.closeEditor(false);
+      this.closeEditor();
       this.closeConfirmation(false);
       this.state.set('expired');
       this.message.set('O contexto foi encerrado. Consulte novamente no contexto atual.');
@@ -370,13 +372,14 @@ export class EventsComponent implements OnInit {
       !this.identity()
     )
       return;
-    this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const editorRevision = ++this.editorRevision;
     this.modalMessage.set('');
     this.modalState.set('loading');
     this.saved.set(false);
     this.editing.set(true);
     this.selected.set(event);
     this.form.reset(event ? this.input(event) : this.emptyDraft());
+    this.draft.captureBaseline(this.draftInput());
     this.key = crypto.randomUUID();
     if (event) {
       const revision = this.revision,
@@ -384,7 +387,7 @@ export class EventsComponent implements OnInit {
       this.busy.set(true);
       try {
         const fresh = await firstValueFrom(this.api.get(event.id));
-        if (!this.current(revision, generation)) return;
+        if (!this.current(revision, generation) || editorRevision !== this.editorRevision) return;
         if (!this.canEdit(fresh)) {
           this.closeEditor();
           this.message.set('Você não pode editar este evento.');
@@ -392,14 +395,22 @@ export class EventsComponent implements OnInit {
         }
         this.selected.set(fresh);
         this.form.reset(this.input(fresh));
+        this.draft.captureBaseline(this.draftInput());
         this.modalState.set('ready');
       } catch (error) {
-        if (this.current(revision, generation)) this.failure(error, true);
+        if (this.current(revision, generation) && editorRevision === this.editorRevision) {
+          if (this.status(error) === 404) {
+            this.closeEditor();
+            this.failure(error, false);
+          } else {
+            this.failure(error, true);
+          }
+        }
       } finally {
-        if (this.current(revision, generation)) this.busy.set(false);
+        if (this.current(revision, generation) && editorRevision === this.editorRevision)
+          this.busy.set(false);
       }
     } else this.modalState.set('ready');
-    this.focusName();
   }
   private input(event: SchoolEvent): EventWrite {
     return {
@@ -411,20 +422,35 @@ export class EventsComponent implements OnInit {
       place: event.place,
     };
   }
-  private focusName() {
-    setTimeout(
-      () => this.host.nativeElement.querySelector<HTMLInputElement>('#event-name')?.focus(),
-    );
+  private hasDraftChanges(): boolean {
+    return this.editing() && !this.saved() && this.draft.hasChanges(this.draftInput());
   }
-  closeEditor(restore = true) {
+
+  private draftInput(): EventWrite {
+    const draft = this.form.getRawValue();
+    return {
+      ...draft,
+      name: draft.name.trim(),
+      type: draft.type.trim(),
+      place: draft.place.trim(),
+      weekday: weekday(draft.occurredOn),
+    };
+  }
+
+  requestEditorClose(): void {
+    if (this.hasDraftChanges() && !window.confirm('Descartar alterações não salvas?')) return;
+    this.closeEditor();
+  }
+  closeEditor() {
+    this.editorRevision++;
     if (this.pending) this.blocked.set(true);
+    else if (this.editing()) this.busy.set(false);
     this.editing.set(false);
     this.selected.set(null);
     this.form.reset(this.emptyDraft());
+    this.draft.clear();
     this.modalMessage.set('');
     this.saved.set(false);
-    if (restore) this.returnFocus(this.opener);
-    this.opener = null;
   }
   private returnFocus(target: HTMLElement | null) {
     afterNextRender(
@@ -470,12 +496,7 @@ export class EventsComponent implements OnInit {
       return;
     }
     const selected = this.selected();
-    const candidate: EventWrite = {
-      ...draft,
-      name: draft.name.trim(),
-      type: draft.type.trim(),
-      place: draft.place.trim(),
-    };
+    const candidate = this.draftInput();
     const input: Partial<EventWrite> = selected
       ? Object.fromEntries(
           Object.entries(candidate).filter(
@@ -499,7 +520,8 @@ export class EventsComponent implements OnInit {
   }
   private async write(command: Pending) {
     const revision = this.revision,
-      generation = this.auth.generation;
+      generation = this.auth.generation,
+      editor = this.editorRevision;
     this.busy.set(true);
     this.modalState.set('loading');
     this.modalMessage.set('Salvando evento…');
@@ -527,7 +549,11 @@ export class EventsComponent implements OnInit {
       this.modalMessage.set('Evento salvo. Feche a modal para voltar à lista.');
       if (command.kind === 'delete') {
         this.message.set('Evento inativado. O histórico foi preservado.');
-      } else if (result) this.selected.set(result);
+      } else if (result && this.editing() && editor === this.editorRevision) {
+        this.selected.set(result);
+        this.form.reset(this.input(result));
+        this.draft.captureBaseline(this.draftInput());
+      }
       await this.refreshRows(revision, generation);
       if (this.current(revision, generation) && command.kind === 'delete') {
         this.busy.set(false);
@@ -535,7 +561,7 @@ export class EventsComponent implements OnInit {
       }
       if (this.current(revision, generation) && command.kind !== 'delete')
         setTimeout(() => {
-          if (this.editing())
+          if (this.editing() && editor === this.editorRevision)
             this.host.nativeElement.querySelector<HTMLElement>('#event-modal-feedback')?.focus();
         });
     } catch (error) {
@@ -591,7 +617,8 @@ export class EventsComponent implements OnInit {
     if (this.busy() || !this.pending) return;
     const command = this.pending,
       revision = this.revision,
-      generation = this.auth.generation;
+      generation = this.auth.generation,
+      editor = this.editorRevision;
     this.busy.set(true);
     try {
       if (command.kind === 'create') {
@@ -599,11 +626,13 @@ export class EventsComponent implements OnInit {
         let cursor: string | undefined;
         do {
           const page = await firstValueFrom(this.api.list({}, cursor));
-          if (!this.current(revision, generation)) return;
+          if (!this.current(revision, generation) || editor !== this.editorRevision) return;
           cursor = page.page.next ?? undefined;
         } while (cursor);
         this.replaying.set(true);
         this.selected.set(null);
+        this.form.reset(this.emptyDraft());
+        this.draft.captureBaseline(this.draftInput());
         this.form.reset(command.input as EventWrite);
         this.key = command.key;
         this.saved.set(false);
@@ -613,7 +642,7 @@ export class EventsComponent implements OnInit {
         );
       } else {
         const fresh = await firstValueFrom(this.api.get(command.record!.id));
-        if (!this.current(revision, generation)) return;
+        if (!this.current(revision, generation) || editor !== this.editorRevision) return;
         if (command.kind === 'delete') {
           this.removing.set(fresh);
           this.message.set(
@@ -623,10 +652,7 @@ export class EventsComponent implements OnInit {
           );
           this.closeConfirmation();
         } else {
-          if (!this.canEdit(fresh)) {
-            this.closeEditor();
-            throw new HttpErrorResponse({ status: 403 });
-          }
+          if (!this.canEdit(fresh)) throw new HttpErrorResponse({ status: 403 });
           this.selected.set(fresh);
           const intended = Object.fromEntries(
             Object.entries(command.input ?? {}).filter(
@@ -635,7 +661,9 @@ export class EventsComponent implements OnInit {
                 (fresh.occurredOn >= today() || ['name', 'type', 'place'].includes(key)),
             ),
           );
-          this.form.reset({ ...this.input(fresh), ...intended });
+          this.form.reset(this.input(fresh));
+          this.draft.captureBaseline(this.draftInput());
+          this.form.patchValue(intended);
           this.saved.set(false);
           this.editing.set(true);
           this.modalMessage.set(
@@ -648,12 +676,21 @@ export class EventsComponent implements OnInit {
       this.modalState.set('ready');
       await this.refreshRows(revision, generation);
     } catch (error) {
-      if (this.current(revision, generation)) {
+      if (this.current(revision, generation) && editor === this.editorRevision) {
         this.modalMessage.set(
           'Não foi possível consultar a situação vigente. A escrita continua bloqueada.',
         );
         this.message.set(this.modalMessage());
-        if (this.status(error) === 401 || this.status(error) === 403) this.failure(error, true);
+        const status = this.status(error);
+        if (status === 401 || status === 403) this.failure(error, true);
+        else if (status === 404 && command.record) {
+          this.pending = null;
+          this.replaying.set(false);
+          this.blocked.set(false);
+          this.closeEditor();
+          this.closeConfirmation();
+          this.failure(error, false);
+        }
       }
     } finally {
       if (this.current(revision, generation)) this.busy.set(false);
@@ -711,7 +748,7 @@ export class EventsComponent implements OnInit {
       this.message.set(message);
     }
     if (status === 401 || status === 403) {
-      this.closeEditor(false);
+      this.closeEditor();
       this.closeConfirmation(false);
       this.rows.set([]);
       this.detail.set(null);

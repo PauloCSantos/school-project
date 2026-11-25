@@ -1,7 +1,8 @@
 import type { RoleUsers } from '@/modules/@shared/type/sharedTypes';
 import type { DisplayReference } from '../public';
 import type { UserMapperProps } from '../mapper/user.mapper';
-export type NameInput = { firstName: string; middleName?: string; lastName: string };
+export type { PersonNameParts as NameInput } from './persistence-base-user.dto';
+import type { PersonNameParts as NameInput } from './persistence-base-user.dto';
 export type AddressInput = UserMapperProps['address'];
 export type PersonInput = { name: NameInput; address: AddressInput; birthday: string };
 export type SalaryInput = { amount: number; currency?: 'BRL' | 'EUR' | 'USD' };
@@ -13,12 +14,25 @@ export type ProfileInput = {
   cnpj?: string;
 };
 export type RegistrationInput = {
-  mode: 'partial' | 'complete';
   role: Exclude<RoleUsers, 'master'>;
   credential: { email: string; initialPassword?: string };
-  person?: PersonInput;
-  profile?: ProfileInput;
+  person: PersonInput;
+} & ({ mode: 'partial'; profile?: never } | { mode: 'complete'; profile: ProfileInput });
+export type StoredPersonData = {
+  name?: Partial<NameInput>;
+  address?: Partial<AddressInput>;
+  birthday?: string;
 };
+export type PersonRegistrationData = {
+  personId: string;
+  membershipId: string;
+  role: RoleUsers;
+  email: string;
+} & (
+  | { baseState: 'absent'; person: null; personVersion: null }
+  | { baseState: 'incomplete'; person: StoredPersonData; personVersion: number }
+  | { baseState: 'complete'; person: PersonInput; personVersion: number }
+);
 export type NativeProfile = {
   id: string;
   userId: string;
@@ -67,8 +81,9 @@ export type RegistrationView = {
   state: string;
 };
 export type Envelope<T> = { data: T; meta: { version: number } };
+export type RegistrationResult = { created: boolean; result: Envelope<RegistrationView> };
 export type Replay = {
   digest: string;
-  result: Envelope<RegistrationView>;
+  response: RegistrationResult;
   expiresAt: number;
 };

@@ -26,7 +26,7 @@ export class UserMasterRoute {
     private readonly authMiddleware: AuthUserMiddleware
   ) {}
 
-  public routes(): void {
+  public routes(includeLegacyWrites = true): void {
     const REQUIRED_FIELDS = [
       'name',
       'address',
@@ -38,6 +38,13 @@ export class UserMasterRoute {
     const REQUIRED_FIELD = ['id'];
     const REQUIRED_FIELDS_PARTIAL = ['email'];
 
+    this.httpGateway.get('/user-master/:id', this.findUserMaster.bind(this), [
+      this.authMiddleware,
+      createRequestMiddleware(FunctionCalledEnum.FIND, REQUIRED_FIELD),
+    ]);
+
+    if (!includeLegacyWrites) return;
+
     this.httpGateway.post('/user-master', this.createUserMaster.bind(this), [
       this.authMiddleware,
       createRequestMiddleware(
@@ -45,11 +52,6 @@ export class UserMasterRoute {
         REQUIRED_FIELDS.filter(field => field !== 'cnpj'),
         REQUIRED_FIELDS_PARTIAL
       ),
-    ]);
-
-    this.httpGateway.get('/user-master/:id', this.findUserMaster.bind(this), [
-      this.authMiddleware,
-      createRequestMiddleware(FunctionCalledEnum.FIND, REQUIRED_FIELD),
     ]);
 
     this.httpGateway.patch('/user-master', this.updateUserMaster.bind(this), [

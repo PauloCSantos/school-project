@@ -31,7 +31,7 @@ export default class AuthUserRoute {
     private readonly credentials: Pick<CredentialAuthorizationService, 'authorize'>
   ) {}
 
-  public routes(): void {
+  public routes(includeLegacyWrites = true): void {
     const REQUIRED_FIELDS = ['email', 'password', 'role'];
     const REQUIRED_FIELD = ['email'];
 
@@ -39,6 +39,18 @@ export default class AuthUserRoute {
       this.authMiddleware,
       createRequestMiddleware(FunctionCalledEnum.FIND, REQUIRED_FIELD),
     ]);
+
+    this.httpGateway.post('/registerTenant', this.registerTenant.bind(this), []);
+
+    this.httpGateway.post('/login', this.loginAuthUser.bind(this), [
+      createRequestMiddleware(FunctionCalledEnum.CREATE, REQUIRED_FIELDS),
+    ]);
+
+    this.httpGateway.post('/checkRegistration', this.checkRegistration.bind(this), [
+      this.authMiddleware,
+    ]);
+
+    if (!includeLegacyWrites) return;
 
     this.httpGateway.patch('/authUser', this.updateAuthUser.bind(this), [
       this.authMiddleware,
@@ -50,19 +62,9 @@ export default class AuthUserRoute {
       createRequestMiddleware(FunctionCalledEnum.DELETE, REQUIRED_FIELD),
     ]);
 
-    this.httpGateway.post('/registerTenant', this.registerTenant.bind(this), []);
-
     this.httpGateway.post('/register', this.createAuthUser.bind(this), [
       this.authMiddleware,
       createRequestMiddleware(FunctionCalledEnum.CREATE, REQUIRED_FIELDS),
-    ]);
-
-    this.httpGateway.post('/login', this.loginAuthUser.bind(this), [
-      createRequestMiddleware(FunctionCalledEnum.CREATE, REQUIRED_FIELDS),
-    ]);
-
-    this.httpGateway.post('/checkRegistration', this.checkRegistration.bind(this), [
-      this.authMiddleware,
     ]);
 
     this.httpGateway.post('/authUser/add', this.addRole.bind(this), [

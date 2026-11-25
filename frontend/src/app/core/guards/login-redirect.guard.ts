@@ -11,6 +11,7 @@ export const loginRedirectGuard: CanActivateFn = (route) => {
     router.currentNavigation()?.extras.state?.['registrationComplete']
   )
     return true;
+  if (auth.transitioning()) return router.createUrlTree(['/context-switch']);
   return auth.ensureSession().pipe(
     map((ok) => {
       if (!ok) return true;

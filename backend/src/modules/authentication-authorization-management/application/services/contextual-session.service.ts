@@ -23,7 +23,7 @@ export class ContextualSessionService {
   invalidate(organizationId: string, email: string, role?: RoleUsers): void {
     this.ports.repository.invalidate(organizationId, email, role);
   }
-  private async eligible(email: string, organizationId: string, role: RoleUsers) {
+  async eligible(email: string, organizationId: string, role: RoleUsers) {
     const credential = await this.ports.credentials.current(email);
     const member = (await this.people.membershipOptions({ email })).find(
       member =>
@@ -38,6 +38,9 @@ export class ContextualSessionService {
   async discover(email: string, password: string) {
     email = email.trim().toLowerCase();
     await this.authenticate(email, password);
+    return this.optionsFor(email);
+  }
+  async optionsFor(email: string) {
     const contexts = new Map<string, RoleUsers[]>();
     for (const option of await this.people.membershipOptions({ email })) {
       if (!option.eligible) continue;
@@ -75,6 +78,11 @@ export class ContextualSessionService {
     return this.issue(session);
   }
   private issue(session: Session) {
+    const issued = this.mint(session);
+    this.publishRefresh(session, issued.refreshToken);
+    return issued;
+  }
+  mint(session: Session, lifetimeSeconds = 900) {
     const refreshToken = this.ports.secrets.refresh();
     const accessToken = this.ports.tokens.sign(
       {
@@ -85,15 +93,11 @@ export class ContextualSessionService {
         role: session.role,
         session_id: session.id,
       },
-      900
+      lifetimeSeconds
     );
-    this.ports.repository.saveRefresh(this.ports.secrets.digest(refreshToken), {
-      sessionId: session.id,
-      consumed: false,
-    });
     const response: SessionResponse = {
       accessToken,
-      expiresIn: 900,
+      expiresIn: lifetimeSeconds,
       context: { organizationId: session.organizationId, role: session.role },
     };
     return {
@@ -105,7 +109,13 @@ export class ContextualSessionService {
       ),
     };
   }
-  private async check(session: Session | undefined): Promise<Session> {
+  publishRefresh(session: Session, refreshToken: string): void {
+    this.ports.repository.saveRefresh(this.ports.secrets.digest(refreshToken), {
+      sessionId: session.id,
+      consumed: false,
+    });
+  }
+  async check(session: Session | undefined): Promise<Session> {
     if (!session?.isValid(this.ports.clock.now()))
       throw new SessionError('UNAUTHORIZED', 'Sessão inválida ou expirada.');
     try {
@@ -134,25 +144,38 @@ export class ContextualSessionService {
     if (!reference) throw new SessionError('UNAUTHORIZED', 'Refresh inválido.');
     const session = await this.check(this.ports.repository.find(reference.sessionId));
     // No await between consumption and issuance: one refresh secret can rotate only once.
+    if (!session.isValid(this.ports.clock.now()))
+      throw new SessionError('UNAUTHORIZED', 'Sessão inválida ou expirada.');
     if (reference.consumed) {
       session.revoke();
       throw new SessionError('UNAUTHORIZED', 'Refresh reutilizado. Entre novamente.');
     }
+    const issued = this.mint(session);
     reference.consumed = true;
-    return this.issue(session);
+    this.publishRefresh(session, issued.refreshToken);
+    return issued;
   }
-  async validateAccess(token: string): Promise<TokenData | null> {
+  sessionFromBearer(token: string): Session {
     try {
       const claims = this.ports.tokens.verify(token);
-      const session = await this.check(this.ports.repository.find(claims.session_id));
+      const session = this.ports.repository.find(claims.session_id);
       if (
+        !session ||
         claims.sub !== session.email ||
         claims.email !== session.email ||
         claims.masterId !== session.organizationId ||
         claims.tenant_id !== session.organizationId ||
         claims.role !== session.role
       )
-        return null;
+        throw new SessionError('UNAUTHORIZED', 'Sessão inválida.');
+      return session;
+    } catch {
+      throw new SessionError('UNAUTHORIZED', 'Sessão inválida ou expirada.');
+    }
+  }
+  async validateAccess(token: string): Promise<TokenData | null> {
+    try {
+      const session = await this.check(this.sessionFromBearer(token));
       return {
         email: session.email,
         masterId: session.organizationId,

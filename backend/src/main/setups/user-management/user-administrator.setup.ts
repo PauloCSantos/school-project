@@ -65,5 +65,5 @@ export default function initializeUserAdministrator(
     express,
     authUserMiddleware
   );
-  userAdministratorRoute.routes();
+  userAdministratorRoute.routes(false);
 }

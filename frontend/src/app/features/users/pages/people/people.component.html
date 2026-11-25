@@ -3,13 +3,13 @@
     <span class="context-pill"
       >{{ auth.context()?.organizationId }} · {{ labels[auth.context()?.role || 'student'] }}</span
     >
-    <h2>{{ own ? 'Meu perfil' : 'Pessoas e vínculos' }}</h2>
+    <h2 #peopleHeading tabindex="-1">{{ own ? 'Meu perfil' : 'Pessoas e vínculos' }}</h2>
     <div class="muted">
-      {{ own ? 'Consultar e alterar cadastro próprio' : 'Administrar participantes' }}
+      {{ own ? 'Consultar meu cadastro' : 'Administrar participantes' }}
     </div>
   </div>
   <button type="button" (click)="changeContext()">Trocar contexto</button
-  ><button type="button" (click)="changeContext()">Sair</button>
+  ><button type="button" (click)="logout()">Sair</button>
 </header>
 @if (notice() && !open()) {
   <app-state-banner tone="success" [message]="notice()" />
@@ -22,13 +22,19 @@
     (recoveryRequested)="load()"
   />
 }
-@if (pendingRecovery() && !open()) {
+@if (pendingRecovery() && !open() && !action()) {
   <app-state-banner
     state="unknown"
-    message="Uma operação precisa de conferência antes de nova escrita."
-    recoveryLabel="Conferir operação pendente"
+    [message]="writeMessage() || 'Uma operação precisa de conferência antes de nova escrita.'"
+    recoveryLabel="Reabrir conferência"
     (recoveryRequested)="recover()"
   />
+  @if (hasPendingWrite() && (writeState() === 'unknown' || writeState() === 'conflict')) {
+    <button type="button" (click)="checkWrite()" [disabled]="busy()">Consultar resultado</button>
+  }
+  @if (writeState() === 'verified') {
+    <button type="button" (click)="retryWrite()" [disabled]="busy()">Retomar operação conferida</button>
+  }
 }
 @if (loading()) {
   <app-state-banner state="loading" message="Carregando dados do contexto…" />
@@ -123,19 +129,7 @@
                   ? 'Conclusão de cadastro'
                   : 'Novo cadastro'
           }}</small>
-          <h3 id="modal-title">
-            {{
-              masterCompletion()
-                ? 'Completar meu perfil'
-                : editing()
-                  ? 'Editar perfil'
-                  : reactivating()
-                    ? 'Revisar reativação'
-                    : completing()
-                      ? 'Completar cadastro'
-                      : 'Adicionar pessoa'
-            }}
-          </h3>
+          <h3 id="modal-title">{{ editorTitle() }}</h3>
         </div>
         <button type="button" (click)="close()">Fechar</button>
       </div>
@@ -159,6 +153,17 @@
     @if (error()) {
       <app-state-banner state="error" [message]="error()" />
     }
+    @if (origin(); as selectedOrigin) {
+      <p class="hint">{{ originLabel() }}</p>
+      @if (selectedOrigin.data.baseState !== 'absent' && !masterCompletion()) {
+        @if (invalidStored()) {
+          <p role="status">Há dados de origem inválidos. Corrija-os na manutenção antes de salvar.</p>
+        }
+        <button type="button" (click)="maintainBeforeRegistration()" [disabled]="busy() || pendingRecovery()">
+          Manter dados compartilhados
+        </button>
+      }
+    }
     <form
       #editorForm
       [formGroup]="form"
@@ -168,7 +173,10 @@
         <legend>{{ steps()[step()] }}</legend>
         @switch (steps()[step()]) {
           @case ('Papel e modalidade') {
-            <label class="field"
+            @if (changing()) {
+              <p>Papel de destino: {{ labels[draft.role] }}.</p>
+            } @else {
+              <label class="field"
               >Papel<select
                 name="role"
                 data-modal-initial-focus
@@ -179,7 +187,9 @@
                   <option [value]="role">{{ labels[role] }}</option>
                 }
               </select></label
-            ><label class="field"
+              >
+            }
+            <label class="field"
               >Modalidade<select
                 name="mode"
                 data-modal-initial-focus
@@ -203,8 +213,10 @@
                   name="credentialMode"
                   data-modal-initial-focus
                   formControlName="credentialMode"
+                  required
                   (change)="credentialChanged()"
                 >
+                  <option value="" disabled>Selecione como usar a credencial</option>
                   <option value="new">Criar nova credencial</option>
                   <option value="existing">Reutilizar credencial existente</option>
                 </select></label
@@ -232,17 +244,16 @@
                   data-modal-initial-focus
                   formControlName="initialPassword"
               /></label>
-            } @else {
+            } @else if (draft.credentialMode === 'existing') {
               <p class="hint">
                 A credencial existente será reutilizada e nenhuma senha será pedida ou alterada.
               </p>
             }
           }
           @case ('Dados pessoais') {
-            @if (sharedPersonFixed()) {
+            @if (origin()?.data?.person) {
               <p class="hint">
-                Dados compartilhados preservados. Após concluir o perfil, use Editar perfil para
-                alterá-los.
+                Os dados preenchidos na origem são preservados. Complete somente as ausências.
               </p>
             }
             @if (editing()) {
@@ -252,7 +263,7 @@
               </p>
             }
             <div class="grid">
-              <app-name-field [group]="form.controls.name" [readonly]="sharedPersonFixed()" />
+              <app-name-field [group]="form.controls.name" [preserved]="preservedName()" />
               @if (editing() || masterCompletion()) {
                 <label class="field"
                   >E-mail<input
@@ -272,20 +283,20 @@
                   required
                   data-modal-initial-focus
                   formControlName="birthday"
-                  [readOnly]="sharedPersonFixed()"
+                  [readOnly]="preservedBirthday()"
               /></label>
             </div>
           }
           @case ('Endereço') {
-            <app-address-field [group]="form.controls.address" [readonly]="sharedPersonFixed()" />
+            <app-address-field [group]="form.controls.address" [preserved]="preservedAddress()" />
           }
           @case ('Revisão') {
             <div class="wizard-review">
               <p>
                 {{
                   editing()
-                    ? 'Somente campos alterados. Senha e papel ficam fora da edição.'
-                    : 'Confira somente os dados deste registro.'
+                    ? 'Confira as alterações antes de salvar.'
+                    : 'Confira os dados e a origem antes de concluir.'
                 }}
               </p>
               <dl>
@@ -370,6 +381,7 @@
         }
       </fieldset>
       <div class="wizard-actions">
+        <button type="button" data-modal-cancel (click)="close()">Cancelar</button>
         @if (step() > 0) {
           <button type="button" (click)="previous()" [disabled]="locked()">Voltar</button>
         }
@@ -391,7 +403,7 @@
                   ? 'Atualizar cadastro'
                   : masterCompletion()
                     ? 'Concluir meu perfil'
-                    : reactivating()
+                    : completing()
                       ? 'Confirmar ativação'
                       : 'Concluir cadastro'
             }}
@@ -426,6 +438,11 @@
           </ul>
         </div>
         <div class="row">
+          @if (canReviewRegistration()) {
+            <button type="button" (click)="reviewAfterMaintenance()" [disabled]="busy()">
+              Revisar cadastro com a base atual
+            </button>
+          }
           @if (edit.state() === 'partial_success' || edit.state() === 'unknown_result') {
             <button type="button" (click)="check()">Conferir cadastro</button>
           }
@@ -446,7 +463,8 @@
     }
   </ng-template>
   @if (own) {
-    <section class="card own-editor" aria-labelledby="modal-title" aria-describedby="modal-context">
+    <section class="card own-editor" aria-labelledby="modal-title" aria-describedby="modal-context" tabindex="-1"
+      (keydown.escape)="close()">
       <ng-container *ngTemplateOutlet="editorContent" />
     </section>
   } @else {
@@ -456,6 +474,7 @@
       [opened]="true"
       [title]="editorTitle()"
       [context]="editorContext()"
+      [fallbackFocus]="peopleHeading"
       (closeRequested)="close()"
     >
       <ng-container *ngTemplateOutlet="editorContent" />
@@ -468,31 +487,41 @@
     identity="people-action"
     variant="confirmation"
     [opened]="true"
-    [title]="actionKind() === 'inactive' ? 'Confirmar inativação' : 'Alterar vínculo'"
+    [title]="actionKind() === 'inactive' ? 'Confirmar inativação' :
+      actionKind() === 'reactivate' ? 'Reativar como pendente' : 'Adicionar papel'"
     [context]="actionLabel(member) + ' · ' + auth.context()?.organizationId"
-    (closeRequested)="action.set(null)"
+    [fallbackFocus]="peopleHeading"
+    (closeRequested)="closeAction()"
   >
     <p>
       <strong>{{ displayName(member) }}</strong> · ID: {{ member.personId }} ·
       {{ labels[member.role] }} · {{ auth.context()?.organizationId }}
     </p>
-    <p>O histórico pertinente será preservado. O papel não muda na edição do perfil.</p>
+    @if (actionKind() === 'reactivate') {
+      <p>O vínculo fica pendente, sem acesso, até uma nova revisão e conclusão do cadastro.</p>
+    } @else {
+      <p>O histórico dos vínculos será preservado.</p>
+    }
     @if (actionKind() === 'change') {
       <label class="field"
         >Novo papel<select [formControl]="actionFields.controls.role">
           @for (role of commonRoles; track role) {
-            <option [value]="role">{{ labels[role] }}</option>
+            @if (role !== member.role) {
+              <option [value]="role">{{ labels[role] }}</option>
+            }
           }
         </select></label
       >
     }
-    <label class="field"
+    @if (actionKind() !== 'change') {
+      <label class="field"
       >Motivo<textarea
         [formControl]="actionFields.controls.reason"
         required
         maxlength="500"
       ></textarea>
     </label>
+    }
     @if (error()) {
       <app-state-banner state="error" [message]="error()" />
     }
@@ -510,10 +539,11 @@
         type="button"
         class="primary"
         (click)="performAction()"
-        [disabled]="busy() || !reason.trim() || writeState() !== 'ready'"
+        [disabled]="busy() || (actionKind() !== 'change' && !reason.trim()) || writeState() !== 'ready'"
       >
-        {{ actionKind() === 'inactive' ? 'Confirmar inativação' : 'Adicionar novo papel' }}</button
-      ><button type="button" data-modal-cancel (click)="action.set(null)">Cancelar</button>
+        {{ actionKind() === 'inactive' ? 'Confirmar inativação' :
+          actionKind() === 'reactivate' ? 'Confirmar vínculo pendente' : 'Adicionar novo papel' }}</button
+      ><button type="button" data-modal-cancel (click)="closeAction()">Cancelar</button>
     </div>
   </app-record-modal>
 }
@@ -524,6 +554,15 @@
     <p class="muted">Altere somente sua senha. Após a alteração, entre novamente.</p>
     <form #passwordForm (submit)="$event.preventDefault(); changeOwnPassword(passwordForm)">
       <div class="grid">
+        <label class="field"
+          >Senha atual<input
+            name="currentPassword"
+            type="password"
+            required
+            maxlength="128"
+            autocomplete="current-password"
+            [formControl]="passwordFields.controls.current"
+        /></label>
         <label class="field"
           >Nova senha<input
             name="newPassword"

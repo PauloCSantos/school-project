@@ -41,9 +41,9 @@ describe('FEAT-003 lifecycle through app.ts', () => {
         mode,
         role,
         credential: { email, ...(initial ? { initialPassword: password } : {}) },
+        person,
         ...(mode === 'complete'
           ? {
-              person,
               profile:
                 role === 'student' ? { paymentYear: 1200 } : { salary: { amount: 3000 } },
             }
@@ -95,9 +95,9 @@ describe('FEAT-003 lifecycle through app.ts', () => {
     const r = await reg('student@example.test'),
       id = r.body.data.membershipId;
     expect((await patch(id, 'inactive', 1)).status).toBe(200);
-    expect((await reg('student@example.test', 'student', false)).status).toBe(409);
+    expect((await reg('student@example.test', 'student', false)).status).toBe(422);
     expect((await reg('student@example.test', 'student', false, 'partial')).status).toBe(
-      409
+      422
     );
     expect((await get('memberships/' + id)).body.data.state).toBe('inactive');
     expect((await patch(id, 'pending', 2)).body.data.state).toBe('pending');
@@ -185,7 +185,7 @@ describe('FEAT-003 lifecycle through app.ts', () => {
     expect((await get('profiles/master')).body.data).toEqual([]);
     expect((await master()).status).toBe(201);
   });
-  it('D-033/BR-001: collective deletion ignores page limits and refuses own/foreign/pending targets', async () => {
+  it('D-033/BR-001: collective deletion ignores page limits, refuses own/foreign targets and inactivates a pending local person', async () => {
     for (let n = 0; n < 26; n++)
       expect(
         (await reg(`pending${n}@example.test`, 'student', true, 'partial')).status
@@ -206,12 +206,13 @@ describe('FEAT-003 lifecycle through app.ts', () => {
     ).toBe(403);
     expect((await remove(randomUUID())).status).toBe(404);
     const pending = (await get('memberships?state=pending')).body.data[0];
-    expect((await remove(pending.personId)).status).toBe(404);
+    expect((await remove(pending.personId)).status).toBe(204);
+    expect((await get('memberships/' + pending.id)).body.data.state).toBe('inactive');
     expect((await remove(r.body.data.personId)).status).toBe(204);
     expect(
       (await get('memberships/' + worker.body.data.membershipId)).body.data.state
     ).toBe('inactive');
-    expect((await get('memberships/' + pending.id)).body.data.state).toBe('pending');
+    expect((await get('memberships/' + pending.id)).body.data.state).toBe('inactive');
   });
   it('D-023: shared person mismatch and intermediate profile failure never publish a partial master', async () => {
     const existing = await reg('master@example.test', 'student', false);
@@ -309,14 +310,14 @@ describe('FEAT-003 lifecycle through app.ts', () => {
         (await get('profiles/student/' + student.body.data.profileId)).body.data.person
       ).toEqual(expected);
     });
-    it('AC-FR-015-01/04: pending and initial master keep null labels, completion resolves the same ID', async () => {
+    it('AC-FR-015-01/04: a partial with person has a label and the initial master resolves its label on completion', async () => {
       const initial = (await get('memberships')).body.data[0];
       expect(initial.person).toEqual({ id: initial.personId, displayName: null });
       const pending = await reg('pending@example.test', 'student', true, 'partial');
       const id = pending.body.data.membershipId;
       expect((await get('memberships/' + id)).body.data.person).toEqual({
         id: pending.body.data.personId,
-        displayName: null,
+        displayName: 'Ana Martins',
       });
       const completed = await reg('pending@example.test', 'student', false);
       expect(completed.body.data.personId).toBe(pending.body.data.personId);
@@ -425,20 +426,20 @@ describe('FEAT-003 lifecycle through app.ts', () => {
       );
     };
     it.each([
-      ['post', 'people/registrations', 'application/json'],
-      ['patch', 'people/' + randomUUID(), 'application/merge-patch+json'],
-      ['patch', 'memberships/' + randomUUID(), 'application/merge-patch+json'],
-      ['patch', 'profiles/student/' + randomUUID(), 'application/merge-patch+json'],
+      ['post', 'people/registrations', 'application/json', 'INVALID_REQUEST'],
+      ['patch', 'people/' + randomUUID(), 'application/merge-patch+json', 'BAD_REQUEST'],
+      ['patch', 'memberships/' + randomUUID(), 'application/merge-patch+json', 'BAD_REQUEST'],
+      ['patch', 'profiles/student/' + randomUUID(), 'application/merge-patch+json', 'BAD_REQUEST'],
     ] as const)(
       'invalid JSON in %s %s follows ErrorEnvelope before the handler',
-      async (method, path, type) => {
+      async (method, path, type, code) => {
         const response = await request(server())
           [method]('/api/v1/' + path)
           .set('Authorization', 'Bearer ' + token)
           .set('Content-Type', type)
           .send('{"mode":');
         expect(response.status).toBe(400);
-        assertError(response, 'BAD_REQUEST');
+        assertError(response, code);
       }
     );
     it.each(['people', 'memberships', 'profiles/student'])(

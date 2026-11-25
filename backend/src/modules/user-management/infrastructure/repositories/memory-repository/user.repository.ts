@@ -51,7 +51,10 @@ export default class MemoryUserRepository implements UserGateway {
    */
   async findByEmail(email: string): Promise<UserBase | null> {
     for (const user of this._users.values()) {
-      if (user.email.trim().toLowerCase() === email.trim().toLowerCase())
+      if (
+        typeof user.email === 'string' &&
+        user.email.trim().toLowerCase() === email.trim().toLowerCase()
+      )
         return UserMapper.toInstance(user);
     }
     return null;

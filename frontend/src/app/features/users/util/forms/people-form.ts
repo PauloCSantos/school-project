@@ -3,7 +3,7 @@ import { Role } from '../../../../domain/users/role.type';
 export type Draft = {
   role: Role;
   mode: 'complete' | 'partial';
-  credentialMode: 'new' | 'existing';
+  credentialMode: '' | 'new' | 'existing';
   email: string;
   initialPassword: string;
   firstName: string;
@@ -14,7 +14,7 @@ export type Draft = {
   avenue: string;
   city: string;
   zip: string;
-  number: number;
+  number: number | null;
   addressState: string;
   graduation: string;
   academicTitle: string;
@@ -26,7 +26,7 @@ export type Draft = {
 const blank = (): Draft => ({
   role: 'student',
   mode: 'complete',
-  credentialMode: 'new',
+  credentialMode: '',
   email: '',
   initialPassword: '',
   firstName: '',
@@ -37,7 +37,7 @@ const blank = (): Draft => ({
   avenue: '',
   city: '',
   zip: '',
-  number: 0,
+  number: null,
   addressState: '',
   graduation: '',
   academicTitle: '',
@@ -51,11 +51,17 @@ export function createPeopleForm() {
   const value = blank();
   const text = (v = '', validators: ValidatorFn[] = []) =>
     new FormControl(v, { nonNullable: true, validators });
+  const requiredText = (maxLength: number) =>
+    [Validators.required, Validators.pattern(/\S/), Validators.maxLength(maxLength)];
+  const civilDate: ValidatorFn = ({ value }: AbstractControl<string>) =>
+    /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString().slice(0, 10) === value ? null : { civilDate: true };
   return new FormGroup({
     role: new FormControl<Role>(value.role, { nonNullable: true }),
     mode: new FormControl<Draft['mode']>(value.mode, { nonNullable: true }),
     credentialMode: new FormControl<Draft['credentialMode']>(value.credentialMode, {
       nonNullable: true,
+      validators: [Validators.required],
     }),
     email: text('', [Validators.required, Validators.email, Validators.maxLength(254)]),
     initialPassword: text('', [
@@ -64,18 +70,17 @@ export function createPeopleForm() {
       Validators.maxLength(128),
     ]),
     name: new FormGroup({
-      firstName: text('', [Validators.required, Validators.maxLength(100)]),
+      firstName: text('', requiredText(100)),
       middleName: text('', [Validators.maxLength(100)]),
-      lastName: text('', [Validators.required, Validators.maxLength(100)]),
+      lastName: text('', requiredText(100)),
     }),
-    birthday: text('', [Validators.required]),
+    birthday: text('', [Validators.required, civilDate]),
     address: new FormGroup({
-      street: text('', [Validators.required, Validators.maxLength(160)]),
-      avenue: text('', [Validators.required, Validators.maxLength(160)]),
-      city: text('', [Validators.required, Validators.maxLength(120)]),
+      street: text('', requiredText(160)),
+      avenue: text('', requiredText(160)),
+      city: text('', requiredText(120)),
       zip: text('', [Validators.required, Validators.pattern(/^[0-9]{8}$/)]),
-      number: new FormControl(0, {
-        nonNullable: true,
+      number: new FormControl<number | null>(null, {
         validators: [Validators.required, Validators.min(0), Validators.pattern(/^[0-9]+$/)],
       }),
       state: text('', [Validators.required, Validators.pattern(/^[A-Z]{2}$/)]),
@@ -143,16 +148,20 @@ export function configurePeopleForm(
   form: PeopleForm,
   editing: boolean,
   masterCompletion: boolean,
+  editingShared: boolean,
 ): void {
   const { role, mode, credentialMode } = form.getRawValue();
-  const complete = editing || masterCompletion || mode === 'complete';
+  const shared = !editing || editingShared;
+  const complete = !editingShared && (editing || masterCompletion || mode === 'complete');
   const applicable = (control: AbstractControl, enabled: boolean) => {
     if (enabled && control.disabled) control.enable({ emitEvent: false });
     else if (!enabled && control.enabled) control.disable({ emitEvent: false });
   };
-  applicable(form.controls.name, complete);
-  applicable(form.controls.address, complete);
-  applicable(form.controls.birthday, complete);
+  applicable(form.controls.credentialMode, !editing && !masterCompletion);
+  applicable(form.controls.email, shared);
+  applicable(form.controls.name, shared);
+  applicable(form.controls.address, shared);
+  applicable(form.controls.birthday, shared);
   applicable(
     form.controls.initialPassword,
     !editing && !masterCompletion && credentialMode === 'new',

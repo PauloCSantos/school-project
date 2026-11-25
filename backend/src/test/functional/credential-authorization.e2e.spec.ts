@@ -142,6 +142,16 @@ describe('REGRESSION — FEAT-002 FR-003 legacy credential authorization HTTP', 
         ?.map(r => r.role)
     ).toEqual(['student']);
   });
+  it('AC-R12-017-01: a student cannot rename their own credential using the legacy adapter', async () => {
+    const access = await token('student', 'student');
+    const before = await users.find(email('student'));
+    expect(
+      (await operate('patch', email('student'), access, { email: email('replacement') }))
+        .status
+    ).toBe(403);
+    expect(await users.find(email('student'))).toEqual(before);
+    expect(await users.find(email('replacement'))).toBeNull();
+  });
   it('AC-FR-003-02: student may read self but cannot read or change another participant', async () => {
     const access = await token('student', 'student');
     expect((await operate('get', email('student'), access)).body).toEqual({
