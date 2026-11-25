@@ -17,6 +17,9 @@ import {
 import { MemorySessionRepository } from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/session.repository';
 import { ExistingPeopleIdentityFacade } from '@/modules/user-management/application/public';
 import { MemoryUnitOfWork } from '@/modules/@shared/infraestructure/memory/memory-unit-of-work';
+import { AcademicOperationReceipts } from '@/modules/@shared/application/operation-receipts';
+import { AcademicOperationReceiptsRoute } from '@/modules/@shared/infraestructure/http/operation-receipts.route';
+import { MemoryAcademicReceiptRepository } from '@/modules/@shared/infraestructure/memory/operation-receipts.repository';
 import { allowedSessionOrigins } from './config/http';
 import initializeAcademicView from './setups/academic-view/academic-view.setup';
 import MemoryNoteRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/note.repository';
@@ -112,6 +115,17 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     new MemoryPeopleReferencesRepository(database),
     unitOfWork
   );
+  const academicOperationReceipts = new AcademicOperationReceipts(
+    new MemoryAcademicReceiptRepository(database),
+    unitOfWork,
+    async context => (await peopleReferences.ownParticipant(context)).personId,
+    options.clock
+  );
+  new AcademicOperationReceiptsRoute(
+    expressHttp,
+    academicOperationReceipts,
+    bearer => tokenService.validateToken(bearer)
+  ).routes();
   const resourceAuthorization = new ContextualAuthorizationService(peopleReferences);
   policiesService.configureResources(resourceAuthorization);
   for (const [module, gateway] of Object.entries({
@@ -366,6 +380,7 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     eventRepository,
     evaluationRepository,
     academicRoutine,
+    academicOperationReceipts,
   };
 }
 
