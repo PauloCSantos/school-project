@@ -16,8 +16,12 @@ import {
   PresentationState,
   StateBannerComponent,
 } from '../../shared/ui/state-banner/state-banner.component';
-import { AcademicStructureCoordinator, Mode } from './academic-structure.coordinator';
-import { Kind, RecordData } from './academic.models';
+import {
+  AcademicStructureCoordinator,
+  Mode,
+  StructureEditor,
+} from './academic-structure.coordinator';
+import { Kind, Offering, Policy, RecordData } from './academic.models';
 
 @Component({
   selector: 'app-academic-structure',
@@ -75,7 +79,7 @@ export class AcademicStructureComponent implements OnInit {
           : 'ready',
   );
   constructor() {
-    this.auth.contextChanged
+    this.model.contextCleared
       .pipe(takeUntilDestroyed(inject(DestroyRef)))
       .subscribe(() => this.clearFilters());
   }
@@ -110,10 +114,16 @@ export class AcademicStructureComponent implements OnInit {
   }
   availableActions(kind: Kind, item: RecordData): RecordAction[] {
     if (!this.manager()) return [];
-    const disabled = !!this.pending() || this.loading() || this.modalLoading();
+    const disabled =
+      !!this.pending() || this.loading() || this.modalLoading() || this.model.catalogBlocked();
     return [
       { id: 'edit', label: 'Editar', disabled },
-      ...(kind === 'curricula' ? [{ id: 'relations', label: 'Disciplinas', disabled }] : []),
+      ...(kind === 'curricula'
+        ? [
+            { id: 'relations', label: 'Disciplinas', disabled },
+            { id: 'structure', label: 'Períodos e turno', disabled },
+          ]
+        : []),
       ...(item.state === 'active'
         ? [{ id: 'deactivate', label: 'Desativar', tone: 'danger' as const, disabled }]
         : []),
@@ -124,6 +134,10 @@ export class AcademicStructureComponent implements OnInit {
   }
   runAction(kind: Kind, action: string, item: RecordData): void {
     if (!this.availableActions(kind, item).some((x) => x.id === action && !x.disabled)) return;
+    if (action === 'structure' && 'subjectIds' in item) {
+      void this.model.loadCatalog();
+      void this.model.beginCatalog('structure', item);
+    }
     if (action === 'edit' || action === 'relations' || action === 'deactivate')
       void this.begin(kind, action, item);
   }
@@ -171,5 +185,57 @@ export class AcademicStructureComponent implements OnInit {
   }
   close(): void {
     this.model.close();
+  }
+
+  readonly catalogTitles: Record<StructureEditor, string> = {
+    shift: 'Cadastrar ou editar turno',
+    policy: 'Criar política escolar',
+    structure: 'Períodos e turno do currículo',
+    offering: 'Criar realização',
+    associate: 'Associar aula existente',
+  };
+  readonly days: Readonly<Record<string, string>> = {
+    monday: 'Segunda-feira',
+    tuesday: 'Terça-feira',
+    wednesday: 'Quarta-feira',
+    thursday: 'Quinta-feira',
+    friday: 'Sexta-feira',
+    saturday: 'Sábado',
+    sunday: 'Domingo',
+  };
+
+  readonly catalogPresentation = computed<PresentationState>(() => {
+    const state = this.model.catalogState();
+    if (state === 'saving' || state === 'checking') return 'loading';
+    return state === 'unknown' || state === 'conflict' ? state : 'ready';
+  });
+
+  minutes(value: number): string {
+    return [Math.floor(value / 60), value % 60]
+      .map((part) => String(part).padStart(2, '0'))
+      .join(':');
+  }
+
+  offeringLabel(offer: Offering): string {
+    const name =
+      this.curricula().find(({ id }) => id === offer.curriculumId)?.name ?? offer.curriculumId;
+    return `${name} · ${offer.ordinal}º período · ${offer.calendar.year}/${offer.calendar.calendarPeriod} · ${offer.cohort}`;
+  }
+
+  policySummary(policy: Policy): string {
+    const recovery = {
+      none: 'Sem recuperação',
+      replace_final: 'Substitui o resultado final',
+      replace_lowest: 'Substitui a menor nota',
+    }[policy.recoveryMode];
+    return [
+      policy.requireGrade
+        ? 'Nota mínima ' + (policy.minimumGradePercent ?? 'pendente') + '%'
+        : 'Nota dispensada',
+      policy.requireAttendance
+        ? 'Frequência mínima ' + (policy.minimumAttendancePercent ?? 'pendente') + '%'
+        : 'Frequência dispensada',
+      recovery,
+    ].join(' · ');
   }
 }

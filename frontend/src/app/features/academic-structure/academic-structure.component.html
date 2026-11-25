@@ -39,6 +39,183 @@
       (recoveryRequested)="load()"
     />
   }
+  <section class="catalog" aria-label="Configuração acadêmica">
+    <div class="list-head">
+      <h3>{{ manager() ? 'Turnos, política escolar e realizações' : 'Realizações acadêmicas' }}</h3>
+      <button type="button" (click)="model.loadCatalog()" [disabled]="model.catalogLoading()">
+        {{ model.catalogOpen() ? 'Atualizar configuração' : 'Consultar configuração' }}
+      </button>
+    </div>
+    @if (model.catalogPending() && !model.catalogEditorOpen()) {
+      <app-state-banner
+        state="unknown"
+        [message]="model.catalogMessage()"
+        [recoveryLabel]="model.catalogState() === 'unknown' ? 'Consultar recibo' : ''"
+        (recoveryRequested)="model.recoverCatalog()"
+      />
+    }
+    @if (model.catalogState() === 'success' && !model.catalogEditorOpen()) {
+      <app-state-banner tone="success" [message]="model.catalogMessage()" />
+    }
+    @if (model.catalogError()) {
+      <app-state-banner state="error" [message]="model.catalogError()" />
+    }
+    @if (model.catalogLoading()) {
+      <app-state-banner state="loading" message="Consultando configuração acadêmica…" />
+    }
+    @if (model.catalogOpen()) {
+      @if (manager()) {
+        <section>
+          <div class="list-head">
+            <h3>Turnos</h3>
+            <button
+              type="button"
+              (click)="model.beginCatalog('shift')"
+              [disabled]="model.catalogLoading() || model.catalogBlocked()"
+            >
+              Cadastrar turno
+            </button>
+          </div>
+          @for (shift of model.shifts(); track shift.id) {
+            <article class="item">
+              <span
+                >{{ shift.name }} · {{ minutes(shift.startMinute) }}–{{
+                  minutes(shift.endMinute)
+                }}</span
+              >
+              @if (shift.frozen) {
+                <small>Faixa congelada em uso</small>
+              } @else {
+                <button
+                  type="button"
+                  (click)="model.beginCatalog('shift', undefined, shift)"
+                  [disabled]="model.catalogBlocked()"
+                >
+                  Editar faixa
+                </button>
+              }
+            </article>
+          } @empty {
+            <p class="muted">Nenhum turno cadastrado.</p>
+          }
+        </section>
+        <section>
+          <div class="list-head">
+            <h3>Política escolar e histórico</h3>
+            <button
+              type="button"
+              (click)="model.beginCatalog('policy')"
+              [disabled]="model.catalogLoading() || model.catalogBlocked()"
+            >
+              Criar política escolar
+            </button>
+          </div>
+          <p class="hint">
+            A primeira ativação ou uso fixa a política no currículo. Cada nova política vale para
+            vínculos futuros.
+          </p>
+          @for (policy of model.policies(); track policy.id) {
+            <article class="item">
+              <div>
+                <strong>{{
+                  policy.id === model.currentPolicy()?.id
+                    ? 'Política vigente'
+                    : 'Política histórica'
+                }}</strong>
+                <p>{{ policySummary(policy) }}</p>
+                <small>{{ policy.createdAt | date: 'short' }} · {{ policy.id }}</small>
+              </div>
+            </article>
+          } @empty {
+            <p class="muted">
+              Cadastre uma política escolar para disponibilizar novas realizações.
+            </p>
+          }
+        </section>
+      }
+      <section>
+        <div class="list-head">
+          <h3>Realizações independentes</h3>
+          @if (manager()) {
+            <button
+              type="button"
+              (click)="model.beginCatalog('offering')"
+              [disabled]="
+                !model.readyCurricula().length || !model.currentPolicy() || model.catalogBlocked()
+              "
+            >
+              Criar realização
+            </button>
+          }
+        </div>
+        @for (offer of model.offerings(); track offer.id) {
+          <article class="item">
+            <div>
+              {{ offeringLabel(offer) }} · {{ offer.state === 'open' ? 'Aberta' : 'Concluída' }}
+            </div>
+            <button
+              type="button"
+              [attr.aria-pressed]="model.offering()?.id === offer.id"
+              [disabled]="model.catalogBlocked()"
+              (click)="model.selectOffering(offer)"
+            >
+              Consultar aulas
+            </button>
+          </article>
+        } @empty {
+          <p class="muted">Nenhuma realização encontrada.</p>
+        }
+        @if (model.offeringLessonsLoading()) {
+          <app-state-banner state="loading" message="Consultando aulas…" />
+        }
+        @if (model.offering(); as selected) {
+          <div class="offering-details">
+            <div class="list-head">
+              <h3>{{ offeringLabel(selected) }}</h3>
+              @if (manager() && selected.state === 'open') {
+                <button
+                  type="button"
+                  (click)="model.beginCatalog('associate')"
+                  [disabled]="model.offeringLessonsLoading() || model.catalogBlocked()"
+                >
+                  Associar aula existente
+                </button>
+              }
+            </div>
+            <p>
+              {{ selected.startsOn }} a {{ selected.endsOn }} · Política {{ selected.policyId }}
+            </p>
+            @if (selected.state === 'concluded') {
+              <p class="hint">
+                Realização concluída. A composição histórica está preservada para consulta.
+              </p>
+            }
+            <h4>Composição e tetos históricos</h4>
+            <ul class="relations">
+              @for (subject of selected.subjects; track subject.subjectId) {
+                <li>{{ subject.subjectName }} · {{ subject.gradeCeiling }}</li>
+              }
+            </ul>
+            <h4>Aulas vinculadas</h4>
+            @if (model.offeringLessonsLoading()) {
+              <app-state-banner state="loading" message="Consultando aulas…" />
+            } @else {
+              <ul class="relations">
+                @for (lesson of model.offeringLessons(); track lesson.lessonId) {
+                  <li>
+                    {{ lesson.lessonName }} · {{ lesson.subjectName }} · Teto
+                    {{ lesson.gradeCeiling }} <small>{{ lesson.lessonId }}</small>
+                  </li>
+                } @empty {
+                  <li>Nenhuma aula vinculada.</li>
+                }
+              </ul>
+            }
+          </div>
+        }
+      </section>
+    }
+  </section>
   <app-list-filter (clearRequested)="clearFilters()">
     <label class="field"
       >Buscar por nome ou ID<input
@@ -80,6 +257,7 @@
         <div>
           <strong>{{ item.name }}</strong>
           <p>{{ item.description }}</p>
+          <p class="hint">Teto para novas ofertas: {{ item.gradeCeiling ?? 'Pendente' }}</p>
           <small class="muted"
             >{{ item.id }} ·
             {{
@@ -158,6 +336,287 @@
     }
   </app-record-list>
 }
+@if (model.catalogEditorOpen() && model.editor(); as editor) {
+  <app-record-modal
+    #catalogEditor
+    identity="academic-catalog-editor"
+    [opened]="true"
+    [title]="catalogTitles[editor]"
+    [variant]="model.catalogVariant()"
+    [context]="
+      model.selectedCurriculum()?.name ??
+      (editor === 'associate' && model.offering() ? offeringLabel(model.offering()!) : '')
+    "
+    [fallbackFocus]="editorFallback"
+    [draftChanged]="model.catalogHasDraft()"
+    [state]="catalogPresentation()"
+    [message]="model.catalogMessage()"
+    [tone]="model.catalogState() === 'success' ? 'success' : undefined"
+    (closeRequested)="model.closeCatalogEditor()"
+  >
+    <form id="academic-catalog-form" (submit)="$event.preventDefault(); model.saveCatalog()" novalidate>
+      <fieldset [disabled]="model.catalogState() !== 'ready'">
+        @switch (editor) {
+          @case ('shift') {
+            <div class="grid" [formGroup]="model.shiftForm">
+              <label class="field"
+                >Nome<input
+                  formControlName="name"
+                  maxlength="160"
+                  required
+                  data-modal-initial-focus
+              /></label>
+              <label class="field"
+                >Minuto inicial<input
+                  type="number"
+                  formControlName="startMinute"
+                  min="0"
+                  max="1439"
+                  required
+              /></label>
+              <label class="field"
+                >Minuto final<input
+                  type="number"
+                  formControlName="endMinute"
+                  min="1"
+                  max="1440"
+                  required
+              /></label>
+              <p class="hint">
+                Informe os minutos desde 00:00. O turno utilizado por currículo válido terá sua
+                faixa congelada.
+              </p>
+            </div>
+          }
+          @case ('policy') {
+            <div class="grid" [formGroup]="model.policyForm">
+              <label
+                ><input type="checkbox" formControlName="requireGrade" data-modal-initial-focus />
+                Exigir nota</label
+              >
+              @if (model.policyForm.controls.requireGrade.value) {
+                <label class="field"
+                  >Nota mínima (%)<input
+                    inputmode="decimal"
+                    formControlName="minimumGradePercent"
+                    required
+                /></label>
+              }
+              <label
+                ><input type="checkbox" formControlName="requireAttendance" /> Exigir
+                frequência</label
+              >
+              @if (model.policyForm.controls.requireAttendance.value) {
+                <label class="field"
+                  >Frequência mínima (%)<input
+                    inputmode="decimal"
+                    formControlName="minimumAttendancePercent"
+                    required
+                /></label>
+              }
+              <label class="field"
+                >Recuperação
+                <select formControlName="recoveryMode">
+                  <option value="none">Sem recuperação</option>
+                  <option value="replace_final">Substitui o resultado final</option>
+                  <option value="replace_lowest">Substitui a menor nota</option>
+                </select>
+              </label>
+            </div>
+          }
+          @case ('structure') {
+            @if (model.structure(); as structure) {
+              <div class="grid" [formGroup]="model.structureForm">
+                <p>
+                  <strong>{{ structure.readiness === 'ready' ? 'Pronto' : 'Parcial' }}</strong>
+                  @if (structure.missingOrdinals.length) {
+                    · Períodos pendentes: {{ structure.missingOrdinals.join(', ') }}
+                  }
+                </p>
+                @if (structure.policyId) {
+                  <p>Política vinculada: {{ structure.policyId }}</p>
+                  @for (policy of model.policies(); track policy.id) {
+                    @if (policy.id === structure.policyId) {
+                      <p>{{ policySummary(policy) }}</p>
+                    }
+                  }
+                } @else {
+                  <p class="hint">
+                    A primeira ativação ou uso exige a política vigente e fixa essa referência.
+                  </p>
+                }
+                @if (!structure.shiftLocked) {
+                  <p class="hint">
+                    Quando o currículo válido for utilizado, seu turno e sua faixa ficam congelados.
+                  </p>
+                }
+                @if (structure.shiftLocked) {
+                  <p>
+                    Turno:
+                    @for (shift of model.shifts(); track shift.id) {
+                      @if (shift.id === structure.shiftId) {
+                        {{ shift.name }} · {{ minutes(shift.startMinute) }}–{{
+                          minutes(shift.endMinute)
+                        }}
+                        ·
+                      }
+                    }
+                    Faixa congelada em uso
+                  </p>
+                } @else {
+                  <label class="field"
+                    >Turno
+                    <select formControlName="shiftId" data-modal-initial-focus>
+                      <option value="">Turno pendente</option>
+                      @for (shift of model.shifts(); track shift.id) {
+                        <option [value]="shift.id">
+                          {{ shift.name }} · {{ minutes(shift.startMinute) }}–{{
+                            minutes(shift.endMinute)
+                          }}
+                        </option>
+                      }
+                    </select>
+                  </label>
+                }
+                @if (model.selectedCurriculum(); as curriculum) {
+                  <p class="hint">
+                    Associe cada disciplina a um único período. Um currículo parcial pode ser salvo.
+                    Para ofertar, preencha todos os {{ curriculum.yearsToComplete * 2 }} períodos e
+                    selecione um turno.
+                  </p>
+                  @for (subject of subjects(); track subject.id) {
+                    @if (subject.state === 'active' || curriculum.subjectIds.includes(subject.id)) {
+                      <label class="field"
+                        >{{ subject.name }}
+                        <select (change)="model.assignOrdinal(subject.id, $event)">
+                          <option value="0" [selected]="model.ordinal(subject.id) === 0">
+                            {{
+                              curriculum.subjectIds.includes(subject.id) &&
+                              !structure.subjects.length
+                                ? 'Selecione o período do vínculo existente'
+                                : 'Sem vínculo'
+                            }}
+                          </option>
+                          @for (
+                            ordinal of model.ordinals(curriculum.yearsToComplete);
+                            track ordinal
+                          ) {
+                            <option
+                              [value]="ordinal"
+                              [selected]="model.ordinal(subject.id) === ordinal"
+                            >
+                              {{ ordinal }}º período
+                            </option>
+                          }
+                        </select>
+                      </label>
+                    }
+                  }
+                }
+              </div>
+            } @else {
+              <p class="hint">Carregando os períodos e o turno do currículo…</p>
+            }
+          }
+          @case ('offering') {
+            <div class="grid" [formGroup]="model.offeringForm">
+              <label class="field"
+                >Currículo disponível
+                <select formControlName="curriculumId" required data-modal-initial-focus>
+                  <option value="">Selecione o currículo</option>
+                  @for (curriculum of model.readyCurricula(); track curriculum.curriculumId) {
+                    <option [value]="curriculum.curriculumId">{{ curriculum.name }}</option>
+                  }
+                </select>
+              </label>
+              <label class="field"
+                >Período curricular<input
+                  type="number"
+                  formControlName="ordinal"
+                  min="1"
+                  max="40"
+                  required
+              /></label>
+              <label class="field"
+                >Ano civil<input type="number" formControlName="year" min="1" max="9999" required
+              /></label>
+              <label class="field"
+                >Período do calendário
+                <select formControlName="calendarPeriod" required>
+                  <option [ngValue]="null">Selecione o período</option>
+                  <option [ngValue]="1">Janeiro a julho</option>
+                  <option [ngValue]="2">Agosto a dezembro</option>
+                </select>
+              </label>
+              <label class="field"
+                >Coorte de ingresso<input formControlName="cohort" maxlength="100" required
+              /></label>
+              <label class="field"
+                >Início<input type="date" formControlName="startsOn" required
+              /></label>
+              <label class="field"
+                >Fim<input type="date" formControlName="endsOn" required
+              /></label>
+            </div>
+          }
+          @case ('associate') {
+            <div class="grid">
+              <label class="field"
+                >Aula existente
+                <select
+                  [formControl]="model.lessonId"
+                  (change)="model.confirmSchedule.reset()"
+                  required
+                  data-modal-initial-focus
+                >
+                  <option value="">Selecione a aula</option>
+                  @for (lesson of model.candidates(); track lesson.id) {
+                    <option [value]="lesson.id">{{ lesson.name }} · {{ lesson.id }}</option>
+                  }
+                </select>
+              </label>
+              @if (model.selectedLesson(); as lesson) {
+                <p>
+                  Professor: {{ lesson.teacher.displayName }} · {{ lesson.durationMinutes }} min
+                </p>
+                <ul class="relations">
+                  @for (meeting of lesson.meetings; track meeting.id) {
+                    <li>
+                      {{ days[meeting.weekday] || meeting.weekday }} · {{ meeting.startTime }}
+                    </li>
+                  }
+                </ul>
+                <label
+                  ><input type="checkbox" [formControl]="model.confirmSchedule" /> Confirmo estes
+                  encontros no calendário e na faixa da realização selecionada para o vínculo
+                  inicial.</label
+                >
+              }
+            </div>
+          }
+        }
+      </fieldset>
+    </form>
+    <div modalActions class="row">
+      @switch (model.catalogState()) {
+        @case ('ready') {
+          <button type="submit" form="academic-catalog-form">Salvar</button>
+        }
+        @case ('unknown') {
+          <button type="button" (click)="model.recoverCatalog()">Consultar recibo</button>
+        }
+        @case ('conflict') {
+          <button type="button" (click)="model.refreshCatalogConflict()">
+            Consultar dados vigentes
+          </button>
+        }
+      }
+      <button type="button" (click)="catalogEditor.requestClose()">
+        {{ model.catalogState() === 'success' ? 'Concluir' : 'Cancelar' }}
+      </button>
+    </div>
+  </app-record-modal>
+}
 @if (open()) {
   <app-record-modal
     #editor
@@ -191,6 +650,26 @@
                 />
                 @if (subjectForm.controls.name.touched && subjectForm.controls.name.invalid) {
                   <small class="field-error">Informe um nome com até 160 caracteres.</small>
+                }
+              </label>
+              <label class="field">
+                Teto para novas ofertas
+                <input
+                  name="gradeCeiling"
+                  inputmode="decimal"
+                  formControlName="gradeCeiling"
+                  aria-describedby="grade-ceiling-hint"
+                />
+                <small id="grade-ceiling-hint"
+                  >Vale para novas ofertas. As escalas já usadas permanecem preservadas.</small
+                >
+                @if (
+                  subjectForm.controls.gradeCeiling.touched &&
+                  subjectForm.controls.gradeCeiling.invalid
+                ) {
+                  <small class="field-error"
+                    >Informe um valor positivo com até duas casas decimais, usando ponto.</small
+                  >
                 }
               </label>
               <label class="field"

@@ -105,4 +105,17 @@ describe('FEAT-004 canonical HTTP transport', () => {
     expect(request.request.headers.get('If-Match')).toBe('"5"');
     request.flush(null, { status: 204, statusText: 'No Content' });
   });
+  it('sends the complete desired ordinal mapping with the structure version and command key', () => {
+    const body = { subjects: [{ subjectId: subject.id, ordinal: 4 }] };
+    const operation = api.configureStructure(curriculum.id, 7, body);
+    operation.response.subscribe();
+    const req = http.expectOne(
+      'http://api/api/v1/curricula/' + curriculum.id + '/academic-structure',
+    );
+    expect(req.request.method).toBe('PUT');
+    expect(req.request.headers.get('If-Match')).toBe('"7"');
+    expect(req.request.headers.get('Idempotency-Key')).toBe(operation.command.key);
+    expect(req.request.body).toEqual(body);
+    req.flush({ data: { ...body, version: 8 }, meta: { version: 8 } });
+  });
 });

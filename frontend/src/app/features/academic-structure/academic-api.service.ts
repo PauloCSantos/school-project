@@ -2,7 +2,26 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { EMPTY, expand, reduce } from 'rxjs';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
-import { Kind, RecordData, Write, Patch, Envelope, Page } from './academic.models';
+import { AcademicOperationReceipts } from '../../core/services/academic-operation-receipts.service';
+import {
+  Kind,
+  RecordData,
+  Write,
+  Patch,
+  Envelope,
+  Page,
+  Shift,
+  ShiftWrite,
+  Policy,
+  PolicyWrite,
+  Structure,
+  StructureWrite,
+  ReadyCurriculum,
+  Offering,
+  OfferingWrite,
+  OfferingLesson,
+  OfferingLessonWrite,
+} from './academic.models';
 export type {
   Kind,
   Subject,
@@ -20,10 +39,16 @@ export type {
 @Injectable({ providedIn: 'root' })
 export class AcademicApi {
   private readonly http = inject(HttpClient);
+  private readonly receipts = inject(AcademicOperationReceipts);
   private readonly base = inject(API_BASE_URL) + '/api/v1/';
+
   all<T extends RecordData>(kind: Kind) {
+    return this.list<T>(kind);
+  }
+
+  private list<T>(path: string) {
     const page = (cursor?: string) =>
-      this.http.get<Page<T>>(this.base + kind, {
+      this.http.get<Page<T>>(this.base + path, {
         params: { 'page[size]': 100, ...(cursor ? { 'page[after]': cursor } : {}) },
       });
     return page().pipe(
@@ -53,5 +78,68 @@ export class AcademicApi {
     const url = this.base + 'curricula/' + curriculum + '/subjects/' + subject;
     const options = { headers: { 'If-Match': '"' + version + '"' } };
     return add ? this.http.put<void>(url, {}, options) : this.http.delete<void>(url, options);
+  }
+
+  shifts() {
+    return this.list<Shift>('academic/shifts');
+  }
+
+  policies() {
+    return this.list<Policy>('academic/policies');
+  }
+
+  currentPolicy() {
+    return this.http.get<Envelope<Policy>>(this.base + 'academic/policies/current');
+  }
+
+  structure(curriculumId: string) {
+    return this.http.get<Envelope<Structure>>(this.base + this.structurePath(curriculumId));
+  }
+
+  readyCurricula() {
+    return this.list<ReadyCurriculum>('academic/curriculum-options');
+  }
+
+  offerings() {
+    return this.list<Offering>('academic/offerings');
+  }
+
+  offeringLessons(offeringId: string) {
+    return this.list<OfferingLesson>(this.offeringPath(offeringId) + '/lessons');
+  }
+
+  saveShift(body: ShiftWrite, shift?: Shift) {
+    const path = 'academic/shifts' + (shift ? '/' + encodeURIComponent(shift.id) : '');
+    return this.prepare<Shift>(shift ? 'PUT' : 'POST', path, body, shift?.version);
+  }
+
+  createPolicy(body: PolicyWrite) {
+    return this.prepare<Policy>('POST', 'academic/policies', body);
+  }
+
+  configureStructure(curriculumId: string, version: number, body: StructureWrite) {
+    return this.prepare<Structure>('PUT', this.structurePath(curriculumId), body, version);
+  }
+
+  createOffering(body: OfferingWrite) {
+    return this.prepare<Offering>('POST', 'academic/offerings', body);
+  }
+
+  associateOfferingLesson(offering: Offering, lessonId: string, body: OfferingLessonWrite) {
+    const path = this.offeringPath(offering.id) + '/lessons/' + encodeURIComponent(lessonId);
+    return this.prepare<Offering>('PUT', path, body, offering.version);
+  }
+
+  private prepare<T>(method: 'POST' | 'PUT', path: string, body: unknown, version?: number) {
+    const command = this.receipts.command(method, path);
+    return { command, response: this.receipts.send<Envelope<T>>(command, body, version) };
+  }
+
+  private structurePath(curriculumId: string) {
+    return 'curricula/' + encodeURIComponent(curriculumId) + '/academic-structure';
+  }
+
+  private offeringPath(offeringId: string) {
+    return 'academic/offerings/' + encodeURIComponent(offeringId);
   }
 }
