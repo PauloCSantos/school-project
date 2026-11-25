@@ -1,19 +1,39 @@
 import { Draft } from '../../util/forms/people-form';
-import { PersonInput, ProfileInput, RegistrationInput } from '../dto/people.dto';
+import {
+  PersonInput,
+  PersonRegistrationData,
+  ProfileInput,
+  RegistrationInput,
+} from '../dto/people.dto';
+export function draftFromRegistrationData(source: PersonRegistrationData): Partial<Draft> {
+  const { name, address, birthday } = source.person ?? {};
+  return {
+    ...name,
+    middleName: name?.middleName ?? (source.baseState === 'complete' ? '' : undefined),
+    email: source.email,
+    birthday,
+    street: address?.street,
+    avenue: address?.avenue,
+    city: address?.city,
+    zip: address?.zip,
+    number: address?.number,
+    addressState: address?.state,
+  };
+}
 export function personFromDraft(draft: Draft): PersonInput {
   return {
     name: {
-      firstName: draft.firstName,
-      ...(draft.middleName ? { middleName: draft.middleName } : {}),
-      lastName: draft.lastName,
+      firstName: draft.firstName.trim(),
+      ...(draft.middleName.trim() ? { middleName: draft.middleName.trim() } : {}),
+      lastName: draft.lastName.trim(),
     },
     address: {
-      street: draft.street,
-      avenue: draft.avenue,
-      city: draft.city,
-      zip: draft.zip,
+      street: draft.street.trim(),
+      avenue: draft.avenue.trim(),
+      city: draft.city.trim(),
+      zip: draft.zip.trim(),
       number: Number(draft.number),
-      state: draft.addressState,
+      state: draft.addressState.trim(),
     },
     birthday: draft.birthday,
   };
@@ -40,7 +60,8 @@ export function registrationFromDraft(
     email: draft.email.trim().toLowerCase(),
     ...(draft.credentialMode === 'new' ? { initialPassword: draft.initialPassword } : {}),
   };
-  if (draft.mode === 'partial') return { mode: 'partial', role: draft.role, credential };
+  if (draft.mode === 'partial')
+    return { mode: 'partial', role: draft.role, credential, person: personFromDraft(draft) };
   const common = { mode: 'complete' as const, credential, person: personFromDraft(draft) };
   const salary = { amount: Number(draft.salaryAmount), currency: draft.currency };
   switch (draft.role) {

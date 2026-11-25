@@ -3,7 +3,7 @@ import {
   legacyBaseRequest,
   legacySalaryRequest,
 } from './core/legacy-profile-form';
-import { FieldConfig, RoleWizardConfig } from './core/types';
+import { FieldConfig, RoleWizardConfig, StepConfig } from './core/types';
 import {
   ADMIN_PROFILE_SERVICE,
   TEACHER_PROFILE_SERVICE,
@@ -41,16 +41,18 @@ const COMMON_FIELDS: FieldConfig[] = [
   },
   { key: 'address', label: 'Endereço', type: 'address', preserveOnRoleChange: true },
 ];
+const COMMON_STEPS: StepConfig[] = [
+  { title: 'Dados pessoais', fields: ['name', 'email', 'birthday'] },
+  { title: 'Endereço', fields: ['address'] },
+];
 
 // ====== ADMIN ======
 export const ADMIN_CONFIG: RoleWizardConfig<LegacyProfileDraft, AdministratorProfileRequest> = {
   role: 'administrator',
   label: 'Administrador(a)',
   steps: [
-    { title: 'Contato', fields: ['email'], showOn: ['partial'] },
-    { title: 'Dados pessoais', fields: ['name', 'email', 'birthday'], showOn: ['full'] },
-    { title: 'Endereço', fields: ['address'], showOn: ['full'] },
-    { title: 'Profissional', fields: ['graduation', 'salary'], showOn: ['full', 'partial'] },
+    ...COMMON_STEPS,
+    { title: 'Profissional', fields: ['graduation', 'salary'], showOn: ['full'] },
   ],
   fields: [
     ...COMMON_FIELDS,
@@ -81,13 +83,11 @@ export const TEACHER_CONFIG: RoleWizardConfig<LegacyProfileDraft, TeacherProfile
   role: 'teacher',
   label: 'Professor(a)',
   steps: [
-    { title: 'Contato', fields: ['email'], showOn: ['partial'] },
-    { title: 'Dados pessoais', fields: ['name', 'email', 'birthday'], showOn: ['full'] },
-    { title: 'Endereço', fields: ['address'], showOn: ['full'] },
+    ...COMMON_STEPS,
     {
       title: 'Profissional',
       fields: ['graduation', 'academicDegrees', 'salary'],
-      showOn: ['full', 'partial'],
+      showOn: ['full'],
     },
   ],
   fields: [
@@ -122,10 +122,8 @@ export const STUDENT_CONFIG: RoleWizardConfig<LegacyProfileDraft, StudentProfile
   role: 'student',
   label: 'Aluno(a)',
   steps: [
-    { title: 'Contato', fields: ['email'], showOn: ['partial'] },
-    { title: 'Dados pessoais', fields: ['name', 'email', 'birthday'], showOn: ['full'] },
-    { title: 'Endereço', fields: ['address'], showOn: ['full'] },
-    { title: 'Matrícula', fields: ['paymentYear'], showOn: ['full', 'partial'] },
+    ...COMMON_STEPS,
+    { title: 'Matrícula', fields: ['paymentYear'], showOn: ['full'] },
   ],
   fields: [...COMMON_FIELDS, { key: 'paymentYear', label: 'Pagamento Anual', type: 'number' }],
   defaults: {
@@ -145,10 +143,8 @@ export const WORKER_CONFIG: RoleWizardConfig<LegacyProfileDraft, WorkerProfileRe
   role: 'worker',
   label: 'Colaborador(a)',
   steps: [
-    { title: 'Contato', fields: ['email'], showOn: ['partial'] },
-    { title: 'Dados pessoais', fields: ['name', 'email', 'birthday'], showOn: ['full'] },
-    { title: 'Endereço', fields: ['address'], showOn: ['full'] },
-    { title: 'Profissional', fields: ['salary'], showOn: ['full', 'partial'] },
+    ...COMMON_STEPS,
+    { title: 'Profissional', fields: ['salary'], showOn: ['full'] },
   ],
   fields: [
     ...COMMON_FIELDS,

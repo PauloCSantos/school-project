@@ -10,6 +10,18 @@ export type Address = {
 };
 export type PersonInput = { name: NameInput; address: Address; birthday: string };
 export type PersonPatch = Partial<PersonInput> & { email?: string };
+export type StoredPersonData = {
+  name?: Partial<NameInput>;
+  address?: Partial<Address>;
+  birthday?: string;
+};
+type RegistrationSource = { personId: string; membershipId: string; role: Role; email: string };
+export type PersonRegistrationData = RegistrationSource &
+  (
+    | { baseState: 'absent'; person: null; personVersion: null }
+    | { baseState: 'incomplete'; person: StoredPersonData; personVersion: number }
+    | { baseState: 'complete'; person: PersonInput; personVersion: number }
+  );
 export type Salary = { amount: number; currency: 'BRL' | 'EUR' | 'USD' };
 export type ProfileInput = {
   graduation?: string;
@@ -67,7 +79,7 @@ export type RegistrationInput =
       mode: 'partial';
       role: Exclude<Role, 'master'>;
       credential: CredentialInput;
-      person?: never;
+      person: PersonInput;
       profile?: never;
     }
   | {
