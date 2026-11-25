@@ -1,4 +1,10 @@
 import { PeopleService } from '../services/people.service';
+import type {
+  Envelope,
+  PersonView,
+  ProfileView,
+  RegistrationResult,
+} from '../dto/people.dto';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 
 export type AuthenticatedPerson = { token: TokenData; personId: string };
@@ -78,10 +84,16 @@ export type PeopleMaintenanceFacade = Pick<
   PeopleService,
   | 'verifyContext'
   | 'resolveAuthenticatedPerson'
+  | 'authorizeRegistration'
+  | 'requireManager'
+  | 'authorizePerson'
+  | 'registrationRequest'
+  | 'replayRegistration'
   | 'register'
   | 'getPerson'
   | 'getProfile'
   | 'getMembership'
+  | 'getMembershipRegistrationData'
   | 'list'
   | 'patchPerson'
   | 'patchProfile'
@@ -95,6 +107,7 @@ export type PeopleMaintenanceFacade = Pick<
 export type {
   RegistrationInput,
   RegistrationView,
+  PersonRegistrationData,
   PersonInput,
   ProfileInput,
   Envelope,
@@ -108,12 +121,11 @@ export {
 /** HTTP-facing application entry. Session authority is resolved by the neutral coordinator. */
 type ContextCommands = Pick<
   PeopleMaintenanceFacade,
-  | 'register'
   | 'getPerson'
   | 'getProfile'
   | 'getMembership'
+  | 'getMembershipRegistrationData'
   | 'list'
-  | 'patchPerson'
   | 'patchProfile'
   | 'patchMembership'
   | 'completeOwnMaster'
@@ -126,13 +138,30 @@ export type PeopleOperations = {
     context: TokenData,
     ...args: infer A
   ) => infer R
-    ? (
-        accessToken: string,
-        ...args: K extends 'register' ? [value: unknown, key: unknown] : A
-      ) => R
+    ? (accessToken: string, ...args: A) => R
     : never;
 } & {
   authenticate(raw: string): Promise<TokenData>;
+  register(
+    raw: string,
+    value: unknown,
+    key: unknown,
+    route?: string
+  ): Promise<RegistrationResult>;
+  patchPerson(
+    raw: string,
+    id: string,
+    value: unknown,
+    expectedVersion: unknown
+  ): Promise<Envelope<PersonView>>;
+  updateLegacyProfile(
+    raw: string,
+    role: TokenData['role'],
+    id: string,
+    person: Record<string, unknown>,
+    profile: Record<string, unknown>,
+    expectedVersion?: number
+  ): Promise<ProfileView>;
   updateLegacyCredential(
     raw: string,
     value: unknown

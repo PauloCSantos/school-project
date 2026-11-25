@@ -89,7 +89,7 @@ export class ContextualAuthorizationService {
   ): Promise<void> {
     if (profileModules.has(module)) {
       if (token.role === 'master' || token.role === 'administrator') return;
-      if (String(module) !== String(token.role) || !['find', 'update'].includes(action))
+      if (String(module) !== String(token.role) || action !== 'find')
         throw new AcessDeniedError('Perfil fora da identidade autorizada.');
       const profile = await this.find(module, token, input.id);
       if (profile.id.value !== (await this.people.ownParticipant(token)).profileId)

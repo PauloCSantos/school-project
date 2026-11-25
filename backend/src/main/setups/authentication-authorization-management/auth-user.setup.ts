@@ -125,5 +125,5 @@ export default function initializeAuthUser(
     authUserMiddleware,
     new CredentialAuthorizationService(people, policiesService)
   );
-  authUserRoute.routes();
+  authUserRoute.routes(false);
 }

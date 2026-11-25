@@ -21,7 +21,9 @@ import TenantGateway from '@/modules/user-management/application/gateway/tenant.
 import { TenantUserRole } from '@/modules/user-management/domain/entity/tenant-user.entity';
 import { RoleUsersEnum, StatesEnum } from '@/modules/@shared/enums/enums';
 import { RoleUsers, TokenData, States } from '@/modules/@shared/type/sharedTypes';
-import { UserMapperProps } from '../mapper/user.mapper';
+import type { StoredBaseUser } from '../dto/persistence-base-user.dto';
+import { ValidationError } from '@/modules/@shared/domain/errors/validation.error';
+import { validDate } from '@/modules/@shared/utils/validations';
 
 /** Application failures carry semantic kinds; the HTTP edge selects the status. */
 export class PeopleError extends AppError {
@@ -39,6 +41,9 @@ import type {
   MembershipView,
   MembershipRecord,
   RegistrationView,
+  RegistrationResult,
+  PersonRegistrationData,
+  StoredPersonData,
   Envelope,
 } from '../dto/people.dto';
 export type {
@@ -55,7 +60,7 @@ const roles = Object.values(RoleUsersEnum);
 const normalize = (value: string) => value.trim().toLowerCase();
 const canonical = (value: unknown): string => {
   if (Object.prototype.toString.call(value) === '[object Date]')
-    return JSON.stringify((value as Date).toISOString());
+    return JSON.stringify(value);
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
   if (value && typeof value === 'object')
     return (
@@ -169,7 +174,8 @@ export function validateProfile(value: unknown, role: RoleUsers, patch = false):
     const s = object(p.salary, ['amount', 'currency'], ['amount']);
     if (
       !positive(s.amount) ||
-      (s.currency !== undefined && !['BRL', 'EUR', 'USD'].includes(String(s.currency)))
+      (s.currency !== undefined &&
+        (typeof s.currency !== 'string' || !['BRL', 'EUR', 'USD'].includes(s.currency)))
     )
       fail(ErrorKindEnum.BAD_REQUEST, 'BAD_REQUEST', 'Salário inválido.');
   }
@@ -181,7 +187,7 @@ export function validateRegistration(value: unknown): asserts value is Registrat
     ['mode', 'role', 'credential']
   );
   if (
-    !['partial', 'complete'].includes(String(p.mode)) ||
+    (p.mode !== 'partial' && p.mode !== 'complete') ||
     !roles.filter(r => r !== 'master').includes(p.role as RoleUsers)
   )
     fail(ErrorKindEnum.BAD_REQUEST, 'BAD_REQUEST', 'Modo ou papel inválido.');
@@ -190,21 +196,21 @@ export function validateRegistration(value: unknown): asserts value is Registrat
     !emailValid(c.email) ||
     (c.initialPassword !== undefined &&
       (typeof c.initialPassword !== 'string' ||
-        c.initialPassword.length < 8 ||
-        c.initialPassword.length > 128))
+        Array.from(c.initialPassword).length < 8 ||
+        Array.from(c.initialPassword).length > 128))
   )
     fail(ErrorKindEnum.BAD_REQUEST, 'BAD_REQUEST', 'Credencial inválida.');
   if (p.mode === 'partial') {
-    if (p.person !== undefined || p.profile !== undefined)
+    if (p.profile !== undefined)
       fail(
         ErrorKindEnum.BAD_REQUEST,
         'BAD_REQUEST',
-        'Cadastro parcial aceita somente credencial e papel.'
+        'Cadastro parcial não aceita perfil.'
       );
   } else {
-    validatePerson(p.person);
     validateProfile(p.profile, p.role as RoleUsers);
   }
+  validatePerson(p.person);
 }
 
 /** Application boundary for the canonical people/profile/membership contracts. */
@@ -224,8 +230,10 @@ export class PeopleService {
   }
   private identity(email: string): string {
     const key = normalize(email);
-    const person = this.store.allPeople().find(p => normalize(p.email) === key);
-    if (person) {
+    const person = this.store
+      .allPeople()
+      .find(p => p.email != null && normalize(p.email) === key);
+    if (person?.id) {
       this.store.saveIdentity(key, person.id);
       return person.id;
     }
@@ -246,9 +254,27 @@ export class PeopleService {
     await this.verifyContext(token);
     return { token, personId: this.identity(token.email) };
   }
-  private manager(token: TokenData) {
+  requireManager(token: TokenData) {
     if (!['master', 'administrator'].includes(token.role))
       fail(ErrorKindEnum.FORBIDDEN, 'FORBIDDEN', 'Ação reservada à gestão.');
+  }
+  private protectMaster(token: TokenData, members: MembershipRecord[], personId: string) {
+    if (
+      token.role === 'administrator' &&
+      members.some(member => member.personId === personId && member.role === 'master')
+    )
+      fail(ErrorKindEnum.FORBIDDEN, 'FORBIDDEN', 'Cadastro master protegido.');
+  }
+  async authorizeRegistration(token: TokenData, email: string) {
+    const context = await this.verifyContext(token);
+    this.requireManager(context);
+    await this.protectMasterEmail(context, email);
+  }
+  private async protectMasterEmail(context: TokenData, email: string) {
+    if (context.role !== 'administrator') return;
+    const roles = (await this.tenants.find(context.masterId))?.tenantUserRolesMap;
+    if (roles?.get(normalize(email))?.some(member => member.role === 'master'))
+      fail(ErrorKindEnum.FORBIDDEN, 'FORBIDDEN', 'Cadastro master protegido.');
   }
   private async members(token: TokenData): Promise<MembershipRecord[]> {
     const tenant = await this.tenants.find(token.masterId);
@@ -291,31 +317,38 @@ export class PeopleService {
       normalize(member.email) === normalize(token.email) && member.role === token.role
     );
   }
-  private async authorizePerson(id: string, token: TokenData) {
-    if (
-      !(await this.members(token)).some(m => m.personId === id && this.visible(m, token))
-    )
+  async authorizePerson(id: string, token: TokenData) {
+    const members = await this.members(token);
+    this.protectMaster(token, members, id);
+    if (!members.some(m => m.personId === id && this.visible(m, token)))
       fail(ErrorKindEnum.NOT_FOUND, 'NOT_FOUND', 'Recurso não encontrado.');
-    // A manager with administrator authority cannot mutate the master's shared identity.
-    if (
-      token.role === 'administrator' &&
-      (await this.members(token)).some(m => m.personId === id && m.role === 'master')
-    )
-      fail(ErrorKindEnum.FORBIDDEN, 'FORBIDDEN', 'Cadastro master protegido.');
   }
   private personView(id: string): PersonView {
-    const p = this.store.person(id);
-    if (!p)
-      return fail(
-        ErrorKindEnum.NOT_FOUND,
-        'NOT_FOUND',
-        'Pessoa completa não encontrada.'
-      );
+    return (
+      this.publicPerson(id) ??
+      fail(ErrorKindEnum.NOT_FOUND, 'NOT_FOUND', 'Pessoa completa não encontrada.')
+    );
+  }
+  private publicPerson(id: string): PersonView | undefined {
+    const stored = this.store.person(id);
+    if (!stored?.name?.fullName || !stored.name.shortName || !emailValid(stored.email))
+      return;
+    const { address, birthday } = this.storedPersonData(stored);
+    if (!address || !birthday) return;
+    try {
+      validatePerson({ address, birthday }, true);
+    } catch (error) {
+      if (error instanceof PeopleError) return;
+      throw error;
+    }
     return {
-      ...structuredClone(p),
-      birthday: new Date(p.birthday).toISOString().slice(0, 10),
+      id,
+      name: { fullName: stored.name.fullName, shortName: stored.name.shortName },
+      email: stored.email,
+      address: address as PersonView['address'],
+      birthday,
       state: 'active',
-      version: this.version('person:' + id, p),
+      version: this.store.personVersion(id),
     };
   }
   private profileView(role: RoleUsers, tenant: string, id: string): ProfileView {
@@ -368,16 +401,69 @@ export class PeopleService {
         'O registro foi alterado. Confira antes de retomar.'
       );
   }
-  private inputPerson(input: PersonInput, id: string, email: string): UserMapperProps {
-    return UserMapper.toObj(
-      new UserBase({
-        id: new Id(id),
-        email,
-        name: new Name(input.name),
-        address: new Address(input.address),
-        birthday: new Date(input.birthday + 'T00:00:00.000Z'),
-      })
+  private civilBirthday(value: StoredBaseUser['birthday']): string | undefined {
+    if (typeof value === 'string') return value;
+    if (value == null) return undefined;
+    return Number.isFinite(value.getTime())
+      ? value.toISOString().slice(0, 10)
+      : String(value);
+  }
+  private inputPerson(input: PersonInput, id: string, email: string) {
+    const entity = new UserBase({
+      id: new Id(id),
+      email,
+      name: new Name(input.name),
+      address: new Address(input.address),
+      birthday: new Date(input.birthday + 'T00:00:00.000Z'),
+    });
+    return { ...UserMapper.toObj(entity), nameParts: structuredClone(input.name) };
+  }
+  private assertSharedSnapshot(
+    current: StoredBaseUser,
+    candidate: PersonInput,
+    email: string
+  ) {
+    UserBase.assertPopulatedFields(current.nameParts ?? {}, candidate.name);
+    UserBase.assertPopulatedFields(current.address ?? {}, candidate.address);
+    UserBase.assertPopulatedFields(
+      {
+        email: current.email == null ? undefined : normalize(current.email),
+        birthday: this.civilBirthday(current.birthday),
+      },
+      { email, birthday: candidate.birthday }
     );
+  }
+  private persistSharedPerson(
+    id: string,
+    email: string,
+    input: PersonInput,
+    candidate: ReturnType<PeopleService['inputPerson']>
+  ): void {
+    const current = this.store.person(id);
+    if (!current) {
+      this.store.savePerson(id, candidate);
+      return;
+    }
+    this.assertSharedSnapshot(current, input, email);
+    const stored = this.storedPersonData(current);
+    if (this.isCompletePerson(stored, id, email) && this.publicPerson(id)) return;
+    const completed: PersonInput = {
+      name: { ...input.name, ...stored.name },
+      address: { ...input.address, ...stored.address },
+      birthday: stored.birthday ?? input.birthday,
+    };
+    if (!this.isCompletePerson(completed, id, email))
+      fail(
+        ErrorKindEnum.CONFLICT,
+        'SHARED_PERSON_DATA_MISMATCH',
+        'Corrija os dados existentes antes de concluir o cadastro.'
+      );
+    const updated = this.inputPerson(completed, id, email);
+    const { fullName, shortName } = current.name ?? {};
+    this.store.savePerson(id, {
+      ...updated,
+      name: fullName && shortName ? { fullName, shortName } : updated.name,
+    });
   }
   private validateNativeProfile(role: RoleUsers, profile: NativeProfile): void {
     switch (role) {
@@ -426,65 +512,106 @@ export class PeopleService {
         : {}),
     };
   }
-  async register(
-    token: TokenData,
-    value: unknown,
-    key: unknown,
-    existing: boolean
-  ): Promise<{ created: boolean; result: Envelope<RegistrationView> }> {
-    validateRegistration(value);
+  registrationRequest(token: TokenData, value: unknown, key: unknown, route: string) {
+    let input: RegistrationInput;
+    try {
+      const raw = object(value, ['mode', 'role', 'credential', 'person', 'profile']);
+      const base = object(raw.person, ['name', 'address', 'birthday']);
+      const trimFields = (fields: unknown, keys: string[]) =>
+        Object.fromEntries(
+          Object.entries(object(fields, keys)).map(([name, field]) => [
+            name,
+            typeof field === 'string' ? field.trim() : field,
+          ])
+        );
+      const normalized = {
+        ...raw,
+        credential: trimFields(raw.credential, ['email', 'initialPassword']),
+        person: {
+          ...base,
+          name: trimFields(base.name, ['firstName', 'middleName', 'lastName']),
+          address: trimFields(base.address, [
+            'street',
+            'avenue',
+            'city',
+            'zip',
+            'number',
+            'state',
+          ]),
+        },
+      };
+      const rawCredential = raw.credential as Record<string, unknown>;
+      if (rawCredential.initialPassword !== undefined)
+        normalized.credential.initialPassword = rawCredential.initialPassword;
+      validateRegistration(normalized);
+      normalized.credential.email = normalize(normalized.credential.email);
+      input = normalized;
+    } catch (error) {
+      if (error instanceof PeopleError)
+        return fail(ErrorKindEnum.BAD_REQUEST, 'INVALID_REQUEST', error.message);
+      throw error;
+    }
     if (typeof key !== 'string' || key.length < 16 || key.length > 128)
-      fail(
+      return fail(
         ErrorKindEnum.BAD_REQUEST,
-        'BAD_REQUEST',
+        'INVALID_REQUEST',
         'Idempotency-Key obrigatório (16–128 caracteres).'
       );
+    const replayKey = JSON.stringify([
+      token.masterId,
+      token.email,
+      token.role,
+      route,
+      key,
+    ]);
+    const digest = createHmac('sha256', this.replaySecret)
+      .update(canonical(input))
+      .digest('hex');
+    return { input, replayKey, digest };
+  }
+  async replayRegistration(token: TokenData, replayKey: string, digest: string) {
+    const replay = this.store.replay(replayKey);
+    if (!replay || replay.expiresAt <= Date.now()) return undefined;
+    const member = this.store
+      .allMemberships()
+      .find(
+        record =>
+          record.organizationId === token.masterId &&
+          record.id === replay.response.result.data.membershipId
+      );
+    if (!member)
+      return fail(ErrorKindEnum.NOT_FOUND, 'NOT_FOUND', 'Recurso não encontrado.');
+    await this.protectMasterEmail(token, member.email);
+    if (replay.digest !== digest)
+      fail(
+        ErrorKindEnum.CONFLICT,
+        'IDEMPOTENCY_KEY_REUSED',
+        'Chave já utilizada com outro conteúdo.'
+      );
+    return structuredClone(replay.response);
+  }
+  async register(
+    token: TokenData,
+    request: ReturnType<PeopleService['registrationRequest']>,
+    existing: boolean
+  ): Promise<RegistrationResult> {
+    const { input, replayKey, digest } = request;
     return this.unitOfWork.write(async () => {
-      await this.verifyContext(token);
-      this.manager(token);
-      const input = structuredClone(value);
-      input.credential.email = normalize(input.credential.email);
-      const replayKey =
-        token.masterId + ':' + token.email + ':' + token.role + ':registration:' + key;
-      const digest = createHmac('sha256', this.replaySecret)
-        .update(canonical(input))
-        .digest('hex');
-      for (const [k, replay] of this.store.allReplays())
-        if (replay.expiresAt <= Date.now()) this.store.removeReplay(k);
-      const replay = this.store.replay(replayKey);
-      if (replay) {
-        if (replay.digest !== digest)
-          fail(
-            ErrorKindEnum.CONFLICT,
-            'IDEMPOTENCY_CONFLICT',
-            'Chave já utilizada com outro conteúdo.'
-          );
-        await this.authorizePerson(replay.result.data.personId, token);
-        return { created: false, result: structuredClone(replay.result) };
-      }
       const email = input.credential.email;
-      if (existing && input.credential.initialPassword !== undefined)
-        fail(
-          ErrorKindEnum.VALIDATION,
-          'EXISTING_CREDENTIAL_PASSWORD',
-          'Credencial existente: remova a senha inicial.'
-        );
-      if (!existing && input.credential.initialPassword === undefined)
-        fail(
-          ErrorKindEnum.VALIDATION,
-          'INITIAL_PASSWORD_REQUIRED',
-          'Informe a senha inicial para uma nova credencial.'
-        );
+      await this.authorizeRegistration(token, email);
       const members = await this.members(token);
+      for (const [key, replay] of this.store.allReplays())
+        if (replay.expiresAt <= Date.now()) this.store.removeReplay(key);
       const personId = this.identity(email);
-      if (
-        token.role === 'administrator' &&
-        members.some(m => m.personId === personId && m.role === 'master')
-      )
-        fail(ErrorKindEnum.FORBIDDEN, 'FORBIDDEN', 'Cadastro master protegido.');
       let membership = members.find(
         m => m.personId === personId && m.role === input.role
       );
+      if (membership?.state === 'active')
+        fail(
+          ErrorKindEnum.CONFLICT,
+          'REGISTRATION_ALREADY_ACTIVE',
+          'Vínculo já está ativo.'
+        );
       const existed = Boolean(membership);
       const participation = InstitutionalMembership.registration(
         {
@@ -495,7 +622,28 @@ export class PeopleService {
         },
         membership?.state as States | undefined
       );
-      const currentPerson = this.store.person(personId);
+      if (existing && input.credential.initialPassword !== undefined)
+        fail(
+          ErrorKindEnum.VALIDATION,
+          'INITIAL_PASSWORD_FORBIDDEN',
+          'Credencial existente: remova a senha inicial.'
+        );
+      if (!existing && input.credential.initialPassword === undefined)
+        fail(
+          ErrorKindEnum.VALIDATION,
+          'INITIAL_PASSWORD_REQUIRED',
+          'Informe a senha inicial para uma nova credencial.'
+        );
+      let candidatePerson: ReturnType<PeopleService['inputPerson']>;
+      try {
+        // Incoming fields must independently be valid, even if the base already exists.
+        candidatePerson = this.inputPerson(input.person, personId, email);
+      } catch (error) {
+        if (error instanceof ValidationError)
+          return fail(ErrorKindEnum.BAD_REQUEST, 'INVALID_REQUEST', error.message);
+        throw error;
+      }
+      this.persistSharedPerson(personId, email, input.person, candidatePerson);
       const profileKey = token.masterId + ':' + personId + ':' + input.role;
       let profile =
         this.store.profile(
@@ -508,20 +656,19 @@ export class PeopleService {
           .find(p => p.userId === personId);
       if (profile) this.store.saveProfileIdentity(profileKey, profile.id);
       if (input.mode === 'complete') {
-        const candidatePerson = this.inputPerson(input.person!, personId, email);
-        if (currentPerson) UserBase.assertSharedData(currentPerson, candidatePerson);
         const candidateProfile = this.nativeProfile(
-          input.profile!,
+          input.profile,
           profile?.id ?? randomUUID(),
           personId
         );
-        this.validateNativeProfile(input.role, candidateProfile);
-        if (profile)
-          participation.assertProfileData(
-            canonical(candidateProfile) === canonical(profile)
-          );
+        try {
+          this.validateNativeProfile(input.role, candidateProfile);
+        } catch (error) {
+          if (error instanceof ValidationError)
+            return fail(ErrorKindEnum.BAD_REQUEST, 'INVALID_REQUEST', error.message);
+          throw error;
+        }
         participation.complete(candidateProfile, input.role);
-        if (!currentPerson) this.store.savePerson(personId, candidatePerson);
         profile = candidateProfile;
         this.store.saveProfile(input.role, token.masterId, profile.id, profile);
         this.store.saveProfileIdentity(profileKey, profile.id);
@@ -566,12 +713,13 @@ export class PeopleService {
         },
         updated.version
       );
+      const response = { created: !existed, result };
       this.store.saveReplay(replayKey, {
         digest,
-        result: structuredClone(result),
+        response: structuredClone(response),
         expiresAt: Date.now() + 86400000,
       });
-      return { created: !existed, result };
+      return response;
     });
   }
   async getPerson(token: TokenData, id: string) {
@@ -604,6 +752,87 @@ export class PeopleService {
     if (!m) return fail(ErrorKindEnum.NOT_FOUND, 'NOT_FOUND', 'Recurso não encontrado.');
     return this.envelope(this.membershipView(m), m.version);
   }
+  async getMembershipRegistrationData(token: TokenData, id: string) {
+    const context = await this.verifyContext(token);
+    this.requireManager(context);
+    const member = this.store
+      .allMemberships()
+      .find(record => record.organizationId === context.masterId && record.id === id);
+    if (!member)
+      return fail(ErrorKindEnum.NOT_FOUND, 'NOT_FOUND', 'Recurso não encontrado.');
+    await this.protectMasterEmail(context, member.email);
+    const target = {
+      personId: member.personId,
+      membershipId: member.id,
+      role: member.role,
+      email: normalize(member.email),
+    };
+    const base = this.store.person(member.personId);
+    if (!base)
+      return this.envelope<PersonRegistrationData>(
+        { ...target, baseState: 'absent', person: null, personVersion: null },
+        member.version
+      );
+    const person = this.storedPersonData(base);
+    const withVersion = {
+      ...target,
+      personVersion: this.store.personVersion(member.personId),
+    };
+    const data: PersonRegistrationData = this.isCompletePerson(
+      person,
+      target.personId,
+      target.email
+    )
+      ? { ...withVersion, baseState: 'complete', person }
+      : { ...withVersion, baseState: 'incomplete', person };
+    return this.envelope(data, member.version);
+  }
+  private storedPersonData(base: StoredBaseUser): StoredPersonData {
+    const person: StoredPersonData = {};
+    if (base.nameParts != null)
+      person.name = this.storedFields(base.nameParts, [
+        'firstName',
+        'middleName',
+        'lastName',
+      ]);
+    if (base.address != null)
+      person.address = this.storedFields(base.address, [
+        'street',
+        'city',
+        'avenue',
+        'zip',
+        'state',
+        'number',
+      ]);
+    const birthday = this.civilBirthday(base.birthday);
+    if (birthday !== undefined) person.birthday = birthday;
+    return person;
+  }
+  private storedFields<T extends object, K extends keyof T>(
+    value: T,
+    keys: readonly K[]
+  ): { [P in K]?: NonNullable<T[P]> } {
+    const result: { [P in K]?: NonNullable<T[P]> } = {};
+    for (const key of keys) {
+      const field = value[key];
+      if (field != null) result[key] = field;
+    }
+    return result;
+  }
+  private isCompletePerson(
+    value: StoredPersonData,
+    id: string,
+    email: string
+  ): value is PersonInput {
+    try {
+      validatePerson(value);
+      this.inputPerson(value as PersonInput, id, email);
+      return true;
+    } catch (error) {
+      if (error instanceof PeopleError || error instanceof ValidationError) return false;
+      throw error;
+    }
+  }
   async list(
     token: TokenData,
     kind: 'people' | 'profiles' | 'memberships',
@@ -629,8 +858,8 @@ export class PeopleService {
     if (kind === 'memberships') data = members.map(m => this.membershipView(m));
     else if (kind === 'people')
       data = [...new Set(members.map(m => m.personId))]
-        .filter(id => Boolean(this.store.person(id)))
-        .map(id => this.personView(id));
+        .map(id => this.publicPerson(id))
+        .filter((person): person is PersonView => person !== undefined);
     else
       data = this.store
         .allProfiles(role!, t.masterId)
@@ -697,18 +926,23 @@ export class PeopleService {
     };
   }
   /** The same publication boundary serves canonical and legacy identity changes. */
-  async renameIdentity(id: string, previousEmail: string, nextEmail: string) {
+  async renameIdentity(
+    id: string,
+    previousEmail: string,
+    nextEmail: string,
+    updatePerson = true
+  ) {
     const email = normalize(nextEmail);
     if (email === normalize(previousEmail)) return;
     if (
       Boolean(this.store.identity(email)) ||
-      this.store.allPeople().some(p => normalize(p.email) === email)
+      this.store.allPeople().some(p => p.email != null && normalize(p.email) === email)
     )
       fail(ErrorKindEnum.CONFLICT, 'EMAIL_CONFLICT', 'E-mail já utilizado.');
     this.store.removeIdentity(normalize(previousEmail));
     this.store.saveIdentity(email, id);
     const person = this.store.person(id);
-    if (person) this.store.savePerson(id, { ...person, email });
+    if (updatePerson && person) this.store.savePerson(id, { ...person, email });
     for (const tenant of await this.tenants.findByEmail(previousEmail)) {
       const map = new Map(tenant.tenantUserRolesMap);
       const previous = map.get(previousEmail)!;
@@ -724,12 +958,14 @@ export class PeopleService {
     for (const member of this.store.allMemberships())
       if (member.personId === id) member.email = email;
   }
-  async credentialTarget(token: TokenData, email: string) {
-    const members = (await this.members(token)).filter(m => normalize(m.email) === email);
+  async credentialTarget(token: TokenData, email: string, maintenance = true) {
+    const context = await this.verifyContext(token);
+    if (maintenance) this.requireManager(context);
+    const allMembers = await this.members(context);
+    const members = allMembers.filter(m => normalize(m.email) === email);
     if (!members.length)
       return fail(ErrorKindEnum.NOT_FOUND, 'NOT_FOUND', 'Recurso não encontrado.');
-    if (token.role === 'administrator' && members.some(m => m.role === 'master'))
-      fail(ErrorKindEnum.FORBIDDEN, 'FORBIDDEN', 'Cadastro master protegido.');
+    if (maintenance) this.protectMaster(context, allMembers, members[0].personId);
     if (
       !['master', 'administrator'].includes(token.role) &&
       normalize(token.email) !== email
@@ -742,7 +978,7 @@ export class PeopleService {
       fail(ErrorKindEnum.BAD_REQUEST, 'BAD_REQUEST', 'E-mail inválido.');
     return this.unitOfWork.write(async () => {
       await this.verifyContext(token);
-      this.manager(token);
+      this.requireManager(token);
       const members = await this.credentialTarget(token, normalize(emailValue));
       if (members.some(m => m.role === 'master'))
         fail(ErrorKindEnum.FORBIDDEN, 'FORBIDDEN', 'Vínculo master protegido.');
@@ -774,29 +1010,42 @@ export class PeopleService {
     const patch = value as Partial<PersonInput> & { email?: string };
     return this.unitOfWork.write(async () => {
       const t = await this.verifyContext(token);
+      this.requireManager(t);
       await this.authorizePerson(id, t);
-      const current = this.personView(id);
-      this.checkVersion(expectedVersion, current.version);
-      const native = this.store.person(id)!;
+      const native = this.store.person(id);
+      if (!native)
+        return fail(ErrorKindEnum.NOT_FOUND, 'NOT_FOUND', 'Pessoa não encontrada.');
+      this.checkVersion(expectedVersion, this.store.personVersion(id));
       const next = { ...native };
-      if (patch.name)
-        next.name = this.inputPerson(
-          { name: patch.name, address: native.address, birthday: current.birthday },
-          id,
-          native.email
-        ).name;
-      if (patch.address) next.address = structuredClone(patch.address);
-      if (patch.birthday) next.birthday = new Date(patch.birthday + 'T00:00:00.000Z');
-      if (patch.email && normalize(patch.email) !== normalize(native.email)) {
-        await this.renameIdentity(id, native.email, patch.email);
-        next.email = normalize(patch.email);
+      if (patch.name) {
+        const name = new Name(patch.name);
+        next.name = { fullName: name.fullName(), shortName: name.shortName() };
+        next.nameParts = structuredClone(patch.name);
       }
-      // Rehydration validates the candidate but cannot recover the original name parts.
-      // Persist the validated snapshot so unrelated or explicit name fields remain exact.
-      UserMapper.toInstance({ ...next, birthday: new Date(next.birthday.getTime()) });
+      if (patch.address) {
+        new Address(patch.address);
+        next.address = structuredClone(patch.address);
+      }
+      if (patch.birthday) {
+        const birthday = new Date(patch.birthday + 'T00:00:00.000Z');
+        if (!validDate(birthday))
+          throw new ValidationError('Data de nascimento inválida.');
+        next.birthday = birthday;
+      }
+      const previousEmail =
+        native.email ?? (await this.members(t)).find(m => m.personId === id)!.email;
+      if (patch.email && normalize(patch.email) !== normalize(previousEmail))
+        await this.renameIdentity(id, previousEmail, patch.email, false);
+      next.email = normalize(patch.email ?? previousEmail);
       this.store.savePerson(id, next);
-      const person = this.personView(id);
-      return this.envelope(person, person.version);
+      const person = this.publicPerson(id);
+      if (!person)
+        return fail(
+          ErrorKindEnum.CONFLICT,
+          'PERSON_DATA_INCOMPLETE',
+          'Inclua os dados obrigatórios que faltam nesta atualização.'
+        );
+      return { result: this.envelope(person, person.version), previousEmail };
     });
   }
   async patchProfile(
@@ -809,7 +1058,9 @@ export class PeopleService {
     validateProfile(value, role, true);
     return this.unitOfWork.write(async () => {
       const t = await this.verifyContext(token);
+      this.requireManager(t);
       const { data: current } = await this.getProfile(token, role, id);
+      this.protectMaster(t, await this.members(t), current.personId);
       this.checkVersion(expectedVersion, current.version);
       if (t.role === 'administrator' && role === 'master')
         fail(ErrorKindEnum.FORBIDDEN, 'FORBIDDEN', 'Cadastro master protegido.');
@@ -863,24 +1114,24 @@ export class PeopleService {
       const profiles = this.store.allProfiles(RoleUsersEnum.MASTER, token.masterId);
       if (profiles.some(p => p.userId === member.personId))
         fail(ErrorKindEnum.CONFLICT, 'PROFILE_CONFLICT', 'Perfil master já preenchido.');
-      const candidate = this.inputPerson(
-        {
-          name: input.name,
-          address: input.address,
-          birthday: input.birthday,
-        } as PersonInput,
+      const person = {
+        name: input.name,
+        address: input.address,
+        birthday: input.birthday,
+      } as PersonInput;
+      const email = normalize(token.email);
+      this.persistSharedPerson(
         member.personId,
-        normalize(token.email)
+        email,
+        person,
+        this.inputPerson(person, member.personId, email)
       );
-      const current = this.store.person(member.personId);
-      if (current) UserBase.assertSharedData(current, candidate);
       const profile = this.nativeProfile(
         { cnpj: tenant.cnpj },
         randomUUID(),
         member.personId
       );
       this.validateNativeProfile(RoleUsersEnum.MASTER, profile);
-      this.store.savePerson(member.personId, current ?? candidate);
       this.store.saveProfile(RoleUsersEnum.MASTER, token.masterId, profile.id, profile);
       member.profileId = profile.id;
       this.store.saveProfileIdentity(
@@ -897,13 +1148,14 @@ export class PeopleService {
   ): Promise<void> {
     return this.unitOfWork.write(async () => {
       await this.verifyContext(token);
-      this.manager(token);
+      this.requireManager(token);
       await this.authorizePerson(id, token);
-      const current = this.personView(id);
-      this.checkVersion(expectedVersion, current.version);
       const members = (await this.members(token)).filter(m => m.personId === id);
       if (members.some(m => m.role === 'master'))
         fail(ErrorKindEnum.FORBIDDEN, 'FORBIDDEN', 'Vínculo master protegido.');
+      if (!this.store.person(id))
+        fail(ErrorKindEnum.NOT_FOUND, 'NOT_FOUND', 'Pessoa não encontrada.');
+      this.checkVersion(expectedVersion, this.store.personVersion(id));
       // Authority is checked once inside the serialized candidate. Inactivating
       // the actor's own manager role must not invalidate this operation midway.
       for (const member of members)
@@ -924,15 +1176,16 @@ export class PeopleService {
   ) {
     const patch = object(value, ['state', 'reason'], ['state', 'reason']);
     if (
-      !['pending', 'inactive'].includes(String(patch.state)) ||
+      (patch.state !== 'pending' && patch.state !== 'inactive') ||
       !text(patch.reason, 500)
     )
       fail(ErrorKindEnum.BAD_REQUEST, 'BAD_REQUEST', 'Estado ou motivo inválido.');
     return this.unitOfWork.write(async () => {
       const t = await this.verifyContext(token);
-      this.manager(t);
+      this.requireManager(t);
       const record = (await this.members(t)).find(m => m.id === id);
       if (!record) fail(ErrorKindEnum.NOT_FOUND, 'NOT_FOUND', 'Recurso não encontrado.');
+      this.protectMaster(t, await this.members(t), record!.personId);
       if (record!.role === 'master')
         fail(ErrorKindEnum.FORBIDDEN, 'FORBIDDEN', 'Vínculo master protegido.');
       this.checkVersion(expectedVersion, record!.version);

@@ -69,5 +69,5 @@ export default function initializeUserWorker(
     express,
     authUserMiddleware
   );
-  userWorkerRoute.routes();
+  userWorkerRoute.routes(false);
 }

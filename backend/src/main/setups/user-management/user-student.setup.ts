@@ -70,5 +70,5 @@ export default function initializeUserStudent(
     express,
     authUserMiddleware
   );
-  userStudentRoute.routes();
+  userStudentRoute.routes(false);
 }
