@@ -2,7 +2,7 @@
   <header class="top">
     <div>
       <p class="eyebrow">Vida acadêmica</p>
-      <h2>{{ student() ? 'Minha grade' : 'Grades e horários' }}</h2>
+      <h2 #editorFallback tabindex="-1">{{ student() ? 'Minha grade' : 'Grades e horários' }}</h2>
       <p class="muted">
         {{
           student()
@@ -31,7 +31,7 @@
       <app-state-banner
         state="unknown"
         message="Há uma operação aguardando confirmação."
-        recoveryLabel="Retomar operação pendente"
+        [recoveryLabel]="model.canResumePending() ? 'Retomar operação pendente' : ''"
         (recoveryRequested)="resume()"
       />
     }
@@ -139,7 +139,10 @@
 </section>
 @if (open()) {
   <app-record-modal
+    #editor
     identity="schedule-editor"
+    [draftChanged]="model.hasDraftChanges()"
+    [fallbackFocus]="editorFallback"
     [opened]="true"
     [title]="title()"
     [context]="
@@ -357,7 +360,7 @@
       </div>
     } @else if (mode === 'deactivate') {
       <p>Confirme a inativação desta grade. Esta ação é reservada à gestão.</p>
-      <button type="button" data-cancel-action data-modal-cancel (click)="close()">Cancelar</button>
+      <button type="button" data-cancel-action data-modal-cancel (click)="editor.requestClose()">Cancelar</button>
       <button type="button" class="danger" (click)="deactivate()" [disabled]="locked()">
         Confirmar inativação
       </button>
@@ -365,6 +368,9 @@
     @if (pending() && (state() === 'unknown' || state() === 'conflict' || state() === 'verified')) {
       <div class="actions">
         <button type="button" (click)="check()">Consultar situação vigente</button>
+        @if (model.canStopTracking()) {
+          <button type="button" (click)="model.stopTracking()">Encerrar acompanhamento</button>
+        }
         @if (state() === 'verified') {
           <button type="button" (click)="review()">
             {{ mode === 'edit' ? 'Revisar rascunho' : 'Confirmar novamente' }}
@@ -380,7 +386,7 @@
             : 'Sucesso e falha permanecem nesta janela até o fechamento.'
         }}
       </p>
-      <button type="button" (click)="close()">Fechar</button>
+      <button type="button" (click)="editor.requestClose()">Fechar</button>
     </footer>
   </app-record-modal>
 }

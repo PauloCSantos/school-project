@@ -261,8 +261,13 @@ describe('FEAT-006 schedules interface', () => {
     api.get.and.returnValue(of(env({ ...grade, lessonIds: ['lesson'], version: 2 })));
     await c.check();
     expect(lessons.get).toHaveBeenCalledWith('lesson');
-    expect(c.state()).toBe('success');
+    expect(c.state()).toBe('unknown');
+    expect(c.message()).toContain('pedido segue sem confirmação');
+    expect(c.pending()?.target).toBe('lesson');
+    expect(c.model.canStopTracking()).toBeTrue();
+    c.model.stopTracking();
     expect(c.pending()).toBeNull();
+    expect(c.open()).toBeFalse();
     expect(api.lesson).toHaveBeenCalledTimes(1);
   });
   it('D037 never treats a schedule entry alone as successful enrollment', async () => {
@@ -724,12 +729,29 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
       );
       await work;
       await stable(f);
-      expect(f.nativeElement.querySelector('dialog .notice[data-tone=error]')).not.toBeNull();
-      expect(f.nativeElement.querySelector('dialog .empty')).toBeNull();
+      if (status !== 500) {
+        expect(f.componentInstance.error()).toContain('não está autorizada');
+        expect(f.nativeElement.querySelector('dialog')).toBeNull();
+      } else {
+        expect(f.nativeElement.querySelector('dialog .notice[data-tone=error]')).not.toBeNull();
+        expect(f.nativeElement.querySelector('dialog .empty')).toBeNull();
+      }
       http.expectNone((r) => r.url.endsWith('/eligible-lessons'));
-      expect(f.componentInstance.open()).toBeTrue();
+      expect(f.componentInstance.open()).toBe(status === 500);
       f.destroy();
     }
+  });
+
+  it('AC-R12-001-04: immediate enrollment closes with Escape without a discard prompt or write', async () => {
+    session('student');
+    const f = await load();
+    await begin(f, 'enroll');
+    const editor = f.nativeElement.querySelector('#schedule-editor') as HTMLDialogElement;
+    editor.dispatchEvent(new Event('cancel', { cancelable: true }));
+    await stable(f);
+    expect(f.componentInstance.open()).toBeFalse();
+    expect(editor.querySelector('dialog[open]')).toBeNull();
+    http.expectNone((request) => request.method !== 'GET');
   });
 
   it('D046/FR-015: creates and edits with ID-only DTOs, preserves feedback and confirms manager operations', async () => {
@@ -877,6 +899,56 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
     }
     f.destroy();
   });
+  it('AC-R12-002-02: restores the curriculum draft after contextual conflict review', async () => {
+    const f = await load();
+    const c = f.componentInstance;
+    const alternative = { ...curriculum, id: id(21), subjectIds: [lessonRow.subjectId] };
+    c.model.curricula.update((items) => [...items, alternative]);
+    await begin(f, 'edit');
+    c.form.controls.curriculumId.setValue(alternative.id);
+    const saving = c.submit();
+    const resource = api('schedules/' + row.id);
+    http.expectOne(resource).flush(
+      { error: { code: 'CONFLICT', message: 'Versão obsoleta', requestId: id(98) } },
+      { status: 409, statusText: 'Conflict' },
+    );
+    await saving;
+    await stable(f);
+    const editor = f.nativeElement.querySelector('#schedule-editor') as HTMLDialogElement;
+    editor.dispatchEvent(new Event('cancel', { cancelable: true }));
+    expect(editor.querySelector('dialog[open]')).not.toBeNull();
+    button(editor, 'Descartar edição').click();
+    await stable(f);
+    expect(c.pending()).not.toBeNull();
+    expect(c.open()).toBeFalse();
+    expect(c.form.controls.curriculumId.value).toBe('');
+    c.resume();
+    expect(c.form.controls.curriculumId.value).toBe(alternative.id);
+
+    const checking = c.check();
+    c.close();
+    c.resume();
+    expect(c.open()).toBeFalse();
+    expect(c.model.canResumePending()).toBeFalse();
+    http.expectOne(resource).flush(envelope({ ...row, version: 3 }));
+    await stable(f);
+    lists([{ ...row, version: 3 }]);
+    await checking;
+    expect(c.model.canResumePending()).toBeTrue();
+    c.resume();
+    await c.review();
+    await stable(f);
+    expect(c.record?.version).toBe(3);
+    expect(c.form.getRawValue()).toEqual({
+      studentId: row.studentId,
+      curriculumId: alternative.id,
+      lessonIds: row.lessonIds,
+    });
+    expect(c.message()).toBe('');
+    expect(c.locked()).toBeFalse();
+    http.expectNone((request) => request.method !== 'GET');
+  });
+
   it('EDGE CASES: unknown creation survives close and explicit recovery uses its original key without automatic retry', async () => {
     const f = await load();
     await f.componentInstance.begin('create');

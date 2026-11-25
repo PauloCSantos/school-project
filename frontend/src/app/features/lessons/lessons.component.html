@@ -4,7 +4,7 @@
       [organization]="auth.context()?.organizationId ?? ''"
       [role]="auth.context()?.role ?? ''"
     />
-    <h2>Aulas e participantes</h2>
+    <h2 #editorFallback tabindex="-1">Aulas e participantes</h2>
     <p class="muted">Organize professores, alunos e encontros de cada aula.</p>
   </div>
   <div class="row">
@@ -21,7 +21,7 @@
     <app-state-banner
       state="unknown"
       message="Existe uma operação pendente de confirmação."
-      recoveryLabel="Retomar operação"
+      [recoveryLabel]="model.canResumePending() ? 'Retomar operação' : ''"
       (recoveryRequested)="resume()"
     />
   }
@@ -98,7 +98,10 @@
 }
 @if (open()) {
   <app-record-modal
+    #editor
     identity="lesson-editor"
+    [draftChanged]="model.hasDraftChanges()"
+    [fallbackFocus]="editorFallback"
     [opened]="true"
     [title]="title()"
     [context]="modalContext()"
@@ -227,7 +230,7 @@
           </div>
         </fieldset>
         <div class="actions">
-          <button type="button" (click)="close()">Cancelar</button
+          <button type="button" (click)="editor.requestClose()">Cancelar</button
           ><button
             type="submit"
             class="primary"
@@ -303,7 +306,7 @@
     @if (mode === 'deactivate') {
       <p>A desativação preserva os registros acadêmicos e as relações existentes.</p>
       <div class="actions">
-        <button data-modal-cancel (click)="close()">Cancelar</button
+        <button data-modal-cancel (click)="editor.requestClose()">Cancelar</button
         ><button class="danger" (click)="deactivate()" [disabled]="locked() || !record">
           Confirmar desativação
         </button>
@@ -318,6 +321,9 @@
     @if (pending() && (state() === 'unknown' || state() === 'conflict' || state() === 'verified')) {
       <div class="actions">
         <button (click)="check()">Consultar situação vigente</button>
+        @if (model.canStopTracking()) {
+          <button type="button" (click)="model.stopTracking()">Encerrar acompanhamento</button>
+        }
         @if (state() === 'verified') {
           <button (click)="review()">
             {{
