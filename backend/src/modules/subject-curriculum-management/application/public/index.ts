@@ -101,3 +101,17 @@ export type {
   AcademicParticipation,
   AcademicPlacement,
 } from '../../domain/entity/academic-journey.entity';
+
+export {
+  academicBadRequest,
+  academicConflict,
+  academicId,
+  academicInvalid,
+  academicNotFound,
+  checkVersion,
+  integerInRange,
+  recordWithFields,
+  type AcademicStructureOperations,
+} from '../services/academic-structure-operations';
+
+export { AcademicOfferingScheduleFacade } from '../services/academic-offering-schedule.facade';

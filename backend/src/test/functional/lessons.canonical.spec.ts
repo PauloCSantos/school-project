@@ -366,6 +366,40 @@ describe('FEAT-005 canonical lessons through app.ts', () => {
     expect(replay[0].body).toEqual(replay[1].body);
     expect((await get('lessons/' + id)).body.data.meetings).toHaveLength(2);
   });
+  it('AC-R12-007-01: rejects a meeting that crosses midnight but permits midnight as its end', async () => {
+    const body = { ...payload(), meetings: [{ weekday: 'monday', startTime: '23:30' }] };
+    await post('lessons', body)
+      .expect(422)
+      .expect(result => expect(result.body.error.code).toBe('INVALID_MEETING_INTERVAL'));
+    await post('lessons', { ...body, durationMinutes: 30 }).expect(201);
+  });
+
+  it('REGRESSION: academic schedule refuses an unmapped duration outside its contract', async () => {
+    const legacy = await request(server())
+      .post('/lesson')
+      .auth(token, { type: 'bearer' })
+      .send({
+        name: 'Aula legada',
+        duration: 30.5,
+        teacher: teacherId,
+        subject: subjectId,
+        semester: 1,
+        studentsList: [],
+        days: ['mon'],
+        times: ['08:00'],
+      })
+      .expect(201);
+    const path = 'lessons/' + legacy.body.id;
+    await get(path)
+      .expect(200)
+      .expect(response => expect(response.body.data.durationMinutes).toBe(30.5));
+    await get(path + '/academic-schedule')
+      .expect(422)
+      .expect(response =>
+        expect(response.body.error.code).toBe('ACADEMIC_MAPPING_REQUIRED')
+      );
+  });
+
   it('AC-FR-007-02/04 NFR-001: teacher owns create/update/participants/meetings but cannot delete or retarget identity', async () => {
     const denied = await post(
       'lessons',

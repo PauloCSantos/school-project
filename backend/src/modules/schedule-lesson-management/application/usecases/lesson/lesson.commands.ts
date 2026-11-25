@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import type { TokenData } from '@/modules/@shared/type/sharedTypes';
 import {
   FunctionCalledEnum as Action,
@@ -13,6 +14,7 @@ type Guard = () => void;
 type PatchCompatibility = {
   /** Historical legacy PATCH confirms pending lessons; canonical PATCH does not. */
   confirmPending?: boolean;
+  renewMeetings?: boolean;
   beforeChange?: Guard;
 };
 type ParticipantCompatibility = {
@@ -73,7 +75,15 @@ export class LessonCommands {
         lesson.state,
       ]);
       if (input.name !== undefined) lesson.name = input.name;
-      if (input.duration !== undefined) lesson.duration = input.duration;
+      if (input.duration !== undefined && input.duration !== lesson.duration) {
+        lesson.duration = input.duration;
+        if (compatibility.renewMeetings) {
+          for (const meeting of lesson.meetings) {
+            lesson.removeMeeting(meeting.id);
+            lesson.addMeeting({ ...meeting, id: randomUUID() });
+          }
+        }
+      }
       if (input.teacher !== undefined) lesson.teacher = input.teacher;
       if (input.subject !== undefined) lesson.subject = input.subject;
       if (input.semester !== undefined) lesson.semester = input.semester;

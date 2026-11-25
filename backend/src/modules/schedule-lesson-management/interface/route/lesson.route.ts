@@ -1,3 +1,4 @@
+import type { AcademicScheduleCoordinator } from '@/application/coordination/academic-schedule.coordinator';
 import { AppError } from '@/modules/@shared/errors/errors';
 import { randomUUID } from 'crypto';
 import TokenService from '@/modules/authentication-authorization-management/infrastructure/services/token.service';
@@ -30,6 +31,7 @@ import {
   HttpStatus,
 } from '@/modules/@shared/enums/enums';
 import { mapErrorToHttp } from '@/modules/@shared/infraestructure/http/error.mapper';
+import { receiptHeader } from './academic-schedule.route';
 import { ScheduleNotFoundError } from '../../application/errors/schedule-not-found.error';
 
 /**
@@ -43,7 +45,8 @@ export default class LessonRoute {
     private readonly authMiddleware: AuthUserMiddleware,
     private readonly token?: TokenService,
     private readonly canonical?: CanonicalLessonService,
-    private readonly transfers?: { patch: CanonicalLessonService['patch'] }
+    private readonly transfers?: { patch: CanonicalLessonService['patch'] },
+    private readonly academic?: AcademicScheduleCoordinator
   ) {}
 
   public routes(): void {
@@ -151,12 +154,15 @@ export default class LessonRoute {
         }
       };
     const response = (
-      body: { meta?: { version: number } },
+      body: { data: unknown; meta: { version: number }; receiptId?: string },
       statusCode = 200
     ): HttpResponseData => ({
       statusCode,
-      body,
-      ...(body.meta ? { headers: { ETag: '"' + body.meta.version + '"' } } : {}),
+      body: { data: body.data, meta: body.meta },
+      headers: {
+        ETag: '"' + body.meta.version + '"',
+        ...receiptHeader(body.receiptId),
+      },
     });
     server.get(
       root,
@@ -187,6 +193,16 @@ export default class LessonRoute {
             'BAD_REQUEST',
             'Use application/merge-patch+json.'
           );
+        if (this.academic)
+          return response(
+            await this.academic.patch(
+              t,
+              r.params.id,
+              r.body,
+              r.headers['if-match'],
+              r.headers['idempotency-key']
+            )
+          );
         return response(
           await (this.transfers ?? service).patch(
             t,
@@ -201,7 +217,15 @@ export default class LessonRoute {
     server.delete(
       root + '/:id',
       safe(async (r, t) => {
-        await service.deactivate(t, r.params.id, r.headers['if-match']);
+        const apply = () => service.deactivate(t, r.params.id, r.headers['if-match']);
+        if (this.academic)
+          await this.academic.legacyMutation(
+            t,
+            r.params.id,
+            FunctionCalledEnum.DELETE,
+            apply
+          );
+        else await apply();
         return { statusCode: 204, body: undefined };
       }),
       []
@@ -210,7 +234,7 @@ export default class LessonRoute {
       server[method](
         root + '/:id/students/:studentId',
         safe(async (r, t) => {
-          await service.student(
+          await (this.academic ?? service).student(
             t,
             r.params.id,
             r.params.studentId,
@@ -223,28 +247,48 @@ export default class LessonRoute {
       );
     server.post(
       root + '/:id/meetings',
-      safe(async (r, t) => ({
-        statusCode: 201,
-        body: await service.addMeeting(
+      safe(async (r, t) => {
+        const result = await (this.academic ?? service).addMeeting(
           t,
           r.params.id,
           r.body,
           r.headers['if-match'],
           r.headers['idempotency-key']
-        ),
-      })),
+        );
+        const receiptId =
+          'receiptId' in result && typeof result.receiptId === 'string'
+            ? result.receiptId
+            : undefined;
+        return {
+          statusCode: 201,
+          body: { data: result.data },
+          headers: receiptHeader(receiptId),
+        };
+      }),
       []
     );
     server.delete(
       root + '/:id/meetings/:meetingId',
       safe(async (r, t) => {
-        await service.removeMeeting(
-          t,
-          r.params.id,
-          r.params.meetingId,
-          r.headers['if-match']
-        );
-        return { statusCode: 204, body: undefined };
+        const receiptId = this.academic
+          ? await this.academic.removeMeeting(
+              t,
+              r.params.id,
+              r.params.meetingId,
+              r.headers['if-match'],
+              r.headers['idempotency-key']
+            )
+          : await service.removeMeeting(
+              t,
+              r.params.id,
+              r.params.meetingId,
+              r.headers['if-match']
+            );
+        return {
+          statusCode: 204,
+          body: undefined,
+          headers: receiptHeader(receiptId ?? undefined),
+        };
       }),
       []
     );
@@ -317,7 +361,17 @@ export default class LessonRoute {
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
-      const response = await this.lessonController.update(input, req.tokenData!);
+      const context = req.tokenData!;
+      const apply = () => this.lessonController.update(input, context);
+      const response = await this.legacyMutation(
+        context,
+        input.id,
+        FunctionCalledEnum.UPDATE,
+        apply,
+        input.duration !== undefined ||
+          input.teacher !== undefined ||
+          input.semester !== undefined
+      );
       return { statusCode: HttpStatus.OK, body: response };
     } catch (error) {
       return this.handleError(error);
@@ -334,7 +388,14 @@ export default class LessonRoute {
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
-      const response = await this.lessonController.delete({ id }, req.tokenData!);
+      const context = req.tokenData!;
+      const apply = () => this.lessonController.delete({ id }, context);
+      const response = await this.legacyMutation(
+        context,
+        id,
+        FunctionCalledEnum.DELETE,
+        apply
+      );
       return { statusCode: HttpStatus.OK, body: response };
     } catch (error) {
       return this.handleError(error);
@@ -351,7 +412,15 @@ export default class LessonRoute {
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
-      const response = await this.lessonController.addStudents(input, req.tokenData!);
+      const context = req.tokenData!;
+      const apply = () => this.lessonController.addStudents(input, context);
+      const response = await this.legacyMutation(
+        context,
+        input.id,
+        FunctionCalledEnum.ADD,
+        apply,
+        true
+      );
       return { statusCode: HttpStatus.OK, body: response };
     } catch (error) {
       return this.handleError(error);
@@ -368,7 +437,14 @@ export default class LessonRoute {
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
-      const response = await this.lessonController.removeStudents(input, req.tokenData!);
+      const context = req.tokenData!;
+      const apply = () => this.lessonController.removeStudents(input, context);
+      const response = await this.legacyMutation(
+        context,
+        input.id,
+        FunctionCalledEnum.REMOVE,
+        apply
+      );
       return { statusCode: HttpStatus.OK, body: response };
     } catch (error) {
       return this.handleError(error);
@@ -385,7 +461,14 @@ export default class LessonRoute {
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
-      const response = await this.lessonController.addDay(input, req.tokenData!);
+      const context = req.tokenData!;
+      const apply = () => this.lessonController.addDay(input, context);
+      const response = await this.legacyMutation(
+        context,
+        input.id,
+        FunctionCalledEnum.ADD,
+        apply
+      );
       return { statusCode: HttpStatus.OK, body: response };
     } catch (error) {
       return this.handleError(error);
@@ -402,7 +485,14 @@ export default class LessonRoute {
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
-      const response = await this.lessonController.removeDay(input, req.tokenData!);
+      const context = req.tokenData!;
+      const apply = () => this.lessonController.removeDay(input, context);
+      const response = await this.legacyMutation(
+        context,
+        input.id,
+        FunctionCalledEnum.REMOVE,
+        apply
+      );
       return { statusCode: HttpStatus.OK, body: response };
     } catch (error) {
       return this.handleError(error);
@@ -419,7 +509,14 @@ export default class LessonRoute {
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
-      const response = await this.lessonController.addTime(input, req.tokenData!);
+      const context = req.tokenData!;
+      const apply = () => this.lessonController.addTime(input, context);
+      const response = await this.legacyMutation(
+        context,
+        input.id,
+        FunctionCalledEnum.ADD,
+        apply
+      );
       return { statusCode: HttpStatus.OK, body: response };
     } catch (error) {
       return this.handleError(error);
@@ -436,11 +533,30 @@ export default class LessonRoute {
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
-      const response = await this.lessonController.removeTime(input, req.tokenData!);
+      const context = req.tokenData!;
+      const apply = () => this.lessonController.removeTime(input, context);
+      const response = await this.legacyMutation(
+        context,
+        input.id,
+        FunctionCalledEnum.REMOVE,
+        apply
+      );
       return { statusCode: HttpStatus.OK, body: response };
     } catch (error) {
       return this.handleError(error);
     }
+  }
+
+  private legacyMutation<T>(
+    context: TokenData,
+    id: string,
+    action: FunctionCalledEnum,
+    apply: () => Promise<T>,
+    verify = false
+  ) {
+    return this.academic
+      ? this.academic.legacyMutation(context, id, action, apply, verify)
+      : apply();
   }
 
   private handleError(error: unknown): HttpResponseData {

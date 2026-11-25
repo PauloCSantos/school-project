@@ -1,3 +1,5 @@
+import { academicInterval } from '../../../domain/value-object/academic-interval.value-object';
+import { weeklyIntervalsOverlap } from '../../services/academic-meeting-options.service';
 import { createHmac, randomBytes } from 'crypto';
 import type { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
 import type {
@@ -74,13 +76,16 @@ export class CanonicalScheduleService {
     private readonly replays: ScheduleReplayStore,
     private readonly enrollment: LessonEnrollment,
     private readonly people: Pick<PeopleReferencesFacade, 'authorizedProfileDisplays'>,
-    private readonly clock: () => Date = () => new Date()
+    private readonly clock: () => Date = () => new Date(),
+    private readonly isAcademic: (context: TokenData, lessonId: string) => boolean = () =>
+      false
   ) {
     this.commands = new ScheduleCommands(
       schedules,
       policies,
       (t, e) => this.validateCurriculumCombination(t, e),
-      () => missing()
+      () => missing(),
+      (context, ids) => this.verifyUnmapped(context, ids)
     );
   }
   private id(value: unknown): string {
@@ -178,21 +183,53 @@ export class CanonicalScheduleService {
     );
     return c;
   }
+  private verifyUnmapped(t: TokenData, ids: readonly string[]) {
+    if (ids.some(id => this.isAcademic(t, id)))
+      throw new ScheduleError(
+        ErrorKindEnum.VALIDATION,
+        'ACADEMIC_MAPPING_REQUIRED',
+        'Use uma tentativa com percurso e realização explícitos.'
+      );
+  }
+
+  private overlaps(lesson: Lesson, peers: readonly Lesson[]): boolean {
+    const intervals = (row: Lesson) =>
+      row.meetings.flatMap(meeting => {
+        const interval = academicInterval(
+          meeting.weekday,
+          meeting.startTime,
+          row.duration
+        );
+        return interval ? [interval] : [];
+      });
+    const candidate = intervals(lesson);
+    return peers.some(
+      peer =>
+        peer.id.value !== lesson.id.value &&
+        peer.semester === lesson.semester &&
+        intervals(peer).some(b => candidate.some(a => weeklyIntervalsOverlap(a, b)))
+    );
+  }
+
   private async validateCurriculumCombination(t: TokenData, e: Schedule): Promise<void> {
     const c = await this.curriculum(t, e);
+    const retained: Lesson[] = [];
     for (const id of e.lessonsList) {
-      const lesson = await this.lessons.find(t.masterId, id);
-      if (!lesson) missing();
-      const subject = await this.structure
-        .get(t, 'subjects', lesson!.subject)
-        .then(result => result.data);
-      if (!subject) missing();
+      const lesson = (await this.lessons.find(t.masterId, id)) ?? missing();
+      const subject = (await this.structure.get(t, 'subjects', lesson.subject)).data;
       if (
-        lesson!.state !== 'active' ||
-        subject!.state !== 'active' ||
-        !c.subjectIds!.includes(lesson!.subject)
+        lesson.state !== 'active' ||
+        subject.state !== 'active' ||
+        !c.subjectIds!.includes(lesson.subject)
       )
         ineligible();
+      if (this.overlaps(lesson, retained))
+        throw new ScheduleError(
+          ErrorKindEnum.CONFLICT,
+          'SCHEDULE_CONFLICT',
+          'A grade já contém um encontro no intervalo.'
+        );
+      retained.push(lesson);
     }
   }
   private async eligible(
@@ -215,7 +252,8 @@ export class CanonicalScheduleService {
       subject.state === 'active' &&
       c.subjectIds!.includes(lesson.subject) &&
       lesson.state === 'active' &&
-      lesson.semester === semester
+      lesson.semester === semester &&
+      !this.isAcademic(t, lesson.id.value)
     );
   }
   private paginate<T extends { id: string }>(
@@ -304,10 +342,12 @@ export class CanonicalScheduleService {
       await this.curriculum(t, e);
       const period = this.period();
       const all = await this.lessons.findAll(t.masterId, Number.MAX_SAFE_INTEGER, 0);
+      const retained = all.filter(lesson => e.lessonsList.includes(lesson.id.value));
       const eligible: Lesson[] = [];
       for (const l of all)
         if (
           !e.lessonsList.includes(l.id.value) &&
+          !this.overlaps(l, retained) &&
           (await this.eligible(t, e, l, period.semester))
         )
           eligible.push(l);
@@ -417,6 +457,7 @@ export class CanonicalScheduleService {
       await this.authorize(t, Action.FIND, { id });
       const e = await this.find(t, id);
       this.match(t, id, match);
+      this.verifyUnmapped(t, [...e.lessonsList, lessonId]);
       const exists = e.lessonsList.includes(lessonId);
       const l = (await this.lessons.find(t.masterId, lessonId)) ?? missing();
       if (t.role === 'student') {

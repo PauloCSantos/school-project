@@ -1,3 +1,6 @@
+import { AcademicOfferingScheduleFacade } from '@/modules/subject-curriculum-management/application/public';
+import { AcademicScheduleCoordinator } from '@/application/coordination/academic-schedule.coordinator';
+import { AcademicScheduleRoute } from '@/modules/schedule-lesson-management/interface/route/academic-schedule.route';
 import { AcademicCatalogService } from '@/modules/academic-view/application/academic-catalog.service';
 import {
   academicInterval,
@@ -306,16 +309,6 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     evaluationTransfer,
     unitOfWork
   );
-  initializeLesson(
-    expressHttp,
-    tokenService,
-    policiesService,
-    isProd,
-    database,
-    lessonRepository,
-    lessonService,
-    teacherTransfer
-  );
   const scheduleRepository = initializeSchedule(
     expressHttp,
     tokenService,
@@ -325,8 +318,36 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     lessonRepository,
     academicStructure,
     peopleReferences,
-    options.clock
+    options.clock,
+    (context, lessonId) => academicState.offerIds(context.masterId, lessonId).length > 0
   );
+  const journeyRepository = new MemoryAcademicJourneyRepository(database);
+  const enrollment = new StructureLessonEnrollment(lessonRepository, unitOfWork);
+  const academicSchedule = new AcademicScheduleCoordinator({
+    unitOfWork,
+    lessons: lessonService,
+    transfers: teacherTransfer,
+    enrollment,
+    structure: new AcademicOfferingScheduleFacade(academicState),
+    listAttempts: school => journeyRepository.listAttempts(school),
+    listLegacyGrades: school =>
+      scheduleRepository.findAll(school, Number.MAX_SAFE_INTEGER, 0),
+    people: peopleReferences,
+    queries: operations,
+    receipts: academicOperationReceipts,
+  });
+  initializeLesson(
+    expressHttp,
+    tokenService,
+    policiesService,
+    isProd,
+    database,
+    lessonRepository,
+    lessonService,
+    teacherTransfer,
+    academicSchedule
+  );
+  new AcademicScheduleRoute(expressHttp, tokenService, academicSchedule).routes();
   const eventRepository = initializeEvent(
     expressHttp,
     tokenService,
@@ -371,6 +392,8 @@ export function createApplication(options: { clock?: () => Date } = {}) {
       policies: academicPolicies,
       lessons: lessonStructure,
       routine: academicRoutine,
+      validateSchedule: (context, lessonId) =>
+        academicSchedule.verifyAssociation(context, lessonId),
     }
   );
   const lessonIntervals = (lesson: OfferingLessonReference) =>
@@ -397,7 +420,7 @@ export function createApplication(options: { clock?: () => Date } = {}) {
   );
   const academicJourneys = new AcademicJourneyService({
     unitOfWork,
-    journeys: new MemoryAcademicJourneyRepository(database),
+    journeys: journeyRepository,
     state: academicState,
     curricula,
     subjects,
@@ -405,7 +428,7 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     operations,
     receipts: academicOperationReceipts,
     people: peopleReferences,
-    lessons: new StructureLessonEnrollment(lessonRepository, unitOfWork),
+    lessons: enrollment,
     routine: academicRoutine,
     catalog,
     clock: options.clock,

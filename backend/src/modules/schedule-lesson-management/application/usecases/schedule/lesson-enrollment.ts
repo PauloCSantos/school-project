@@ -31,6 +31,7 @@ export class StructureLessonEnrollment
         name: lesson.name,
         subjectId: lesson.subject,
         durationMinutes: lesson.duration,
+        semester: lesson.semester,
       }));
     });
   }

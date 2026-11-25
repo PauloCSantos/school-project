@@ -59,7 +59,6 @@ const weekdays: Weekday[] = [
   'friday',
   'saturday',
 ];
-const dayMs = 24 * 60 * 60 * 1000;
 
 function civilDate(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -212,15 +211,6 @@ function overlap(a: Slot, b: Slot): boolean {
   );
 }
 
-function commonDate(a: AcademicOffering, b: AcademicOffering, weekday: Weekday): boolean {
-  const start = new Date(
-    (a.startsOn > b.startsOn ? a.startsOn : b.startsOn) + 'T00:00:00Z'
-  );
-  const end = new Date((a.endsOn < b.endsOn ? a.endsOn : b.endsOn) + 'T00:00:00Z');
-  const offset = (weekdays.indexOf(weekday) - start.getUTCDay() + 7) % 7;
-  return start.getTime() + offset * dayMs <= end.getTime();
-}
-
 function validateMapping(
   lesson: OfferingLessonReference,
   mapping: InitialSchedule
@@ -295,7 +285,11 @@ export class AcademicOfferingsService {
     private readonly operations: AcademicStructureOperations,
     private readonly prepareOffering: OfferingPreparation,
     private readonly lessons: OfferingLessonFacade,
-    private readonly routine: Pick<AcademicRoutineFacade, 'listEvaluations'>
+    private readonly routine: Pick<AcademicRoutineFacade, 'listEvaluations'>,
+    private readonly validateSchedule: (
+      context: TokenData,
+      lessonId: string
+    ) => Promise<void>
   ) {
     this.operations.register('createAcademicOffering', async (context, [offeringId]) => {
       this.offering(context, offeringId);
@@ -566,7 +560,6 @@ export class AcademicOfferingsService {
     }
 
     if (related.some(row => row.id === offering.id)) return offering;
-    await this.validateConflicts(context, lesson, offering, slots);
     if (!related.length) {
       await this.validateLegacyScale(context, lesson, scale);
       const newMeetings = slots
@@ -584,6 +577,7 @@ export class AcademicOfferingsService {
     }
     const next = { ...offering, version: offering.version + 1 };
     this.state.addLesson(context.masterId, offering.id, lesson.id);
+    await this.validateSchedule(context, lesson.id);
     this.state.saveOffering(context.masterId, next);
     return next;
   }
@@ -610,39 +604,5 @@ export class AcademicOfferingsService {
         'ACADEMIC_SCALE_MAPPING_REQUIRED',
         'A distribuição legada excede o teto da realização.'
       );
-  }
-
-  private async validateConflicts(
-    context: TokenData,
-    lesson: OfferingLessonReference,
-    offering: AcademicOffering,
-    slots: MappedSlot[]
-  ): Promise<void> {
-    const others = await this.lessons.listOfferingLessons(context);
-    const students = new Set(lesson.studentIds);
-    for (const other of others) {
-      if (other.id === lesson.id || other.state !== 'active') continue;
-      if (
-        other.teacherId !== lesson.teacherId &&
-        !other.studentIds.some(id => students.has(id))
-      )
-        continue;
-      const periods = this.state
-        .offerIds(context.masterId, other.id)
-        .map(id => this.offering(context, id));
-      if (
-        physicalSlots(other).some(peer =>
-          slots.some(
-            slot =>
-              overlap(slot, peer) &&
-              periods.some(period => commonDate(offering, period, slot.weekday))
-          )
-        )
-      )
-        return academicConflict(
-          'SCHEDULE_CONFLICT',
-          'Um professor ou aluno já possui encontro no intervalo.'
-        );
-    }
   }
 }

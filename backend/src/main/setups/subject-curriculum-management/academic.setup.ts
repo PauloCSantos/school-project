@@ -1,3 +1,4 @@
+import type { TokenData } from '@/modules/@shared/type/sharedTypes';
 import type {
   AcademicPolicyFacade,
   AcademicRoutineFacade,
@@ -61,6 +62,7 @@ export function initializeR12Academic(
     policies: AcademicPolicyFacade;
     lessons: OfferingLessonFacade;
     routine: AcademicRoutineFacade;
+    validateSchedule: (context: TokenData, lessonId: string) => Promise<void>;
   }
 ): Pick<AcademicCurriculumService, 'get' | 'isReadyForEnrollment'> {
   const { subjects, curricula, state } = repositories;
@@ -86,7 +88,8 @@ export function initializeR12Academic(
     (context, curriculumId, ordinal) =>
       activation.prepareOffering(context, curriculumId, ordinal),
     dependencies.lessons,
-    dependencies.routine
+    dependencies.routine,
+    dependencies.validateSchedule
   );
   new AcademicOfferingsRoute(
     server,
