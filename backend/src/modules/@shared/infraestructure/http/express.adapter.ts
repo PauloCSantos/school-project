@@ -70,7 +70,11 @@ export class ExpressAdapter implements HttpServer {
           ? { statusCode: 400, body: { code: 'BAD_REQUEST', message: 'Invalid request' } }
           : mapErrorToHttp(undefined);
         res.status(failure.statusCode).json(failure.body);
-      } else this.sessionFailure(res, badRequest ? 400 : 500);
+      } else {
+        const registration = req.method === 'POST' &&
+          req.path.replace(/\/$/, '').toLowerCase() === '/api/v1/people/registrations';
+        this.sessionFailure(res, badRequest ? 400 : 500, registration);
+      }
     });
   }
 
@@ -101,7 +105,7 @@ export class ExpressAdapter implements HttpServer {
     return /^\/api\/v1\/(people|memberships|profiles)(?:\/|$)/i.test(req.path);
   }
 
-  private sessionFailure(res: Response, status: 400 | 500): void {
+  private sessionFailure(res: Response, status: 400 | 500, registration = false): void {
     const requestId = randomUUID();
     res.set({
       'Cache-Control': 'no-store',
@@ -110,7 +114,9 @@ export class ExpressAdapter implements HttpServer {
     });
     res.status(status).json({
       error: {
-        code: status === 400 ? 'BAD_REQUEST' : 'INTERNAL_ERROR',
+        code: registration
+          ? status === 400 ? 'INVALID_REQUEST' : 'INTERNAL_SERVER_ERROR'
+          : status === 400 ? 'BAD_REQUEST' : 'INTERNAL_ERROR',
         message: status === 400 ? 'Pedido inválido.' : 'Erro interno.',
         requestId,
       },

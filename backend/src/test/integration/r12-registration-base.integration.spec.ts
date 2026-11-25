@@ -92,6 +92,20 @@ describe('D-076 — cadastro comum pela composição HTTP', () => {
     access = session.body.accessToken;
   });
 
+  it('B02-CONTRACT: malformed JSON uses the canonical registration error envelope', async () => {
+    const response = await api()
+      .post('/api/v1/people/registrations')
+      .set('Authorization', auth())
+      .set('Idempotency-Key', randomUUID())
+      .set('Content-Type', 'application/json')
+      .send('{');
+
+    expect(response.status).toBe(400);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.headers['x-request-id']).toEqual(response.body.error.requestId);
+    expect(response.body.error.code).toBe('INVALID_REQUEST');
+  });
+
   describe('PRD', () => {
     it.each(Object.keys(profiles) as Array<keyof typeof profiles>)(
       'FR-004/005/014: grava a base para %s e retoma os mesmos IDs',
