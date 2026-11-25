@@ -46,8 +46,7 @@ export class HeaderComponent {
 
   changeContext() {
     this.closeMenu();
-    this.authService.logout().subscribe();
-    this.router.navigate(['/login'], { replaceUrl: true });
+    void this.router.navigate(['/context-switch']);
   }
 
   logout() {

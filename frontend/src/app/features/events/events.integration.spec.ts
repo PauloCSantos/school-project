@@ -417,7 +417,7 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
     f.destroy();
   });
   // EDGE CASES: response confirmation and retries retain the operation's key/version and user intent.
-  it('D-043 unknown create queries every page before replaying the exact key/body, preserving the open modal', async () => {
+  it('AC-R12-002-02: unknown create survives local discard and recovers the exact key/body', async () => {
     const { f } = await create();
     await f.componentInstance.openEditor();
     await stable(f);
@@ -439,6 +439,13 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
     expect(f.componentInstance.blocked()).toBeTrue();
     expect(f.componentInstance.saved()).toBeFalse();
     expect(f.componentInstance.modalState()).toBe('unknown');
+    const confirm = spyOn(window, 'confirm').and.returnValue(true);
+    f.nativeElement.querySelector('#event-modal .close-button').click();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    await stable(f);
+    expect(f.componentInstance.editing()).toBeFalse();
+    expect(f.componentInstance.form.controls.name.value).toBe('');
+    http.expectNone((req) => req.method !== 'GET');
     const recovering = f.componentInstance.recover();
     request().flush(
       page(
@@ -468,6 +475,59 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
     expect(f.nativeElement.querySelector('#event-modal').open).toBeTrue();
     f.destroy();
   });
+  it('AC-R12-001-04: equivalent event text closes without a discard prompt', async () => {
+    const { f } = await create();
+    await edit(f);
+    fill(f, 'name', '  ' + event().name + '  ');
+    await stable(f);
+    f.nativeElement.querySelector('#event-modal .close-button').click();
+    await stable(f);
+    expect(f.componentInstance.editing()).toBeFalse();
+    expect(f.nativeElement.querySelector('#event-modal dialog[open]')).toBeNull();
+    http.expectNone((req) => req.method !== 'GET');
+  });
+
+  it('AC-R12-002-01: contextual loss clears an event draft after native cancel', async () => {
+    const { f } = await create();
+    await edit(f);
+    fill(f, 'name', 'Rascunho anterior');
+    await stable(f);
+    const editor = f.nativeElement.querySelector('#event-modal') as HTMLDialogElement;
+    const confirm = spyOn(window, 'confirm').and.returnValue(false);
+    editor.dispatchEvent(new Event('cancel', { cancelable: true }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(editor.open).toBeTrue();
+    expect(f.componentInstance.form.controls.name.value).toBe('Rascunho anterior');
+    session('teacher', id(199));
+    await stable(f);
+    expect(editor.open).toBeFalse();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(f.componentInstance.form.controls.name.value).toBe('');
+    expect(f.componentInstance.selected()).toBeNull();
+    http.expectNone((req) => req.method !== 'GET');
+  });
+
+  it('AC-R12-002-01: a recovery detail outside the active scope removes the stale edit', async () => {
+    const { f } = await create();
+    await edit(f);
+    fill(f, 'name', 'Rascunho sem acesso');
+    await stable(f);
+    save(f);
+    const path = '/api/v1/events/' + id(1);
+    failure(request('PATCH', path), 409);
+    await stable(f);
+    const recovery = f.componentInstance.recover();
+    failure(request('GET', path), 404);
+    await recovery;
+    await stable(f);
+    expect(f.componentInstance.editing()).toBeFalse();
+    expect(f.componentInstance.blocked()).toBeFalse();
+    expect(f.componentInstance.selected()).toBeNull();
+    expect(f.componentInstance.form.controls.name.value).toBe('');
+    expect(f.componentInstance.state()).toBe('denied');
+    http.expectNone((req) => req.method !== 'GET');
+  });
+
   it('D-044 conflict consults current version before a new PATCH and retains only original text intent', async () => {
     const { f } = await create();
     await edit(f);
@@ -656,6 +716,7 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
   });
   // REGRESSION: closing a dialog does not cancel a write; a confirmed refusal resolves its pending state.
   it('D-046 confirmed refusals after closing a pending create/edit/delete release writes and show page feedback', async () => {
+    spyOn(window, 'confirm').and.returnValue(true);
     for (const kind of ['create', 'edit', 'delete'] as const) {
       for (const status of [400, 404, 422]) {
         const { f } = await create();
@@ -680,8 +741,11 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
           kind === 'create' ? 'POST' : kind === 'edit' ? 'PATCH' : 'DELETE',
           kind === 'create' ? '/api/v1/events' : '/api/v1/events/' + id(1),
         );
-        if (kind === 'delete') f.nativeElement.querySelector('#cancel-inactivate').click();
-        else f.nativeElement.querySelector('#event-modal .close-button').click();
+        if (kind === 'delete') {
+          f.nativeElement.querySelector('#cancel-inactivate').click();
+        } else {
+          f.nativeElement.querySelector('#event-modal .close-button').click();
+        }
         await stable(f);
         failure(pending, status);
         await stable(f);

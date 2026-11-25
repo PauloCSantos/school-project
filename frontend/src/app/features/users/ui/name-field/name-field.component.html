@@ -8,7 +8,7 @@
       formControlName="firstName"
       required
       maxlength="100"
-      [readOnly]="readonly"
+      [readOnly]="readonly || preserved.has('firstName')"
       autocomplete="given-name"
     />
     @if (group.controls.firstName.touched && group.controls.firstName.invalid) {
@@ -23,7 +23,7 @@
       name="middleName"
       formControlName="middleName"
       maxlength="100"
-      [readOnly]="readonly"
+      [readOnly]="readonly || preserved.has('middleName')"
       autocomplete="additional-name"
     />
   </label>
@@ -36,7 +36,7 @@
       formControlName="lastName"
       required
       maxlength="100"
-      [readOnly]="readonly"
+      [readOnly]="readonly || preserved.has('lastName')"
       autocomplete="family-name"
     />
     @if (group.controls.lastName.touched && group.controls.lastName.invalid) {

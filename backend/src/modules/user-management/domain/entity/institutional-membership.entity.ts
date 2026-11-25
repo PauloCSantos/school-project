@@ -42,8 +42,8 @@ export class InstitutionalMembership {
     new Id(profile.id);
     if (this.currentState === 'inactive')
       throw new AppError(
-        ErrorKindEnum.CONFLICT,
-        'REACTIVATION_REVIEW_REQUIRED',
+        ErrorKindEnum.VALIDATION,
+        'MEMBERSHIP_REACTIVATION_REQUIRED',
         'Reative o vínculo para pendente e revise antes de concluir.'
       );
     this.profileReference = profile.id;
@@ -74,8 +74,8 @@ export class InstitutionalMembership {
   ): InstitutionalMembership {
     if (current === 'inactive')
       throw new AppError(
-        ErrorKindEnum.CONFLICT,
-        'REACTIVATION_REVIEW_REQUIRED',
+        ErrorKindEnum.VALIDATION,
+        'MEMBERSHIP_REACTIVATION_REQUIRED',
         'Reative o vínculo para pendente e revise antes de concluir.'
       );
     return new InstitutionalMembership(identity, current ?? StatesEnum.PENDING);

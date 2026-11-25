@@ -681,10 +681,9 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     expect(f.componentInstance.evaluations().length).toBe(12);
     expect(f.componentInstance.state()).toBe('success');
   });
-  it('D046: 403/404/409 require consultation, 422 preserves draft, 500 unknown retries creation only with original key', async () => {
+  it('D046: 404/409 require consultation, 422 preserves draft, 500 unknown retries creation only with original key', async () => {
     const f = await load();
     for (const [status, code] of [
-      [403, 'FORBIDDEN'],
       [404, 'NOT_FOUND'],
       [409, 'VERSION_CONFLICT'],
       [422, 'DOMAIN_REJECTION'],
@@ -748,6 +747,90 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     await confirm(f, created, retry);
     expect(f.componentInstance.state()).toBe('success');
   });
+  it('AC-R12-002-02: a confirmed POST identity survives a failed detail read without another POST', async () => {
+    const f = await load();
+    const c = f.componentInstance;
+    await c.begin('create');
+    c.form.setValue({
+      name: row.name,
+      teacherId: row.teacherId,
+      subjectId: row.subjectId,
+      durationMinutes: row.durationMinutes,
+      semester: String(row.semester),
+    });
+    const writing = c.submit();
+    const collection = origin + '/api/v1/lessons';
+    const created = { ...row, studentIds: [], students: [], meetings: [] };
+    const detail = collection + '/' + created.id;
+    http.expectOne({ url: collection, method: 'POST' }).flush(envelope(created), {
+      status: 201,
+      statusText: 'Created',
+    });
+    await stable(f);
+    http.expectOne({ url: detail, method: 'GET' }).flush(error('INTERNAL_ERROR'), {
+      status: 500,
+      statusText: 'Internal Server Error',
+    });
+    await writing;
+    expect(c.state()).toBe('unknown');
+    expect(c.pending()?.resultId).toBe(created.id);
+    c.close();
+    await stable(f);
+    expect(c.record).toBeNull();
+    expect(c.form.controls.name.value).toBe('');
+    c.resume();
+    const recovering = c.check();
+    http.expectOne({ url: detail, method: 'GET' }).flush(envelope(created));
+    await stable(f);
+    lists([created]);
+    await recovering;
+    expect(c.state()).toBe('success');
+    expect(c.record?.id).toBe(created.id);
+    await c.review();
+    http.expectNone((req) => req.method !== 'GET');
+  });
+
+  it('AC-R12-002-01: forbidden edit clears the draft and closes an active discard confirmation', async () => {
+    const f = await load();
+    await begin(f, 'edit');
+    const c = f.componentInstance;
+    c.form.controls.name.setValue('Rascunho local');
+    const writing = c.submit();
+    await stable(f);
+    const editor = f.nativeElement.querySelector('#lesson-editor') as HTMLDialogElement;
+    editor.dispatchEvent(new Event('cancel', { cancelable: true }));
+    expect(editor.querySelector('dialog[open]')).not.toBeNull();
+    http.expectOne(origin + '/api/v1/lessons/' + row.id).flush(error('FORBIDDEN'), {
+      status: 403,
+      statusText: 'Forbidden',
+    });
+    await writing;
+    await stable(f);
+    expect(editor.open).toBeFalse();
+    expect(editor.querySelector('dialog[open]')).toBeNull();
+    expect(c.open()).toBeFalse();
+    expect(c.pending()).toBeNull();
+    expect(c.form.controls.name.value).toBe('');
+    expect(c.error()).toContain('não está autorizada');
+  });
+
+  it('AC-R12-002-01: a context change clears the draft while discard confirmation is open', async () => {
+    const f = await load();
+    await begin(f, 'relations');
+    f.componentInstance.meetingForm.setValue({ weekday: 'monday', startTime: '07:15' });
+    f.detectChanges();
+    const editor = f.nativeElement.querySelector('#lesson-editor') as HTMLDialogElement;
+    editor.dispatchEvent(new Event('cancel', { cancelable: true }));
+    expect(editor.querySelector('dialog[open]')).not.toBeNull();
+    session('student');
+    await stable(f);
+    expect(f.nativeElement.querySelector('dialog[open]')).toBeNull();
+    expect(f.componentInstance.record).toBeNull();
+    expect(f.componentInstance.meetingForm.getRawValue()).toEqual({ weekday: '', startTime: '' });
+    expect(f.componentInstance.pending()).toBeNull();
+    http.expectNone((request) => request.method !== 'GET');
+  });
+
   it('FR015/D046: expiration cancels pending HTTP and removes old names, menus, drafts and modal', async () => {
     const f = await load();
     const trigger = f.nativeElement.querySelector('.action-trigger') as HTMLButtonElement;

@@ -44,7 +44,13 @@ export class UserWizardComponent {
   }
 
   @Input() mode: 'create' | 'edit' = 'create';
-  @Input() creationMode: 'full' | 'partial' = 'full';
+  private readonly creationModeValue = signal<'full' | 'partial'>('full');
+  @Input() set creationMode(mode: 'full' | 'partial') {
+    this.creationModeValue.set(mode);
+  }
+  get creationMode(): 'full' | 'partial' {
+    return this.creationModeValue();
+  }
   @Input() initialValue: LegacyProfileDraft | null = null;
   @Input() id?: string;
 
@@ -117,11 +123,7 @@ export class UserWizardComponent {
       cfg.fields.forEach((field) => {
         if (!allowedFields.has(field.key)) {
           const ctrl = getControlByPath(nextForm, field.key);
-          if (ctrl) {
-            ctrl.clearValidators();
-            ctrl.setErrors(null);
-            ctrl.updateValueAndValidity();
-          }
+          ctrl?.disable({ emitEvent: false });
         }
       });
     }
@@ -194,12 +196,8 @@ export class UserWizardComponent {
     if (!canProceed) return;
 
     if (form.invalid) {
-      if (this.creationMode === 'partial') {
-        // permitir envio parcial
-      } else {
-        form.markAllAsTouched();
-        return;
-      }
+      form.markAllAsTouched();
+      return;
     }
 
     const fullPayload = cfg.toRequest(form.getRawValue());

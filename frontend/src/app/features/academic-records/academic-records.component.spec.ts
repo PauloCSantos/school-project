@@ -750,8 +750,59 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
       present: false,
     });
     expect(c.attendanceForm.controls.studentId.disabled).toBeTrue();
+    expect(c.message()).toBe('');
+    expect(c.locked()).toBeFalse();
+    http.expectNone((request) => request.method !== 'GET');
     f.destroy();
   });
+  it('AC-R12-001-01: a dependent lesson lookup does not bypass draft confirmation', async () => {
+    const f = await load();
+    const c = f.componentInstance.model;
+    await begin(f, 'attendance-occurrences', 'create');
+    c.attendanceForm.patchValue({ occurredOn: '2026-10-26', lessonId: l.id });
+    const lookup = c.selectLesson();
+    const reading = http.expectOne(url('lessons/' + l.id));
+    await stable(f);
+    const editor = f.nativeElement.querySelector('#academic-record-modal') as HTMLDialogElement;
+    button(editor, 'Fechar').click();
+    const confirmation = editor.querySelector('dialog[open]') as HTMLDialogElement;
+    expect(confirmation.open).toBeTrue();
+    button(confirmation, 'Continuar editando').click();
+    expect(c.attendanceForm.controls.lessonId.value).toBe(l.id);
+    expect(c.attendanceForm.controls.occurredOn.value).toBe('2026-10-26');
+
+    editor.dispatchEvent(new Event('cancel', { cancelable: true }));
+    button(confirmation, 'Descartar edição').click();
+    await stable(f);
+    expect(c.open()).toBeFalse();
+    reading.flush(env(l));
+    await lookup;
+    expect(c.attendanceForm.controls.lessonId.value).toBe('');
+    expect(c.attendanceForm.controls.occurredOn.value).toBe('');
+    http.expectNone((request) => request.method !== 'GET');
+  });
+
+  it('AC-R12-002-03: confirmed rejection retains the correction and requires discard confirmation', async () => {
+    const f = await load();
+    const c = f.componentInstance.model;
+    await begin(f, 'grades', 'edit', g);
+    c.gradeForm.patchValue({ score: 5, reason: 'Correção' });
+    const writing = c.submit(form);
+    error('grades/' + g.id, 422);
+    await writing;
+    await stable(f);
+    expect(c.pending()).toBeNull();
+    expect(c.gradeForm.controls.reason.value).toBe('Correção');
+    const editor = f.nativeElement.querySelector('#academic-record-modal') as HTMLDialogElement;
+    button(editor, 'Fechar').click();
+    const confirmation = editor.querySelector('dialog[open]') as HTMLDialogElement;
+    expect(confirmation).not.toBeNull();
+    button(confirmation, 'Continuar editando').click();
+    expect(c.gradeForm.controls.score.value).toBe(5);
+    expect(c.open()).toBeTrue();
+    http.expectNone((request) => request.method !== 'GET');
+  });
+
   it('D046 preserves individual creation intent and key on unknown result; retry requires consultation', async () => {
     const f = await load(),
       c = f.componentInstance.model;
@@ -831,7 +882,9 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     await stable(f);
     lists([e], [current]);
     await again;
-    expect(c.state()).toBe('success');
+    expect(c.state()).toBe('unknown');
+    expect(c.message()).toContain('pedido segue sem confirmação');
+    expect(c.pending()?.record?.id).toBe(g.id);
     f.destroy();
   });
   it('D046 closing a delayed edit ignores its response; student/worker cannot write and worker cannot query', async () => {

@@ -28,7 +28,7 @@ export class UserAdministratorRoute {
     private readonly authMiddleware: AuthUserMiddleware
   ) {}
 
-  public routes(): void {
+  public routes(includeLegacyWrites = true): void {
     const REQUIRED_FIELDS_ALL = ['quantity', 'offset'];
     const REQUIRED_FIELDS = [
       'name',
@@ -51,6 +51,17 @@ export class UserAdministratorRoute {
       ]
     );
 
+    this.httpGateway.get(
+      '/user-administrator/:id',
+      this.findUserAdministrator.bind(this),
+      [
+        this.authMiddleware,
+        createRequestMiddleware(FunctionCalledEnum.FIND, REQUIRED_FIELD),
+      ]
+    );
+
+    if (!includeLegacyWrites) return;
+
     this.httpGateway.post(
       '/user-administrator',
       this.createUserAdministrator.bind(this),
@@ -61,15 +72,6 @@ export class UserAdministratorRoute {
           REQUIRED_FIELDS,
           REQUIRED_FIELDS_PARTIAL
         ),
-      ]
-    );
-
-    this.httpGateway.get(
-      '/user-administrator/:id',
-      this.findUserAdministrator.bind(this),
-      [
-        this.authMiddleware,
-        createRequestMiddleware(FunctionCalledEnum.FIND, REQUIRED_FIELD),
       ]
     );
 

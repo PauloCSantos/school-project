@@ -180,17 +180,17 @@ describe('FEAT-004 academic interface', () => {
     await component.begin('subjects', 'create');
     component.subjectForm.controls.name.setValue('Nova');
     await component.submit();
-    api.all.and.returnValue(failure(403));
+    api.all.and.returnValue(failure(503));
     await component.check();
     expect(component.state()).toBe('unknown');
     component.review();
     await component.submit();
     expect(api.create).toHaveBeenCalledTimes(1);
   });
-  it('AC-FR-006-02/03 REGRESSION: confirmed relation followed by denied read remains unknown until consultation', async () => {
+  it('AC-FR-006-02/03 REGRESSION: confirmed relation followed by unavailable read remains unknown until consultation', async () => {
     await component.load();
     await component.begin('curricula', 'relations', curriculum);
-    api.get.and.returnValue(failure(403));
+    api.get.and.returnValue(failure(503));
     await component.relation('s', true);
     expect(component.state()).toBe('unknown');
     expect(component.pending()).not.toBeNull();
@@ -372,6 +372,84 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
       http.expectNone((r) => r.method !== 'GET');
     }
   });
+  it('AC-R12-001-01/02/03: Cancelar keeps or discards a curriculum draft without HTTP writes', async () => {
+    const f = await load();
+    const trigger = button(f.nativeElement, 'Criar currículo');
+    trigger.focus();
+    trigger.click();
+    await stable(f);
+    const editor = f.nativeElement.querySelector('#academic-editor') as HTMLDialogElement;
+    f.componentInstance.curriculumForm.controls.name.setValue('Currículo local');
+    f.componentInstance.curriculumForm.controls.subjectIds.setValue([active.id]);
+    f.detectChanges();
+
+    button(editor, 'Cancelar').click();
+    let confirmation = editor.querySelector('dialog[open]') as HTMLDialogElement;
+    expect(confirmation).not.toBeNull();
+    button(confirmation, 'Continuar editando').click();
+    expect(editor.open).toBeTrue();
+    expect(f.componentInstance.curriculumForm.getRawValue()).toEqual({
+      name: 'Currículo local',
+      yearsToComplete: 1,
+      subjectIds: [active.id],
+    });
+
+    editor.dispatchEvent(new Event('cancel', { cancelable: true }));
+    confirmation = editor.querySelector('dialog[open]') as HTMLDialogElement;
+    button(confirmation, 'Descartar edição').click();
+    await stable(f);
+    expect(f.componentInstance.open()).toBeFalse();
+    expect(document.activeElement).toBe(trigger);
+    trigger.click();
+    await stable(f);
+    expect(f.componentInstance.curriculumForm.getRawValue()).toEqual({
+      name: '',
+      yearsToComplete: 1,
+      subjectIds: [],
+    });
+    http.expectNone((request) => request.method !== 'GET');
+  });
+
+  it('AC-R12-001-04: an equivalent name does not require discard confirmation', async () => {
+    const f = await load();
+    await begin(f, 'subjects', 'edit', active);
+    const editor = f.nativeElement.querySelector('#academic-editor') as HTMLDialogElement;
+    f.componentInstance.subjectForm.controls.name.setValue('  ' + active.name + '  ');
+    f.detectChanges();
+    button(editor, 'Fechar').click();
+    await stable(f);
+    expect(f.componentInstance.open()).toBeFalse();
+    http.expectNone((request) => request.method !== 'GET');
+  });
+
+  it('AC-R12-002-02: a delayed confirmed write updates the list without restoring a discarded draft', async () => {
+    const f = await load();
+    await begin(f, 'subjects', 'edit', active);
+    const c = f.componentInstance;
+    c.subjectForm.controls.name.setValue('Disciplina publicada');
+    const writing = c.submit();
+    await stable(f);
+    const editor = f.nativeElement.querySelector('#academic-editor') as HTMLDialogElement;
+    editor.dispatchEvent(new Event('cancel', { cancelable: true }));
+    button(editor, 'Descartar edição').click();
+    await stable(f);
+    expect(c.model.canResumePending()).toBeFalse();
+    c.resume();
+    expect(c.open()).toBeFalse();
+    const published = { ...active, name: 'Disciplina publicada', version: 2 };
+    http.expectOne(origin + '/api/v1/subjects/' + active.id).flush(envelope(published));
+    await stable(f);
+    flushLists([published, inactive]);
+    await writing;
+    await stable(f);
+    expect(c.state()).toBe('success');
+    expect(c.open()).toBeFalse();
+    expect(c.pending()).toBeNull();
+    expect(c.record).toBeNull();
+    expect(c.subjectForm.controls.name.value).toBe('');
+    expect(c.subjects()[0]).toEqual(published);
+  });
+
   it('AC-FR-006-01 listing-actions/D046: menu keyboard, partial edit and explicit close return focus to the trigger', async () => {
     const f = await load();
     const trigger = f.nativeElement.querySelector('.action-trigger') as HTMLButtonElement;

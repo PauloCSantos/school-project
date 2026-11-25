@@ -2,6 +2,7 @@ import { sessionGuard } from './core/guards/session.guard';
 import { Routes } from '@angular/router';
 import { AppLayoutComponent } from './core/layout/app-layout/layout.component';
 import { loginRedirectGuard } from './core/guards/login-redirect.guard';
+import { contextTransitionGuard } from './core/guards/context-transition.guard';
 
 export const routes: Routes = [
   {
@@ -18,6 +19,14 @@ export const routes: Routes = [
     loadComponent: () =>
       import('./features/auth/login/login.component').then((m) => m.LoginComponent),
     canActivate: [loginRedirectGuard],
+  },
+  {
+    path: 'context-switch',
+    canActivate: [contextTransitionGuard],
+    loadComponent: () =>
+      import('./features/auth/context-switch/context-switch.component').then(
+        (m) => m.ContextSwitchComponent,
+      ),
   },
   {
     path: '',

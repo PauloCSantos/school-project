@@ -34,7 +34,7 @@
       Continuar
     </button>
     } @else {
-    <button type="button" class="btn primary" (click)="submit()" [disabled]="!currentStepValid()">
+    <button type="button" class="btn primary" (click)="submit()" [disabled]="!currentStepValid() || fg.invalid">
       {{ mode === 'create' ? 'Salvar' : 'Atualizar' }}
     </button>
     }

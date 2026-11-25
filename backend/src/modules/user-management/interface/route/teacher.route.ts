@@ -28,7 +28,7 @@ export class UserTeacherRoute {
     private readonly authMiddleware: AuthUserMiddleware
   ) {}
 
-  public routes(): void {
+  public routes(includeLegacyWrites = true): void {
     const REQUIRED_FIELDS_ALL = ['quantity', 'offset'];
     const REQUIRED_FIELDS = [
       'name',
@@ -48,6 +48,13 @@ export class UserTeacherRoute {
       createRequestMiddleware(FunctionCalledEnum.FIND_ALL, REQUIRED_FIELDS_ALL),
     ]);
 
+    this.httpGateway.get('/user-teacher/:id', this.findUserTeacher.bind(this), [
+      this.authMiddleware,
+      createRequestMiddleware(FunctionCalledEnum.FIND, REQUIRED_FIELD),
+    ]);
+
+    if (!includeLegacyWrites) return;
+
     this.httpGateway.post('/user-teacher', this.createUserTeacher.bind(this), [
       this.authMiddleware,
       createRequestMiddleware(
@@ -55,11 +62,6 @@ export class UserTeacherRoute {
         REQUIRED_FIELDS,
         REQUIRED_FIELDS_PARTIAL
       ),
-    ]);
-
-    this.httpGateway.get('/user-teacher/:id', this.findUserTeacher.bind(this), [
-      this.authMiddleware,
-      createRequestMiddleware(FunctionCalledEnum.FIND, REQUIRED_FIELD),
     ]);
 
     this.httpGateway.patch('/user-teacher', this.updateUserTeacher.bind(this), [

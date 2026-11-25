@@ -14,7 +14,15 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
     target.origin === api.origin &&
     (target.pathname === api.pathname.replace(/\/$/, '') ||
       target.pathname.startsWith(api.pathname.replace(/\/$/, '') + '/'));
-  if (!allowed || req.context.get(SKIP_AUTH)) return next(req);
+  if (!allowed) return next(req);
+  const skip = req.context.get(SKIP_AUTH);
+  const relativePath = target.pathname.slice(api.pathname.replace(/\/$/, '').length);
+  const publicIdentity = req.method === 'POST' && [
+    '/registerTenant', '/api/v1/auth/context-options', '/api/v1/auth/sessions',
+  ].includes(relativePath);
+  if (skip && (!auth.transitioning() || publicIdentity)) return next(req);
+  if (auth.transitioning())
+    return throwError(() => new HttpErrorResponse({ status: 403, statusText: 'Troca de contexto em curso' }));
   const generation = auth.generation;
   const entry: Observable<unknown> = auth.needsRefresh() ? auth.refresh() : of(null);
   const expire = (error: unknown) => {
