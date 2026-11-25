@@ -1073,11 +1073,12 @@ export class AcademicStructureCoordinator {
     } catch (error) {
       if (generation !== this.generation || this.clearOnDenial(error)) return;
       const status = this.status(error);
+      const code = error instanceof ApiError ? error.envelope.body.code : '';
       if (
         !status ||
         status >= 500 ||
         (status >= 200 && status < 300) ||
-        (error instanceof ApiError && error.envelope.body.code === 'OPERATION_PENDING')
+        code === 'OPERATION_PENDING'
       ) {
         this.catalogState.set('unknown');
         this.catalogMessage.set('Resultado desconhecido. Consulte o recibo da operação.');
@@ -1086,7 +1087,10 @@ export class AcademicStructureCoordinator {
       this.catalogPending.set(null);
       this.expectedResult = undefined;
       if (this.catalogEditorOpen()) {
-        this.catalogState.set(status === 409 ? 'conflict' : 'ready');
+        const needsCurrentData =
+          status === 409 &&
+          ['VERSION_CONFLICT', 'SHIFT_FROZEN', 'SHIFT_LOCKED', 'OFFERING_CONCLUDED'].includes(code);
+        this.catalogState.set(needsCurrentData ? 'conflict' : 'ready');
         this.catalogMessage.set(this.errorText(error));
       } else {
         this.catalogState.set('ready');

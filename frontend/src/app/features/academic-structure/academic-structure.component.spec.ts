@@ -1211,6 +1211,7 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
     expect(model.lessonId.value).toBe(lesson.lessonId);
     expect(model.confirmSchedule.value).toBeTrue();
     expect(model.offering()?.id).toBe(activeOffer.id);
+    expect(model.catalogState()).toBe('conflict');
     http.expectNone((r) => r.method === 'POST');
   });
 
@@ -1430,6 +1431,39 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
     await save;
     expect(model.offerings()).toEqual([activeOffer, created]);
     expect(model.catalogHasDraft()).toBeFalse();
+  });
+
+  it('AC-R12-002 REGRESSION: a confirmed duplicate offering keeps the draft editable', async () => {
+    const f = await load();
+    await openCatalog(f, [activeOffer], [option]);
+    button(f.nativeElement, 'Criar realização').click();
+    const model = f.componentInstance.model;
+    const draft = {
+      curriculumId: option.curriculumId,
+      ordinal: activeOffer.ordinal,
+      year: activeOffer.calendar.year,
+      calendarPeriod: activeOffer.calendar.calendarPeriod,
+      cohort: activeOffer.cohort,
+      startsOn: activeOffer.startsOn,
+      endsOn: activeOffer.endsOn,
+    };
+    model.offeringForm.setValue(draft);
+
+    const save = model.saveCatalog();
+    apiRequest('POST', 'academic/offerings').flush(error(409, 'OFFERING_EXISTS'), {
+      status: 409,
+      statusText: 'Conflict',
+    });
+    await save;
+    await stable(f);
+
+    const dialog: HTMLElement = f.nativeElement.querySelector('#academic-catalog-editor');
+    expect(model.catalogPending()).toBeNull();
+    expect(model.offeringForm.getRawValue()).toEqual(draft);
+    expect(dialog.textContent).toContain('Recusa sintética');
+    expect(button(dialog, 'Salvar')).toBeDefined();
+    expect(button(dialog, 'Consultar dados vigentes')).toBeUndefined();
+    http.expectNone(() => true);
   });
 
   it('AC-R12-005: teacher reads only scoped offerings and never issues configuration requests', async () => {
