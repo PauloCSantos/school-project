@@ -1,3 +1,5 @@
+import type { AcademicStructure } from '../../domain/entity/academic-structure.entity';
+import type { AcademicOfferingSubject } from '../../domain/entity/academic-offering.entity';
 export type { default as SubjectFacade } from '../facade/interface/subject.interface';
 export type { default as CurriculumFacade } from '../facade/interface/curriculum.interface';
 
@@ -10,10 +12,13 @@ export type AcademicData = {
   state: string;
   version: number;
   description?: string;
+  gradeCeiling?: string;
+  academicStructureId?: string;
   yearsToComplete?: number;
   subjectIds?: string[];
 };
 export type AcademicEnvelope = { data: AcademicData; meta: { version: number } };
+type AcademicOperationResult = { receiptId?: string };
 /** Complete authorized DTO surface. No repository or entity crosses the boundary. */
 export interface AcademicStructureFacade {
   get(context: TokenData, kind: AcademicKind, id: string): Promise<AcademicEnvelope>;
@@ -36,23 +41,55 @@ export interface AcademicStructureFacade {
     kind: AcademicKind,
     id: string,
     input: unknown,
-    version: unknown
-  ): Promise<AcademicEnvelope>;
+    version: unknown,
+    key?: unknown
+  ): Promise<AcademicEnvelope & AcademicOperationResult>;
   deactivate(
     context: TokenData,
     kind: AcademicKind,
     id: string,
-    version: unknown
-  ): Promise<void>;
+    version: unknown,
+    key?: unknown
+  ): Promise<AcademicOperationResult | void>;
   associate(
     context: TokenData,
     curriculumId: string,
     subjectId: string,
     version: unknown,
-    remove?: boolean
-  ): Promise<void>;
+    remove?: boolean,
+    key?: unknown
+  ): Promise<AcademicOperationResult | void>;
 }
 /** Session authority is supplied by the composition, without an Identity infrastructure import. */
 export interface AcademicSessions {
   validateToken(token: string): Promise<TokenData | null>;
+}
+
+export type {
+  AcademicCalendar,
+  AcademicOffering,
+  AcademicOfferingInput,
+  AcademicOfferingSubject,
+} from '../../domain/entity/academic-offering.entity';
+export type {
+  AcademicCurriculumSubject,
+  AcademicShift,
+  AcademicStructure,
+} from '../../domain/entity/academic-structure.entity';
+
+export interface AcademicCurriculumActivationFacade {
+  configure(
+    context: TokenData,
+    curriculumId: string,
+    input: unknown,
+    match: unknown,
+    key: unknown,
+    policyForFirstActivation: (context: TokenData) => Promise<string>
+  ): Promise<{ data: AcademicStructure; receiptId: string }>;
+  bindForOffering(
+    context: TokenData,
+    curriculumId: string,
+    ordinal: number,
+    policyForFirstUse: (context: TokenData) => Promise<string>
+  ): Promise<{ policyId: string; shiftId: string; subjects: AcademicOfferingSubject[] }>;
 }

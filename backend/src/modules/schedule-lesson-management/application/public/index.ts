@@ -46,3 +46,24 @@ export interface LessonMutationFacade extends AcademicStructureFacade {
     input: import('../dto/lesson-usecase.dto').UpdateLessonInputDto
   ): Promise<import('../dto/lesson-usecase.dto').UpdateLessonOutputDto>;
 }
+
+export type OfferingLessonReference = LessonContext & {
+  name: string;
+  subjectId: string;
+  durationMinutes: number;
+};
+
+/** Current lesson facts for the coordinator; a lesson can serve multiple realizations. */
+export interface OfferingLessonFacade {
+  getOfferingLesson(
+    context: TokenData,
+    lessonId: string
+  ): Promise<OfferingLessonReference>;
+  listOfferingLessons(context: TokenData): Promise<OfferingLessonReference[]>;
+  initializeOfferingMeetings(
+    context: TokenData,
+    lessonId: string,
+    version: number,
+    meetings: ReadonlyArray<Omit<LessonMeeting, 'id'>>
+  ): Promise<OfferingLessonReference>;
+}

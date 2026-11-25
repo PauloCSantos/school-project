@@ -1,3 +1,4 @@
+import { AcademicStructureOperations } from '@/modules/subject-curriculum-management/application/services/academic-structure-operations';
 import type { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { LegacyIndividualRecordsRoute } from '@/modules/evaluation-note-attendance-management/interface/route/legacy-individual-records.route';
 import initializeEvaluation from './setups/evaluation-note-attendance-management/evaluation.setup';
@@ -37,7 +38,10 @@ import { LessonStructureFacade } from '@/modules/schedule-lesson-management/appl
 import { CanonicalLessonService } from '@/modules/schedule-lesson-management/application/usecases/lesson/canonical.service';
 import UpdateLesson from '@/modules/schedule-lesson-management/application/usecases/lesson/update.usecase';
 import { EvaluationTransferFacade } from '@/modules/evaluation-note-attendance-management/application/services/evaluation-transfer.facade';
-import initializeAcademic from './setups/subject-curriculum-management/academic.setup';
+import initializeAcademic, {
+  initializeR12Academic,
+} from './setups/subject-curriculum-management/academic.setup';
+import { MemoryAcademicStateRepository } from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/academic-state.repository';
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import { PeopleService } from '@/modules/user-management/application/services/people.service';
 import { PeopleRoute } from '@/modules/user-management/interface/route/people.route';
@@ -244,20 +248,25 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     isProd,
     database
   );
+  const academicState = new MemoryAcademicStateRepository(database);
   const curricula = initializeCurriculum(
     expressHttp,
     tokenService,
     policiesService,
     isProd,
-    database
+    database,
+    academicState
   );
+  const operations = new AcademicStructureOperations(academicOperationReceipts, activePersonId);
   const academicStructure = initializeAcademic(
     expressHttp,
     tokenService,
     policiesService,
     database,
     subjects,
-    curricula
+    curricula,
+    academicState,
+    operations
   );
   const lessonRepository = new MemoryLessonRepository(undefined, database);
   const evaluationRepository = new MemoryEvaluationRepository(undefined, database);
@@ -339,6 +348,18 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     new LegacyEvaluationCommands(records, evaluationRepository, unitOfWork)
   );
   const academicRoutine = new AcademicRoutineService(records, evaluationTransfer);
+  initializeR12Academic(
+    expressHttp,
+    tokenService,
+    database,
+    { subjects, curricula, state: academicState },
+    {
+      operations,
+      policies: academicPolicies,
+      lessons: lessonStructure,
+      routine: academicRoutine,
+    }
+  );
   new AcademicRecordsRoute(expressHttp, tokenService, records, database).routes();
   new LegacyIndividualRecordsRoute(
     expressHttp,

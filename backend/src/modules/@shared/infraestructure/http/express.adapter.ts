@@ -51,18 +51,17 @@ export class ExpressAdapter implements HttpServer {
     };
     this.app.use(cors(optionsCors));
     this.app.options('*', cors(optionsCors));
-    this.app.use(
-      ['/api/v1/operation-receipts', '/api/v1/academic/policies'],
-      (req, res, next) => {
-        try {
-          decodeURI(req.path);
-        } catch {
-          this.sessionFailure(res, 400);
-          return;
-        }
-        next();
+    this.app.use((req, res, next) => {
+      if (!this.isReceiptOperation(req) && !this.isAcademicStructureOperation(req))
+        return next();
+      try {
+        decodeURI(req.path);
+      } catch {
+        this.sessionFailure(res, 400);
+        return;
       }
-    );
+      next();
+    });
 
     this.app.use(
       express.json({
@@ -80,7 +79,7 @@ export class ExpressAdapter implements HttpServer {
         !this.isSessionOperation(req) &&
         !this.isPeopleOperation(req) &&
         !this.isReceiptOperation(req) &&
-        !this.isAcademicPolicyOperation(req) &&
+        !this.isAcademicStructureOperation(req) &&
         !/^\/api\/v1\/(subjects|curricula|lessons|schedules|evaluations|grades|attendance-occurrences|events)(?:\/|$)/i.test(
           req.path
         )
@@ -134,8 +133,10 @@ export class ExpressAdapter implements HttpServer {
     return /^\/api\/v1\/operation-receipts(?:\/|$)/i.test(req.path);
   }
 
-  private isAcademicPolicyOperation(req: Request): boolean {
-    return /^\/api\/v1\/academic\/policies(?:\/|$)/i.test(req.path);
+  private isAcademicStructureOperation(req: Request): boolean {
+    return /^\/api\/v1\/(?:academic\/(?:policies|shifts|offerings|curriculum-options)(?:\/|$)|curricula\/[^/]+\/academic-structure\/?$)/i.test(
+      req.path
+    );
   }
 
   private sessionFailure(res: Response, status: 400 | 500): void {
@@ -243,8 +244,8 @@ export class ExpressAdapter implements HttpServer {
             );
           }
           if (response.statusCode === 204) res.status(204).end();
-          else if (transaction === 'read' && this.isAcademicPolicyOperation(req)) {
-            // Policy ETags identify a version within the authorized school.
+          else if (transaction === 'read' && this.isAcademicStructureOperation(req)) {
+            // These ETags identify a resource version within the authorized school.
             res
               .status(response.statusCode)
               .set('Content-Type', 'application/json; charset=utf-8')
@@ -256,7 +257,7 @@ export class ExpressAdapter implements HttpServer {
             this.isSessionOperation(req) ||
             this.isPeopleOperation(req) ||
             this.isReceiptOperation(req) ||
-            this.isAcademicPolicyOperation(req)
+            this.isAcademicStructureOperation(req)
           )
             this.sessionFailure(res, 500);
           else {

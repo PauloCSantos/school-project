@@ -1,3 +1,4 @@
+import { AcademicDecimal } from '@/modules/@shared/domain/value-object/academic-decimal.value-object';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import {
   isNotEmpty,
@@ -14,16 +15,32 @@ type SubjectProps = {
   id?: Id;
   name: string;
   description: string;
+  gradeCeiling?: string;
   state?: States;
 };
+
+export function isAcademicScaleMaximum(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  try {
+    const decimal = AcademicDecimal.parse(value);
+    return (
+      (value.split('.')[1]?.length ?? 0) <= 2 &&
+      decimal.compare(AcademicDecimal.parse('0')) > 0
+    );
+  } catch (error) {
+    if (error instanceof RangeError) return false;
+    throw error;
+  }
+}
 
 export default class Subject {
   private _id;
   private _name;
   private _description;
+  private _gradeCeiling?: string;
   private _lifecycle: Lifecycle;
 
-  constructor({ id, name, description, state }: SubjectProps) {
+  constructor({ id, name, description, gradeCeiling, state }: SubjectProps) {
     if (name === undefined || description === undefined)
       throw new ValidationError('Name and description are mandatory');
     if (!this.validateName(name)) throw new ValidationError('Field name is not valid');
@@ -39,6 +56,7 @@ export default class Subject {
 
     this._name = name;
     this._description = description;
+    if (gradeCeiling !== undefined) this.gradeCeiling = gradeCeiling;
     this._lifecycle = Lifecycle.from(state ?? StatesEnum.ACTIVE);
   }
 
@@ -52,6 +70,16 @@ export default class Subject {
 
   get description(): string {
     return this._description;
+  }
+
+  get gradeCeiling(): string | undefined {
+    return this._gradeCeiling;
+  }
+
+  set gradeCeiling(input: string) {
+    if (!isAcademicScaleMaximum(input))
+      throw new ValidationError('Invalid grade ceiling');
+    this._gradeCeiling = input;
   }
 
   set name(input: string) {
