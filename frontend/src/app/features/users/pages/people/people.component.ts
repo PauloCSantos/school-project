@@ -49,16 +49,28 @@ import {
   errorMessage,
   errorCode,
   errorStatus,
+  isAccessLoss,
   uncertainResult,
 } from '../../data-access/people-edit.facade';
 type ListingAction = { kind: 'complete' | 'edit' | 'shared' | 'change' | 'inactive'; label: string };
 type Origin = { member: Membership; data: PersonRegistrationData };
+type RoleTarget = {
+  role: Exclude<Role, 'master'>;
+  membership: Pick<Membership, 'id' | 'version' | 'state'> | null;
+  profile: Pick<Profile, 'id' | 'version'> | null;
+};
+class RoleTargetChanged extends Error {
+  constructor() {
+    super('O vínculo ou perfil de destino mudou. Feche e revise o cadastro atual.');
+  }
+}
 type DeferredRegistration = {
   origin: Origin;
   draft: Draft;
   completing: Membership | null;
   changing: Membership | null;
   previous: Membership | null;
+  target: RoleTarget | null;
 };
 type PendingWrite =
   | { kind: 'registration'; input: RegistrationInput; key: string }
@@ -164,6 +176,9 @@ export class PeopleComponent implements OnInit {
   private pendingWrite: PendingWrite | null = null;
   private closedDraft: Draft | null = null;
   private editorMember: Membership | null = null;
+  private editBaseline: Draft | null = null;
+  private roleTarget: RoleTarget | null = null;
+  private readonly actionDraft = new DraftCloseState();
   private deferredRegistration: DeferredRegistration | null = null;
   private readonly protectedPeople = signal(new Set<string>());
   private readonly draftClose = new DraftCloseState();
@@ -276,6 +291,9 @@ export class PeopleComponent implements OnInit {
       this.editingShared.set(false);
       this.origin.set(null);
       this.editorMember = null;
+      this.editBaseline = null;
+      this.roleTarget = null;
+      this.actionDraft.clear();
       this.deferredRegistration = null;
       this.protectedPeople.set(new Set());
       this.newRole = 'student';
@@ -428,12 +446,14 @@ export class PeopleComponent implements OnInit {
   private editingError(error: unknown, member: Membership): void {
     if (errorStatus(error) === 403)
       this.protectedPeople.update((people) => new Set(people).add(member.personId));
-    if ([401, 403, 404].includes(errorStatus(error))) {
-      this.open.set(false);
-      this.action.set(null);
-      this.resetModal();
-    }
+    if (isAccessLoss(error)) this.clearEditor();
     this.error.set(errorMessage(error));
+  }
+  private clearEditor(): void {
+    this.open.set(false);
+    this.action.set(null);
+    this.previousMembership = null;
+    this.resetModal();
   }
   async load() {
     const generation = this.requestGeneration,
@@ -473,6 +493,10 @@ export class PeopleComponent implements OnInit {
     this.editing.set(false);
     this.editingShared.set(false);
     this.editorMember = null;
+    this.editBaseline = null;
+    this.roleTarget = null;
+    this.actionDraft.clear();
+    this.actionFields.reset();
     this.deferredRegistration = null;
     this.origin.set(null);
     this.completing.set(null);
@@ -573,6 +597,7 @@ export class PeopleComponent implements OnInit {
       this.editing.set(true);
       this.patchDraft({ email: origin.data.email });
       this.fillProfile(profile);
+      this.editBaseline = this.normalizedDraft();
       this.captureDraft();
       this.open.set(true);
     } catch (e) {
@@ -599,6 +624,7 @@ export class PeopleComponent implements OnInit {
       this.editingShared.set(true);
       this.patchDraft({ role: member.role, credentialMode: 'existing' });
       this.patchDraft(draftFromRegistrationData(origin.data));
+      this.editBaseline = this.normalizedDraft();
       this.captureDraft();
       this.open.set(true);
     } catch (error) {
@@ -616,6 +642,7 @@ export class PeopleComponent implements OnInit {
       completing: this.completing(),
       changing: this.changing(),
       previous: this.previousMembership,
+      target: this.roleTarget,
     });
   }
   canReviewRegistration(): boolean {
@@ -635,6 +662,7 @@ export class PeopleComponent implements OnInit {
       this.completing.set(deferred.completing ? origin.member : null);
       this.changing.set(deferred.changing ? origin.member : null);
       this.previousMembership = deferred.previous ? origin.member : null;
+      this.roleTarget = deferred.target;
       this.draft = deferred.draft;
       this.setOrigin(origin);
       this.captureDraft();
@@ -820,11 +848,9 @@ export class PeopleComponent implements OnInit {
       if (!member || !this.canManage(member) || member.state === 'inactive') return;
       if (!(await this.revalidateBeforeWrite(member, generation,
         this.edit.personSource ?? undefined))) return;
-      await this.edit.save({ ...this.personInput(), email: this.draft.email }, this.profileInput());
-      if (generation === this.requestGeneration && this.edit.state() === 'success') {
-        this.captureDraft();
-        await this.load();
-      }
+      await this.runEdit(() => this.edit.save(
+        { ...this.personInput(), email: this.draft.email }, this.profileInput(),
+      ));
       return;
     }
     if (this.masterCompletion()) {
@@ -851,7 +877,8 @@ export class PeopleComponent implements OnInit {
     const previous = this.previousMembership;
     if (previous) {
       if (!this.manager() || previous.role === 'master' || !previous.email) return;
-      this.patchDraft({ email: previous.email });
+      if (!this.roleTarget) return;
+      this.patchDraft({ role: this.roleTarget.role, email: previous.email });
       this.patchDraft({ credentialMode: 'existing' });
       this.patchDraft({ initialPassword: '' });
     }
@@ -861,8 +888,46 @@ export class PeopleComponent implements OnInit {
     if (origin && (draft.credentialMode !== 'existing' ||
       draft.email.trim().toLowerCase() !== origin.data.email ||
       !(await this.revalidateBeforeWrite(origin.member, generation, origin.data)))) return;
+    if (this.roleTarget && !(await this.revalidateRoleTarget(generation))) return;
     const input = registrationFromDraft({ ...draft, role: draft.role });
     await this.sendWrite({ kind: 'registration', input, key: crypto.randomUUID() });
+  }
+  private async readRoleTarget(
+    personId: string, role: Exclude<Role, 'master'>,
+  ): Promise<RoleTarget> {
+    const { memberships, profiles } = await firstValueFrom(forkJoin({
+      memberships: this.api.memberships(),
+      profiles: this.api.profiles(role),
+    }));
+    const member = memberships.find((item) => item.personId === personId && item.role === role);
+    const profile = profiles.find((item) => item.personId === personId && item.role === role);
+    return {
+      role,
+      membership: member ? { id: member.id, version: member.version, state: member.state } : null,
+      profile: profile ? { id: profile.id, version: profile.version } : null,
+    };
+  }
+  private async assertRoleTarget(): Promise<void> {
+    const expected = this.roleTarget;
+    const source = this.previousMembership;
+    if (!expected || !source) throw new Error('Papel de destino indisponível para revisão.');
+    const current = await this.readRoleTarget(source.personId, expected.role);
+    if (JSON.stringify(current) !== JSON.stringify(expected))
+      throw new RoleTargetChanged();
+  }
+  private async revalidateRoleTarget(generation: number): Promise<boolean> {
+    const source = this.previousMembership;
+    if (!source) return false;
+    this.busy.set(true);
+    try {
+      await this.assertRoleTarget();
+      return generation === this.requestGeneration && this.canManage(source);
+    } catch (error) {
+      if (generation === this.requestGeneration) this.editingError(error, source);
+      return false;
+    } finally {
+      if (generation === this.requestGeneration) this.busy.set(false);
+    }
   }
   private async revalidateBeforeWrite(member: Membership, generation: number,
     source?: PersonRegistrationData): Promise<boolean> {
@@ -942,8 +1007,9 @@ export class PeopleComponent implements OnInit {
         this.error.set(errorMessage(error));
         return;
       }
-      if ([401, 403, 404].includes(status) && this.origin()) {
-        this.editingError(error, this.origin()!.member);
+      const member = operation.kind === 'membership' ? operation.member : this.origin()?.member;
+      if (isAccessLoss(error) && member) {
+        this.editingError(error, member);
         return;
       }
       if (uncertainResult(status) || status === 409) {
@@ -1005,8 +1071,22 @@ export class PeopleComponent implements OnInit {
     this.error.set('');
     try {
       if (operation.kind === 'registration') {
-        const matching = await this.inspectRegistration(operation);
+        const matching = await this.inspectPendingRegistration(operation);
         if (generation !== this.requestGeneration) return;
+        if (this.roleTarget) {
+          if (matching) {
+            this.pendingWrite = null;
+            this.closedDraft = null;
+            this.writeState.set('observed');
+            const message = 'O estado atual coincide. O pedido anterior não foi confirmado nem repetido.';
+            this.writeMessage.set(message);
+            if (!this.open()) this.notice.set(message);
+            await this.load();
+            return;
+          }
+          await this.assertRoleTarget();
+          if (generation !== this.requestGeneration) return;
+        }
         this.writeState.set('verified');
         this.writeMessage.set(matching
           ? 'O estado atual coincide com o cadastro. Consulte o resultado pela chave original.'
@@ -1041,18 +1121,32 @@ export class PeopleComponent implements OnInit {
         this.closeFinishedAction();
       if (generation === this.requestGeneration && !this.open()) this.error.set(observed);
     } catch (error) {
-      if (generation !== this.requestGeneration) return;
-      const status = errorStatus(error);
-      const member = operation.kind === 'membership' ? operation.member : this.origin()?.member;
-      if (member && [401, 403, 404].includes(status)) {
-        this.editingError(error, member);
-        return;
-      }
+      if (generation !== this.requestGeneration || this.resolvePendingError(error, operation)) return;
       this.writeState.set('unknown');
       this.writeMessage.set('Conferência pendente. Nenhuma escrita foi repetida.');
       this.error.set(errorMessage(error));
     } finally {
       if (generation === this.requestGeneration) this.busy.set(false);
+    }
+  }
+  private resolvePendingError(error: unknown, operation: PendingWrite): boolean {
+    const member = operation.kind === 'membership' ? operation.member : this.origin()?.member;
+    if (member && isAccessLoss(error)) {
+      this.editingError(error, member);
+      return true;
+    }
+    if (!(error instanceof RoleTargetChanged)) return false;
+    this.clearEditor();
+    this.error.set('O vínculo ou perfil de destino mudou. O pedido anterior não foi confirmado nem repetido. Abra o cadastro atual para revisar.');
+    return true;
+  }
+  private async inspectPendingRegistration(operation: Extract<PendingWrite, { kind: 'registration' }>) {
+    const target = this.roleTarget;
+    try {
+      return await this.inspectRegistration(operation);
+    } catch (error) {
+      if (target && target === this.roleTarget && !isAccessLoss(error)) await this.assertRoleTarget();
+      throw error;
     }
   }
   private async inspectRegistration(operation: Extract<PendingWrite, { kind: 'registration' }>) {
@@ -1098,12 +1192,14 @@ export class PeopleComponent implements OnInit {
     const generation = this.requestGeneration;
     this.busy.set(true);
     try {
-      if (operation.kind === 'registration') await this.inspectRegistration(operation);
-      else if (operation.kind === 'membership') await this.checkCurrentOrigin(operation.member);
+      if (operation.kind === 'registration') {
+        await this.inspectPendingRegistration(operation);
+        if (this.roleTarget) await this.assertRoleTarget();
+      } else if (operation.kind === 'membership') await this.checkCurrentOrigin(operation.member);
       else return;
       if (generation === this.requestGeneration) await this.sendWrite(operation);
     } catch (error) {
-      if (generation === this.requestGeneration) {
+      if (generation === this.requestGeneration && !this.resolvePendingError(error, operation)) {
         this.writeState.set('unknown');
         this.writeMessage.set('A revisão encontrou uma mudança. Nenhum pedido foi repetido.');
         this.error.set(errorMessage(error));
@@ -1114,9 +1210,34 @@ export class PeopleComponent implements OnInit {
   }
   async recover() {
     if (!this.pendingRecovery() || this.busy()) return;
-    if (this.pendingWrite?.kind === 'membership') {
-      this.actionKind.set(this.pendingWrite.state === 'inactive' ? 'inactive' : 'reactivate');
-      this.action.set(this.pendingWrite.member);
+    const operation = this.pendingWrite;
+    if (operation?.kind === 'membership') {
+      await this.checkWrite();
+      if (operation !== this.pendingWrite || this.writeState() !== 'verified') return;
+      this.actionKind.set(operation.state === 'inactive' ? 'inactive' : 'reactivate');
+      this.reason = operation.reason;
+      this.actionDraft.captureBaseline({ reason: '' });
+      this.action.set(operation.member);
+      return;
+    }
+    if (operation?.kind === 'registration' && this.roleTarget) {
+      await this.checkWrite();
+      if (operation !== this.pendingWrite || this.writeState() !== 'verified') return;
+    }
+    if (this.editorMember) {
+      const member = this.editorMember;
+      const generation = this.requestGeneration;
+      this.busy.set(true);
+      try {
+        if (!(await this.validateEditorMembership(member, generation))) return;
+        if (this.closedDraft) this.draft = structuredClone(this.closedDraft);
+        await this.runEdit(() => this.edit.check());
+        if (generation === this.requestGeneration && this.editorMember) this.open.set(true);
+      } catch (error) {
+        if (generation === this.requestGeneration) this.editingError(error, member);
+      } finally {
+        if (generation === this.requestGeneration) this.busy.set(false);
+      }
       return;
     }
     const source = this.origin();
@@ -1124,9 +1245,6 @@ export class PeopleComponent implements OnInit {
       if (this.pendingWrite) await this.checkWrite();
       return;
     }
-    if (this.editorMember && !(await this.revalidateBeforeWrite(
-      this.editorMember, this.requestGeneration, this.edit.personSource ?? undefined,
-    ))) return;
     if (this.closedDraft) this.draft = structuredClone(this.closedDraft);
     this.open.set(true);
   }
@@ -1168,20 +1286,82 @@ export class PeopleComponent implements OnInit {
       if (generation === this.requestGeneration) this.setPasswordBusy(false);
     }
   }
+  private async runEdit(run: () => Promise<void>) {
+    const generation = this.requestGeneration;
+    const member = this.editorMember;
+    try {
+      await run();
+      if (generation !== this.requestGeneration) return;
+      const state = this.edit.state();
+      if (state === 'success' || state === 'observed') {
+        if (state === 'observed') {
+          this.applyEditBase();
+          this.closedDraft = null;
+        }
+        this.editBaseline = this.normalizedDraft();
+        this.captureDraft();
+        await this.load();
+      }
+    } catch (error) {
+      if (generation === this.requestGeneration && member) this.editingError(error, member);
+    }
+  }
+  private async validateEditorMembership(member: Membership, generation: number): Promise<boolean> {
+    const { data, meta } = await firstValueFrom(this.api.membershipRecord(member.id));
+    if (generation !== this.requestGeneration) return false;
+    if (data.id === member.id && data.personId === member.personId && data.role === member.role &&
+      data.state === member.state && data.state !== 'inactive' &&
+      data.version === member.version && meta.version === data.version && this.canManage(data)) return true;
+    this.clearEditor();
+    this.error.set('O vínculo mudou. Consulte o cadastro atual para revisar.');
+    return false;
+  }
+  private async continueEdit(run: () => Promise<void>) {
+    const member = this.editorMember;
+    if (!member || this.busy()) return;
+    const generation = this.requestGeneration;
+    this.busy.set(true);
+    try {
+      if (await this.validateEditorMembership(member, generation)) await this.runEdit(run);
+    } catch (error) {
+      if (generation === this.requestGeneration) this.editingError(error, member);
+    } finally {
+      if (generation === this.requestGeneration) this.busy.set(false);
+    }
+  }
   async check() {
-    await this.edit.check();
-    if (['success', 'observed'].includes(this.edit.state())) await this.load();
+    await this.continueEdit(() => this.edit.check());
   }
   async retry() {
-    await this.edit.retry();
-    if (this.edit.state() === 'success') await this.load();
+    await this.continueEdit(() => this.edit.retry());
+  }
+  private applyEditBase(): void {
+    if (this.edit.personSource) {
+      this.draft = {
+        ...blank(), role: this.draft.role, credentialMode: 'existing',
+        ...Object.fromEntries(Object.entries(draftFromRegistrationData(this.edit.personSource))
+          .filter(([, value]) => value !== undefined)),
+      };
+    } else if (this.edit.profile) this.fillProfile(this.edit.profile);
   }
   reviewConflict() {
+    const baseline = this.editBaseline;
+    if (!baseline || this.edit.state() !== 'conflict' || !this.edit.verified()) return;
+    const current = this.normalizedDraft();
+    const changes = Object.fromEntries(
+      (Object.keys(current) as (keyof Draft)[])
+        .filter((field) => current[field] !== baseline[field])
+        .map((field) => [field, current[field]]),
+    );
+    this.applyEditBase();
+    this.editBaseline = this.normalizedDraft();
+    this.captureDraft();
+    this.patchDraft(changes);
     this.edit.review();
     this.step.set(0);
   }
   close() {
-    if (this.busy() && !this.pendingWrite) return;
+    if (this.busy() && !this.pendingRecovery()) return;
     const finished = ['success', 'observed'].includes(this.writeState()) ||
       ['success', 'observed'].includes(this.edit.state());
     if (!finished && this.draftClose.hasChanges(this.normalizedDraft()) &&
@@ -1228,8 +1408,20 @@ export class PeopleComponent implements OnInit {
     this.reason = '';
     this.newRole = this.commonRoles.find((role) => role !== member.role) ?? 'student';
     this.actionKind.set(kind);
+    this.actionDraft.captureBaseline(this.actionDraftValue());
     this.action.set(member);
     this.error.set('');
+  }
+  private actionDraftValue() {
+    return this.actionKind() === 'change' ? { role: this.newRole } : { reason: this.reason.trim() };
+  }
+  closeAction() {
+    if (this.busy() && !this.pendingWrite) return;
+    if (this.actionDraft.hasChanges(this.actionDraftValue()) &&
+      !window.confirm('Descartar alterações não salvas?')) return;
+    this.action.set(null);
+    this.actionFields.reset();
+    this.actionDraft.clear();
   }
   async performAction() {
     const member = this.action();
@@ -1248,8 +1440,15 @@ export class PeopleComponent implements OnInit {
     const generation = this.requestGeneration;
     this.busy.set(true);
     let origin: Origin;
+    let target: RoleTarget | null = null;
     try {
       origin = await this.checkCurrentOrigin(member);
+      if (kind === 'change') {
+        if (role === member.role) throw new Error('Selecione outro papel.');
+        target = await this.readRoleTarget(member.personId, role);
+        if (target.membership && target.membership.state !== 'pending')
+          throw new Error('O papel de destino já está ativo ou requer reativação pela lista.');
+      }
       if (generation !== this.requestGeneration || this.action() !== member ||
         !this.canManage(member)) return;
     } catch (error) {
@@ -1262,6 +1461,7 @@ export class PeopleComponent implements OnInit {
       this.action.set(null);
       this.create();
       this.previousMembership = origin.member;
+      this.roleTarget = target;
       this.changing.set(origin.member);
       this.patchDraft({ role, credentialMode: 'existing' });
       this.setOrigin(origin);

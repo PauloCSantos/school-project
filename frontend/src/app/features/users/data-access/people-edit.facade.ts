@@ -31,6 +31,7 @@ export function errorStatus(error: unknown): number {
       ? Number(error.status)
       : 0;
 }
+export const isAccessLoss = (error: unknown) => [401, 403, 404].includes(errorStatus(error));
 export const uncertainResult = (status: number) =>
   status === 0 || status >= 500 || (status >= 200 && status < 300);
 export function errorMessage(error: unknown): string {
@@ -227,6 +228,10 @@ export class PeopleEditFacade {
       await this.advance();
     } catch (error) {
       if (generation !== this.generation) return;
+      if (isAccessLoss(error)) {
+        this.clear();
+        throw error;
+      }
       const status = errorStatus(error);
       this.state.set(
         status === 409
@@ -327,8 +332,12 @@ export class PeopleEditFacade {
       this.message.set(
         'Conferência confirmou os campos ainda pendentes. Retome somente a etapa faltante.',
       );
-    } catch {
+    } catch (error) {
       if (generation !== this.generation) return;
+      if (isAccessLoss(error)) {
+        this.clear();
+        throw error;
+      }
       this.state.set('unknown_result');
       this.message.set(
         'A conferência falhou. O resultado continua sem confirmação; tente conferir novamente.',

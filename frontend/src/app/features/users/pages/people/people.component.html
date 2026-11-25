@@ -173,7 +173,10 @@
         <legend>{{ steps()[step()] }}</legend>
         @switch (steps()[step()]) {
           @case ('Papel e modalidade') {
-            <label class="field"
+            @if (changing()) {
+              <p>Papel de destino: {{ labels[draft.role] }}.</p>
+            } @else {
+              <label class="field"
               >Papel<select
                 name="role"
                 data-modal-initial-focus
@@ -184,7 +187,9 @@
                   <option [value]="role">{{ labels[role] }}</option>
                 }
               </select></label
-            ><label class="field"
+              >
+            }
+            <label class="field"
               >Modalidade<select
                 name="mode"
                 data-modal-initial-focus
@@ -486,7 +491,7 @@
       actionKind() === 'reactivate' ? 'Reativar como pendente' : 'Adicionar papel'"
     [context]="actionLabel(member) + ' · ' + auth.context()?.organizationId"
     [fallbackFocus]="peopleHeading"
-    (closeRequested)="action.set(null)"
+    (closeRequested)="closeAction()"
   >
     <p>
       <strong>{{ displayName(member) }}</strong> · ID: {{ member.personId }} ·
@@ -538,7 +543,7 @@
       >
         {{ actionKind() === 'inactive' ? 'Confirmar inativação' :
           actionKind() === 'reactivate' ? 'Confirmar vínculo pendente' : 'Adicionar novo papel' }}</button
-      ><button type="button" data-modal-cancel (click)="action.set(null)">Cancelar</button>
+      ><button type="button" data-modal-cancel (click)="closeAction()">Cancelar</button>
     </div>
   </app-record-modal>
 }

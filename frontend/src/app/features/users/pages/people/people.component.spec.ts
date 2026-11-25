@@ -329,6 +329,148 @@ describe('REGRESSION — FEAT-003 conclusion/reactivation', () => {
     component.close();
     expect(component.action()).toBeNull();
   });
+  it('AC-R12-001: membership action confirms discard only after the draft changes', () => {
+    const active = useMember({ ...member, state: 'active' });
+    component.requestAction(active, 'inactive');
+    const confirm = window.confirm as jasmine.Spy;
+    component.closeAction();
+    expect(confirm).not.toHaveBeenCalled();
+    component.requestAction(active, 'inactive');
+    component.reason = 'Motivo local';
+    confirm.and.returnValue(false);
+    component.closeAction();
+    expect(component.action()).toBe(active);
+    expect(component.reason).toBe('Motivo local');
+    confirm.and.returnValue(true);
+    component.closeAction();
+    expect(component.action()).toBeNull();
+    expect(component.reason).toBe('');
+    expect(api.membership).not.toHaveBeenCalled();
+  });
+
+  it('F02-READ: refuses a target link that appeared after choosing a new role', async () => {
+    component.requestAction(useMember({ ...member, state: 'active' }), 'change');
+    component.newRole = 'worker';
+    await component.performAction();
+    expect(component.open()).toBeTrue();
+    component.patchDraft({ mode: 'partial' });
+    api.memberships.and.returnValue(of([
+      member, { ...member, id: 'new-worker-link', role: 'worker', state: 'pending' },
+    ]));
+    await component.submit();
+    expect(api.register).not.toHaveBeenCalled();
+    expect(component.error()).toContain('destino mudou');
+    expect(component.open()).toBeTrue();
+  });
+
+  it('F02-READ: rejects an obsolete target when recovering a closed role editor', async () => {
+    component.requestAction(useMember({ ...member, state: 'active' }), 'change');
+    component.newRole = 'worker';
+    await component.performAction();
+    component.patchDraft({ mode: 'partial' });
+    api.register.and.returnValue(throwError(() => ({ status: 0 })));
+    await component.submit();
+    component.close();
+    expect(component.pendingRecovery()).toBeTrue();
+    api.memberships.and.returnValue(of([
+      member, { ...member, id: 'new-worker-link', role: 'worker', state: 'inactive' },
+    ]));
+    await component.recover();
+    expect(component.open()).toBeFalse();
+    expect(component.pendingRecovery()).toBeFalse();
+    expect(component.error()).toContain('pedido anterior não foi confirmado');
+    expect(api.register).toHaveBeenCalledTimes(1);
+  });
+
+  it('AC-R12-002: clears the reason after an authoritative refusal of a link change', async () => {
+    component.requestAction(useMember({ ...member, state: 'active' }), 'inactive');
+    component.reason = 'Motivo sintético';
+    api.membership.and.returnValue(throwError(() => ({ status: 403 })));
+    await component.performAction();
+    expect(component.action()).toBeNull();
+    expect(component.reason).toBe('');
+    expect(component.pendingRecovery()).toBeFalse();
+  });
+
+  it('F02-READ: an inactivated link stops retry after an earlier shared edit check', async () => {
+    await component.editSharedPerson(useMember({ ...member, state: 'active' }));
+    component.patchDraft({ birthday: '1991-01-30' });
+    api.patchPerson.and.returnValue(throwError(() => ({ status: 0 })));
+    await component.submit();
+    await component.check();
+    expect(component.edit.verified()).toBeTrue();
+    useMember({ ...member, state: 'inactive', version: member.version + 1 });
+    await component.retry();
+    expect(component.open()).toBeFalse();
+    expect(component.draft.birthday).toBe('');
+    expect(api.patchPerson).toHaveBeenCalledTimes(1);
+  });
+
+  it('F02-READ: recovers closed shared maintenance after the server version advances', async () => {
+    await component.editSharedPerson(useMember({ ...member, state: 'active' }));
+    component.patchDraft({ birthday: '1991-01-30' });
+    api.patchPerson.and.returnValue(throwError(() => ({ status: 0 })));
+    await component.submit();
+    component.close();
+    expect(component.open()).toBeFalse();
+    const current = sourceReply(member);
+    api.registrationData.and.returnValue(of({
+      ...current,
+      data: { ...current.data, baseState: 'complete', person: {
+        ...personInput, birthday: '1991-01-30',
+      }, personVersion: 2 },
+    }));
+    await component.recover();
+    expect(component.open()).toBeTrue();
+    expect(component.edit.state()).toBe('observed');
+    expect(component.draft.birthday).toBe('1991-01-30');
+    expect(api.patchPerson).toHaveBeenCalledTimes(1);
+  });
+
+  for (const phase of ['save', 'check'] as const) {
+    it(`AC-R12-002: clears the shared draft when authority is lost during ${phase}`, async () => {
+      await component.editSharedPerson(useMember({ ...member, state: 'active' }));
+      component.patchDraft({ birthday: '1991-01-30' });
+      api.patchPerson.and.returnValue(throwError(() => ({ status: phase === 'save' ? 403 : 0 })));
+      await component.submit();
+      if (phase === 'check') {
+        api.registrationData.and.returnValue(throwError(() => ({ status: 404 })));
+        await component.check();
+      }
+      expect(component.open()).toBeFalse();
+      expect(component.draft.birthday).toBe('');
+      expect(component.edit.personSource).toBeNull();
+      expect(component.pendingRecovery()).toBeFalse();
+    });
+  }
+
+  it('F02-READ: conflict revision preserves a concurrent edit to a different field', async () => {
+    await component.editSharedPerson(useMember({ ...member, state: 'active' }));
+    component.patchDraft({ birthday: '1991-01-30', street: 'Minha rua' });
+    api.patchPerson.and.returnValue(throwError(() => ({ status: 409 })));
+    await component.submit();
+    const current = sourceReply(member);
+    api.registrationData.and.returnValue(of({
+      ...current,
+      data: { ...current.data, baseState: 'complete', person: {
+        ...personInput, address: { ...personInput.address, city: 'Outra cidade' },
+      }, personVersion: 2 },
+    }));
+    await component.check();
+    component.reviewConflict();
+    expect(component.draft.city).toBe('Outra cidade');
+    expect(component.draft.street).toBe('Minha rua');
+    expect(component.draft.birthday).toBe('1991-01-30');
+    await component.submit();
+    expect(api.patchPerson.calls.mostRecent().args).toEqual([
+      member.personId,
+      { birthday: '1991-01-30', address: {
+        ...personInput.address, city: 'Outra cidade', street: 'Minha rua',
+      } },
+      2,
+    ]);
+  });
+
   for (const phase of ['saving', 'checking'] as const) {
     it(`F1-REV-002 / D-046: close during edit ${phase} preserves draft and operation against create/edit/complete resets`, async () => {
       const active = useMember({ ...member, state: 'active' });
@@ -361,7 +503,8 @@ describe('REGRESSION — FEAT-003 conclusion/reactivation', () => {
       await component.recover();
       expect(component.open()).toBeTrue();
       expect(component.draft.birthday).toBe('1991-01-30');
-      expect(component.edit.state()).toBe('unknown_result');
+      expect(component.edit.state()).toBe('partial_success');
+      expect(component.edit.verified()).toBeTrue();
       expect(api.patchPerson).toHaveBeenCalledTimes(1);
       expect(api.register).not.toHaveBeenCalled();
       expect(component.edit.personPatch.birthday).toBe('1991-01-30');
