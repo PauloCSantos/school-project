@@ -13,6 +13,7 @@ export type Curriculum = {
   name: string;
   yearsToComplete: number;
   subjectIds: string[];
+  academicStructureId?: string;
   state: 'active' | 'inactive' | 'pending';
   version: number;
 };

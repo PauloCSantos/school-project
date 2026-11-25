@@ -43,6 +43,7 @@ export class AcademicOperationReceipts {
         headers: {
           'Idempotency-Key': command.key,
           ...(version === undefined ? {} : { 'If-Match': `"${version}"` }),
+          ...(command.method === 'PATCH' ? { 'Content-Type': 'application/merge-patch+json' } : {}),
         },
       })
       .pipe(map((response) => this.rememberReceipt(command, response)));

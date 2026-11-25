@@ -67,12 +67,14 @@ type Creation =
 type Editing =
   | { kind: 'subjects'; body: SubjectPatch; record: Subject }
   | { kind: 'curricula'; body: CurriculumPatch; record: Curriculum };
-export type Pending = { acknowledged?: boolean } & (
+export type Pending = { acknowledged?: boolean; command?: AcademicCommand; receiptRequired?: boolean } & (
   | (Creation & { mode: 'create'; record: null; key: string })
   | (Editing & { mode: 'edit' })
   | { mode: 'deactivate'; kind: Kind; record: RecordData }
   | { mode: 'relations'; kind: 'curricula'; record: Curriculum; subject: string; add: boolean }
 );
+
+const resourceId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export type StructureEditor = 'shift' | 'policy' | 'structure' | 'offering' | 'associate';
 type AcademicWrite = {
@@ -104,8 +106,15 @@ export class AcademicStructureCoordinator {
   readonly locked = computed(() => this.modalLoading() || this.state() !== 'ready');
   readonly canStopTracking = signal(false);
   readonly pending = signal<Pending | null>(null);
+  readonly pendingReceiptLookup = computed(
+    () => this.state() === 'unknown' && this.usesCurriculumReceipt(this.pending()),
+  );
   readonly canResumePending = computed(
-    () => !!this.pending() && this.state() !== 'saving' && this.state() !== 'checking',
+    () =>
+      !!this.pending() &&
+      !this.pendingReceiptLookup() &&
+      this.state() !== 'saving' &&
+      this.state() !== 'checking',
   );
   readonly subjectForm = subjectForm();
   readonly curriculumForm = curriculumForm();
@@ -407,9 +416,87 @@ export class AcademicStructureCoordinator {
     );
   }
 
+  private prepareCurriculumWrite(p: Pending) {
+    if (p.kind !== 'curricula' || p.mode === 'create') return;
+    const { id, version } = p.record;
+    switch (p.mode) {
+      case 'edit':
+        return this.api.prepareCurriculumWrite(id, version, { method: 'PATCH', body: p.body });
+      case 'deactivate':
+        return this.api.prepareCurriculumWrite(id, version, { method: 'DELETE' });
+      case 'relations':
+        return this.api.prepareCurriculumWrite(id, version, {
+          method: p.add ? 'PUT' : 'DELETE',
+          subjectId: p.subject,
+        });
+    }
+  }
+
+  private usesCurriculumReceipt(p: Pending | null): boolean {
+    return !!(
+      p?.command &&
+      (p.receiptRequired ||
+        p.command.receiptId ||
+        (p.record && 'academicStructureId' in p.record && p.record.academicStructureId))
+    );
+  }
+
+  private validLinkedCurriculum(p: Pending, data: RecordData | undefined | null): data is Curriculum {
+    if (
+      !p.record ||
+      !data ||
+      !('subjectIds' in data) ||
+      typeof data.academicStructureId !== 'string'
+    )
+      return false;
+    const original = 'academicStructureId' in p.record ? p.record.academicStructureId : undefined;
+    return (
+      this.valid({ data, meta: { version: data.version } }, 'curricula', p.record.id) &&
+      resourceId.test(data.id) &&
+      resourceId.test(data.academicStructureId) &&
+      (!original || data.academicStructureId === original) &&
+      Number.isSafeInteger(data.version) &&
+      data.version >= p.record.version &&
+      data.name.trim().length > 0 &&
+      data.name.length <= 160 &&
+      data.yearsToComplete >= 1 &&
+      data.yearsToComplete <= 20 &&
+      data.subjectIds.every((id) => typeof id === 'string' && resourceId.test(id)) &&
+      new Set(data.subjectIds).size === data.subjectIds.length &&
+      this.satisfied(p, data)
+    );
+  }
+
+  private async readCurriculumReceipt(p: Pending): Promise<Curriculum> {
+    if (!p.command || !p.record) throw new Error('Comando sem identidade.');
+    const receipt = await this.request(this.receipts.lookup<RecordData>(p.command));
+    let operationId: string;
+    switch (p.mode) {
+      case 'edit':
+        operationId = 'updateCurriculum';
+        break;
+      case 'deactivate':
+        operationId = 'deactivateCurriculum';
+        break;
+      case 'relations':
+        operationId = p.add ? 'addSubjectToCurriculum' : 'removeSubjectFromCurriculum';
+        break;
+    }
+    const expectedIds = p.mode === 'relations' ? [p.record.id, p.subject] : [p.record.id];
+    if (
+      receipt.operationId !== operationId ||
+      receipt.resourceIds.length !== expectedIds.length ||
+      !expectedIds.every((id) => receipt.resourceIds.includes(id)) ||
+      !this.validLinkedCurriculum(p, receipt.result)
+    )
+      throw new Error('Recibo sem confirmação da operação de currículo.');
+    return receipt.result;
+  }
+
   private async write(p: Pending): Promise<void> {
     this.canStopTracking.set(false);
-    p = { ...p, acknowledged: false };
+    const prepared = this.prepareCurriculumWrite(p);
+    p = { ...p, acknowledged: false, command: prepared?.command };
     const generation = this.generation,
       modalGeneration = this.modalGeneration;
     let confirmedRecord: RecordData;
@@ -418,44 +505,84 @@ export class AcademicStructureCoordinator {
     this.state.set('saving');
     this.message.set('Salvando…');
     try {
+      const received = prepared ? await this.request(prepared.response) : undefined;
+      if (generation !== this.generation) return;
       if (p.mode === 'create' || p.mode === 'edit') {
-        const response = await this.request(
-          p.mode === 'create'
-            ? this.api.create(p.kind, p.body, p.key)
-            : this.api.patch(p.kind, p.record.id, p.body, p.record.version),
-        );
+        let response: Envelope<RecordData> | undefined;
+        if (prepared) {
+          response = received?.body ?? undefined;
+          if (received?.status !== 200) throw new Error('Resposta sem confirmação válida.');
+        } else {
+          response = await this.request(
+            p.mode === 'create'
+              ? this.api.create(p.kind, p.body, p.key)
+              : this.api.patch(p.kind, p.record.id, p.body, p.record.version),
+          );
+        }
         if (generation !== this.generation) return;
-        if (!this.valid(response, p.kind, p.record?.id))
+        if (!this.valid(response, p.kind, p.record?.id) || !response)
           throw new Error('Resposta sem confirmação válida.');
+        p = this.recognizeCurriculumMapping(p, response.data);
+        if (this.usesCurriculumReceipt(p)) {
+          const etag = received?.headers.get('ETag');
+          if (
+            !p.command?.receiptId ||
+            !this.validLinkedCurriculum(p, response.data) ||
+            (etag && etag !== `"${response.data.version}"`)
+          )
+            throw new Error('Resposta sem confirmação válida.');
+        }
         confirmedRecord = response.data;
+      } else if (this.usesCurriculumReceipt(p)) {
+        if (received?.status !== 204) throw new Error('Resposta sem confirmação válida.');
+        mutationConfirmed = true;
+        confirmedRecord = await this.readCurriculumReceipt(p);
+        if (generation !== this.generation) return;
       } else {
-        await this.request(
-          p.mode === 'deactivate'
-            ? this.api.deactivate(p.kind, p.record.id, p.record.version)
-            : this.api.relation(p.record.id, p.subject, p.add, p.record.version),
-        );
+        if (prepared) {
+          if (received?.status !== 204) throw new Error('Resposta sem confirmação válida.');
+        } else if (p.mode === 'deactivate') {
+          await this.request(this.api.deactivate(p.kind, p.record.id, p.record.version));
+        }
         if (generation !== this.generation) return;
         mutationConfirmed = true;
         p = { ...p, acknowledged: true };
         this.pending.set(p);
         const current = await this.request(this.api.get(p.kind, p.record.id));
         if (generation !== this.generation) return;
-        if (!this.valid(current, p.kind, p.record.id) || !this.satisfied(p, current.data))
+        if (!this.valid(current, p.kind, p.record.id))
+          throw new Error('Consulta inválida.');
+        p = this.recognizeCurriculumMapping(p, current.data);
+        if (this.usesCurriculumReceipt(p))
+          throw new Error('Consulte o recibo da operação.');
+        if (!this.satisfied(p, current.data))
           throw new Error('A consulta não confirmou a operação.');
         confirmedRecord = current.data;
       }
       this.success(confirmedRecord, modalGeneration);
-      await this.load();
+      await this.refreshAfterWrite(p);
     } catch (e) {
       if (generation !== this.generation) return;
-      if (this.rejectAuthority(e, mutationConfirmed)) return;
+      const linked = this.usesCurriculumReceipt(p);
+      if (this.rejectAuthority(e, linked ? !mutationConfirmed : mutationConfirmed)) return;
       const status = mutationConfirmed ? 0 : this.status(e);
-      if (status === 409) {
+      const code = e instanceof ApiError ? e.envelope.body.code : '';
+      const pendingReceipt = !!p.command && code === 'OPERATION_PENDING';
+      if (pendingReceipt || !status || status >= 500 || (status >= 200 && status < 300)) {
+        if (pendingReceipt) this.pending.set({ ...p, receiptRequired: true });
+        this.state.set('unknown');
+        this.message.set(
+          linked || pendingReceipt
+            ? 'Resultado desconhecido. Consulte o recibo da operação.'
+            : 'Resultado desconhecido. Consulte a situação vigente antes de repetir.',
+        );
+      } else if (
+        status === 409 &&
+        (!linked || code === 'VERSION_CONFLICT') &&
+        (!linked || modalGeneration === this.modalGeneration)
+      ) {
         this.state.set('conflict');
         this.message.set('Conflito. Consulte a situação vigente antes de revisar o rascunho.');
-      } else if (!status || status >= 500 || (status >= 200 && status < 300)) {
-        this.state.set('unknown');
-        this.message.set('Resultado desconhecido. Consulte a situação vigente antes de repetir.');
       } else {
         this.pending.set(null);
         this.state.set('ready');
@@ -463,6 +590,26 @@ export class AcademicStructureCoordinator {
       }
     }
   }
+
+  private recognizeCurriculumMapping(p: Pending, data: RecordData): Pending {
+    if (!p.command || !('academicStructureId' in data) || !data.academicStructureId) return p;
+    const pending = { ...p, receiptRequired: true };
+    this.pending.set(pending);
+    return pending;
+  }
+
+  private async refreshAfterWrite(p: Pending): Promise<void> {
+    const generation = this.generation;
+    await this.load();
+    if (
+      generation === this.generation &&
+      this.usesCurriculumReceipt(p) &&
+      this.catalogOpen()
+    ) {
+      await this.loadCatalog();
+    }
+  }
+
   private satisfied(p: Pending, data: RecordData): boolean {
     if (p.mode === 'deactivate') return data.state === 'inactive';
     if (p.mode === 'relations')
@@ -508,7 +655,9 @@ export class AcademicStructureCoordinator {
       this.draft.captureBaseline(this.draftValue());
     }
     this.state.set('success');
-    this.message.set('Operação confirmada. Feche esta janela para continuar.');
+    this.message.set(
+      this.open() ? 'Operação confirmada. Feche esta janela para continuar.' : 'Operação confirmada.',
+    );
   }
 
   private reportUnconfirmedObservation(): void {
@@ -525,10 +674,19 @@ export class AcademicStructureCoordinator {
       return;
     const generation = this.generation,
       modalGeneration = this.modalGeneration;
+    const previousState = this.state();
+    const lookupReceipt = this.pendingReceiptLookup();
     this.canStopTracking.set(false);
     this.state.set('checking');
-    this.message.set('Consultando a situação vigente…');
+    this.message.set(lookupReceipt ? 'Consultando recibo…' : 'Consultando a situação vigente…');
     try {
+      if (lookupReceipt) {
+        const confirmed = await this.readCurriculumReceipt(p);
+        if (generation !== this.generation) return;
+        this.success(confirmed, modalGeneration);
+        await this.refreshAfterWrite(p);
+        return;
+      }
       let current: RecordData | undefined;
       if (p.mode === 'create') await this.request(this.api.all(p.kind));
       else {
@@ -537,7 +695,17 @@ export class AcademicStructureCoordinator {
         current = result.data;
       }
       if (generation !== this.generation) return;
-      if (current && this.satisfied(p, current)) {
+      const currentLinked =
+        !!p.command && !!current && 'academicStructureId' in current && !!current.academicStructureId;
+      if (currentLinked && previousState === 'unknown') {
+        this.pending.set({ ...p, receiptRequired: true });
+        this.state.set('unknown');
+        this.message.set('Resultado desconhecido. Consulte o recibo da operação.');
+        return;
+      }
+      const linkedConflict =
+        previousState === 'conflict' && (this.usesCurriculumReceipt(p) || currentLinked);
+      if (current && this.satisfied(p, current) && !linkedConflict) {
         if (p.acknowledged) this.success(current, modalGeneration);
         else this.reportUnconfirmedObservation();
         await this.load();
@@ -562,11 +730,34 @@ export class AcademicStructureCoordinator {
       await this.load();
     } catch (e) {
       if (generation === this.generation) {
-        if (this.rejectAuthority(e, p.mode !== 'create')) return;
-        this.state.set('unknown');
-        this.message.set(
-          'A consulta falhou. O resultado continua desconhecido. ' + this.errorText(e),
-        );
+        if (this.rejectAuthority(e, !lookupReceipt && p.mode !== 'create')) return;
+        if (lookupReceipt) {
+          this.state.set('unknown');
+          this.message.set(
+            e instanceof ApiError && e.envelope.body.code === 'OPERATION_PENDING'
+              ? 'A operação ainda está pendente. Consulte o recibo novamente quando desejar.'
+              : 'O resultado continua desconhecido. O recibo pode ser consultado novamente.',
+          );
+        } else if (previousState === 'conflict' && this.usesCurriculumReceipt(p)) {
+          this.state.set('conflict');
+          this.message.set(this.errorText(e));
+        } else {
+          this.state.set('unknown');
+          this.message.set(
+            'A consulta falhou. O resultado continua desconhecido. ' + this.errorText(e),
+          );
+        }
+      }
+    } finally {
+      if (
+        generation === this.generation &&
+        modalGeneration !== this.modalGeneration &&
+        previousState === 'conflict' &&
+        this.usesCurriculumReceipt(this.pending())
+      ) {
+        this.pending.set(null);
+        this.state.set('ready');
+        this.message.set('');
       }
     }
   }
@@ -612,6 +803,8 @@ export class AcademicStructureCoordinator {
     this.draft.clear();
     this.record = null;
     this.resetForms();
+    if (this.usesCurriculumReceipt(this.pending()) && ['conflict', 'verified'].includes(this.state()))
+      this.pending.set(null);
     if (!this.pending()) {
       this.message.set('');
       this.state.set('ready');
