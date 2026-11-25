@@ -51,15 +51,18 @@ export class ExpressAdapter implements HttpServer {
     };
     this.app.use(cors(optionsCors));
     this.app.options('*', cors(optionsCors));
-    this.app.use('/api/v1/operation-receipts', (req, res, next) => {
-      try {
-        decodeURI(req.path);
-      } catch {
-        this.sessionFailure(res, 400);
-        return;
+    this.app.use(
+      ['/api/v1/operation-receipts', '/api/v1/academic/policies'],
+      (req, res, next) => {
+        try {
+          decodeURI(req.path);
+        } catch {
+          this.sessionFailure(res, 400);
+          return;
+        }
+        next();
       }
-      next();
-    });
+    );
 
     this.app.use(
       express.json({
@@ -77,6 +80,7 @@ export class ExpressAdapter implements HttpServer {
         !this.isSessionOperation(req) &&
         !this.isPeopleOperation(req) &&
         !this.isReceiptOperation(req) &&
+        !this.isAcademicPolicyOperation(req) &&
         !/^\/api\/v1\/(subjects|curricula|lessons|schedules|evaluations|grades|attendance-occurrences|events)(?:\/|$)/i.test(
           req.path
         )
@@ -128,6 +132,10 @@ export class ExpressAdapter implements HttpServer {
 
   private isReceiptOperation(req: Request): boolean {
     return /^\/api\/v1\/operation-receipts(?:\/|$)/i.test(req.path);
+  }
+
+  private isAcademicPolicyOperation(req: Request): boolean {
+    return /^\/api\/v1\/academic\/policies(?:\/|$)/i.test(req.path);
   }
 
   private sessionFailure(res: Response, status: 400 | 500): void {
@@ -235,13 +243,20 @@ export class ExpressAdapter implements HttpServer {
             );
           }
           if (response.statusCode === 204) res.status(204).end();
-          else res.status(response.statusCode).json(response.body);
+          else if (transaction === 'read' && this.isAcademicPolicyOperation(req)) {
+            // Policy ETags identify a version within the authorized school.
+            res
+              .status(response.statusCode)
+              .set('Content-Type', 'application/json; charset=utf-8')
+              .end(JSON.stringify(response.body));
+          } else res.status(response.statusCode).json(response.body);
         })
         .catch(() => {
           if (
             this.isSessionOperation(req) ||
             this.isPeopleOperation(req) ||
-            this.isReceiptOperation(req)
+            this.isReceiptOperation(req) ||
+            this.isAcademicPolicyOperation(req)
           )
             this.sessionFailure(res, 500);
           else {

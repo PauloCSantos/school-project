@@ -50,3 +50,22 @@ export type EvaluationTeacherTransferFacade = Pick<
   AcademicRoutineFacade,
   'transferTeacher'
 >;
+
+export type { AcademicRecoveryMode } from '../../domain/entity/academic-policy.entity';
+
+export type AcademicPolicy = Readonly<{
+  id: string;
+  version: number;
+  requireGrade: boolean;
+  minimumGradePercent?: string;
+  requireAttendance: boolean;
+  minimumAttendancePercent?: string;
+  recoveryMode: import('../../domain/entity/academic-policy.entity').AcademicRecoveryMode;
+  createdAt: string;
+}>;
+
+/** An authorized coordinator can read the current policy or a bound historical record. */
+export interface AcademicPolicyFacade {
+  current(context: TokenData): Promise<AcademicPolicy>;
+  get(context: TokenData, policyId: string): Promise<AcademicPolicy>;
+}

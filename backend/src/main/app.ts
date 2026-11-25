@@ -1,3 +1,4 @@
+import type { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { LegacyIndividualRecordsRoute } from '@/modules/evaluation-note-attendance-management/interface/route/legacy-individual-records.route';
 import initializeEvaluation from './setups/evaluation-note-attendance-management/evaluation.setup';
 import { LegacyEvaluationCommands } from '@/modules/evaluation-note-attendance-management/application/services/legacy-evaluation.commands';
@@ -24,6 +25,9 @@ import { allowedSessionOrigins } from './config/http';
 import initializeAcademicView from './setups/academic-view/academic-view.setup';
 import MemoryNoteRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/note.repository';
 import MemoryAttendanceRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/attendance.repository';
+import { AcademicPolicyService } from '@/modules/evaluation-note-attendance-management/application/services/academic-policy.service';
+import { AcademicPolicyRoute } from '@/modules/evaluation-note-attendance-management/interface/route/academic-policy.route';
+import { MemoryAcademicPolicyRepository } from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/academic-policy.repository';
 import { AcademicRecordsService } from '@/modules/evaluation-note-attendance-management/application/services/academic-records.service';
 import { AcademicRecordsRoute } from '@/modules/evaluation-note-attendance-management/interface/route/academic-records.route';
 import MemoryLessonRepository from '@/modules/schedule-lesson-management/infrastructure/repositories/memory-repository/lesson.repository';
@@ -115,16 +119,25 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     new MemoryPeopleReferencesRepository(database),
     unitOfWork
   );
+  const activePersonId = (context: TokenData) => peopleReferences.activePersonId(context);
   const academicOperationReceipts = new AcademicOperationReceipts(
     new MemoryAcademicReceiptRepository(database),
     unitOfWork,
-    async context => (await peopleReferences.ownParticipant(context)).personId,
+    activePersonId,
     options.clock
   );
-  new AcademicOperationReceiptsRoute(
-    expressHttp,
+  new AcademicOperationReceiptsRoute(expressHttp, academicOperationReceipts, bearer =>
+    tokenService.validateToken(bearer)
+  ).routes();
+  const academicPolicies = new AcademicPolicyService(
+    unitOfWork,
+    new MemoryAcademicPolicyRepository(database),
     academicOperationReceipts,
-    bearer => tokenService.validateToken(bearer)
+    activePersonId,
+    options.clock
+  );
+  new AcademicPolicyRoute(expressHttp, academicPolicies, bearer =>
+    tokenService.validateToken(bearer)
   ).routes();
   const resourceAuthorization = new ContextualAuthorizationService(peopleReferences);
   policiesService.configureResources(resourceAuthorization);
