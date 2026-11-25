@@ -426,20 +426,20 @@ describe('FEAT-003 lifecycle through app.ts', () => {
       );
     };
     it.each([
-      ['post', 'people/registrations', 'application/json'],
-      ['patch', 'people/' + randomUUID(), 'application/merge-patch+json'],
-      ['patch', 'memberships/' + randomUUID(), 'application/merge-patch+json'],
-      ['patch', 'profiles/student/' + randomUUID(), 'application/merge-patch+json'],
+      ['post', 'people/registrations', 'application/json', 'INVALID_REQUEST'],
+      ['patch', 'people/' + randomUUID(), 'application/merge-patch+json', 'BAD_REQUEST'],
+      ['patch', 'memberships/' + randomUUID(), 'application/merge-patch+json', 'BAD_REQUEST'],
+      ['patch', 'profiles/student/' + randomUUID(), 'application/merge-patch+json', 'BAD_REQUEST'],
     ] as const)(
       'invalid JSON in %s %s follows ErrorEnvelope before the handler',
-      async (method, path, type) => {
+      async (method, path, type, code) => {
         const response = await request(server())
           [method]('/api/v1/' + path)
           .set('Authorization', 'Bearer ' + token)
           .set('Content-Type', type)
           .send('{"mode":');
         expect(response.status).toBe(400);
-        assertError(response, 'BAD_REQUEST');
+        assertError(response, code);
       }
     );
     it.each(['people', 'memberships', 'profiles/student'])(
