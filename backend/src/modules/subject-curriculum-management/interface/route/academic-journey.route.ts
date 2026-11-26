@@ -145,6 +145,19 @@ export class AcademicJourneyRoute {
       }),
       []
     );
+    this.http.delete(
+      attempt + '/participation',
+      this.contextual(async (r, t) => {
+        const result = await this.journeys.endParticipation(
+          t,
+          r.params.attemptId,
+          r.headers['idempotency-key'],
+          r.headers['if-match']
+        );
+        return resource(result.data, result.receiptId);
+      }),
+      []
+    );
   }
 
   private get(path: string, handler: Handler): void {

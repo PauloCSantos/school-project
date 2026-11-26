@@ -1,5 +1,5 @@
 import type {
-  AcademicAttempt,
+  AcademicAttemptRecord,
   AcademicJourneyAddition,
   AcademicJourneyRecord,
   AcademicParticipationAdjustment,
@@ -13,9 +13,9 @@ export interface AcademicJourneyGateway {
   appendJourneyAddition(schoolId: string, addition: AcademicJourneyAddition): void;
   listPlacements(schoolId: string, journeyId: string): AcademicPlacement[];
   appendPlacement(schoolId: string, placement: AcademicPlacement): void;
-  getAttempt(schoolId: string, attemptId: string): AcademicAttempt | undefined;
-  listAttempts(schoolId: string): AcademicAttempt[];
-  saveAttempt(schoolId: string, attempt: AcademicAttempt): void;
+  getAttempt(schoolId: string, attemptId: string): AcademicAttemptRecord | undefined;
+  listAttempts(schoolId: string): AcademicAttemptRecord[];
+  saveAttempt(schoolId: string, attempt: AcademicAttemptRecord): void;
   appendParticipationAdjustment(
     schoolId: string,
     adjustment: AcademicParticipationAdjustment

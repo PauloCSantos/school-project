@@ -75,6 +75,7 @@ export interface AcademicEnrollmentLessons {
     context: TokenData
   ): Promise<(OfferingLessonReference & { semester: 1 | 2 })[]>;
   enroll(context: TokenData, lessonId: string, studentId: string): Promise<void>;
+  withdraw(context: TokenData, lessonId: string, studentId: string): Promise<void>;
 }
 
 export type { CanonicalLessonService } from '../usecases/lesson/canonical.service';

@@ -356,6 +356,35 @@ describe('R1.2 meeting options and coordinated schedules through application HTT
       .expect(result => expect(result.body.data.result).toEqual(saved.body.data));
   });
 
+  it('AC-R12-007-02: rejects overlap at the first dated association and preserves the unlinked lesson', async () => {
+    const published = await lesson(teacher.id, 480);
+    const draft = await lesson(teacher.id, 510);
+    await association(first.id, published, teacher.id, 480);
+    const link = offers + '/' + second.id + '/lessons/' + draft.id;
+    const before = (await get(lessons + '/' + draft.id).expect(200)).body;
+    const offeringVersions = await versions(first.id, second.id);
+    await put(
+      link,
+      {
+        lessonVersion: before.data.version,
+        initialSchedule: {
+          teacherId: teacher.id,
+          durationMinutes: 60,
+          meetings: [{ ...monday(510), meetingId: draft.meetingId }],
+        },
+      },
+      1
+    )
+      .expect(409)
+      .expect(response => expect(response.body.error.code).toBe('SCHEDULE_CONFLICT'));
+    expect(await versions(first.id, second.id)).toEqual(offeringVersions);
+    await get(lessons + '/' + draft.id).expect(200, before);
+    await get(offers + '/' + second.id + '/lessons').expect(200, {
+      data: [],
+      page: { next: null },
+    });
+  });
+
   it('EDGE CASES: rejects stale options at publication and explicit links at legacy enrollment', async () => {
     const target = await lesson(teacher.id, 480);
     const rival = await lesson(teacher.id, 540);

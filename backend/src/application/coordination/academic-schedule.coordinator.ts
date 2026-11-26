@@ -668,11 +668,12 @@ export class AcademicScheduleCoordinator {
     lessonId: string,
     action: Action,
     apply: () => Promise<T>,
-    verify = false
+    verify = false,
+    studentsList?: string[]
   ) {
     return this.d.unitOfWork.write(async () => {
       const target = id(lessonId);
-      await this.d.lessons.authorize(context, action, { id: target });
+      await this.d.lessons.authorize(context, action, { id: target, studentsList });
       if (this.associated(context, target).length) return mappingRequired();
       const result = await apply();
       if (verify)

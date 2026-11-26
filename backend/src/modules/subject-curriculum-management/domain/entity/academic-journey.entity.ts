@@ -55,7 +55,16 @@ export type AcademicAttempt = AcademicParticipation &
     originCurriculumId: string;
     offeringId: string;
     lessonId: string;
-    state: 'active' | 'ended';
+  }> &
+  Readonly<{ state: 'active' } | { state: 'ended'; endedOn: string }>;
+
+export type AcademicAttemptRecord = AcademicAttempt &
+  Readonly<{
+    closure?: Readonly<{
+      actorId: string;
+      recordedAt: string;
+      effectiveThrough: string;
+    }>;
   }>;
 
 export type AcademicParticipationAdjustment = Readonly<{

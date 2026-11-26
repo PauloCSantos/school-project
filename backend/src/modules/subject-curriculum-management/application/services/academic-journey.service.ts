@@ -13,6 +13,7 @@ import type { AcademicEnrollmentLessons } from '@/modules/schedule-lesson-manage
 import type { PeopleReferencesFacade } from '@/modules/user-management/application/public';
 import type {
   AcademicAttempt,
+  AcademicAttemptRecord,
   AcademicJourney,
   AcademicJourneyRecord,
   AcademicObligation,
@@ -50,7 +51,7 @@ type Effect = Awaited<ReturnType<AcademicReceiptCommand['apply']>>['result'];
 type Command = {
   operationId: string;
   path: string;
-  method?: 'POST' | 'PUT';
+  method?: AcademicReceiptCommand['address']['method'];
   body: AcademicReceiptCommand['payload'];
   key: unknown;
   match?: unknown;
@@ -148,6 +149,14 @@ function currentVersion(expected: number, current: number): void {
     academicConflict('VERSION_CONFLICT', 'Versão desatualizada. Consulte novamente.');
 }
 
+function projectAttempt({ closure: _closure, ...attempt }: AcademicAttemptRecord) {
+  return {
+    ...attempt,
+    localEvaluationIds: [...attempt.localEvaluationIds],
+    coveredEvaluationIds: [...attempt.coveredEvaluationIds],
+  };
+}
+
 export class AcademicJourneyService {
   private readonly clock: () => Date;
 
@@ -187,6 +196,9 @@ export class AcademicJourneyService {
         await d.operations.management(context);
         await this.visibleAttempt(context, attemptId);
       }
+    );
+    d.receipts.registerAuthorization('endAcademicParticipation', (context, [attemptId]) =>
+      this.manageAttempt(context, attemptId)
     );
   }
 
@@ -231,7 +243,7 @@ export class AcademicJourneyService {
     };
   }
 
-  private async readableAttempts(context: TokenData): Promise<AcademicAttempt[]> {
+  private async readableAttempts(context: TokenData): Promise<AcademicAttemptRecord[]> {
     await this.d.operations.identity(context);
     const rows = this.d.journeys.listAttempts(context.masterId);
     if (manager(context)) return rows;
@@ -240,15 +252,21 @@ export class AcademicJourneyService {
       return rows.filter(row => row.studentId === actor.profileId);
     }
     if (context.role === 'teacher') {
-      const actor = await this.d.people.ownParticipant(context);
-      const ownLessons = new Set(
-        (await this.d.lessons.listEnrollmentLessons(context))
-          .filter(row => row.teacherId === actor.profileId)
-          .map(row => row.id)
+      const lessons = await this.teacherLessons(context);
+      return rows.filter(
+        row => row.state === 'active' && lessons.get(row.lessonId)?.has(row.studentId)
       );
-      return rows.filter(row => ownLessons.has(row.lessonId));
     }
     return [];
+  }
+
+  private async teacherLessons(context: TokenData) {
+    const actor = await this.d.people.ownParticipant(context);
+    return new Map(
+      (await this.d.lessons.listEnrollmentLessons(context))
+        .filter(row => row.teacherId === actor.profileId)
+        .map(row => [row.id, new Set(row.studentIds)])
+    );
   }
 
   private async readableJourneys(context: TokenData): Promise<AcademicJourneyRecord[]> {
@@ -277,6 +295,11 @@ export class AcademicJourneyService {
       (await this.readableAttempts(context)).find(row => row.id === key) ??
       academicNotFound()
     );
+  }
+
+  private async manageAttempt(context: TokenData, attemptId: string): Promise<void> {
+    await this.d.operations.management(context);
+    await this.visibleAttempt(context, attemptId);
   }
 
   listJourneys(context: TokenData, query: Query) {
@@ -789,35 +812,78 @@ export class AcademicJourneyService {
 
   listAttempts(context: TokenData, query: Query) {
     return this.d.unitOfWork.read(async () => {
+      const available = await this.readableAttempts(context);
+      if (
+        (query.studentId !== undefined || query.state !== undefined) &&
+        !manager(context)
+      )
+        return forbidden();
       const journeyId = query.journeyId === undefined ? undefined : id(query.journeyId);
       const offeringId =
         query.offeringId === undefined ? undefined : id(query.offeringId);
+      const lessonId = query.lessonId === undefined ? undefined : id(query.lessonId);
+      const studentId = query.studentId === undefined ? undefined : id(query.studentId);
+      const state = query.state;
+      if (state !== undefined && state !== 'active' && state !== 'ended')
+        return academicBadRequest();
       if (journeyId) await this.visibleJourney(context, journeyId);
-      const available = await this.readableAttempts(context);
-      if (
-        offeringId &&
-        (!this.d.state.findOffering(context.masterId, offeringId) ||
-          (!manager(context) && !available.some(row => row.offeringId === offeringId)))
-      )
-        return academicNotFound();
+      if (studentId && !available.some(row => row.studentId === studentId))
+        await this.d.people.participant(context, studentId, RoleUsersEnum.STUDENT);
+      if (lessonId && !available.some(row => row.lessonId === lessonId)) {
+        const allowed =
+          context.role === 'teacher'
+            ? (await this.teacherLessons(context)).has(lessonId)
+            : manager(context) &&
+              (await this.d.lessons.listEnrollmentLessons(context)).some(
+                row => row.id === lessonId
+              );
+        if (!allowed) return academicNotFound();
+      }
+      if (offeringId) {
+        if (!this.d.state.findOffering(context.masterId, offeringId))
+          return academicNotFound();
+        if (!manager(context) && !available.some(row => row.offeringId === offeringId)) {
+          if (context.role !== 'teacher') return academicNotFound();
+          const lessonIds = lessonId
+            ? [lessonId]
+            : [...(await this.teacherLessons(context)).keys()];
+          if (
+            !lessonIds.some(id =>
+              this.associated(context, id).some(row => row.id === offeringId)
+            )
+          )
+            return academicNotFound();
+        }
+      }
       const rows = available
         .filter(
           row =>
             (!journeyId || row.journeyId === journeyId) &&
-            (!offeringId || row.offeringId === offeringId)
+            (!offeringId || row.offeringId === offeringId) &&
+            (!lessonId || row.lessonId === lessonId) &&
+            (!studentId || row.studentId === studentId) &&
+            (!state || row.state === state)
         )
         .sort((a, b) => a.id.localeCompare(b.id));
       return this.d.operations.page(
-        rows,
+        rows.map(projectAttempt),
         query,
-        this.scoped(context, 'attempts', [journeyId, offeringId]),
-        ['journeyId', 'offeringId']
+        this.scoped(context, 'attempts', [
+          journeyId,
+          offeringId,
+          lessonId,
+          studentId,
+          state,
+        ]),
+        ['journeyId', 'offeringId', 'lessonId', 'studentId', 'state']
       );
     });
   }
 
   getAttempt(context: TokenData, attemptId: string) {
-    return this.d.unitOfWork.read(() => this.visibleAttempt(context, attemptId));
+    return this.d.unitOfWork.read(async () =>
+      projectAttempt(await this.visibleAttempt(context, attemptId))
+    );
   }
 
   private dates(
@@ -1104,6 +1170,75 @@ export class AcademicJourneyService {
         return {
           resourceIds: [attempt, row.journeyId, row.offeringId, row.lessonId],
           result: updated,
+        };
+      }
+    );
+  }
+
+  endParticipation(context: TokenData, attemptId: string, key: unknown, match: unknown) {
+    const attempt = id(attemptId);
+    return this.publish(
+      context,
+      {
+        operationId: 'endAcademicParticipation',
+        path: attemptPath + '/' + attempt + '/participation',
+        method: 'DELETE',
+        key,
+        match,
+        body: null,
+        authorize: () => this.manageAttempt(context, attempt),
+      },
+      async () => {
+        const schoolId = context.masterId;
+        const row = await this.visibleAttempt(context, attempt);
+        checkVersion(match, row.version);
+        if (row.state !== 'active')
+          return academicConflict(
+            'ATTEMPT_ENDED',
+            'A tentativa encerrada permanece preservada.'
+          );
+        const journey = await this.visibleJourney(context, row.journeyId);
+        this.ongoing(journey);
+        const affected = this.openOfferings(context, row.lessonId);
+        const offering =
+          affected.find(offer => offer.id === row.offeringId) ?? academicNotFound();
+
+        const actorId = await this.d.operations.identity(context);
+        const recordedAt = this.clock().toISOString();
+        const endedOn = recordedAt.slice(0, 10);
+        const previousLimit = row.participationTo ?? offering.endsOn;
+        const ended = {
+          ...row,
+          version: row.version + 1,
+          state: 'ended',
+          endedOn,
+          closure: {
+            actorId,
+            recordedAt,
+            effectiveThrough: previousLimit < endedOn ? previousLimit : endedOn,
+          },
+        } satisfies AcademicAttemptRecord;
+        this.d.journeys.saveAttempt(schoolId, ended);
+        if (
+          !this.d.journeys
+            .listAttempts(schoolId)
+            .some(
+              other =>
+                other.state === 'active' &&
+                other.lessonId === row.lessonId &&
+                other.studentId === row.studentId
+            )
+        ) {
+          await this.d.lessons.withdraw(context, row.lessonId, row.studentId);
+        }
+        this.d.journeys.saveJourney(schoolId, {
+          ...journey,
+          version: journey.version + 1,
+        });
+        this.bumpOfferings(context, affected);
+        return {
+          resourceIds: [attempt, row.journeyId, row.offeringId, row.lessonId],
+          result: projectAttempt(ended),
         };
       }
     );

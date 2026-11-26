@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import request from 'supertest';
 import { MemoryAcademicJourneyRepository } from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/academic-journey.repository';
+import { MemoryAcademicStateRepository } from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/academic-state.repository';
 
 process.env.JWT_SECRET = 'academic-journey-test-secret';
 process.env.ENVIRONMENT = 'development';
@@ -31,6 +32,7 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
   let bearer: string;
   let shiftId: string;
   let today: string;
+  let time: string;
 
   const http = () => request(app.http.getNativeServer());
   const read = (path: string, access = bearer) =>
@@ -78,7 +80,7 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
     const id: string = response.body.masterId;
     return { id, access: await login(email, 'master', id) };
   };
-  const person = async (name: string, role: 'student' | 'teacher') => {
+  const person = async (name: string, role: 'student' | 'teacher' | 'administrator') => {
     const email = name + '@journey.example.test';
     const response = await publish(base + '/people/registrations', {
       mode: 'complete',
@@ -101,12 +103,13 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
           ? { paymentYear: 1200 }
           : {
               graduation: 'Matemática',
-              academicTitle: 'Mestrado',
+              ...(role === 'teacher' ? { academicTitle: 'Mestrado' } : {}),
               salary: { amount: 5000 },
             },
     }).expect(201);
     return {
       id: response.body.data.profileId as string,
+      membershipId: response.body.data.membershipId as string,
       access: await login(email, role, schoolId),
     };
   };
@@ -199,7 +202,8 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
 
   beforeEach(async () => {
     today = '2026-07-31';
-    app = createApplication({ clock: () => new Date(today + 'T12:00:00Z') });
+    time = '12:00:00';
+    app = createApplication({ clock: () => new Date(today + 'T' + time + 'Z') });
     const own = await school('master@journey.example.test', '12345678000111');
     schoolId = own.id;
     bearer = own.access;
@@ -535,6 +539,42 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       200,
       first.body
     );
+    const shared = await publish(attempts, {
+      ...firstInput,
+      journeyVersion: 3,
+      offeringId: own.id,
+      offeringVersion: (await read(offers + '/' + own.id).expect(200)).body.data.version,
+      lessonVersion: (await read(base + '/lessons/' + firstLesson).expect(200)).body.data
+        .version,
+    }).expect(201);
+    const withdraw = (attemptId: string) =>
+      http()
+        .delete(attempts + '/' + attemptId + '/participation')
+        .auth(bearer, { type: 'bearer' })
+        .set('Idempotency-Key', randomUUID())
+        .set('If-Match', etag(1));
+    await withdraw(first.body.data.id).expect(200);
+    await read(base + '/lessons/' + firstLesson, student.access).expect(200);
+    await read(attempts + '/' + first.body.data.id, teacher.access).expect(404);
+    await read(attempts, teacher.access)
+      .query({ lessonId: firstLesson, offeringId: external.id })
+      .expect(200, { data: [], page: { next: null } });
+    await read(attempts, teacher.access)
+      .query({ offeringId: external.id })
+      .expect(200, { data: [], page: { next: null } });
+    await read(attempts, teacher.access)
+      .query({ lessonId: firstLesson, offeringId: own.id })
+      .expect(200, { data: [shared.body.data], page: { next: null } });
+    await read(attempts)
+      .query({ lessonId: firstLesson, state: 'active' })
+      .expect(200, {
+        data: [shared.body.data],
+        page: { next: null },
+      });
+    await withdraw(shared.body.data.id).expect(200);
+    await read(attempts + '/' + shared.body.data.id, teacher.access).expect(404);
+    await read(base + '/lessons/' + firstLesson, student.access).expect(404);
+    await read(base + '/lessons/' + secondLesson, student.access).expect(200);
   });
 
   it('AC-R12-006-02/05 considers complete meeting intervals only after the current journey starts', async () => {
@@ -667,7 +707,7 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       coveredEvaluationIds: [prior],
     });
     expect(created.body.data).not.toHaveProperty('grade');
-    await publish(
+    const attendance = await publish(
       base + '/attendance-occurrences',
       {
         lessonId,
@@ -703,6 +743,94 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       coveredEvaluationIds: [prior],
     });
     await put(path, changes, 1).expect(409);
+    const key = randomUUID();
+    const end = (version: number, access = bearer, commandKey: string = key) =>
+      http()
+        .delete(path)
+        .auth(access, { type: 'bearer' })
+        .set('Idempotency-Key', commandKey)
+        .set('If-Match', etag(version));
+    const current = (
+      await read(base + '/lessons/' + lessonId, teacher.access).expect(200)
+    ).body.data;
+    expect(current.studentIds).toEqual([student.id]);
+    await end(1, teacher.access).expect(403);
+    await end(1).expect(409);
+    const foreign = await school('outside@journey.example.test', '12345678000122');
+    await end(2, foreign.access).expect(404);
+    const roster = {
+      lessonId,
+      offeringId: offering.id,
+      studentId: student.id,
+      state: 'active',
+    };
+    await read(attempts)
+      .query(roster)
+      .expect(200, { data: [updated.body.data], page: { next: null } });
+    await read(attempts, teacher.access).query(roster).expect(403);
+    const academicState = new MemoryAcademicStateRepository(app.database);
+    const previous = academicState.findOffering(schoolId, offering.id)!;
+    await app.unitOfWork.write(async () => {
+      academicState.saveOffering(schoolId, { ...previous, state: 'concluded' });
+    });
+    await end(2)
+      .expect(409)
+      .expect(response => expect(response.body.error.code).toBe('OFFERING_CONCLUDED'));
+    await read(attempts + '/' + created.body.data.id).expect(200, updated.body);
+    await app.unitOfWork.write(async () =>
+      academicState.saveOffering(schoolId, previous)
+    );
+    const administrator = await person('Teresa', 'administrator');
+    const ended = await end(2, administrator.access).expect(200).expect('ETag', '"3"');
+    expect(ended.body.data).toEqual({
+      ...updated.body.data,
+      version: 3,
+      state: 'ended',
+      endedOn: today,
+    });
+    const repository = new MemoryAcademicJourneyRepository(app.database);
+    const stored = repository.getAttempt(schoolId, created.body.data.id);
+    expect(stored).toMatchObject({
+      closure: {
+        actorId: expect.any(String),
+        recordedAt: today + 'T12:00:00.000Z',
+        effectiveThrough: '2026-06-30',
+      },
+    });
+    time = '12:00:01';
+    await end(2, administrator.access)
+      .expect(200, ended.body)
+      .expect('Operation-Receipt', ended.headers['operation-receipt']);
+    await end(3, bearer, randomUUID()).expect(409);
+    expect(repository.getAttempt(schoolId, created.body.data.id)).toEqual(stored);
+    await read(ended.headers['operation-receipt'], administrator.access)
+      .expect(200)
+      .expect(response => expect(response.body.data.result).toEqual(ended.body.data));
+    const membershipPath = base + '/memberships/' + administrator.membershipId;
+    const membership = (await read(membershipPath).expect(200)).body.data;
+    await http()
+      .patch(membershipPath)
+      .auth(bearer, { type: 'bearer' })
+      .set('Content-Type', 'application/merge-patch+json')
+      .set('If-Match', etag(membership.version))
+      .send({ state: 'inactive', reason: 'Encerramento do vínculo' })
+      .expect(200);
+    await end(2, administrator.access).expect(401);
+    await read(ended.headers['operation-receipt'], administrator.access).expect(401);
+    await read(attempts)
+      .query(roster)
+      .expect(200, { data: [], page: { next: null } });
+    await read(attempts, student.access)
+      .query({ lessonId })
+      .expect(200, { data: [ended.body.data], page: { next: null } });
+    expect(
+      (await read(base + '/lessons/' + lessonId, teacher.access).expect(200)).body.data
+        .studentIds
+    ).toEqual([]);
+    await read(base + '/attendance-occurrences/' + attendance.body.data.id).expect(
+      200,
+      attendance.body
+    );
     expect(
       (
         await read(base + '/schedules/' + schedule.body.data.id, student.access).expect(

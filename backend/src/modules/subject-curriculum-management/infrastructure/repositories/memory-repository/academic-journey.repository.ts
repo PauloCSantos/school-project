@@ -1,7 +1,7 @@
 import type { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import type { AcademicJourneyGateway } from '../../../application/gateway/academic-journey.gateway';
 import type {
-  AcademicAttempt,
+  AcademicAttemptRecord,
   AcademicJourneyAddition,
   AcademicJourneyRecord,
   AcademicParticipationAdjustment,
@@ -12,7 +12,7 @@ type SchoolJourneys = {
   journeys: Map<string, AcademicJourneyRecord>;
   placements: Map<string, AcademicPlacement[]>;
   additions: Map<string, AcademicJourneyAddition[]>;
-  attempts: Map<string, AcademicAttempt>;
+  attempts: Map<string, AcademicAttemptRecord>;
   participationAdjustments: Map<string, AcademicParticipationAdjustment[]>;
 };
 
@@ -73,17 +73,17 @@ export class MemoryAcademicJourneyRepository implements AcademicJourneyGateway {
     append(this.schoolForWrite(schoolId).placements, placement.journeyId, placement);
   }
 
-  getAttempt(schoolId: string, attemptId: string): AcademicAttempt | undefined {
+  getAttempt(schoolId: string, attemptId: string): AcademicAttemptRecord | undefined {
     return structuredClone(this.schools().get(schoolId)?.attempts.get(attemptId));
   }
 
-  listAttempts(schoolId: string): AcademicAttempt[] {
+  listAttempts(schoolId: string): AcademicAttemptRecord[] {
     return Array.from(this.schools().get(schoolId)?.attempts.values() ?? [], attempt =>
       structuredClone(attempt)
     );
   }
 
-  saveAttempt(schoolId: string, attempt: AcademicAttempt): void {
+  saveAttempt(schoolId: string, attempt: AcademicAttemptRecord): void {
     this.schoolForWrite(schoolId).attempts.set(attempt.id, structuredClone(attempt));
   }
 

@@ -45,4 +45,14 @@ export class StructureLessonEnrollment
       await this.lessons.update(context.masterId, lessonId, lesson);
     });
   }
+
+  withdraw(context: TokenData, lessonId: string, studentId: string): Promise<void> {
+    return this.unitOfWork.write(async () => {
+      const lesson = await this.lessons.find(context.masterId, lessonId);
+      if (!lesson) throw new Error('Validated lesson disappeared in the shared write');
+      if (!lesson.studentsList.includes(studentId)) return;
+      lesson.removeStudent(studentId);
+      await this.lessons.update(context.masterId, lessonId, lesson);
+    });
+  }
 }

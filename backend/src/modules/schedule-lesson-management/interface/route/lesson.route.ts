@@ -419,7 +419,8 @@ export default class LessonRoute {
         input.id,
         FunctionCalledEnum.ADD,
         apply,
-        true
+        true,
+        input.newStudentsList
       );
       return { statusCode: HttpStatus.OK, body: response };
     } catch (error) {
@@ -443,7 +444,9 @@ export default class LessonRoute {
         context,
         input.id,
         FunctionCalledEnum.REMOVE,
-        apply
+        apply,
+        false,
+        input.studentsListToRemove
       );
       return { statusCode: HttpStatus.OK, body: response };
     } catch (error) {
@@ -552,10 +555,11 @@ export default class LessonRoute {
     id: string,
     action: FunctionCalledEnum,
     apply: () => Promise<T>,
-    verify = false
+    verify = false,
+    studentsList?: string[]
   ) {
     return this.academic
-      ? this.academic.legacyMutation(context, id, action, apply, verify)
+      ? this.academic.legacyMutation(context, id, action, apply, verify, studentsList)
       : apply();
   }
 
