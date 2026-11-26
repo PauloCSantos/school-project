@@ -563,11 +563,8 @@ export class AcademicJourneyService {
     )
       return academicBadRequest();
     const targets = raw.journeys.map(item => {
-      const row =
-        recordWithFields(item, ['resourceId', 'id', 'version']) ?? academicBadRequest();
-      if (row.resourceId !== undefined && row.id !== undefined)
-        return academicBadRequest();
-      return { id: id(row.resourceId ?? row.id), version: version(row.version) };
+      const row = recordWithFields(item, ['resourceId', 'version']) ?? academicBadRequest();
+      return { id: id(row.resourceId), version: version(row.version) };
     });
     const members = raw.subjects.map(item => {
       const row =

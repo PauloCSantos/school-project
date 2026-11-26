@@ -300,13 +300,16 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
     )
       .expect(201)
       .expect('Operation-Receipt', /operation-receipts/);
+    for (const target of [{ id: first.id, version: 2 }, { ...targets[0], id: first.id }]) {
+      await publish(
+        additions,
+        { journeys: [target], subjects: [member(subjects[7], 6)], reason },
+        { version: newer.body.data.version, key: additionKey }
+      ).expect(400);
+    }
     await publish(
       additions,
-      {
-        journeys: [{ id: first.id, version: 2 }],
-        subjects: [member(subjects[7], 6)],
-        reason,
-      },
+      { journeys: targets, subjects: [member(subjects[7], 6)], reason },
       { version: newer.body.data.version, key: additionKey }
     ).expect(201, addition.body);
     const after = (await read(path + '/obligations').expect(200)).body.data;
