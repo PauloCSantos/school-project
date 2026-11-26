@@ -6,7 +6,7 @@ import {
   AcademicCommand,
   AcademicOperationReceipts,
 } from '../../core/services/academic-operation-receipts.service';
-import type { Offering, OfferingLesson, Structure } from '../academic-structure/academic.models';
+import type { Offering, OfferingLesson, Structure } from '../academic-structure';
 import { DisplayReference } from '../users';
 import { Meeting } from '../lessons';
 export type Schedule = {

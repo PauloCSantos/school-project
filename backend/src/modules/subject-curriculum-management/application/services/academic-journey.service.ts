@@ -7,7 +7,7 @@ import {
 import type { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
 import { ErrorKindEnum, RoleUsersEnum } from '@/modules/@shared/enums/enums';
 import type { TokenData } from '@/modules/@shared/type/sharedTypes';
-import type { AcademicCatalogService } from '@/modules/academic-view/application/academic-catalog.service';
+import type { AcademicCatalogService, CatalogOccupation } from '@/modules/academic-view/application/academic-catalog.service';
 import type { AcademicRoutineFacade } from '@/modules/evaluation-note-attendance-management/application/public';
 import type { AcademicEnrollmentLessons } from '@/modules/schedule-lesson-management/application/public';
 import type { PeopleReferencesFacade } from '@/modules/user-management/application/public';
@@ -703,14 +703,21 @@ export class AcademicJourneyService {
     }
     const occupations = lessons
       .filter(row => row.state === 'active')
-      .flatMap(lesson => {
+      .flatMap<CatalogOccupation>(lesson => {
+        const offerings = this.associated(context, lesson.id);
+        const legacyStudents = gradeStudents.get(lesson.id);
+        if (!offerings.length) {
+          return legacyStudents?.size
+            ? [{ lesson, dates: null, teacher: false, studentIds: [...legacyStudents] }]
+            : [];
+        }
         const related = attempts.filter(row => row.lessonId === lesson.id);
         // Participants migrated to a journey occupy only their actual attempt interval.
         // Unmapped participants from the roster and active legacy grades use the explicit offering dates.
         const unmapped = [
-          ...new Set([...lesson.studentIds, ...(gradeStudents.get(lesson.id) ?? [])]),
+          ...new Set([...lesson.studentIds, ...(legacyStudents ?? [])]),
         ].filter(studentId => !related.some(row => row.studentId === studentId));
-        return this.associated(context, lesson.id)
+        return offerings
           .filter(row => row.state === 'open')
           .flatMap(offering => [
             { lesson, dates: offering, teacher: true, studentIds: unmapped },

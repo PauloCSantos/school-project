@@ -30,6 +30,8 @@
       "
       (recoveryRequested)="pending()?.academic ? check() : resume()"
     />
+  } @else if (!open() && message()) {
+    <app-state-banner [message]="message()" [tone]="state() === 'success' ? 'success' : 'error'" />
   }
   @if (error()) {
     <app-state-banner

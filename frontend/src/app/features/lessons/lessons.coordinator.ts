@@ -14,8 +14,7 @@ import {
   type AcademicAttempt,
 } from '../../core/services/academic-participation-api.service';
 import { DraftCloseState, DraftValue } from '../../shared/ui/record-modal/draft-close.state';
-import { AcademicApi, Curriculum, Subject } from '../academic-structure';
-import type { Offering } from '../academic-structure/academic.models';
+import { AcademicApi, Curriculum, Offering, Subject } from '../academic-structure';
 import { PeopleApi, Profile, Membership, DisplayReference } from '../users';
 import {
   Lesson,
@@ -943,7 +942,8 @@ export class LessonsCoordinator {
   }
   private success(record: Lesson, modal: number): void {
     this.pending.set(null);
-    if (this.open() && modal === this.modalVersion) {
+    const visibleInModal = this.open() && modal === this.modalVersion;
+    if (visibleInModal) {
       this.record = record;
       this.fill(record);
       this.meetingForm.reset();
@@ -951,7 +951,9 @@ export class LessonsCoordinator {
       this.draft.captureBaseline(this.draftValue());
     }
     this.state.set('success');
-    this.message.set('Operação confirmada. Feche esta janela para continuar.');
+    this.message.set(
+      visibleInModal ? 'Operação confirmada. Feche esta janela para continuar.' : 'Operação confirmada.',
+    );
   }
   private reportUnconfirmedObservation(): void {
     this.canStopTracking.set(true);

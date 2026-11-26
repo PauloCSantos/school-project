@@ -12,6 +12,7 @@ import {
 import type { TokenData } from '@/modules/@shared/type/sharedTypes';
 import {
   academicInterval,
+  academicIntervalsOverlap,
   academicMeetingOptions,
   fitsAcademicShifts,
   hasAcademicOccupation,
@@ -51,7 +52,7 @@ type ScheduleResult = {
   durationMinutes: number;
   meetings: (AcademicInterval & { meetingId: string })[];
 };
-type Occupant = { role: 'teacher' | 'student'; id: string; dates: CivilDateRange };
+type Occupant = { role: 'teacher' | 'student'; id: string; dates: CivilDateRange | null };
 const optionsKeys = ['teacherId', 'durationMinutes', 'offeringIds', 'lessonId'];
 const operations = {
   replace: { id: 'replaceAcademicLessonSchedule', method: 'PUT', action: Action.UPDATE },
@@ -80,12 +81,16 @@ const clock = (minute: number) =>
   ':' +
   String(minute % 60).padStart(2, '0');
 
-function intervals(lesson: Lesson) {
-  return lesson.meetings.map(meeting => ({
-    meetingId: meeting.id,
-    ...(academicInterval(meeting.weekday, meeting.startTime, lesson.durationMinutes) ??
-      invalidInterval()),
-  }));
+function intervals(lesson: Lesson, requireValid = true) {
+  return lesson.meetings.flatMap(meeting => {
+    const interval = academicInterval(
+      meeting.weekday,
+      meeting.startTime,
+      lesson.durationMinutes
+    );
+    if (!interval) return requireValid ? invalidInterval() : [];
+    return [{ meetingId: meeting.id, ...interval }];
+  });
 }
 
 function schedule(lesson: Lesson): ScheduleResult {
@@ -160,6 +165,9 @@ export class AcademicScheduleCoordinator {
     attempts: readonly AcademicAttempt[],
     gradeStudents: ReadonlySet<string> | undefined
   ): Occupant[] {
+    if (!offerings.length) {
+      return [...(gradeStudents ?? [])].map(id => ({ role: 'student', id, dates: null }));
+    }
     const related = attempts.filter(row => row.lessonId === lesson.id);
     const unmapped = [
       ...new Set([...lesson.studentIds, ...(gradeStudents ?? [])]),
@@ -204,20 +212,25 @@ export class AcademicScheduleCoordinator {
       ).flatMap(person =>
         occupants.flatMap(target => {
           if (person.id !== target.id || person.role !== target.role) return [];
+          // An active legacy grade is recurrent and carries no civil dates.
+          // When only one occupation is dated, compare within that window.
+          const targetDates = target.dates ?? person.dates;
+          const personDates = person.dates ?? target.dates;
+          if (!targetDates || !personDates) return [];
           const startsOn =
-            target.dates.startsOn > person.dates.startsOn
-              ? target.dates.startsOn
-              : person.dates.startsOn;
+            targetDates.startsOn > personDates.startsOn
+              ? targetDates.startsOn
+              : personDates.startsOn;
           const endsOn =
-            target.dates.endsOn < person.dates.endsOn
-              ? target.dates.endsOn
-              : person.dates.endsOn;
+            targetDates.endsOn < personDates.endsOn ? targetDates.endsOn : personDates.endsOn;
           if (startsOn > endsOn) return [];
-          return intervals(peer).map(({ weekday, startMinute, endMinute }) => ({
-            lessonId: peer.id,
-            interval: { weekday, startMinute, endMinute },
-            dates: { startsOn, endsOn },
-          }));
+          return intervals(peer, person.dates !== null).map(
+            ({ weekday, startMinute, endMinute }) => ({
+              lessonId: peer.id,
+              interval: { weekday, startMinute, endMinute },
+              dates: { startsOn, endsOn },
+            })
+          );
         })
       );
     });
@@ -305,10 +318,13 @@ export class AcademicScheduleCoordinator {
     if (
       slots.some(
         slot =>
-          hasAcademicOccupation(slot, offerings, occupied) ||
           (offerings.length
-            ? hasAcademicOccupation(slot, offerings, gradeOccupations)
-            : gradeOccupations.some(peer => weeklyIntervalsOverlap(slot, peer.interval)))
+            ? hasAcademicOccupation(slot, offerings, occupied) ||
+              hasAcademicOccupation(slot, offerings, gradeOccupations)
+            : occupied.some(peer =>
+                academicIntervalsOverlap(slot, peer.dates, peer.interval, peer.dates)
+              ) ||
+              gradeOccupations.some(peer => weeklyIntervalsOverlap(slot, peer.interval)))
       )
     )
       scheduleConflict();

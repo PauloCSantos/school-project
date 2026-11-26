@@ -583,7 +583,33 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     await confirm(f, { ...row, version: 2 }, checking);
     expect(model.pending()).toBeNull();
     expect(model.lessons()[0].studentIds).toContain(studentA.id);
+    expect(f.nativeElement.querySelector('#lesson-editor')).toBeNull();
+    expect(f.nativeElement.querySelector('app-state-banner [data-tone="success"]').textContent)
+      .toContain('Operação confirmada.');
     http.expectNone(target);
+  });
+
+  it('shows a definitive withdrawal refusal on the page when the editor closes during submission', async () => {
+    const f = await load();
+    await begin(f, 'relations');
+    await selectRealization(f);
+    const model = f.componentInstance.model;
+    const preparing = model.prepareWithdrawal(studentA.id);
+    http.expectOne((r) => r.url === attemptsUrl).flush({
+      data: [attempt],
+      page: { next: null },
+    });
+    await preparing;
+    const writing = model.confirmWithdrawal();
+    const deletion = http.expectOne(attemptsUrl + '/' + attempt.id + '/participation');
+    model.close();
+    deletion.flush(error('VERSION_CONFLICT'), { status: 409, statusText: 'Conflict' });
+    await writing;
+    await stable(f);
+    expect(f.nativeElement.querySelector('#lesson-editor')).toBeNull();
+    expect(f.nativeElement.querySelector('app-state-banner [role="alert"]').textContent)
+      .toContain('Os dados mudaram.');
+    expect(model.pending()).toBeNull();
   });
   it('AC-R12-002-02 keeps an uncertain linked lesson edit pending until the original receipt confirms it', async () => {
     const f = await load();

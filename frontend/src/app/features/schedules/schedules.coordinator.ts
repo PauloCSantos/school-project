@@ -16,7 +16,7 @@ import {
 } from '../../core/services/academic-participation-api.service';
 import { DraftCloseState, DraftValue } from '../../shared/ui/record-modal/draft-close.state';
 import { AcademicApi, Curriculum, Subject } from '../academic-structure';
-import type { Offering, ReadyCurriculum, Structure } from '../academic-structure/academic.models';
+import type { Offering, ReadyCurriculum, Structure } from '../academic-structure';
 import { LessonsApi, Lesson } from '../lessons';
 import { PeopleApi, DisplayReference, Profile, Membership } from '../users';
 import {

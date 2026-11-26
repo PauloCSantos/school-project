@@ -686,7 +686,7 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
     expect((await catalog().expect(200)).body.data).not.toContainEqual(candidate);
   });
 
-  it('AC-R12-007-01/05 excludes a clash recorded only in an active legacy grade', async () => {
+  it.each([false, true])('AC-R12-007-01/05 rejects legacy grade clashes (linked: %s)', async associated => {
     const [student, firstTeacher, secondTeacher] = await Promise.all([
       person('Helena', 'student'),
       person('Lino', 'teacher'),
@@ -701,7 +701,6 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       member(algebra, 1),
       member(physics, 2),
     ]);
-    const legacyOffer = await offer(legacy, 1, 2026);
     const candidateOffer = await offer(destination, 1, 2026);
     const occupied = (
       await publish(base + '/lessons', {
@@ -713,30 +712,33 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
         meetings: [{ weekday: 'monday', startTime: '08:00' }],
       }).expect(201)
     ).body.data;
-    await publish(base + '/schedules', {
+    const grade = await publish(base + '/schedules', {
       studentId: student.id,
       curriculumId: legacy,
       lessonIds: [occupied.id],
     }).expect(201);
-    await put(
-      offers + '/' + legacyOffer.id + '/lessons/' + occupied.id,
-      {
-        lessonVersion: occupied.version,
-        initialSchedule: {
-          teacherId: firstTeacher.id,
-          durationMinutes: 60,
-          meetings: [
-            {
-              weekday: 'monday',
-              startMinute: 480,
-              endMinute: 540,
-              meetingId: occupied.meetings[0].id,
-            },
-          ],
+    if (associated) {
+      const legacyOffer = await offer(legacy, 1, 2026);
+      await put(
+        offers + '/' + legacyOffer.id + '/lessons/' + occupied.id,
+        {
+          lessonVersion: occupied.version,
+          initialSchedule: {
+            teacherId: firstTeacher.id,
+            durationMinutes: 60,
+            meetings: [
+              {
+                weekday: 'monday',
+                startMinute: 480,
+                endMinute: 540,
+                meetingId: occupied.meetings[0].id,
+              },
+            ],
+          },
         },
-      },
-      1
-    ).expect(200);
+        1
+      ).expect(200);
+    }
     expect(
       (await read(base + '/lessons/' + occupied.id).expect(200)).body.data.studentIds
     ).toEqual([]);
@@ -801,10 +803,69 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       },
       { access: student.access }
     ).expect(201);
+    const optionsPath = base + '/academic/meeting-options';
+    const filters = {
+      teacherId: secondTeacher.id,
+      durationMinutes: '60',
+      offeringIds: candidateOffer.id,
+      lessonId: candidate,
+      'page[size]': '100',
+    };
+    let cursor: string | null = null;
+    let adjacentAvailable = false;
+    do {
+      const response: request.Response = await read(optionsPath)
+        .query({ ...filters, ...(cursor ? { 'page[after]': cursor } : {}) })
+        .expect(200);
+      const slots = response.body.data;
+      expect(slots).not.toContainEqual(
+        expect.objectContaining({ weekday: 'monday', startMinute: 480 })
+      );
+      adjacentAvailable = slots.some(
+        (slot: { weekday: string; startMinute: number }) =>
+          slot.weekday === 'monday' && slot.startMinute === 540
+      );
+      cursor = response.body.page.next;
+    } while (cursor && !adjacentAvailable);
+    expect(adjacentAvailable).toBe(true);
+
     const before = await read(schedulePath).expect(200);
     const rejected = await moveMeeting(480, before.body.data.version, 409);
     expect(rejected.body.error.code).toBe('SCHEDULE_CONFLICT');
     await read(schedulePath).expect(200, before.body);
+
+    if (!associated) {
+      await http()
+        .patch(base + '/lessons/' + occupied.id)
+        .auth(bearer, { type: 'bearer' })
+        .set('Content-Type', 'application/merge-patch+json')
+        .set('Idempotency-Key', randomUUID())
+        .set('If-Match', etag(occupied.version))
+        .send({ durationMinutes: 61 })
+        .expect(409)
+        .expect(response => expect(response.body.error.code).toBe('SCHEDULE_CONFLICT'));
+
+      const oldMeeting = { id: randomUUID(), weekday: 'monday', startTime: '23:30' } as const;
+      await app.database.write(async () => {
+        const legacyLesson = (await app.lessonRepository.find(schoolId, occupied.id))!;
+        legacyLesson.addMeeting(oldMeeting);
+        await app.lessonRepository.update(schoolId, occupied.id, legacyLesson);
+      });
+      await read(optionsPath)
+        .query(filters)
+        .expect(200)
+        .expect(response => {
+          expect(response.body.data).toContainEqual(
+            expect.objectContaining({ weekday: 'monday', startMinute: 540 })
+          );
+          expect(response.body.data).not.toContainEqual(
+            expect.objectContaining({ weekday: 'monday', startMinute: 480 })
+          );
+        });
+      const legacyLesson = await app.lessonRepository.find(schoolId, occupied.id);
+      expect(legacyLesson?.meetings).toContainEqual(oldMeeting);
+    }
+    await read(base + '/schedules/' + grade.body.data.id).expect(200, grade.body);
   });
 
   it('AC-R12-006-05 keeps partial participation explicit and leaves existing R1 schedules without inferred journeys', async () => {

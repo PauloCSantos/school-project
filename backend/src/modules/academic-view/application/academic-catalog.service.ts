@@ -5,9 +5,9 @@ import type {
 } from '@/modules/subject-curriculum-management/application/public';
 
 type Dates = { startsOn: string; endsOn: string };
-type Occupation = {
+export type CatalogOccupation = {
   lesson: OfferingLessonReference;
-  dates: Dates;
+  dates: Dates | null;
   teacher: boolean;
   studentIds: readonly string[];
 };
@@ -49,7 +49,7 @@ export class AcademicCatalogService {
     dates: Dates,
     studentId: string,
     shifts: readonly AcademicShift[],
-    occupations: readonly Occupation[]
+    occupations: readonly CatalogOccupation[]
   ): boolean {
     return (
       lesson.state === 'active' &&
@@ -59,7 +59,7 @@ export class AcademicCatalogService {
           row.lesson.id !== lesson.id &&
           ((row.teacher && row.lesson.teacherId === lesson.teacherId) ||
             row.studentIds.includes(studentId)) &&
-          this.conflicts(lesson, dates, row.lesson, row.dates)
+          this.conflicts(lesson, dates, row.lesson, row.dates ?? dates)
       )
     );
   }
