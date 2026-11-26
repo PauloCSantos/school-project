@@ -763,6 +763,7 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       { access: student.access }
     ).expect(409);
     await publish(attempts, partial, { access: student.access }).expect(403);
+    await publish(attempts, partial, { access: teacher.access }).expect(403);
     for (const coveredEvaluationIds of [[randomUUID()], [local], []]) {
       await publish(attempts, { ...partial, coveredEvaluationIds }).expect(422);
     }
@@ -801,6 +802,7 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
     };
     const path = attempts + '/' + created.body.data.id + '/participation';
     await put(path, changes, 1, student.access).expect(403);
+    await put(path, changes, 1, teacher.access).expect(403);
     await put(path, { ...changes, participationFrom: '2026-03-10' }, 1)
       .expect(409)
       .expect(response =>
@@ -816,6 +818,11 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       coveredEvaluationIds: [prior],
     });
     await put(path, changes, 1).expect(409);
+    const grade = await publish(
+      base + '/grades',
+      { evaluationId: local, studentId: student.id, score: 4 },
+      { access: teacher.access }
+    ).expect(201);
     const key = randomUUID();
     const end = (version: number, access = bearer, commandKey: string = key) =>
       http()
@@ -904,6 +911,7 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       200,
       attendance.body
     );
+    await read(base + '/grades/' + grade.body.data.id).expect(200, grade.body);
     expect(
       (
         await read(base + '/schedules/' + schedule.body.data.id, student.access).expect(

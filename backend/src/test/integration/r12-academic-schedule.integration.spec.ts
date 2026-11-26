@@ -492,7 +492,32 @@ describe('R1.2 meeting options and coordinated schedules through application HTT
       curriculumId: first.curriculumId,
       lessonIds: [target.id, oldPeer.id],
     }).expect(201);
+    const candidate = await lesson(otherTeacher.id, 600);
+    const gradePath = base + '/schedules/' + grade.body.data.id;
+    const eligiblePath = gradePath + '/eligible-lessons';
+    await get(eligiblePath, student.access)
+      .expect(200)
+      .expect(result =>
+        expect(result.body.data).toContainEqual(expect.objectContaining({ id: candidate.id }))
+      );
+
     await association(first.id, target, teacher.id, 480);
+    for (const access of [student.access, admin]) {
+      await get(eligiblePath, access).expect(200, {
+        data: [],
+        page: { next: null },
+        period: { year: 2026, semester: 1 },
+      });
+      await put(
+        gradePath + '/lessons/' + candidate.id,
+        {},
+        grade.body.data.version,
+        randomUUID(),
+        access
+      )
+        .expect(422)
+        .expect(result => expect(result.body.error.code).toBe('ACADEMIC_MAPPING_REQUIRED'));
+    }
     const filters = query(teacher.id, [second.id], target.id);
     const slots = (await get(options).query(filters).expect(200)).body.data;
     expect(slots).not.toContainEqual(monday(540));

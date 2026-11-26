@@ -183,8 +183,12 @@ export class CanonicalScheduleService {
     );
     return c;
   }
+  private hasMappedLesson(t: TokenData, ids: readonly string[]): boolean {
+    return ids.some(id => this.isAcademic(t, id));
+  }
+
   private verifyUnmapped(t: TokenData, ids: readonly string[]) {
-    if (ids.some(id => this.isAcademic(t, id)))
+    if (this.hasMappedLesson(t, ids))
       throw new ScheduleError(
         ErrorKindEnum.VALIDATION,
         'ACADEMIC_MAPPING_REQUIRED',
@@ -341,7 +345,9 @@ export class CanonicalScheduleService {
       const e = await this.find(t, id);
       await this.curriculum(t, e);
       const period = this.period();
-      const all = await this.lessons.findAll(t.masterId, Number.MAX_SAFE_INTEGER, 0);
+      const all = this.hasMappedLesson(t, e.lessonsList)
+        ? []
+        : await this.lessons.findAll(t.masterId, Number.MAX_SAFE_INTEGER, 0);
       const retained = all.filter(lesson => e.lessonsList.includes(lesson.id.value));
       const eligible: Lesson[] = [];
       for (const l of all)
