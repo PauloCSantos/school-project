@@ -285,7 +285,7 @@
                 <button type="button" (click)="model.prepareWithdrawal(id)">
                   Encerrar participação <span class="sr-only">de {{ name(id) }}</span>
                 </button>
-              } @else if (manager() && !model.offerings().length) {
+              } @else if (model.legacyParticipation()) {
                 <button (click)="student(id, false)">
                   Remover aluno <span class="sr-only">{{ name(id) }} · {{ id }}</span>
                 </button>
@@ -311,7 +311,7 @@
             </div>
           </section>
         }
-        @if (manager() && !model.offerings().length) {
+        @if (model.legacyParticipation()) {
           <label class="field"
             >Adicionar aluno<select [formControl]="studentControl">
               <option value="">Selecione um aluno</option>
@@ -344,19 +344,21 @@
             <li>Nenhum encontro associado.</li>
           }
         </ul>
-        <div class="grid">
-          <label class="field"
-            >Dia da semana<select [formControl]="meetingForm.controls.weekday">
-              <option value="">Selecione um dia</option>
-              @for (day of days; track day.id) {
-                <option [value]="day.id">{{ day.name }}</option>
-              }
-            </select></label
-          ><label class="field"
-            >Horário inicial<input type="time" [formControl]="meetingForm.controls.startTime"
-          /></label>
-        </div>
-        <button (click)="addDraftMeeting()">Adicionar encontro</button>
+        @if (!manager() || !model.offerings().length) {
+          <div class="grid">
+            <label class="field"
+              >Dia da semana<select [formControl]="meetingForm.controls.weekday">
+                <option value="">Selecione um dia</option>
+                @for (day of days; track day.id) {
+                  <option [value]="day.id">{{ day.name }}</option>
+                }
+              </select></label
+            ><label class="field"
+              >Horário inicial<input type="time" [formControl]="meetingForm.controls.startTime"
+            /></label>
+          </div>
+          <button (click)="addDraftMeeting()">Adicionar encontro</button>
+        }
         @if (manager() && model.offerings().length) {
           <div class="actions">
             <button type="button" (click)="model.loadSlots()">

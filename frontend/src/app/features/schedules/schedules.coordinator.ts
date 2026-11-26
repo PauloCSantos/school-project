@@ -9,6 +9,11 @@ import {
   AcademicCommand,
   AcademicOperationReceipts,
 } from '../../core/services/academic-operation-receipts.service';
+import {
+  AcademicParticipationApi,
+  type AcademicAttempt,
+  type Participation,
+} from '../../core/services/academic-participation-api.service';
 import { DraftCloseState, DraftValue } from '../../shared/ui/record-modal/draft-close.state';
 import { AcademicApi, Curriculum, Subject } from '../academic-structure';
 import type { Offering, ReadyCurriculum, Structure } from '../academic-structure/academic.models';
@@ -21,11 +26,9 @@ import {
   EligibleLesson,
   EligiblePage,
   AcademicJourney,
-  AcademicAttempt,
   AcademicPlacement,
   JourneyObligation,
   JourneyOfferingLesson,
-  Participation,
   ParticipationEvaluation,
 } from './schedules-api.service';
 import {
@@ -49,15 +52,23 @@ type Pending = {
 };
 const blank = (): ScheduleWrite => ({ studentId: '', curriculumId: '', lessonIds: [] });
 type JourneyEditor = 'ingresso' | 'enquadramento' | 'inclusao' | 'matricula' | 'participacao';
+type AcademicResult = { id: string; version: number } & Record<string, unknown>;
+type ExpectedAcademicResult = {
+  fields: Record<string, string | number>;
+  version: number;
+  responseVersion?: number;
+};
 type AcademicPending = {
   command: AcademicCommand;
   operationId: string;
   journeyId?: string;
-  resourceId?: string;
+  expected: ExpectedAcademicResult;
+  restoreDraft?: () => void;
 };
 @Injectable()
 export class SchedulesCoordinator {
   readonly api = inject(SchedulesApi);
+  private readonly participation = inject(AcademicParticipationApi);
   private readonly academic = inject(AcademicApi);
   private readonly receipts = inject(AcademicOperationReceipts);
   private readonly lessonsApi = inject(LessonsApi);
@@ -105,7 +116,9 @@ export class SchedulesCoordinator {
   readonly academicBusy = signal(false);
   readonly academicMessage = signal('');
   readonly academicPending = signal<AcademicPending | null>(null);
+  readonly recoveredDraft = signal<{ journeyId?: string; restore: () => void } | null>(null);
   readonly academicReview = signal(false);
+  readonly academicSucceeded = signal(false);
   readonly academicEditor = signal<JourneyEditor | null>(null);
   readonly readyCurricula = signal<ReadyCurriculum[]>([]);
   readonly currentCandidate = signal<JourneyOfferingLesson | null>(null);
@@ -119,6 +132,7 @@ export class SchedulesCoordinator {
   readonly participationForm = participationForm();
   readonly participationReason = academicReason();
   private readonly academicDraft = new DraftCloseState();
+  private academicBaseline: DraftValue;
   private academicEpoch = 0;
   readonly locked = computed(
     () =>
@@ -198,6 +212,7 @@ export class SchedulesCoordinator {
     this.academicBusy.set(false);
     this.academicMessage.set('');
     this.academicPending.set(null);
+    this.recoveredDraft.set(null);
     this.closeAcademicEditor();
     this.journeys.set([]);
     this.readyCurricula.set([]);
@@ -259,7 +274,7 @@ export class SchedulesCoordinator {
         forkJoin({
           journey: this.api.journey(id),
           obligations: this.api.obligations(id),
-          attempts: this.api.attempts({ journeyId: id }),
+          attempts: this.participation.attempts({ journeyId: id }),
           placements: this.manager() ? this.api.adjustments(id) : of([] as AcademicPlacement[]),
         }),
       );
@@ -307,10 +322,18 @@ export class SchedulesCoordinator {
   }
 
   async openJourneyEditor(mode: JourneyEditor, target?: JourneyOfferingLesson | AcademicAttempt) {
-    if (!this.manager() || this.academicBusy() || this.academicPending() || this.open()) return;
+    if (
+      !this.manager() ||
+      this.academicBusy() ||
+      this.academicPending() ||
+      this.academicEditor() ||
+      this.open()
+    )
+      return;
     const journey = this.journey();
     if (mode !== 'ingresso' && journey?.status !== 'ongoing') return;
     this.academicMessage.set('');
+    this.recoveredDraft.set(null);
     this.academicEditor.set(mode);
     const epoch = ++this.academicEpoch,
       generation = this.generation;
@@ -340,7 +363,7 @@ export class SchedulesCoordinator {
       } else if (mode === 'participacao' && target && 'state' in target) {
         const data = await firstValueFrom(
           forkJoin({
-            attempt: this.api.attempt(target.id),
+            attempt: this.participation.attempt(target.id),
             offering: this.api.offering(target.offeringId),
             evaluations: this.api.lessonEvaluations(target.lessonId),
           }),
@@ -356,7 +379,8 @@ export class SchedulesCoordinator {
       } else if (mode === 'ingresso') {
         this.journeyForm.reset();
       }
-      this.academicDraft.captureBaseline(this.academicDraftValue());
+      this.academicBaseline = this.academicDraftValue();
+      this.academicDraft.captureBaseline(this.academicBaseline);
     } catch (error) {
       if (this.academicCurrent(generation, epoch)) {
         this.closeAcademicEditor();
@@ -394,13 +418,14 @@ export class SchedulesCoordinator {
     if (!this.student()) return;
     await this.sendAcademic(
       'createAcademicAttempt',
-      this.api.createAttempt({
+      this.participation.createAttempt({
         journeyId: journey.id,
         journeyVersion: journey.version,
         offeringId: candidate.offeringId,
         lessonId: candidate.lessonId,
         lessonVersion: candidate.lessonVersion,
       }),
+      this.attemptResult(journey, candidate),
       journey.id,
     );
   }
@@ -413,6 +438,7 @@ export class SchedulesCoordinator {
       !this.manager() ||
       this.academicBusy() ||
       this.academicPending() ||
+      this.academicSucceeded() ||
       this.academicReview()
     )
       return;
@@ -420,9 +446,11 @@ export class SchedulesCoordinator {
       this.journeyForm.markAllAsTouched();
       if (this.journeyForm.invalid)
         return this.academicMessage.set('Preencha aluno, currículo e data de ingresso.');
+      const draft = this.journeyForm.getRawValue();
       await this.sendAcademic(
         'createAcademicJourney',
-        this.api.createJourney(this.journeyForm.getRawValue()),
+        this.api.createJourney(draft),
+        { fields: { ...draft, status: 'ongoing' }, version: 1 },
       );
       return;
     }
@@ -432,13 +460,11 @@ export class SchedulesCoordinator {
       const value = this.placementForm.getRawValue();
       if (this.placementForm.invalid || value.baseOrdinal === null)
         return this.academicMessage.set('Preencha a data-base, o ordinal e o motivo.');
+      const draft = { ...value, baseOrdinal: value.baseOrdinal, reason: value.reason.trim() };
       await this.sendAcademic(
         'adjustAcademicPlacement',
-        this.api.adjust(journey, {
-          ...value,
-          baseOrdinal: value.baseOrdinal,
-          reason: value.reason.trim(),
-        }),
+        this.api.adjust(journey, draft),
+        { fields: { ...draft, journeyId: journey.id }, version: 1, responseVersion: journey.version + 1 },
         journey.id,
       );
     } else if (mode === 'inclusao') {
@@ -466,6 +492,7 @@ export class SchedulesCoordinator {
           subjects: [{ subjectId: value.subjectId, ordinal: value.ordinal }],
           reason: value.reason.trim(),
         }),
+        { fields: { id: structure.id, curriculumId: structure.curriculumId }, version: structure.version + 1 },
         journey.id,
       );
     } else {
@@ -501,12 +528,22 @@ export class SchedulesCoordinator {
           return this.academicMessage.set('Informe o motivo da alteração.');
         await this.sendAcademic(
           'updateAcademicParticipation',
-          this.api.updateParticipation(attempt, {
+          this.participation.updateParticipation(attempt, {
             ...value,
             reason: this.participationReason.value.trim(),
           }),
+          {
+            fields: {
+              id: attempt.id,
+              journeyId: attempt.journeyId,
+              offeringId: attempt.offeringId,
+              lessonId: attempt.lessonId,
+              studentId: attempt.studentId,
+              state: 'active',
+            },
+            version: attempt.version + 1,
+          },
           journey.id,
-          attempt.id,
         );
       }
     }
@@ -523,7 +560,7 @@ export class SchedulesCoordinator {
       return this.academicMessage.set('A opção deixou de estar disponível neste percurso.');
     await this.sendAcademic(
       'createAcademicAttempt',
-      this.api.createAttempt({
+      this.participation.createAttempt({
         ...participation,
         journeyId: journey.id,
         journeyVersion: journey.version,
@@ -533,20 +570,45 @@ export class SchedulesCoordinator {
         lessonVersion: candidate.lessonVersion,
         obligationId: obligation.id,
       }),
+      this.attemptResult(journey, candidate, obligation.id),
       journey.id,
     );
+  }
+
+  private attemptResult(
+    journey: AcademicJourney,
+    candidate: JourneyOfferingLesson,
+    obligationId?: string,
+  ): ExpectedAcademicResult {
+    return {
+      fields: {
+        journeyId: journey.id,
+        studentId: journey.studentId,
+        offeringId: candidate.offeringId,
+        lessonId: candidate.lessonId,
+        state: 'active',
+        ...(obligationId ? { obligationId } : {}),
+      },
+      version: 1,
+    };
   }
 
   private async sendAcademic(
     operationId: string,
     prepared: {
       command: AcademicCommand;
-      response: Observable<HttpResponse<{ data: { id: string; version: number } }>>;
+      response: Observable<HttpResponse<{ data: AcademicResult; meta: { version: number } }>>;
     },
+    expected: ExpectedAcademicResult,
     journeyId?: string,
-    resourceId?: string,
   ) {
-    const p = { command: prepared.command, operationId, journeyId, resourceId };
+    const p = {
+      command: prepared.command,
+      operationId,
+      journeyId,
+      expected,
+      restoreDraft: this.captureAcademicEditor(),
+    };
     const generation = this.generation;
     this.academicPending.set(p);
     this.academicBusy.set(true);
@@ -555,14 +617,33 @@ export class SchedulesCoordinator {
     try {
       const response = await firstValueFrom(prepared.response);
       received = true;
-      if (generation === this.generation) await this.confirmAcademicWrite(p, response.body?.data);
+      if (generation !== this.generation) return;
+      const version = expected.responseVersion ?? expected.version;
+      const etag = response.headers.get('ETag');
+      if (
+        response.status !== (prepared.command.method === 'POST' ? 201 : 200) ||
+        response.body?.meta?.version !== version ||
+        (etag !== null && etag !== '"' + version + '"')
+      )
+        throw new Error('Resposta sem confirmação válida.');
+      await this.confirmAcademicWrite(p, response.body.data);
     } catch (error) {
       if (generation !== this.generation) return;
       const status = received ? 0 : this.status(error);
-      if (!status || status >= 500) {
+      const operationPending = error instanceof ApiError && error.envelope.body.code === 'OPERATION_PENDING';
+      if (!status || status >= 500 || operationPending) {
         this.academicMessage.set('Resultado desconhecido. Consulte o recibo para confirmar.');
       } else {
         this.academicPending.set(null);
+        if (!this.academicEditor() && p.restoreDraft && status !== 401 && status !== 403) {
+          this.recoveredDraft.set({
+            journeyId: p.journeyId,
+            restore: () => {
+              p.restoreDraft!();
+              this.academicReview.set(status === 404 || status === 409);
+            },
+          });
+        }
         if (
           this.student() &&
           p.operationId === 'createAcademicAttempt' &&
@@ -591,7 +672,7 @@ export class SchedulesCoordinator {
     this.academicBusy.set(true);
     try {
       const receipt = await firstValueFrom(
-        this.receipts.lookup<{ id: string; version: number }>(p.command),
+        this.receipts.lookup<AcademicResult>(p.command),
       );
       if (generation !== this.generation) return;
       if (receipt.operationId !== p.operationId) throw new Error('Recibo incompatível.');
@@ -605,19 +686,19 @@ export class SchedulesCoordinator {
     }
   }
 
-  private async confirmAcademicWrite(p: AcademicPending, result?: { id: string; version: number }) {
+  private async confirmAcademicWrite(p: AcademicPending, result?: AcademicResult) {
     if (
-      !result?.id ||
-      !Number.isInteger(result.version) ||
-      result.version < 1 ||
-      (p.resourceId && result.id !== p.resourceId)
+      typeof result?.id !== 'string' ||
+      !result.id ||
+      result.version !== p.expected.version ||
+      Object.entries(p.expected.fields).some(([field, value]) => result[field] !== value)
     )
       throw new Error('Resposta sem confirmação válida.');
     const generation = this.generation;
     const id = p.journeyId ?? result.id;
     this.academicPending.set(null);
     this.academicBusy.set(false);
-    this.closeAcademicEditor();
+    this.academicSucceeded.set(this.academicEditor() !== null);
     await this.loadJourneys();
     if (generation !== this.generation) return;
     await this.selectJourney(id);
@@ -673,7 +754,7 @@ export class SchedulesCoordinator {
             forkJoin({
               offering: this.api.offering(offeringId),
               evaluations: this.api.lessonEvaluations(lessonId),
-              attempt: attempt ? this.api.attempt(attempt.id) : of(null),
+              attempt: attempt ? this.participation.attempt(attempt.id) : of(null),
               lesson: candidate ? this.lessonsApi.get(lessonId) : of(null),
             }),
           );
@@ -700,7 +781,64 @@ export class SchedulesCoordinator {
   }
 
   academicDraftChanged() {
-    return this.academicDraft.hasChanges(this.academicDraftValue());
+    return !this.academicSucceeded() && this.academicDraft.hasChanges(this.academicDraftValue());
+  }
+
+  private captureAcademicEditor() {
+    const mode = this.academicEditor();
+    if (!mode) return;
+    const baseline = this.academicBaseline;
+    const candidate = this.currentCandidate(),
+      offering = this.currentOffering();
+    const attempt = this.currentAttempt(),
+      structure = this.currentStructure();
+    const evaluations = this.participationEvaluations();
+    const journey = this.journeyForm.getRawValue(),
+      placement = this.placementForm.getRawValue();
+    const additions = this.additionsForm.getRawValue(),
+      participation = this.participationForm.getRawValue();
+    const reason = this.participationReason.value;
+    return () => {
+      this.currentCandidate.set(candidate);
+      this.currentOffering.set(offering);
+      this.currentAttempt.set(attempt);
+      this.currentStructure.set(structure);
+      this.participationEvaluations.set(evaluations);
+      this.journeyForm.setValue(journey);
+      this.placementForm.setValue(placement);
+      this.additionsForm.setValue(additions);
+      this.participationForm.setValue(participation);
+      this.participationReason.setValue(reason);
+      this.academicBaseline = baseline;
+      this.academicDraft.captureBaseline(baseline);
+      this.academicEditor.set(mode);
+    };
+  }
+
+  async resumeAcademicDraft() {
+    const draft = this.recoveredDraft();
+    if (
+      !draft ||
+      !this.manager() ||
+      this.open() ||
+      this.academicEditor() ||
+      this.academicPending() ||
+      this.academicBusy()
+    )
+      return;
+    const generation = this.generation;
+    const message = this.academicMessage();
+    if (draft.journeyId && this.journey()?.id !== draft.journeyId) {
+      await this.selectJourney(draft.journeyId);
+      if (generation !== this.generation || this.recoveredDraft() !== draft) return;
+      if (this.journey()?.id !== draft.journeyId) {
+        this.academicMessage.set('Consulte o percurso original para retomar o rascunho.');
+        return;
+      }
+      this.academicMessage.set(message);
+    }
+    this.recoveredDraft.set(null);
+    draft.restore();
   }
 
   private academicDraftValue(): DraftValue {
@@ -720,11 +858,16 @@ export class SchedulesCoordinator {
   }
 
   closeAcademicEditor() {
-    this.academicEpoch++;
-    if (!this.academicPending()) this.academicBusy.set(false);
+    // A confirmed write can still be refreshing the list behind the editor.
+    if (!this.academicSucceeded()) {
+      this.academicEpoch++;
+      if (!this.academicPending()) this.academicBusy.set(false);
+    }
+    this.academicSucceeded.set(false);
     this.academicEditor.set(null);
     this.academicReview.set(false);
     this.academicDraft.clear();
+    this.academicBaseline = undefined;
     this.currentCandidate.set(null);
     this.currentOffering.set(null);
     this.currentAttempt.set(null);

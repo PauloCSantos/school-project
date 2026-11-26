@@ -100,6 +100,11 @@ function schedule(lesson: Lesson): ScheduleResult {
   };
 }
 
+type LegacyGradeOccupancy = {
+  grades: readonly { state: string; lessonsList: readonly string[] }[];
+  studentsByLesson: ReadonlyMap<string, ReadonlySet<string>>;
+};
+
 type Dependencies = {
   unitOfWork: UnitOfWork;
   lessons: AcademicSchedulingLessons;
@@ -110,9 +115,7 @@ type Dependencies = {
     'offering' | 'shift' | 'offeringIds' | 'advanceOfferings'
   >;
   listAttempts(school: string): AcademicAttempt[];
-  listLegacyGrades(
-    school: string
-  ): Promise<readonly { student: string; lessonsList: string[]; state: string }[]>;
+  legacyGradeOccupancy(school: string): Promise<LegacyGradeOccupancy>;
   people: Pick<PeopleReferencesFacade, 'participant'>;
   queries: Pick<AcademicStructureOperations, 'identity' | 'management' | 'page'>;
   receipts: AcademicOperationReceipts;
@@ -154,12 +157,13 @@ export class AcademicScheduleCoordinator {
   private occupants(
     lesson: Lesson,
     offerings: readonly AcademicOffering[],
-    attempts: readonly AcademicAttempt[]
+    attempts: readonly AcademicAttempt[],
+    gradeStudents: ReadonlySet<string> | undefined
   ): Occupant[] {
     const related = attempts.filter(row => row.lessonId === lesson.id);
-    const unmapped = lesson.studentIds.filter(
-      studentId => !related.some(row => row.studentId === studentId)
-    );
+    const unmapped = [
+      ...new Set([...lesson.studentIds, ...(gradeStudents ?? [])]),
+    ].filter(studentId => !related.some(row => row.studentId === studentId));
     return offerings.flatMap(dates => [
       { role: 'teacher', id: lesson.teacherId, dates } as const,
       ...unmapped.map(studentId => ({ role: 'student', id: studentId, dates }) as const),
@@ -181,43 +185,54 @@ export class AcademicScheduleCoordinator {
     lesson: Lesson,
     offerings: readonly AcademicOffering[],
     attempts: AcademicAttempt[],
-    peers: Lesson[]
+    peers: Lesson[],
+    gradeStudents: LegacyGradeOccupancy['studentsByLesson']
   ): DatedOccupation[] {
-    const occupants = this.occupants(lesson, offerings, attempts);
+    const occupants = this.occupants(
+      lesson,
+      offerings,
+      attempts,
+      gradeStudents.get(lesson.id)
+    );
     return peers.flatMap(peer => {
       if (peer.id === lesson.id || peer.state !== 'active') return [];
-      return this.occupants(peer, this.associated(context, peer.id), attempts).flatMap(
-        person =>
-          occupants.flatMap(target => {
-            if (person.id !== target.id || person.role !== target.role) return [];
-            const startsOn =
-              target.dates.startsOn > person.dates.startsOn
-                ? target.dates.startsOn
-                : person.dates.startsOn;
-            const endsOn =
-              target.dates.endsOn < person.dates.endsOn
-                ? target.dates.endsOn
-                : person.dates.endsOn;
-            if (startsOn > endsOn) return [];
-            return intervals(peer).map(({ weekday, startMinute, endMinute }) => ({
-              lessonId: peer.id,
-              interval: { weekday, startMinute, endMinute },
-              dates: { startsOn, endsOn },
-            }));
-          })
+      return this.occupants(
+        peer,
+        this.associated(context, peer.id),
+        attempts,
+        gradeStudents.get(peer.id)
+      ).flatMap(person =>
+        occupants.flatMap(target => {
+          if (person.id !== target.id || person.role !== target.role) return [];
+          const startsOn =
+            target.dates.startsOn > person.dates.startsOn
+              ? target.dates.startsOn
+              : person.dates.startsOn;
+          const endsOn =
+            target.dates.endsOn < person.dates.endsOn
+              ? target.dates.endsOn
+              : person.dates.endsOn;
+          if (startsOn > endsOn) return [];
+          return intervals(peer).map(({ weekday, startMinute, endMinute }) => ({
+            lessonId: peer.id,
+            interval: { weekday, startMinute, endMinute },
+            dates: { startsOn, endsOn },
+          }));
+        })
       );
     });
   }
 
-  private async gradeOccupations(
+  private gradeOccupations(
     context: TokenData,
     lesson: Lesson,
     offerings: readonly AcademicOffering[],
-    peers: readonly Lesson[]
-  ): Promise<DatedOccupation[]> {
+    peers: readonly Lesson[],
+    legacyGrades: LegacyGradeOccupancy['grades']
+  ): DatedOccupation[] {
     const indexed = new Map(peers.map(peer => [peer.id, peer]));
     const peerIds = new Set<string>();
-    for (const grade of await this.d.listLegacyGrades(context.masterId)) {
+    for (const grade of legacyGrades) {
       if (grade.state !== 'active' || !grade.lessonsList.includes(lesson.id)) continue;
       for (const peer of grade.lessonsList) {
         if (peer !== lesson.id) peerIds.add(peer);
@@ -271,18 +286,21 @@ export class AcademicScheduleCoordinator {
     )
       scheduleConflict();
     const peers = await this.d.enrollment.listEnrollmentLessons(context);
+    const { grades, studentsByLesson } = await this.d.legacyGradeOccupancy(context.masterId);
     const occupied = this.occupations(
       context,
       lesson,
       offerings,
       this.d.listAttempts(context.masterId),
-      peers
+      peers,
+      studentsByLesson
     );
-    const gradeOccupations = await this.gradeOccupations(
+    const gradeOccupations = this.gradeOccupations(
       context,
       lesson,
       offerings,
-      peers
+      peers,
+      grades
     );
     if (
       slots.some(
@@ -342,12 +360,14 @@ export class AcademicScheduleCoordinator {
         meetings: existing?.meetings ?? [],
       };
       const peers = await this.d.enrollment.listEnrollmentLessons(context);
+      const { grades, studentsByLesson } = await this.d.legacyGradeOccupancy(context.masterId);
       const occupied = this.occupations(
         context,
         lesson,
         offerings,
         this.d.listAttempts(context.masterId),
-        peers
+        peers,
+        studentsByLesson
       );
       const slots = academicMeetingOptions(
         duration,
@@ -355,7 +375,7 @@ export class AcademicScheduleCoordinator {
         offerings,
         [
           ...occupied,
-          ...(await this.gradeOccupations(context, lesson, offerings, peers)),
+          ...this.gradeOccupations(context, lesson, offerings, peers, grades),
         ],
         lessonId
       );

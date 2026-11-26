@@ -1,7 +1,7 @@
 import { AcademicOfferingScheduleFacade } from '@/modules/subject-curriculum-management/application/public';
 import { AcademicScheduleCoordinator } from '@/application/coordination/academic-schedule.coordinator';
 import { AcademicScheduleRoute } from '@/modules/schedule-lesson-management/interface/route/academic-schedule.route';
-import { AcademicCatalogService } from '@/modules/academic-view/application/academic-catalog.service';
+import { AcademicCatalogService, legacyGradeStudents } from '@/modules/academic-view/application/academic-catalog.service';
 import {
   academicInterval,
   academicIntervalsOverlap,
@@ -323,6 +323,10 @@ export function createApplication(options: { clock?: () => Date } = {}) {
   );
   const journeyRepository = new MemoryAcademicJourneyRepository(database);
   const enrollment = new StructureLessonEnrollment(lessonRepository, unitOfWork);
+  const legacyGradeOccupancy = async (school: string) => {
+    const grades = await scheduleRepository.findAll(school, Number.MAX_SAFE_INTEGER, 0);
+    return { grades, studentsByLesson: legacyGradeStudents(grades) };
+  };
   const academicSchedule = new AcademicScheduleCoordinator({
     unitOfWork,
     lessons: lessonService,
@@ -330,8 +334,7 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     enrollment,
     structure: new AcademicOfferingScheduleFacade(academicState),
     listAttempts: school => journeyRepository.listAttempts(school),
-    listLegacyGrades: school =>
-      scheduleRepository.findAll(school, Number.MAX_SAFE_INTEGER, 0),
+    legacyGradeOccupancy,
     people: peopleReferences,
     queries: operations,
     receipts: academicOperationReceipts,
@@ -429,6 +432,7 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     receipts: academicOperationReceipts,
     people: peopleReferences,
     lessons: enrollment,
+    listLegacyGradeStudents: async school => (await legacyGradeOccupancy(school)).studentsByLesson,
     routine: academicRoutine,
     catalog,
     clock: options.clock,

@@ -9,10 +9,13 @@ import {
   AcademicCommand,
   AcademicOperationReceipts,
 } from '../../core/services/academic-operation-receipts.service';
+import {
+  AcademicParticipationApi,
+  type AcademicAttempt,
+} from '../../core/services/academic-participation-api.service';
 import { DraftCloseState, DraftValue } from '../../shared/ui/record-modal/draft-close.state';
 import { AcademicApi, Curriculum, Subject } from '../academic-structure';
 import type { Offering } from '../academic-structure/academic.models';
-import { AcademicAttempt, SchedulesApi } from '../schedules/schedules-api.service';
 import { PeopleApi, Profile, Membership, DisplayReference } from '../users';
 import {
   Lesson,
@@ -37,7 +40,11 @@ type Pending = {
   meeting?: MeetingWrite;
   acknowledged?: boolean;
   resultId?: string;
-  academic?: { command: AcademicCommand; operationId: string; id: string; version: number };
+  academic?: {
+    command: AcademicCommand;
+    operationId: string;
+    resource: AcademicAttempt | AcademicLessonSchedule;
+  };
 };
 
 /** Owns contextual writes, stale-response guards and explicit recovery. */
@@ -45,7 +52,7 @@ type Pending = {
 export class LessonsCoordinator {
   readonly api = inject(LessonsApi);
   private readonly academic = inject(AcademicApi);
-  private readonly schedules = inject(SchedulesApi);
+  private readonly participation = inject(AcademicParticipationApi);
   private readonly receipts = inject(AcademicOperationReceipts);
   private readonly peopleApi = inject(PeopleApi);
   readonly auth = inject(AuthService);
@@ -70,6 +77,10 @@ export class LessonsCoordinator {
   readonly canStopTracking = signal(false);
   readonly pending = signal<Pending | null>(null);
   readonly offerings = signal<Offering[]>([]);
+  private readonly offeringsLoaded = signal(false);
+  readonly legacyParticipation = computed(
+    () => this.manager() && this.offeringsLoaded() && this.offerings().length === 0,
+  );
   readonly curricula = signal<Curriculum[]>([]);
   readonly selectedOffering = signal('');
   readonly roster = signal<AcademicAttempt[]>([]);
@@ -144,6 +155,7 @@ export class LessonsCoordinator {
     });
   }
   private clearAcademicSelection() {
+    this.offeringsLoaded.set(false);
     this.offerings.set([]);
     this.curricula.set([]);
     this.selectedOffering.set('');
@@ -181,6 +193,7 @@ export class LessonsCoordinator {
     if (!lesson || !this.writer() || this.loadingRoster() || this.locked()) return;
     const generation = this.generation,
       modal = this.modalVersion;
+    this.offeringsLoaded.set(false);
     this.loadingRoster.set(true);
     try {
       const { offerings, curricula } = await firstValueFrom(
@@ -203,6 +216,12 @@ export class LessonsCoordinator {
           memberships[index].some((row) => row.lessonId === lesson.id),
         ),
       );
+      if (!this.offerings().some((offering) => offering.id === this.selectedOffering())) {
+        this.selectedOffering.set('');
+        this.roster.set([]);
+        this.withdrawal.set(null);
+      }
+      this.offeringsLoaded.set(true);
       this.message.set(
         this.offerings().length ? '' : 'A aula ainda não está vinculada a uma realização.',
       );
@@ -215,7 +234,7 @@ export class LessonsCoordinator {
   }
 
   async selectOffering(id: string) {
-    if (!this.record || this.loadingRoster() || this.locked()) return;
+    if (!this.record || !this.offeringsLoaded() || this.loadingRoster() || this.locked()) return;
     if (id && !this.offerings().some((offering) => offering.id === id)) return;
     this.selectedOffering.set(id);
     this.roster.set([]);
@@ -229,7 +248,7 @@ export class LessonsCoordinator {
     this.loadingRoster.set(true);
     try {
       const rows = await firstValueFrom(
-        this.schedules.attempts({
+        this.participation.attempts({
           lessonId: this.record.id,
           offeringId: id,
         }),
@@ -261,7 +280,7 @@ export class LessonsCoordinator {
     this.withdrawal.set(null);
     try {
       const rows = await firstValueFrom(
-        this.schedules.attempts({ lessonId, offeringId, studentId, state: 'active' }),
+        this.participation.attempts({ lessonId, offeringId, studentId, state: 'active' }),
       );
       if (!this.currentModal(generation, modal)) return;
       const [attempt] = rows;
@@ -287,6 +306,7 @@ export class LessonsCoordinator {
   canWithdraw() {
     return (
       this.manager() &&
+      this.offeringsLoaded() &&
       !!this.selectedOffering() &&
       this.offerings().every((row) => row.state === 'open')
     );
@@ -302,7 +322,7 @@ export class LessonsCoordinator {
       attempt.offeringId !== this.selectedOffering()
     )
       return;
-    const prepared = this.schedules.endParticipation(attempt);
+    const prepared = this.participation.endParticipation(attempt);
     await this.academicWrite('endParticipation', 'endAcademicParticipation', attempt, prepared);
   }
 
@@ -408,7 +428,9 @@ export class LessonsCoordinator {
     resource: AcademicAttempt | AcademicLessonSchedule,
     prepared: {
       command: AcademicCommand;
-      response: Observable<HttpResponse<{ data: AcademicAttempt | AcademicLessonSchedule }>>;
+      response: Observable<
+        HttpResponse<{ data: AcademicAttempt | AcademicLessonSchedule; meta: { version: number } }>
+      >;
     },
   ) {
     const generation = this.generation,
@@ -421,8 +443,7 @@ export class LessonsCoordinator {
       academic: {
         command: prepared.command,
         operationId,
-        id: resource.id,
-        version: resource.version,
+        resource,
       },
     };
     this.pending.set(p);
@@ -433,11 +454,21 @@ export class LessonsCoordinator {
       const response = await firstValueFrom(prepared.response);
       received = true;
       if (generation !== this.generation) return;
-      await this.confirmAcademic(p, response.body?.data, generation, modal);
+      const version = resource.version + 1;
+      const etag = response.headers.get('ETag');
+      if (
+        response.status !== 200 ||
+        response.body?.meta?.version !== version ||
+        (etag !== null && etag !== '"' + version + '"')
+      )
+        throw new Error('Resposta sem confirmação válida.');
+      await this.confirmAcademic(p, response.body.data, generation, modal);
     } catch (error) {
       if (generation !== this.generation || this.rejectAuthority(error, !received)) return;
       const status = received ? 0 : this.status(error);
-      if (!status || status >= 500) {
+      const operationPending =
+        error instanceof ApiError && error.envelope.body.code === 'OPERATION_PENDING';
+      if (!status || status >= 500 || operationPending) {
         this.state.set('unknown');
         this.message.set('Resultado desconhecido. Consulte o recibo para confirmar.');
       } else {
@@ -459,11 +490,20 @@ export class LessonsCoordinator {
     generation: number,
     modal: number,
   ) {
+    const target = p.academic?.resource;
     if (
+      !target ||
       !result ||
-      result.id !== p.academic?.id ||
-      result.version <= p.academic.version ||
-      (p.mode === 'endParticipation' && (!('state' in result) || result.state !== 'ended'))
+      result.id !== target.id ||
+      result.version !== target.version + 1 ||
+      result.lessonId !== target.lessonId ||
+      ('state' in target &&
+        (!('state' in result) ||
+          result.state !== 'ended' ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(result.endedOn) ||
+          result.journeyId !== target.journeyId ||
+          result.offeringId !== target.offeringId ||
+          result.studentId !== target.studentId))
     )
       throw new Error('Resposta sem confirmação válida.');
     const lesson = await firstValueFrom(this.api.get(p.record!.id));
@@ -750,8 +790,8 @@ export class LessonsCoordinator {
   }
   async student(id: string, add: boolean) {
     if (
-      !this.manager() ||
-      this.offerings().length > 0 ||
+      !this.legacyParticipation() ||
+      this.loadingRoster() ||
       this.locked() ||
       !this.record ||
       !id ||
@@ -854,10 +894,12 @@ export class LessonsCoordinator {
       if (generation !== this.generation) return;
       if (this.rejectAuthority(e, confirmed)) return;
       const status = confirmed ? 0 : this.status(e);
-      if (status === 409) {
+      const operationPending =
+        e instanceof ApiError && e.envelope.body.code === 'OPERATION_PENDING';
+      if (status === 409 && !operationPending) {
         this.state.set('conflict');
         this.message.set('Conflito. Consulte a situação vigente antes de revisar o rascunho.');
-      } else if (!status || status >= 500 || (status >= 200 && status < 300)) {
+      } else if (operationPending || !status || status >= 500 || (status >= 200 && status < 300)) {
         this.state.set('unknown');
         this.message.set('Resultado desconhecido. Consulte a situação vigente antes de repetir.');
       } else if (status === 404) {

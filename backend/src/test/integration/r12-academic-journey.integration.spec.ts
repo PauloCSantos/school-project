@@ -686,6 +686,127 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
     expect((await catalog().expect(200)).body.data).not.toContainEqual(candidate);
   });
 
+  it('AC-R12-007-01/05 excludes a clash recorded only in an active legacy grade', async () => {
+    const [student, firstTeacher, secondTeacher] = await Promise.all([
+      person('Helena', 'student'),
+      person('Lino', 'teacher'),
+      person('Marta', 'teacher'),
+    ]);
+    const [physics, algebra] = await Promise.all([subject('Física'), subject('Álgebra')]);
+    const legacy = await curriculum('Grade histórica', [
+      member(physics, 1),
+      member(algebra, 2),
+    ]);
+    const destination = await curriculum('Percurso atual', [
+      member(algebra, 1),
+      member(physics, 2),
+    ]);
+    const legacyOffer = await offer(legacy, 1, 2026);
+    const candidateOffer = await offer(destination, 1, 2026);
+    const occupied = (
+      await publish(base + '/lessons', {
+        name: 'Física já na grade',
+        subjectId: physics,
+        teacherId: firstTeacher.id,
+        durationMinutes: 60,
+        semester: 1,
+        meetings: [{ weekday: 'monday', startTime: '08:00' }],
+      }).expect(201)
+    ).body.data;
+    await publish(base + '/schedules', {
+      studentId: student.id,
+      curriculumId: legacy,
+      lessonIds: [occupied.id],
+    }).expect(201);
+    await put(
+      offers + '/' + legacyOffer.id + '/lessons/' + occupied.id,
+      {
+        lessonVersion: occupied.version,
+        initialSchedule: {
+          teacherId: firstTeacher.id,
+          durationMinutes: 60,
+          meetings: [
+            {
+              weekday: 'monday',
+              startMinute: 480,
+              endMinute: 540,
+              meetingId: occupied.meetings[0].id,
+            },
+          ],
+        },
+      },
+      1
+    ).expect(200);
+    expect(
+      (await read(base + '/lessons/' + occupied.id).expect(200)).body.data.studentIds
+    ).toEqual([]);
+    const candidate = await lesson(candidateOffer.id, algebra, secondTeacher.id, 1);
+    const journey = await createJourney(student.id, destination, '2026-01-01');
+    await read(journeys + '/' + journey.id + '/eligible-lessons', student.access)
+      .query({ year: '2026', calendarPeriod: '1' })
+      .expect(200)
+      .expect(response =>
+        expect(response.body.data).not.toContainEqual(
+          expect.objectContaining({ lessonId: candidate, offeringId: candidateOffer.id })
+        )
+      );
+    const version = (await read(base + '/lessons/' + candidate).expect(200)).body.data
+      .version;
+    await publish(
+      attempts,
+      {
+        journeyId: journey.id,
+        journeyVersion: journey.version,
+        offeringId: candidateOffer.id,
+        lessonId: candidate,
+        lessonVersion: version,
+      },
+      { access: student.access }
+    )
+      .expect(409)
+      .expect(response => expect(response.body.error.code).toBe('ATTEMPT_NOT_ELIGIBLE'));
+    await read(attempts, student.access)
+      .query({ journeyId: journey.id })
+      .expect(200, { data: [], page: { next: null } });
+
+    const schedulePath = base + '/lessons/' + candidate + '/academic-schedule';
+    const moveMeeting = async (
+      startMinute: number,
+      lessonVersion: number,
+      status: number
+    ) => {
+      const { body } = await read(offers + '/' + candidateOffer.id).expect(200);
+      return put(
+        schedulePath,
+        {
+          teacherId: secondTeacher.id,
+          durationMinutes: 60,
+          meetings: [{ weekday: 'monday', startMinute, endMinute: startMinute + 60 }],
+          offeringVersions: [
+            { resourceId: candidateOffer.id, version: body.data.version },
+          ],
+        },
+        lessonVersion
+      ).expect(status);
+    };
+    const moved = await moveMeeting(540, version, 200);
+    await publish(
+      attempts,
+      {
+        journeyId: journey.id,
+        journeyVersion: journey.version,
+        offeringId: candidateOffer.id,
+        lessonId: candidate,
+        lessonVersion: moved.body.data.version,
+      },
+      { access: student.access }
+    ).expect(201);
+    const before = await read(schedulePath).expect(200);
+    const rejected = await moveMeeting(480, before.body.data.version, 409);
+    expect(rejected.body.error.code).toBe('SCHEDULE_CONFLICT');
+    await read(schedulePath).expect(200, before.body);
+  });
+
   it('AC-R12-006-05 keeps partial participation explicit and leaves existing R1 schedules without inferred journeys', async () => {
     const [student, teacher] = await Promise.all([
       person('Elisa', 'student'),

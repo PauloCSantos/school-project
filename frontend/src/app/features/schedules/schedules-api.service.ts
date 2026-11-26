@@ -67,39 +67,13 @@ export type JourneyAddition = {
   subjects: { subjectId: string; ordinal: number }[];
   reason: string;
 };
-export type Participation = {
-  participationFrom: string;
-  participationTo?: string;
-  localEvaluationIds: string[];
-  coveredEvaluationIds: string[];
-};
-export type AttemptSelection = {
-  journeyId: string;
-  journeyVersion: number;
-  offeringId: string;
-  lessonId: string;
-  lessonVersion: number;
-};
-export type AttemptWrite = AttemptSelection &
-  Participation & {
-    offeringVersion: number;
-    obligationId: string;
-  };
-export type AcademicAttempt = Participation & {
+export type ParticipationEvaluation = {
   id: string;
-  version: number;
-  studentId: string;
-  journeyId: string;
-  offeringId: string;
   lessonId: string;
-  obligationId: string;
-  destinationCurriculumId: string;
-  originCurriculumId: string;
-} & ({ state: 'active' } | { state: 'ended'; endedOn: string });
-export type AttemptFilters = Partial<
-  Pick<AcademicAttempt, 'journeyId' | 'offeringId' | 'lessonId' | 'studentId' | 'state'>
->;
-export type ParticipationEvaluation = { id: string; lessonId: string; type: string; state: string };
+  type: string;
+  maxScore: number;
+  state: string;
+};
 
 @Injectable({ providedIn: 'root' })
 export class SchedulesApi {
@@ -185,14 +159,6 @@ export class SchedulesApi {
   lessonEvaluations(lessonId: string) {
     return this.list<ParticipationEvaluation>('evaluations', { lessonId });
   }
-  attempts(filters: AttemptFilters) {
-    return this.list<AcademicAttempt>('academic/attempts', filters);
-  }
-  attempt(id: string) {
-    return this.http.get<Envelope<AcademicAttempt>>(
-      this.api + 'academic/attempts/' + encodeURIComponent(id),
-    );
-  }
   createJourney(body: JourneyWrite) {
     return this.prepare<AcademicJourney>('POST', 'academic/journeys', body);
   }
@@ -210,25 +176,6 @@ export class SchedulesApi {
       'curricula/' + encodeURIComponent(structure.curriculumId) + '/journey-additions',
       body,
       structure.version,
-    );
-  }
-  createAttempt(body: AttemptSelection | AttemptWrite) {
-    return this.prepare<AcademicAttempt>('POST', 'academic/attempts', body);
-  }
-  updateParticipation(attempt: AcademicAttempt, body: Participation & { reason: string }) {
-    return this.prepare<AcademicAttempt>(
-      'PUT',
-      this.participationPath(attempt.id),
-      body,
-      attempt.version,
-    );
-  }
-  endParticipation(attempt: AcademicAttempt) {
-    return this.prepare<AcademicAttempt>(
-      'DELETE',
-      this.participationPath(attempt.id),
-      undefined,
-      attempt.version,
     );
   }
   private list<T>(path: string, filters: Record<string, string | number> = {}) {
@@ -252,9 +199,6 @@ export class SchedulesApi {
   }
   private journeyPath(id: string) {
     return 'academic/journeys/' + encodeURIComponent(id);
-  }
-  private participationPath(id: string) {
-    return 'academic/attempts/' + encodeURIComponent(id) + '/participation';
   }
   private headers(version: number) {
     return { headers: { 'If-Match': '"' + version + '"' } };

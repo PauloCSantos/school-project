@@ -169,6 +169,15 @@
         } @else if (model.academicMessage() && !model.academicEditor()) {
           <p role="status">{{ model.academicMessage() }}</p>
         }
+        @if (manager() && model.recoveredDraft() && !model.academicEditor()) {
+          <button
+            type="button"
+            (click)="model.resumeAcademicDraft()"
+            [disabled]="model.academicBusy()"
+          >
+            Retomar rascunho
+          </button>
+        }
         @if (model.academicLoaded()) {
           <label class="field"
             >Percurso
@@ -337,20 +346,28 @@
     [draftChanged]="model.academicDraftChanged()"
     [title]="academicTitle(mode)"
     [state]="
-      model.academicBusy()
-        ? 'loading'
-        : model.academicPending()
-          ? 'unknown'
-          : model.academicReview()
-            ? 'conflict'
-            : 'ready'
+      model.academicSucceeded()
+        ? 'ready'
+        : model.academicBusy()
+          ? 'loading'
+          : model.academicPending()
+            ? 'unknown'
+            : model.academicReview()
+              ? 'conflict'
+              : 'ready'
     "
-    [message]="model.academicMessage()"
+    [message]="model.academicSucceeded() ? 'Operação confirmada.' : model.academicMessage()"
+    [tone]="model.academicSucceeded() ? 'success' : undefined"
     (closeRequested)="model.closeAcademicEditor()"
   >
     <form (submit)="$event.preventDefault(); model.submitAcademicEditor()" novalidate>
       <fieldset
-        [disabled]="model.academicBusy() || !!model.academicPending() || model.academicReview()"
+        [disabled]="
+          model.academicSucceeded() ||
+          model.academicBusy() ||
+          !!model.academicPending() ||
+          model.academicReview()
+        "
       >
         @switch (mode) {
           @case ('ingresso') {
@@ -457,7 +474,9 @@
                   >Avaliações locais
                   <select formControlName="localEvaluationIds" multiple>
                     @for (row of model.participationEvaluations(); track row.id) {
-                      <option [value]="row.id">{{ row.type }}</option>
+                      <option [value]="row.id">
+                        {{ row.type }} · máximo {{ row.maxScore }} · {{ row.id }}
+                      </option>
                     }
                   </select>
                 </label>
@@ -465,7 +484,9 @@
                   >Avaliações cobertas antes do ingresso
                   <select formControlName="coveredEvaluationIds" multiple>
                     @for (row of model.participationEvaluations(); track row.id) {
-                      <option [value]="row.id">{{ row.type }}</option>
+                      <option [value]="row.id">
+                        {{ row.type }} · máximo {{ row.maxScore }} · {{ row.id }}
+                      </option>
                     }
                   </select>
                 </label>
@@ -483,28 +504,30 @@
           }
         }
       </fieldset>
-      <div class="actions">
-        <button type="button" (click)="academicEditor.requestClose()">Cancelar</button>
-        @if (model.academicPending()) {
-          <button
-            type="button"
-            (click)="model.checkAcademicReceipt()"
-            [disabled]="model.academicBusy()"
-          >
-            Consultar recibo
-          </button>
-        } @else if (model.academicReview()) {
-          <button
-            type="button"
-            (click)="model.refreshAcademicEditor()"
-            [disabled]="model.academicBusy()"
-          >
-            Consultar dados vigentes
-          </button>
-        } @else {
-          <button class="primary" type="submit" [disabled]="model.academicBusy()">Salvar</button>
-        }
-      </div>
+      @if (!model.academicSucceeded()) {
+        <div class="actions">
+          <button type="button" (click)="academicEditor.requestClose()">Cancelar</button>
+          @if (model.academicPending()) {
+            <button
+              type="button"
+              (click)="model.checkAcademicReceipt()"
+              [disabled]="model.academicBusy()"
+            >
+              Consultar recibo
+            </button>
+          } @else if (model.academicReview()) {
+            <button
+              type="button"
+              (click)="model.refreshAcademicEditor()"
+              [disabled]="model.academicBusy()"
+            >
+              Consultar dados vigentes
+            </button>
+          } @else {
+            <button class="primary" type="submit" [disabled]="model.academicBusy()">Salvar</button>
+          }
+        </div>
+      }
     </form>
   </app-record-modal>
 }

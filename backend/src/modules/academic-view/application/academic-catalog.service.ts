@@ -19,6 +19,25 @@ type Conflicts = (
 ) => boolean;
 type WithinShift = (lesson: OfferingLessonReference, shift: AcademicShift) => boolean;
 
+export type LegacyGrade = Readonly<{
+  student: string;
+  lessonsList: readonly string[];
+  state: string;
+}>;
+
+export function legacyGradeStudents(grades: readonly LegacyGrade[]) {
+  const studentsByLesson = new Map<string, Set<string>>();
+  for (const grade of grades) {
+    if (grade.state !== 'active') continue;
+    for (const lessonId of grade.lessonsList) {
+      const students = studentsByLesson.get(lessonId) ?? new Set<string>();
+      students.add(grade.student);
+      studentsByLesson.set(lessonId, students);
+    }
+  }
+  return studentsByLesson;
+}
+
 export class AcademicCatalogService {
   constructor(
     private readonly conflicts: Conflicts,

@@ -390,11 +390,18 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     lessonId: row.id,
     offeringId: realization,
     studentId: studentA.id,
+    journeyId: id(34),
+    obligationId: id(35),
+    originCurriculumId: id(32),
+    destinationCurriculumId: id(32),
+    participationFrom: '2026-02-01',
+    localEvaluationIds: [],
+    coveredEvaluationIds: [],
     state: 'active',
     version: 3,
   };
   const attemptsUrl = origin + '/api/v1/academic/attempts';
-  async function selectRealization(f: ComponentFixture<LessonsComponent>) {
+  async function selectRealization(f: ComponentFixture<LessonsComponent>, paginated = false) {
     const model = f.componentInstance.model;
     const work = model.loadOfferings();
     const page = (data: unknown[]) => ({ data, page: { next: null } });
@@ -407,6 +414,12 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
             curriculumId: id(32),
             calendar: { year: 2026, calendarPeriod: 1 },
             cohort: 'A',
+            ordinal: 1,
+            startsOn: '2026-02-01',
+            endsOn: '2026-07-31',
+            policyId: id(36),
+            shiftId: id(37),
+            subjects: [{ subjectId: row.subjectId, subjectName: subjectRow.name, gradeCeiling: '10' }],
             state: 'open',
             version: 4,
           },
@@ -418,7 +431,15 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     await stable(f);
     http
       .expectOne((r) => r.url === origin + '/api/v1/academic/offerings/' + realization + '/lessons')
-      .flush(page([{ lessonId: row.id }]));
+      .flush(page([{
+        offeringId: realization,
+        lessonId: row.id,
+        lessonName: row.name,
+        lessonVersion: row.version,
+        subjectId: row.subjectId,
+        subjectName: subjectRow.name,
+        gradeCeiling: '10',
+      }]));
     await work;
     const selection = model.selectOffering(realization);
     const query = http.expectOne((r) => r.url === attemptsUrl);
@@ -426,7 +447,13 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     expect(query.request.params.get('offeringId')).toBe(realization);
     expect(query.request.params.has('studentId')).toBeFalse();
     expect(query.request.params.has('state')).toBeFalse();
-    query.flush(page([attempt]));
+    if (paginated) {
+      query.flush({ data: [], page: { next: 'next-attempts' } });
+      const next = http.expectOne((r) => r.url === attemptsUrl);
+      expect(next.request.params.get('page[after]')).toBe('next-attempts');
+      expect(next.request.params.get('offeringId')).toBe(realization);
+      next.flush(page([attempt]));
+    } else query.flush(page([attempt]));
     await selection;
     await stable(f);
   }
@@ -434,15 +461,70 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
   it('AC-R12-007-06 shows only current participants of the selected offering to its teacher', async () => {
     session('teacher');
     const f = await load();
-    await begin(f, 'relations');
-    await selectRealization(f);
+    const other = { ...studentB, displayName: 'Aluna de outra realização' };
+    await begin(f, 'relations', { ...row, students: [studentA, other] });
+    await selectRealization(f, true);
     const dialog = f.nativeElement.querySelector('dialog') as HTMLElement;
     expect(dialog.textContent).toContain(studentA.displayName);
-    expect(dialog.textContent).not.toContain(studentB.id);
+    expect(dialog.textContent).not.toContain(other.displayName);
     expect(dialog.textContent).not.toContain('Encerrar participação');
     expect(dialog.textContent).not.toContain('Associar aluno');
     await f.componentInstance.model.prepareWithdrawal(studentA.id);
     http.expectNone((r) => r.url === attemptsUrl);
+  });
+
+  it('AC-R12-007 publishes a chosen linked slot with the existing meeting IDs and versions', async () => {
+    const f = await load();
+    const current = {
+      ...row,
+      durationMinutes: 60,
+      meetings: [{ id: row.meetings[0].id, weekday: 'monday', startTime: '08:00' }],
+    };
+    await begin(f, 'relations', current);
+    await selectRealization(f);
+    button(f.nativeElement, 'Consultar horários compatíveis').click();
+    const options = http.expectOne((req) => req.url === origin + '/api/v1/academic/meeting-options');
+    expect(options.request.params.get('lessonId')).toBe(row.id);
+    expect(options.request.params.getAll('offeringIds')).toEqual([realization]);
+    const slot = { weekday: 'monday', startMinute: 540, endMinute: 600 };
+    options.flush({ data: [slot], page: { next: null } });
+    await stable(f);
+    button(f.nativeElement, 'Adicionar este encontro').click();
+    const path = origin + '/api/v1/lessons/' + row.id + '/academic-schedule';
+    const existing = { weekday: 'monday', startMinute: 480, endMinute: 540, meetingId: current.meetings[0].id };
+    const schedule = {
+      id: row.id,
+      lessonId: row.id,
+      version: current.version,
+      teacherId: row.teacherId,
+      durationMinutes: current.durationMinutes,
+      meetings: [existing],
+    };
+    http.expectOne({ url: path, method: 'GET' }).flush({ data: schedule, meta: { version: schedule.version } });
+    await Promise.resolve();
+    const put = http.expectOne({ url: path, method: 'PUT' });
+    expect(put.request.headers.get('If-Match')).toBe('"' + schedule.version + '"');
+    expect(put.request.headers.get('Idempotency-Key')).toBeTruthy();
+    expect(put.request.body).toEqual({
+      teacherId: schedule.teacherId,
+      durationMinutes: 60,
+      meetings: [existing, slot],
+      offeringVersions: [{ resourceId: realization, version: 4 }],
+    });
+    const version = schedule.version + 1;
+    const meetingId = id(57);
+    put.flush(
+      { data: { ...schedule, version, meetings: [existing, { ...slot, meetingId }] }, meta: { version } },
+      { headers: { ETag: '"' + version + '"' } },
+    );
+    await stable(f);
+    const updated = { ...current, version, meetings: [...current.meetings, { id: meetingId, weekday: 'monday', startTime: '09:00' }] };
+    http.expectOne(origin + '/api/v1/lessons/' + row.id).flush(envelope(updated));
+    await stable(f);
+    lists([updated]);
+    await stable(f);
+    expect(f.componentInstance.model.pending()).toBeNull();
+    expect(f.componentInstance.model.lessons()[0].meetings).toEqual(updated.meetings);
   });
 
   it('AC-R12-007-06 obtains the exact attempt and recovers a withdrawal without resending it', async () => {
@@ -450,6 +532,9 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     await begin(f, 'relations');
     await selectRealization(f);
     const model = f.componentInstance.model;
+    expect(f.nativeElement.querySelector('#lesson-editor').textContent).not.toContain('Associar aluno');
+    await f.componentInstance.student(studentA.id, false);
+    http.expectNone((r) => r.method === 'DELETE');
     const prepare = model.prepareWithdrawal(studentA.id);
     const selection = http.expectOne((r) => r.url === attemptsUrl);
     expect(selection.request.params.get('lessonId')).toBe(row.id);
@@ -465,8 +550,13 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     expect(key).toBeTruthy();
     expect(deletion.request.method).toBe('DELETE');
     expect(deletion.request.headers.get('If-Match')).toBe('"3"');
-    deletion.flush(error('TRANSIENT'), { status: 503, statusText: 'Unavailable' });
+    const ended = { ...attempt, state: 'ended', endedOn: '2026-11-26', version: 4 };
+    deletion.flush(
+      { data: { ...ended, studentId: studentB.id }, meta: { version: 4 } },
+      { headers: { ETag: '"4"' } },
+    );
     await writing;
+    expect(model.state()).toBe('unknown');
     expect(model.rosterIds()).toEqual([studentA.id]);
 
     model.close();
@@ -485,7 +575,7 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
         committedAt: '2026-11-26T12:00:00Z',
         expiresAt: '2026-11-27T12:00:00Z',
         resourceIds: [attempt.id],
-        result: { ...attempt, state: 'ended', endedOn: '2026-11-26', version: 4 },
+        result: ended,
       },
       meta: { version: 1 },
     });
@@ -504,8 +594,9 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     const detail = origin + '/api/v1/lessons/' + row.id;
     const patch = http.expectOne({ url: detail, method: 'PATCH' });
     const key = patch.request.headers.get('Idempotency-Key');
-    patch.flush(error('UNAVAILABLE'), { status: 503, statusText: 'Unavailable' });
+    patch.flush(error('OPERATION_PENDING'), { status: 409, statusText: 'Conflict' });
     await writing;
+    expect(c.state()).toBe('unknown');
     const check = c.check();
     const find = () => http.expectOne((r) => r.url === origin + '/api/v1/operation-receipts');
     const missing = find();
@@ -758,9 +849,41 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     await f.componentInstance.submit();
     http.expectNone((r) => r.method === 'POST');
   });
+  async function consultUnlinkedLesson(
+    f: ComponentFixture<LessonsComponent>,
+    status?: number,
+  ) {
+    const work = f.componentInstance.model.loadOfferings();
+    const path = origin + '/api/v1/';
+    const request = http.expectOne((r) => r.url === path + 'academic/offerings');
+    const page = { data: [], page: { next: null } };
+    const curricula = http.expectOne((r) => r.url === path + 'curricula');
+    curricula.flush(page);
+    if (status) request.flush(error('UNAVAILABLE'), { status, statusText: 'Unavailable' });
+    else request.flush(page);
+    await work;
+    await stable(f);
+  }
+
+  it('AC-R12-007-06 withholds legacy participation until the lesson is confirmed unlinked', async () => {
+    const f = await load();
+    await begin(f, 'relations');
+    const dialog = f.nativeElement.querySelector('#lesson-editor') as HTMLElement;
+    expect(dialog.textContent).not.toContain('Associar aluno');
+    await f.componentInstance.student(studentB.id, false);
+    http.expectNone((r) => r.method === 'DELETE');
+    await consultUnlinkedLesson(f, 503);
+    expect(dialog.textContent).not.toContain('Associar aluno');
+    await f.componentInstance.student(studentB.id, false);
+    http.expectNone((r) => r.method === 'DELETE');
+    await consultUnlinkedLesson(f);
+    expect(dialog.textContent).toContain('Associar aluno');
+  });
+
   it('FR007/D035: versioned participant and meeting writes preserve exact target and query resulting names', async () => {
     const f = await load();
     await begin(f, 'relations');
+    await consultUnlinkedLesson(f);
     await f.componentInstance.student(id(88), true);
     http.expectNone((r) => r.method === 'PUT');
     let current = row;
@@ -794,6 +917,7 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
       f.componentInstance.close();
       await stable(f);
       await begin(f, 'relations', next);
+      if (method === 'DELETE' && suffix.startsWith('/students/')) await consultUnlinkedLesson(f);
       current = next;
     }
     f.componentInstance.meetingForm.setValue({ weekday: 'friday', startTime: '12:00' });

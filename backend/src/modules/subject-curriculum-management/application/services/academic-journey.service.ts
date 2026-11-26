@@ -69,6 +69,7 @@ type JourneyDependencies = {
   receipts: AcademicOperationReceipts;
   people: Pick<PeopleReferencesFacade, 'participant' | 'ownParticipant'>;
   lessons: AcademicEnrollmentLessons;
+  listLegacyGradeStudents(schoolId: string): Promise<ReadonlyMap<string, ReadonlySet<string>>>;
   routine: Pick<
     AcademicRoutineFacade,
     'listEvaluations' | 'listGrades' | 'listAttendance'
@@ -690,6 +691,7 @@ export class AcademicJourneyService {
     const school = context.masterId;
     const lessons = await this.d.lessons.listEnrollmentLessons(context);
     const attempts = this.d.journeys.listAttempts(school);
+    const gradeStudents = await this.d.listLegacyGradeStudents(school);
     const openOfferings = this.d.state
       .listOfferings(school)
       .filter(row => row.state === 'open');
@@ -704,10 +706,10 @@ export class AcademicJourneyService {
       .flatMap(lesson => {
         const related = attempts.filter(row => row.lessonId === lesson.id);
         // Participants migrated to a journey occupy only their actual attempt interval.
-        // Unmapped participants keep the association's explicit calendar date range.
-        const unmapped = lesson.studentIds.filter(
-          studentId => !related.some(row => row.studentId === studentId)
-        );
+        // Unmapped participants from the roster and active legacy grades use the explicit offering dates.
+        const unmapped = [
+          ...new Set([...lesson.studentIds, ...(gradeStudents.get(lesson.id) ?? [])]),
+        ].filter(studentId => !related.some(row => row.studentId === studentId));
         return this.associated(context, lesson.id)
           .filter(row => row.state === 'open')
           .flatMap(offering => [

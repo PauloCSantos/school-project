@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
+import { AcademicParticipationApi } from '../../core/services/academic-participation-api.service';
 import { SchedulesApi, Schedule } from './schedules-api.service';
 describe('FEAT-006 canonical schedules transport', () => {
   let api: SchedulesApi, http: HttpTestingController;
@@ -48,6 +49,50 @@ describe('FEAT-006 canonical schedules transport', () => {
     expect(req.request.params.has('semester')).toBeFalse();
     req.flush({ data: [], page: { next: null } });
   });
+  it('AC-R12-006-05 sends the explicit management participation without removing coverage fields', () => {
+    const client = TestBed.inject(AcademicParticipationApi);
+    const body = {
+      journeyId: '00000001-1111-4111-8111-111111111111',
+      journeyVersion: 5,
+      offeringId: '00000002-1111-4111-8111-111111111111',
+      offeringVersion: 3,
+      lessonId: '00000003-1111-4111-8111-111111111111',
+      lessonVersion: 2,
+      obligationId: '00000004-1111-4111-8111-111111111111',
+      participationFrom: '2026-03-01',
+      participationTo: '2026-06-30',
+      localEvaluationIds: ['00000005-1111-4111-8111-111111111111'],
+      coveredEvaluationIds: ['00000006-1111-4111-8111-111111111111'],
+    };
+    const write = client.createAttempt(body);
+    write.response.subscribe();
+    const req = http.expectOne({ url: 'http://api/api/v1/academic/attempts', method: 'POST' });
+    expect(req.request.body).toEqual(body);
+    expect(req.request.headers.get('Idempotency-Key')).toBe(write.command.key);
+    req.flush(
+      {
+        data: {
+          journeyId: body.journeyId,
+          offeringId: body.offeringId,
+          lessonId: body.lessonId,
+          obligationId: body.obligationId,
+          participationFrom: body.participationFrom,
+          participationTo: body.participationTo,
+          localEvaluationIds: body.localEvaluationIds,
+          coveredEvaluationIds: body.coveredEvaluationIds,
+          id: '00000007-1111-4111-8111-111111111111',
+          studentId: '00000008-1111-4111-8111-111111111111',
+          destinationCurriculumId: '00000009-1111-4111-8111-111111111111',
+          originCurriculumId: '00000009-1111-4111-8111-111111111111',
+          state: 'active',
+          version: 1,
+        },
+        meta: { version: 1 },
+      },
+      { status: 201, statusText: 'Created', headers: { ETag: '"1"' } },
+    );
+  });
+
   it('AC-R12-005-04 versions selected journeys and the curriculum structure on future additions', () => {
     const structure = {
       id: 'structure',
