@@ -135,8 +135,379 @@
         </article>
       }
     </app-record-list>
+    @if (manager() || student()) {
+      <section aria-labelledby="journey-list-title" class="item">
+        <div class="list-head">
+          <h3 id="journey-list-title">{{ student() ? 'Meu percurso' : 'Percursos acadêmicos' }}</h3>
+          <div class="row">
+            <button
+              type="button"
+              (click)="model.loadJourneys()"
+              [disabled]="model.academicBusy() || !!model.academicPending()"
+            >
+              {{ model.academicLoaded() ? 'Atualizar percursos' : 'Consultar percursos' }}
+            </button>
+            @if (manager() && model.academicLoaded()) {
+              <button
+                type="button"
+                class="primary"
+                (click)="model.openJourneyEditor('ingresso')"
+                [disabled]="model.academicBusy() || !!model.academicPending()"
+              >
+                Registrar ingresso
+              </button>
+            }
+          </div>
+        </div>
+        @if (model.academicPending() && !model.academicEditor()) {
+          <app-state-banner
+            state="unknown"
+            [message]="model.academicMessage()"
+            [recoveryLabel]="model.academicBusy() ? '' : 'Consultar recibo'"
+            (recoveryRequested)="model.checkAcademicReceipt()"
+          />
+        } @else if (model.academicMessage() && !model.academicEditor()) {
+          <p role="status">{{ model.academicMessage() }}</p>
+        }
+        @if (model.academicLoaded()) {
+          <label class="field"
+            >Percurso
+            <select
+              #selectedJourney
+              [value]="model.journey()?.id || ''"
+              (change)="model.selectJourney(selectedJourney.value)"
+              [disabled]="model.academicBusy() || !!model.academicPending()"
+            >
+              <option value="">Selecione um percurso</option>
+              @for (row of model.journeys(); track row.id) {
+                <option [value]="row.id">
+                  {{ name(row.studentId) }} ·
+                  {{ curriculum(row.curriculumId)?.name || 'Currículo' }} · {{ row.enteredOn }}
+                </option>
+              }
+            </select>
+          </label>
+          @if (!model.journeys().length && !model.academicBusy()) {
+            <p>Nenhum percurso acadêmico neste contexto.</p>
+          }
+        }
+        @if (model.journey(); as journey) {
+          <div class="list-head">
+            <div>
+              <h4>{{ curriculum(journey.curriculumId)?.name || 'Currículo' }}</h4>
+              <p>
+                Ingresso {{ journey.enteredOn }} · Ordinal atual {{ journey.currentOrdinal }} ·
+                {{ journey.status === 'completed' ? 'Concluído' : 'Em andamento' }}
+              </p>
+            </div>
+            @if (manager() && journey.status === 'ongoing') {
+              <div class="row">
+                <button
+                  type="button"
+                  (click)="model.openJourneyEditor('enquadramento')"
+                  [disabled]="model.academicBusy() || !!model.academicPending()"
+                >
+                  Ajustar enquadramento
+                </button>
+                <button
+                  type="button"
+                  (click)="model.openJourneyEditor('inclusao')"
+                  [disabled]="model.academicBusy() || !!model.academicPending()"
+                >
+                  Incluir disciplina futura
+                </button>
+              </div>
+            }
+          </div>
+          <details>
+            <summary>Obrigações do percurso</summary>
+            <ul>
+              @for (row of model.obligations(); track row.id) {
+                <li>
+                  {{ row.subjectName }} · ordinal {{ row.ordinal }} · teto {{ row.gradeCeiling }}
+                </li>
+              }
+            </ul>
+          </details>
+          @if (manager()) {
+            <details>
+              <summary>Histórico de enquadramento</summary>
+              <ul>
+                @for (row of model.placements(); track row.id) {
+                  <li>
+                    {{ row.beforeDate }} / {{ row.beforeOrdinal }} → {{ row.baseDate }} /
+                    {{ row.baseOrdinal }} · {{ row.reason }}
+                  </li>
+                } @empty {
+                  <li>Nenhum ajuste registrado.</li>
+                }
+              </ul>
+            </details>
+          }
+          <h4>Tentativas e participações</h4>
+          <ul class="composition">
+            @for (row of model.attempts(); track row.id) {
+              <li>
+                <span>
+                  {{ lesson(row.lessonId)?.name || 'Aula no histórico' }} ·
+                  {{ row.state === 'ended' ? 'Encerrada em ' + row.endedOn : 'Ativa' }}
+                  <small
+                    >Origem
+                    {{ curriculum(row.originCurriculumId)?.name || row.originCurriculumId }} ·
+                    Destino
+                    {{
+                      curriculum(row.destinationCurriculumId)?.name || row.destinationCurriculumId
+                    }}</small
+                  >
+                  <small
+                    >Participação a partir de {{ row.participationFrom
+                    }}{{ row.participationTo ? ' até ' + row.participationTo : '' }}</small
+                  >
+                </span>
+                @if (manager() && row.state === 'active' && journey.status === 'ongoing') {
+                  <button
+                    type="button"
+                    (click)="model.openJourneyEditor('participacao', row)"
+                    [disabled]="model.academicBusy() || !!model.academicPending()"
+                  >
+                    Revisar participação
+                  </button>
+                }
+              </li>
+            } @empty {
+              <li>Nenhuma tentativa registrada.</li>
+            }
+          </ul>
+          @if (journey.status === 'ongoing') {
+            <form (submit)="$event.preventDefault(); model.loadJourneyCatalog()" class="grid">
+              <label class="field"
+                >Ano
+                <input type="number" min="1" max="9999" [formControl]="model.academicYear" />
+              </label>
+              <label class="field"
+                >Período
+                <select [formControl]="model.academicPeriod">
+                  <option value="1">Primeiro período</option>
+                  <option value="2">Segundo período</option>
+                </select>
+              </label>
+              <button type="submit" [disabled]="model.academicBusy() || !!model.academicPending()">
+                Consultar aulas elegíveis
+              </button>
+            </form>
+            @if (model.academicCatalog().length) {
+              <ul class="composition" aria-label="Aulas elegíveis do percurso">
+                @for (row of model.academicCatalog(); track row.offeringId + ':' + row.lessonId) {
+                  <li>
+                    <span
+                      >{{ row.lessonName }} · {{ row.subjectName
+                      }}<small>
+                        @if (row.offeringContext; as realization) {
+                          {{ realization.curriculumName }} · Turma {{ realization.cohort }} ·
+                          ordinal {{ realization.ordinal }} ·
+                        } @else {
+                          Realização {{ row.offeringId }} ·
+                        }
+                        Teto {{ row.gradeCeiling }}</small
+                      ></span
+                    >
+                    <button
+                      type="button"
+                      (click)="model.enrollInJourney(row)"
+                      [disabled]="model.academicBusy() || !!model.academicPending()"
+                    >
+                      {{ student() ? 'Matricular agora' : 'Configurar matrícula' }}
+                    </button>
+                  </li>
+                }
+              </ul>
+            }
+          }
+        }
+      </section>
+    }
   }
 </section>
+@if (model.academicEditor(); as mode) {
+  <app-record-modal
+    #academicEditor
+    identity="academic-journey-editor"
+    [opened]="true"
+    [fallbackFocus]="editorFallback"
+    [draftChanged]="model.academicDraftChanged()"
+    [title]="academicTitle(mode)"
+    [state]="
+      model.academicBusy()
+        ? 'loading'
+        : model.academicPending()
+          ? 'unknown'
+          : model.academicReview()
+            ? 'conflict'
+            : 'ready'
+    "
+    [message]="model.academicMessage()"
+    (closeRequested)="model.closeAcademicEditor()"
+  >
+    <form (submit)="$event.preventDefault(); model.submitAcademicEditor()" novalidate>
+      <fieldset
+        [disabled]="model.academicBusy() || !!model.academicPending() || model.academicReview()"
+      >
+        @switch (mode) {
+          @case ('ingresso') {
+            <div class="grid" [formGroup]="model.journeyForm">
+              <label class="field"
+                >Aluno
+                <select formControlName="studentId" required>
+                  <option value="">Selecione um aluno</option>
+                  @for (studentProfile of students(); track studentProfile.id) {
+                    <option [value]="studentProfile.id">{{ name(studentProfile.id) }}</option>
+                  }
+                </select>
+              </label>
+              <label class="field"
+                >Currículo pronto
+                <select formControlName="curriculumId" required>
+                  <option value="">Selecione um currículo pronto</option>
+                  @for (item of model.readyCurricula(); track item.curriculumId) {
+                    <option [value]="item.curriculumId">{{ item.name }}</option>
+                  }
+                </select>
+              </label>
+              <label class="field"
+                >Data de ingresso<input type="date" formControlName="enteredOn" required
+              /></label>
+            </div>
+          }
+          @case ('enquadramento') {
+            <div class="grid" [formGroup]="model.placementForm">
+              <label class="field"
+                >Data-base<input type="date" formControlName="baseDate" required
+              /></label>
+              <label class="field"
+                >Ordinal-base<input
+                  type="number"
+                  min="1"
+                  max="40"
+                  formControlName="baseOrdinal"
+                  required
+              /></label>
+              <label class="field"
+                >Motivo<textarea formControlName="reason" maxlength="500" required></textarea>
+              </label>
+            </div>
+          }
+          @case ('inclusao') {
+            <div class="grid" [formGroup]="model.additionsForm">
+              <label class="field"
+                >Percursos destinatários
+                <select formControlName="journeyIds" multiple required>
+                  @for (row of model.journeys(); track row.id) {
+                    @if (
+                      row.curriculumId === model.journey()?.curriculumId && row.status === 'ongoing'
+                    ) {
+                      <option [value]="row.id">
+                        {{ name(row.studentId) }} · ordinal {{ row.currentOrdinal }}
+                      </option>
+                    }
+                  }
+                </select>
+              </label>
+              <label class="field"
+                >Disciplina
+                <select formControlName="subjectId" required>
+                  <option value="">Selecione uma disciplina</option>
+                  @for (item of subjects(); track item.id) {
+                    @if (item.state === 'active') {
+                      <option [value]="item.id">{{ item.name }}</option>
+                    }
+                  }
+                </select>
+              </label>
+              <label class="field"
+                >Ordinal futuro<input
+                  type="number"
+                  min="1"
+                  max="40"
+                  formControlName="ordinal"
+                  required
+              /></label>
+              <label class="field"
+                >Motivo<textarea formControlName="reason" maxlength="500" required></textarea>
+              </label>
+            </div>
+          }
+          @default {
+            @if (model.currentOffering(); as offering) {
+              <p>
+                Realização {{ offering.cohort }} · {{ offering.startsOn }} a {{ offering.endsOn }}.
+              </p>
+            }
+            <div class="grid" [formGroup]="model.participationForm">
+              <label class="field"
+                >Início da participação<input
+                  type="date"
+                  formControlName="participationFrom"
+                  required
+              /></label>
+              <label class="field"
+                >Fim da participação<input type="date" formControlName="participationTo"
+              /></label>
+              @if (model.participationEvaluations().length) {
+                <label class="field"
+                  >Avaliações locais
+                  <select formControlName="localEvaluationIds" multiple>
+                    @for (row of model.participationEvaluations(); track row.id) {
+                      <option [value]="row.id">{{ row.type }}</option>
+                    }
+                  </select>
+                </label>
+                <label class="field"
+                  >Avaliações cobertas antes do ingresso
+                  <select formControlName="coveredEvaluationIds" multiple>
+                    @for (row of model.participationEvaluations(); track row.id) {
+                      <option [value]="row.id">{{ row.type }}</option>
+                    }
+                  </select>
+                </label>
+              }
+            </div>
+            @if (mode === 'participacao') {
+              <label class="field"
+                >Motivo<textarea
+                  [formControl]="model.participationReason"
+                  maxlength="500"
+                  required
+                ></textarea>
+              </label>
+            }
+          }
+        }
+      </fieldset>
+      <div class="actions">
+        <button type="button" (click)="academicEditor.requestClose()">Cancelar</button>
+        @if (model.academicPending()) {
+          <button
+            type="button"
+            (click)="model.checkAcademicReceipt()"
+            [disabled]="model.academicBusy()"
+          >
+            Consultar recibo
+          </button>
+        } @else if (model.academicReview()) {
+          <button
+            type="button"
+            (click)="model.refreshAcademicEditor()"
+            [disabled]="model.academicBusy()"
+          >
+            Consultar dados vigentes
+          </button>
+        } @else {
+          <button class="primary" type="submit" [disabled]="model.academicBusy()">Salvar</button>
+        }
+      </div>
+    </form>
+  </app-record-modal>
+}
 @if (open()) {
   <app-record-modal
     #editor
@@ -360,7 +731,9 @@
       </div>
     } @else if (mode === 'deactivate') {
       <p>Confirme a inativação desta grade. Esta ação é reservada à gestão.</p>
-      <button type="button" data-cancel-action data-modal-cancel (click)="editor.requestClose()">Cancelar</button>
+      <button type="button" data-cancel-action data-modal-cancel (click)="editor.requestClose()">
+        Cancelar
+      </button>
       <button type="button" class="danger" (click)="deactivate()" [disabled]="locked()">
         Confirmar inativação
       </button>

@@ -38,6 +38,39 @@ describe('FEAT-006 canonical schedules transport', () => {
     expect(r.request.params.get('page[after]')).toBe('opaque');
     r.flush({ data: [], page: { next: null }, period: { year: 2027, semester: 1 } });
   });
+  it('AC-R12-006-02 keeps the journey catalog’s explicit calendar separate from legacy semester', () => {
+    api.journeyCatalog('journey', 2026, 2).subscribe();
+    const req = http.expectOne(
+      (r) => r.url === 'http://api/api/v1/academic/journeys/journey/eligible-lessons',
+    );
+    expect(req.request.params.get('year')).toBe('2026');
+    expect(req.request.params.get('calendarPeriod')).toBe('2');
+    expect(req.request.params.has('semester')).toBeFalse();
+    req.flush({ data: [], page: { next: null } });
+  });
+  it('AC-R12-005-04 versions selected journeys and the curriculum structure on future additions', () => {
+    const structure = {
+      id: 'structure',
+      version: 8,
+      curriculumId: 'curriculum',
+      subjects: [],
+      readiness: 'ready' as const,
+      missingOrdinals: [],
+      shiftLocked: true,
+    };
+    const body = {
+      journeys: [{ resourceId: 'journey', version: 5 }],
+      subjects: [{ subjectId: 'discipline', ordinal: 4 }],
+      reason: 'Inclusão futura',
+    };
+    const { command, response } = api.addFutureSubjects(structure, body);
+    response.subscribe();
+    const req = http.expectOne('http://api/api/v1/curricula/curriculum/journey-additions');
+    expect(req.request.body).toEqual(body);
+    expect(req.request.headers.get('If-Match')).toBe('"8"');
+    expect(req.request.headers.get('Idempotency-Key')).toBe(command.key);
+    req.flush({ data: structure, meta: { version: 8 } });
+  });
   it('AC-FR-008-01/02 sends identities and the same protected creation key', () => {
     const body = { studentId: 'student', curriculumId: 'curriculum', lessonIds: ['one', 'two'] };
     api.create(body, 'key').subscribe();

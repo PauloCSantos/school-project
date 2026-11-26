@@ -120,6 +120,8 @@ describe('FEAT-006 schedules interface', () => {
     await TestBed.configureTestingModule({
       imports: [SchedulesComponent],
       providers: [
+        provideHttpClient(),
+        { provide: API_BASE_URL, useValue: 'http://schedule-api.test' },
         { provide: SchedulesApi, useValue: api },
         { provide: LessonsApi, useValue: lessons },
         { provide: AcademicApi, useValue: academic },
@@ -523,6 +525,110 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
     await work;
     await stable(f);
   }
+  it('AC-R12-006-04 displays an ended attempt in the student’s authorized journey history', async () => {
+    session('student');
+    const f = await load();
+    const model = f.componentInstance.model;
+    const journey = {
+      id: id(30),
+      studentId: studentRef.id,
+      curriculumId: row.curriculumId,
+      enteredOn: '2026-02-01',
+      currentOrdinal: 1,
+      baseDate: '2026-02-01',
+      baseOrdinal: 1,
+      status: 'ongoing',
+      version: 3,
+      policyId: id(31),
+    };
+    const page = (data: unknown[]) => ({ data, page: { next: null } });
+    const loading = model.loadJourneys();
+    http.expectOne((r) => r.url === api('academic/journeys')).flush(page([journey]));
+    await loading;
+    const selecting = model.selectJourney(journey.id);
+    http
+      .expectOne(api('academic/journeys/' + journey.id))
+      .flush({ data: journey, meta: { version: 3 } });
+    http
+      .expectOne((r) => r.url === api('academic/journeys/' + journey.id + '/obligations'))
+      .flush(page([]));
+    const attempt = http.expectOne((r) => r.url === api('academic/attempts'));
+    expect(attempt.request.params.get('journeyId')).toBe(journey.id);
+    expect(attempt.request.params.has('state')).toBeFalse();
+    attempt.flush(
+      page([
+        {
+          id: id(32),
+          lessonId: lessonRow.id,
+          journeyId: journey.id,
+          originCurriculumId: id(33),
+          destinationCurriculumId: row.curriculumId,
+          participationFrom: '2026-02-01',
+          participationTo: '2026-07-31',
+          endedOn: '2026-05-03',
+          state: 'ended',
+        },
+      ]),
+    );
+    await selecting;
+    await stable(f);
+    const history = f.nativeElement.querySelector(
+      'section[aria-labelledby="journey-list-title"]',
+    ) as HTMLElement;
+    expect(history.textContent).toContain('Encerrada em 2026-05-03');
+    expect(history.textContent).toContain('Origem');
+    expect(history.textContent).not.toContain('Aprovado');
+    expect(history.textContent).not.toContain('Revisar participação');
+    http.expectNone((r) => r.url === api('academic/journeys/' + journey.id + '/adjustments'));
+
+    const candidate = {
+      offeringId: id(35),
+      lessonId: lessonRow.id,
+      lessonName: lessonRow.name,
+      subjectId: lessonRow.subjectId,
+      subjectName: 'Disciplina',
+      gradeCeiling: '10',
+      lessonVersion: 2,
+    };
+    const candidates = model.loadJourneyCatalog();
+    http
+      .expectOne((r) => r.url === api('academic/journeys/' + journey.id + '/eligible-lessons'))
+      .flush(page([candidate]));
+    await candidates;
+    const enrollment = model.enrollInJourney(candidate);
+    const command = http.expectOne(
+      (r) => r.method === 'POST' && r.url === api('academic/attempts'),
+    );
+    expect(command.request.body).toEqual({
+      journeyId: journey.id,
+      journeyVersion: journey.version,
+      offeringId: candidate.offeringId,
+      lessonId: candidate.lessonId,
+      lessonVersion: candidate.lessonVersion,
+    });
+    http.expectNone(api('academic/offerings/' + candidate.offeringId));
+    http.expectNone((r) => r.url === api('evaluations'));
+    command.flush(
+      { error: { code: 'ATTEMPT_NOT_ELIGIBLE', message: 'Opção expirada' } },
+      { status: 409, statusText: 'Conflict' },
+    );
+    await stable(f);
+    http
+      .expectOne(api('academic/journeys/' + journey.id))
+      .flush({ data: journey, meta: { version: 3 } });
+    http
+      .expectOne((r) => r.url === api('academic/journeys/' + journey.id + '/obligations'))
+      .flush(page([]));
+    http.expectOne((r) => r.method === 'GET' && r.url === api('academic/attempts')).flush(page([]));
+    await stable(f);
+    http
+      .expectOne((r) => r.url === api('academic/journeys/' + journey.id + '/eligible-lessons'))
+      .flush(page([]));
+    await enrollment;
+    expect(model.academicCatalog()).toEqual([]);
+    expect(model.academicMessage()).toContain('A opção mudou.');
+    http.expectNone((r) => r.method === 'POST' && r.url === api('academic/attempts'));
+  });
   it('AC-FR-015-03/04/05: names are primary text with secondary identity, no directory, current detail overrides stale profile', async () => {
     const f = await load();
     const root = f.nativeElement as HTMLElement;
@@ -908,10 +1014,12 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
     c.form.controls.curriculumId.setValue(alternative.id);
     const saving = c.submit();
     const resource = api('schedules/' + row.id);
-    http.expectOne(resource).flush(
-      { error: { code: 'CONFLICT', message: 'Versão obsoleta', requestId: id(98) } },
-      { status: 409, statusText: 'Conflict' },
-    );
+    http
+      .expectOne(resource)
+      .flush(
+        { error: { code: 'CONFLICT', message: 'Versão obsoleta', requestId: id(98) } },
+        { status: 409, statusText: 'Conflict' },
+      );
     await saving;
     await stable(f);
     const editor = f.nativeElement.querySelector('#schedule-editor') as HTMLDialogElement;

@@ -88,6 +88,13 @@ const participationFields = [
   'localEvaluationIds',
   'coveredEvaluationIds',
 ] as const;
+const attemptSelectionFields = [
+  'journeyId',
+  'journeyVersion',
+  'offeringId',
+  'lessonId',
+  'lessonVersion',
+] as const;
 
 function id(value: unknown): string {
   return academicId(value) ? value.toLowerCase() : academicBadRequest();
@@ -556,8 +563,11 @@ export class AcademicJourneyService {
     )
       return academicBadRequest();
     const targets = raw.journeys.map(item => {
-      const row = recordWithFields(item, ['id', 'version']) ?? academicBadRequest();
-      return { id: id(row.id), version: version(row.version) };
+      const row =
+        recordWithFields(item, ['resourceId', 'id', 'version']) ?? academicBadRequest();
+      if (row.resourceId !== undefined && row.id !== undefined)
+        return academicBadRequest();
+      return { id: id(row.resourceId ?? row.id), version: version(row.version) };
     });
     const members = raw.subjects.map(item => {
       const row =
@@ -777,11 +787,13 @@ export class AcademicJourneyService {
         return academicBadRequest();
       const grid = await this.grid(context);
       const rows = [];
+      const curriculumNames = new Map<string, string>();
       for (const lesson of grid.lessons) {
         for (const offering of this.associated(context, lesson.id)) {
           if (
             offering.calendar.year !== Number(year) ||
-            offering.calendar.calendarPeriod !== Number(calendarPeriod)
+            offering.calendar.calendarPeriod !== Number(calendarPeriod) ||
+            (context.role === 'student' && journey.enteredOn > offering.startsOn)
           )
             continue;
           const startsOn =
@@ -794,7 +806,24 @@ export class AcademicJourneyService {
           )
             continue;
           const row = this.d.catalog.project(offering, lesson);
-          if (row) rows.push(row);
+          if (!row) continue;
+          let curriculumName = curriculumNames.get(offering.curriculumId);
+          if (curriculumName === undefined) {
+            const curriculum = await this.d.curricula.find(
+              context.masterId,
+              offering.curriculumId
+            );
+            curriculumName = curriculum?.name ?? 'Currículo';
+            curriculumNames.set(offering.curriculumId, curriculumName);
+          }
+          rows.push({
+            ...row,
+            offeringContext: {
+              curriculumName,
+              cohort: offering.cohort,
+              ordinal: offering.ordinal,
+            },
+          });
         }
       }
       rows.sort(
@@ -921,20 +950,24 @@ export class AcademicJourneyService {
       this.d.state.saveOffering(context.masterId, { ...row, version: row.version + 1 });
   }
 
+  private async localEvaluationIds(context: TokenData, lessonId: string) {
+    return (await this.d.routine.listEvaluations(context))
+      .filter(row => row.lessonId === lessonId && row.state === 'active')
+      .map(row => row.id);
+  }
+
   private async validateEvaluations(
     context: TokenData,
     lessonId: string,
     input: AcademicParticipation
   ) {
-    const active = (await this.d.routine.listEvaluations(context)).filter(
-      row => row.lessonId === lessonId && row.state === 'active'
-    );
+    const active = await this.localEvaluationIds(context, lessonId);
     const supplied = [...input.localEvaluationIds, ...input.coveredEvaluationIds];
     const selected = new Set(supplied);
     if (
       selected.size !== supplied.length ||
       selected.size !== active.length ||
-      active.some(row => !selected.has(row.id))
+      active.some(id => !selected.has(id))
     )
       return academicInvalid(
         'INVALID_EVALUATION_COVERAGE',
@@ -945,25 +978,30 @@ export class AcademicJourneyService {
   async createAttempt(context: TokenData, body: unknown, key: unknown) {
     const raw =
       recordWithFields(body, [
-        'journeyId',
-        'journeyVersion',
-        'offeringId',
+        ...attemptSelectionFields,
         'offeringVersion',
-        'lessonId',
-        'lessonVersion',
         'obligationId',
         ...participationFields,
       ]) ?? academicBadRequest();
-    const input = {
+    const selection = {
       journeyId: id(raw.journeyId),
       journeyVersion: version(raw.journeyVersion),
       offeringId: id(raw.offeringId),
-      offeringVersion: version(raw.offeringVersion),
       lessonId: id(raw.lessonId),
       lessonVersion: version(raw.lessonVersion),
-      obligationId: id(raw.obligationId),
-      ...participation(raw),
     };
+    const managesParticipation = [
+      'offeringVersion',
+      'obligationId',
+      ...participationFields,
+    ].some(field => Object.hasOwn(raw, field));
+    const explicit = managesParticipation
+      ? {
+          offeringVersion: version(raw.offeringVersion),
+          obligationId: id(raw.obligationId),
+          ...participation(raw),
+        }
+      : undefined;
     const school = context.masterId;
     return this.publish(
       context,
@@ -971,14 +1009,15 @@ export class AcademicJourneyService {
         operationId: 'createAcademicAttempt',
         path: attemptPath,
         key,
-        body: input,
+        body: { ...selection, ...explicit },
         authorize: async () => {
           if (!manager(context) && context.role !== 'student') forbidden();
-          await this.visibleJourney(context, input.journeyId);
+          if (!explicit && context.role !== 'student') forbidden();
+          await this.visibleJourney(context, selection.journeyId);
         },
       },
       async () => {
-        const journey = await this.visibleJourney(context, input.journeyId);
+        const journey = await this.visibleJourney(context, selection.journeyId);
         this.ongoing(journey);
         await this.d.people.participant(
           context,
@@ -987,22 +1026,33 @@ export class AcademicJourneyService {
         );
         const grid = await this.grid(context);
         const lesson =
-          grid.lessons.find(row => row.id === input.lessonId) ?? academicNotFound();
+          grid.lessons.find(row => row.id === selection.lessonId) ?? academicNotFound();
         const offering =
-          this.associated(context, lesson.id).find(row => row.id === input.offeringId) ??
-          academicNotFound();
+          this.associated(context, lesson.id).find(
+            row => row.id === selection.offeringId
+          ) ?? academicNotFound();
         const obligation =
-          journey.obligations.find(row => row.id === input.obligationId) ??
-          academicNotFound();
-        if (
-          obligation.subjectId !== lesson.subjectId ||
-          !this.d.catalog.project(offering, lesson)
-        )
-          return academicNotFound();
+          journey.obligations.find(
+            row =>
+              row.subjectId === lesson.subjectId &&
+              (!explicit || row.id === explicit.obligationId)
+          ) ?? academicNotFound();
+        if (!this.d.catalog.project(offering, lesson)) return academicNotFound();
         const affected = this.openOfferings(context, lesson.id);
-        currentVersion(input.journeyVersion, journey.version);
-        currentVersion(input.offeringVersion, offering.version);
-        currentVersion(input.lessonVersion, lesson.version);
+        currentVersion(selection.journeyVersion, journey.version);
+        currentVersion(selection.lessonVersion, lesson.version);
+        if (explicit) currentVersion(explicit.offeringVersion, offering.version);
+        if (!explicit && journey.enteredOn > offering.startsOn)
+          return academicConflict(
+            'ATTEMPT_NOT_ELIGIBLE',
+            'A aula não está disponível para autoinscrição integral.'
+          );
+        const input = explicit ?? {
+          participationFrom: offering.startsOn,
+          participationTo: offering.endsOn,
+          localEvaluationIds: [],
+          coveredEvaluationIds: [],
+        };
         const dates = this.dates(input, offering, journey);
         if (
           !manager(context) &&
@@ -1022,7 +1072,11 @@ export class AcademicJourneyService {
             'A aula não está disponível para esta tentativa.'
           );
         await this.d.lessons.enroll(context, lesson.id, journey.studentId);
-        await this.validateEvaluations(context, lesson.id, input);
+        if (explicit) await this.validateEvaluations(context, lesson.id, explicit);
+        // Evaluation listings are scoped to enrolled students, including within this candidate.
+        const localEvaluationIds =
+          explicit?.localEvaluationIds ??
+          (await this.localEvaluationIds(context, lesson.id));
         const attempt = {
           id: randomUUID(),
           version: 1,
@@ -1037,7 +1091,7 @@ export class AcademicJourneyService {
           ...(input.participationTo === undefined
             ? {}
             : { participationTo: input.participationTo }),
-          localEvaluationIds: input.localEvaluationIds,
+          localEvaluationIds,
           coveredEvaluationIds: input.coveredEvaluationIds,
           state: 'active',
         } satisfies AcademicAttempt;

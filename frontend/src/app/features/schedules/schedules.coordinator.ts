@@ -1,11 +1,17 @@
 import { Injectable, DestroyRef, computed, inject, signal } from '@angular/core';
+import { HttpResponse } from '@angular/common/http';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { firstValueFrom, forkJoin, of } from 'rxjs';
+import { firstValueFrom, forkJoin, merge, Observable, of } from 'rxjs';
 import { AuthService } from '../../core/services/auth.service';
 import { ApiError } from '../../core/interceptors/api-error.interceptor';
+import {
+  AcademicCommand,
+  AcademicOperationReceipts,
+} from '../../core/services/academic-operation-receipts.service';
 import { DraftCloseState, DraftValue } from '../../shared/ui/record-modal/draft-close.state';
 import { AcademicApi, Curriculum, Subject } from '../academic-structure';
+import type { Offering, ReadyCurriculum, Structure } from '../academic-structure/academic.models';
 import { LessonsApi, Lesson } from '../lessons';
 import { PeopleApi, DisplayReference, Profile, Membership } from '../users';
 import {
@@ -14,7 +20,21 @@ import {
   ScheduleWrite,
   EligibleLesson,
   EligiblePage,
+  AcademicJourney,
+  AcademicAttempt,
+  AcademicPlacement,
+  JourneyObligation,
+  JourneyOfferingLesson,
+  Participation,
+  ParticipationEvaluation,
 } from './schedules-api.service';
+import {
+  academicReason,
+  additionsForm,
+  journeyForm,
+  participationForm,
+  placementForm,
+} from './academic-journey.forms';
 export type Mode = 'create' | 'edit' | 'compose' | 'deactivate' | 'enroll';
 type State = 'ready' | 'saving' | 'unknown' | 'conflict' | 'checking' | 'verified' | 'success';
 type Pending = {
@@ -28,10 +48,18 @@ type Pending = {
   acknowledged?: boolean;
 };
 const blank = (): ScheduleWrite => ({ studentId: '', curriculumId: '', lessonIds: [] });
+type JourneyEditor = 'ingresso' | 'enquadramento' | 'inclusao' | 'matricula' | 'participacao';
+type AcademicPending = {
+  command: AcademicCommand;
+  operationId: string;
+  journeyId?: string;
+  resourceId?: string;
+};
 @Injectable()
 export class SchedulesCoordinator {
   readonly api = inject(SchedulesApi);
   private readonly academic = inject(AcademicApi);
+  private readonly receipts = inject(AcademicOperationReceipts);
   private readonly lessonsApi = inject(LessonsApi);
   private readonly peopleApi = inject(PeopleApi);
   readonly auth = inject(AuthService);
@@ -65,6 +93,33 @@ export class SchedulesCoordinator {
   readonly period = signal<EligiblePage['period'] | null>(null);
   readonly next = signal<string | null>(null);
   readonly pageIndex = signal(0);
+  readonly journeys = signal<AcademicJourney[]>([]);
+  readonly journey = signal<AcademicJourney | null>(null);
+  readonly obligations = signal<JourneyObligation[]>([]);
+  readonly placements = signal<AcademicPlacement[]>([]);
+  readonly attempts = signal<AcademicAttempt[]>([]);
+  readonly academicCatalog = signal<JourneyOfferingLesson[]>([]);
+  readonly academicYear = new FormControl(new Date().getFullYear(), { nonNullable: true });
+  readonly academicPeriod = new FormControl<'1' | '2'>('1', { nonNullable: true });
+  readonly academicLoaded = signal(false);
+  readonly academicBusy = signal(false);
+  readonly academicMessage = signal('');
+  readonly academicPending = signal<AcademicPending | null>(null);
+  readonly academicReview = signal(false);
+  readonly academicEditor = signal<JourneyEditor | null>(null);
+  readonly readyCurricula = signal<ReadyCurriculum[]>([]);
+  readonly currentCandidate = signal<JourneyOfferingLesson | null>(null);
+  readonly currentOffering = signal<Offering | null>(null);
+  readonly currentAttempt = signal<AcademicAttempt | null>(null);
+  readonly currentStructure = signal<Structure | null>(null);
+  readonly participationEvaluations = signal<ParticipationEvaluation[]>([]);
+  readonly journeyForm = journeyForm();
+  readonly placementForm = placementForm();
+  readonly additionsForm = additionsForm();
+  readonly participationForm = participationForm();
+  readonly participationReason = academicReason();
+  private readonly academicDraft = new DraftCloseState();
+  private academicEpoch = 0;
   readonly locked = computed(
     () =>
       this.modalLoading() ||
@@ -99,6 +154,9 @@ export class SchedulesCoordinator {
       if (this.mode === 'create') this.form.controls.lessonIds.setValue([]);
     });
     this.auth.contextChanged.pipe(takeUntilDestroyed(destroy)).subscribe(() => this.clear());
+    merge(this.academicYear.valueChanges, this.academicPeriod.valueChanges)
+      .pipe(takeUntilDestroyed(destroy))
+      .subscribe(() => this.academicCatalog.set([]));
     destroy.onDestroy(() => {
       this.generation++;
     });
@@ -108,6 +166,7 @@ export class SchedulesCoordinator {
     this.loadVersion++;
     this.modalVersion++;
     this.catalogVersion++;
+    this.clearAcademic();
     this.localDraft.clear();
     this.open.set(false);
     this.pending.set(null);
@@ -131,6 +190,555 @@ export class SchedulesCoordinator {
     this.error.set('');
     this.loading.set(false);
     this.modalLoading.set(false);
+  }
+
+  private clearAcademic() {
+    this.academicEpoch++;
+    this.academicLoaded.set(false);
+    this.academicBusy.set(false);
+    this.academicMessage.set('');
+    this.academicPending.set(null);
+    this.closeAcademicEditor();
+    this.journeys.set([]);
+    this.readyCurricula.set([]);
+    this.journey.set(null);
+    this.obligations.set([]);
+    this.placements.set([]);
+    this.attempts.set([]);
+    this.academicCatalog.set([]);
+  }
+
+  async loadJourneys() {
+    if ((!this.manager() && !this.student()) || this.academicBusy() || this.academicPending())
+      return;
+    this.academicLoaded.set(true);
+    const epoch = ++this.academicEpoch,
+      generation = this.generation;
+    this.academicBusy.set(true);
+    this.academicMessage.set('');
+    try {
+      const data = await firstValueFrom(
+        forkJoin({
+          journeys: this.api.journeys(),
+          curricula: this.manager() ? this.academic.readyCurricula() : of([] as ReadyCurriculum[]),
+        }),
+      );
+      if (!this.academicCurrent(generation, epoch)) return;
+      this.journeys.set(data.journeys);
+      this.readyCurricula.set(data.curricula);
+    } catch (error) {
+      if (this.academicCurrent(generation, epoch)) this.handleAcademicError(error);
+    } finally {
+      if (this.academicCurrent(generation, epoch)) this.academicBusy.set(false);
+    }
+  }
+
+  async selectJourney(id: string) {
+    if (
+      (!this.manager() && !this.student()) ||
+      this.academicPending() ||
+      (id && !this.journeys().some((row) => row.id === id))
+    )
+      return;
+    const epoch = ++this.academicEpoch,
+      generation = this.generation;
+    this.academicBusy.set(true);
+    this.academicMessage.set('');
+    this.academicReview.set(false);
+    this.journey.set(null);
+    this.obligations.set([]);
+    this.placements.set([]);
+    this.attempts.set([]);
+    this.academicCatalog.set([]);
+    if (!id) {
+      this.academicBusy.set(false);
+      return;
+    }
+    try {
+      const data = await firstValueFrom(
+        forkJoin({
+          journey: this.api.journey(id),
+          obligations: this.api.obligations(id),
+          attempts: this.api.attempts({ journeyId: id }),
+          placements: this.manager() ? this.api.adjustments(id) : of([] as AcademicPlacement[]),
+        }),
+      );
+      if (!this.academicCurrent(generation, epoch)) return;
+      this.journey.set(data.journey.data);
+      this.obligations.set(data.obligations);
+      this.attempts.set(data.attempts);
+      this.placements.set(data.placements);
+    } catch (error) {
+      if (this.academicCurrent(generation, epoch)) this.handleAcademicError(error);
+    } finally {
+      if (this.academicCurrent(generation, epoch)) this.academicBusy.set(false);
+    }
+  }
+
+  async loadJourneyCatalog() {
+    const journey = this.journey();
+    const year = this.academicYear.value,
+      period = Number(this.academicPeriod.value) as 1 | 2;
+    if (!journey || journey.status !== 'ongoing' || this.academicBusy() || this.academicPending())
+      return false;
+    if (!Number.isInteger(year) || year < 1 || year > 9999 || (period !== 1 && period !== 2)) {
+      this.academicMessage.set('Informe ano e período válidos.');
+      return false;
+    }
+    const epoch = ++this.academicEpoch,
+      generation = this.generation;
+    this.academicBusy.set(true);
+    this.academicCatalog.set([]);
+    this.academicMessage.set('');
+    try {
+      const data = await firstValueFrom(this.api.journeyCatalog(journey.id, year, period));
+      if (!this.academicCurrent(generation, epoch)) return false;
+      if (year !== this.academicYear.value || period !== Number(this.academicPeriod.value))
+        return false;
+      this.academicCatalog.set(data);
+      if (!data.length) this.academicMessage.set('Nenhuma aula elegível no período selecionado.');
+      return true;
+    } catch (error) {
+      if (this.academicCurrent(generation, epoch)) this.handleAcademicError(error);
+      return false;
+    } finally {
+      if (this.academicCurrent(generation, epoch)) this.academicBusy.set(false);
+    }
+  }
+
+  async openJourneyEditor(mode: JourneyEditor, target?: JourneyOfferingLesson | AcademicAttempt) {
+    if (!this.manager() || this.academicBusy() || this.academicPending() || this.open()) return;
+    const journey = this.journey();
+    if (mode !== 'ingresso' && journey?.status !== 'ongoing') return;
+    this.academicMessage.set('');
+    this.academicEditor.set(mode);
+    const epoch = ++this.academicEpoch,
+      generation = this.generation;
+    this.academicBusy.set(true);
+    try {
+      if (mode === 'enquadramento' && journey) {
+        this.placementForm.reset({
+          baseDate: journey.baseDate,
+          baseOrdinal: journey.baseOrdinal,
+          reason: '',
+        });
+      } else if (mode === 'inclusao' && journey) {
+        const { data } = await firstValueFrom(this.academic.structure(journey.curriculumId));
+        if (!this.academicCurrent(generation, epoch)) return;
+        this.currentStructure.set(data);
+        this.additionsForm.reset({ journeyIds: [journey.id] });
+      } else if (mode === 'matricula' && target && 'lessonVersion' in target) {
+        const data = await this.enrollmentReferences(target);
+        if (!this.academicCurrent(generation, epoch)) return;
+        this.currentCandidate.set(target);
+        this.currentOffering.set(data.offering.data);
+        this.participationEvaluations.set(data.evaluations);
+        this.participationForm.reset({
+          participationFrom: data.offering.data.startsOn,
+          localEvaluationIds: data.evaluations.map((row) => row.id),
+        });
+      } else if (mode === 'participacao' && target && 'state' in target) {
+        const data = await firstValueFrom(
+          forkJoin({
+            attempt: this.api.attempt(target.id),
+            offering: this.api.offering(target.offeringId),
+            evaluations: this.api.lessonEvaluations(target.lessonId),
+          }),
+        );
+        if (!this.academicCurrent(generation, epoch)) return;
+        if (data.attempt.data.state !== 'active' || data.offering.data.state !== 'open')
+          throw new Error('Esta participação permanece disponível no histórico.');
+        this.currentAttempt.set(data.attempt.data);
+        this.currentOffering.set(data.offering.data);
+        this.participationEvaluations.set(data.evaluations.filter((row) => row.state === 'active'));
+        this.participationForm.reset(data.attempt.data);
+        this.participationReason.reset();
+      } else if (mode === 'ingresso') {
+        this.journeyForm.reset();
+      }
+      this.academicDraft.captureBaseline(this.academicDraftValue());
+    } catch (error) {
+      if (this.academicCurrent(generation, epoch)) {
+        this.closeAcademicEditor();
+        this.handleAcademicError(error);
+      }
+    } finally {
+      if (this.academicCurrent(generation, epoch)) this.academicBusy.set(false);
+    }
+  }
+
+  private async enrollmentReferences(candidate: JourneyOfferingLesson) {
+    const result = await firstValueFrom(
+      forkJoin({
+        offering: this.api.offering(candidate.offeringId),
+        evaluations: this.api.lessonEvaluations(candidate.lessonId),
+      }),
+    );
+    return { ...result, evaluations: result.evaluations.filter((row) => row.state === 'active') };
+  }
+
+  async enrollInJourney(candidate: JourneyOfferingLesson) {
+    const journey = this.journey();
+    if (
+      !journey ||
+      journey.status !== 'ongoing' ||
+      this.academicBusy() ||
+      this.academicPending() ||
+      !this.academicCatalog().includes(candidate)
+    )
+      return;
+    if (this.manager()) {
+      await this.openJourneyEditor('matricula', candidate);
+      return;
+    }
+    if (!this.student()) return;
+    await this.sendAcademic(
+      'createAcademicAttempt',
+      this.api.createAttempt({
+        journeyId: journey.id,
+        journeyVersion: journey.version,
+        offeringId: candidate.offeringId,
+        lessonId: candidate.lessonId,
+        lessonVersion: candidate.lessonVersion,
+      }),
+      journey.id,
+    );
+  }
+
+  async submitAcademicEditor() {
+    const mode = this.academicEditor(),
+      journey = this.journey();
+    if (
+      !mode ||
+      !this.manager() ||
+      this.academicBusy() ||
+      this.academicPending() ||
+      this.academicReview()
+    )
+      return;
+    if (mode === 'ingresso') {
+      this.journeyForm.markAllAsTouched();
+      if (this.journeyForm.invalid)
+        return this.academicMessage.set('Preencha aluno, currículo e data de ingresso.');
+      await this.sendAcademic(
+        'createAcademicJourney',
+        this.api.createJourney(this.journeyForm.getRawValue()),
+      );
+      return;
+    }
+    if (!journey || journey.status !== 'ongoing') return;
+    if (mode === 'enquadramento') {
+      this.placementForm.markAllAsTouched();
+      const value = this.placementForm.getRawValue();
+      if (this.placementForm.invalid || value.baseOrdinal === null)
+        return this.academicMessage.set('Preencha a data-base, o ordinal e o motivo.');
+      await this.sendAcademic(
+        'adjustAcademicPlacement',
+        this.api.adjust(journey, {
+          ...value,
+          baseOrdinal: value.baseOrdinal,
+          reason: value.reason.trim(),
+        }),
+        journey.id,
+      );
+    } else if (mode === 'inclusao') {
+      const structure = this.currentStructure(),
+        value = this.additionsForm.getRawValue();
+      const journeys = this.journeys().filter(
+        (row) =>
+          value.journeyIds.includes(row.id) &&
+          row.curriculumId === journey.curriculumId &&
+          row.status === 'ongoing',
+      );
+      if (
+        this.additionsForm.invalid ||
+        value.ordinal === null ||
+        !structure ||
+        journeys.length !== value.journeyIds.length
+      )
+        return this.academicMessage.set(
+          'Selecione percursos, disciplina, ordinal futuro e motivo.',
+        );
+      await this.sendAcademic(
+        'applyFutureJourneySubjects',
+        this.api.addFutureSubjects(structure, {
+          journeys: journeys.map((row) => ({ resourceId: row.id, version: row.version })),
+          subjects: [{ subjectId: value.subjectId, ordinal: value.ordinal }],
+          reason: value.reason.trim(),
+        }),
+        journey.id,
+      );
+    } else {
+      const offering = this.currentOffering(),
+        attempt = this.currentAttempt(),
+        candidate = this.currentCandidate();
+      const { participationTo, ...participation } = this.participationForm.getRawValue();
+      const end = participationTo || offering?.endsOn;
+      const selected = [...participation.localEvaluationIds, ...participation.coveredEvaluationIds];
+      const expected = this.participationEvaluations().map((row) => row.id);
+      if (
+        this.participationForm.invalid ||
+        !offering ||
+        offering.state !== 'open' ||
+        !end ||
+        participation.participationFrom < offering.startsOn ||
+        participation.participationFrom < journey.enteredOn ||
+        end > offering.endsOn ||
+        end < participation.participationFrom ||
+        selected.length !== expected.length ||
+        new Set(selected).size !== selected.length ||
+        expected.some((id) => !selected.includes(id))
+      ) {
+        return this.academicMessage.set(
+          'Informe o intervalo válido e classifique cada avaliação uma única vez.',
+        );
+      }
+      const value = { ...participation, ...(participationTo ? { participationTo } : {}) };
+      if (mode === 'matricula' && candidate) {
+        await this.createJourneyAttempt(journey, candidate, offering, value);
+      } else if (mode === 'participacao' && attempt?.state === 'active') {
+        if (this.participationReason.invalid)
+          return this.academicMessage.set('Informe o motivo da alteração.');
+        await this.sendAcademic(
+          'updateAcademicParticipation',
+          this.api.updateParticipation(attempt, {
+            ...value,
+            reason: this.participationReason.value.trim(),
+          }),
+          journey.id,
+          attempt.id,
+        );
+      }
+    }
+  }
+
+  private async createJourneyAttempt(
+    journey: AcademicJourney,
+    candidate: JourneyOfferingLesson,
+    offering: Offering,
+    participation: Participation,
+  ) {
+    const obligation = this.obligations().find((row) => row.subjectId === candidate.subjectId);
+    if (!obligation || offering.state !== 'open' || offering.id !== candidate.offeringId)
+      return this.academicMessage.set('A opção deixou de estar disponível neste percurso.');
+    await this.sendAcademic(
+      'createAcademicAttempt',
+      this.api.createAttempt({
+        ...participation,
+        journeyId: journey.id,
+        journeyVersion: journey.version,
+        offeringId: offering.id,
+        offeringVersion: offering.version,
+        lessonId: candidate.lessonId,
+        lessonVersion: candidate.lessonVersion,
+        obligationId: obligation.id,
+      }),
+      journey.id,
+    );
+  }
+
+  private async sendAcademic(
+    operationId: string,
+    prepared: {
+      command: AcademicCommand;
+      response: Observable<HttpResponse<{ data: { id: string; version: number } }>>;
+    },
+    journeyId?: string,
+    resourceId?: string,
+  ) {
+    const p = { command: prepared.command, operationId, journeyId, resourceId };
+    const generation = this.generation;
+    this.academicPending.set(p);
+    this.academicBusy.set(true);
+    this.academicMessage.set('Salvando…');
+    let received = false;
+    try {
+      const response = await firstValueFrom(prepared.response);
+      received = true;
+      if (generation === this.generation) await this.confirmAcademicWrite(p, response.body?.data);
+    } catch (error) {
+      if (generation !== this.generation) return;
+      const status = received ? 0 : this.status(error);
+      if (!status || status >= 500) {
+        this.academicMessage.set('Resultado desconhecido. Consulte o recibo para confirmar.');
+      } else {
+        this.academicPending.set(null);
+        if (
+          this.student() &&
+          p.operationId === 'createAcademicAttempt' &&
+          p.journeyId &&
+          (status === 404 || status === 409)
+        ) {
+          this.academicBusy.set(false);
+          await this.selectJourney(p.journeyId);
+          if (generation !== this.generation || !this.journey()) return;
+          const refreshed = await this.loadJourneyCatalog();
+          if (refreshed && generation === this.generation)
+            this.academicMessage.set('A opção mudou. Consulte a lista atualizada.');
+        } else {
+          this.handleAcademicError(error);
+        }
+      }
+    } finally {
+      if (generation === this.generation) this.academicBusy.set(false);
+    }
+  }
+
+  async checkAcademicReceipt() {
+    const p = this.academicPending(),
+      generation = this.generation;
+    if (!p || this.academicBusy()) return;
+    this.academicBusy.set(true);
+    try {
+      const receipt = await firstValueFrom(
+        this.receipts.lookup<{ id: string; version: number }>(p.command),
+      );
+      if (generation !== this.generation) return;
+      if (receipt.operationId !== p.operationId) throw new Error('Recibo incompatível.');
+      await this.confirmAcademicWrite(p, receipt.result);
+    } catch (error) {
+      if (generation !== this.generation) return;
+      if (this.status(error) === 401 || this.status(error) === 403) this.handleAcademicError(error);
+      else this.academicMessage.set('O recibo ainda não confirmou a operação. Consulte novamente.');
+    } finally {
+      if (generation === this.generation) this.academicBusy.set(false);
+    }
+  }
+
+  private async confirmAcademicWrite(p: AcademicPending, result?: { id: string; version: number }) {
+    if (
+      !result?.id ||
+      !Number.isInteger(result.version) ||
+      result.version < 1 ||
+      (p.resourceId && result.id !== p.resourceId)
+    )
+      throw new Error('Resposta sem confirmação válida.');
+    const generation = this.generation;
+    const id = p.journeyId ?? result.id;
+    this.academicPending.set(null);
+    this.academicBusy.set(false);
+    this.closeAcademicEditor();
+    await this.loadJourneys();
+    if (generation !== this.generation) return;
+    await this.selectJourney(id);
+    if (generation === this.generation && !this.academicMessage())
+      this.academicMessage.set('Operação confirmada.');
+  }
+
+  private handleAcademicError(error: unknown) {
+    const status = this.status(error);
+    if (status === 401 || status === 403) {
+      this.clearAcademic();
+      this.academicMessage.set('A operação não está autorizada no contexto atual.');
+    } else {
+      if (status === 409 && this.academicEditor()) this.academicReview.set(true);
+      this.academicMessage.set(
+        status === 409
+          ? 'Os dados mudaram. Consulte a situação vigente antes de enviar novamente.'
+          : this.errorText(error),
+      );
+    }
+  }
+
+  async refreshAcademicEditor() {
+    const mode = this.academicEditor(),
+      journey = this.journey();
+    if (!mode || !this.manager() || this.academicBusy() || this.academicPending()) return;
+    const epoch = ++this.academicEpoch,
+      generation = this.generation;
+    this.academicBusy.set(true);
+    try {
+      if (journey && mode !== 'ingresso') {
+        const { data } = await firstValueFrom(this.api.journey(journey.id));
+        if (!this.academicCurrent(generation, epoch)) return;
+        if (data.status !== 'ongoing') throw new Error('O percurso permanece no histórico.');
+        this.journey.set(data);
+        if (mode === 'inclusao') {
+          const current = await firstValueFrom(
+            forkJoin({
+              structure: this.academic.structure(data.curriculumId),
+              journeys: this.api.journeys(),
+            }),
+          );
+          if (!this.academicCurrent(generation, epoch)) return;
+          this.currentStructure.set(current.structure.data);
+          this.journeys.set(current.journeys);
+        } else if (mode === 'participacao' || mode === 'matricula') {
+          const candidate = this.currentCandidate(),
+            attempt = this.currentAttempt();
+          const offeringId = candidate?.offeringId ?? attempt?.offeringId;
+          const lessonId = candidate?.lessonId ?? attempt?.lessonId;
+          if (!offeringId || !lessonId) return;
+          const current = await firstValueFrom(
+            forkJoin({
+              offering: this.api.offering(offeringId),
+              evaluations: this.api.lessonEvaluations(lessonId),
+              attempt: attempt ? this.api.attempt(attempt.id) : of(null),
+              lesson: candidate ? this.lessonsApi.get(lessonId) : of(null),
+            }),
+          );
+          if (!this.academicCurrent(generation, epoch)) return;
+          if (current.offering.data.state !== 'open' || current.attempt?.data.state === 'ended')
+            throw new Error('A participação permanece disponível no histórico.');
+          this.currentOffering.set(current.offering.data);
+          this.participationEvaluations.set(
+            current.evaluations.filter((item) => item.state === 'active'),
+          );
+          if (current.attempt) this.currentAttempt.set(current.attempt.data);
+          if (candidate && current.lesson)
+            this.currentCandidate.set({ ...candidate, lessonVersion: current.lesson.data.version });
+        }
+      }
+      if (!this.academicCurrent(generation, epoch)) return;
+      this.academicReview.set(false);
+      this.academicMessage.set('Revise os valores antes de confirmar com os dados vigentes.');
+    } catch (error) {
+      if (this.academicCurrent(generation, epoch)) this.handleAcademicError(error);
+    } finally {
+      if (this.academicCurrent(generation, epoch)) this.academicBusy.set(false);
+    }
+  }
+
+  academicDraftChanged() {
+    return this.academicDraft.hasChanges(this.academicDraftValue());
+  }
+
+  private academicDraftValue(): DraftValue {
+    switch (this.academicEditor()) {
+      case 'ingresso':
+        return this.journeyForm.getRawValue();
+      case 'enquadramento':
+        return this.placementForm.getRawValue();
+      case 'inclusao':
+        return this.additionsForm.getRawValue();
+      case 'matricula':
+      case 'participacao':
+        return { ...this.participationForm.getRawValue(), reason: this.participationReason.value };
+      default:
+        return undefined;
+    }
+  }
+
+  closeAcademicEditor() {
+    this.academicEpoch++;
+    if (!this.academicPending()) this.academicBusy.set(false);
+    this.academicEditor.set(null);
+    this.academicReview.set(false);
+    this.academicDraft.clear();
+    this.currentCandidate.set(null);
+    this.currentOffering.set(null);
+    this.currentAttempt.set(null);
+    this.currentStructure.set(null);
+    this.participationEvaluations.set([]);
+    this.journeyForm.reset();
+    this.placementForm.reset();
+    this.additionsForm.reset();
+    this.participationForm.reset();
+    this.participationReason.reset();
+  }
+
+  private academicCurrent(generation: number, epoch: number) {
+    return generation === this.generation && epoch === this.academicEpoch;
   }
   async load() {
     if (!this.allowed()) return;
@@ -415,7 +1023,8 @@ export class SchedulesCoordinator {
   private async write(p: Pending) {
     this.canStopTracking.set(false);
     p = { ...p, acknowledged: false };
-    const generation = this.generation, modal = this.modalVersion;
+    const generation = this.generation,
+      modal = this.modalVersion;
     this.pending.set(p);
     this.state.set('saving');
     this.say('Salvando…');
@@ -492,7 +1101,12 @@ export class SchedulesCoordinator {
     if (generation !== this.generation) return;
     this.success(result.data, modal);
     await this.load();
-    if (generation === this.generation && modal === this.modalVersion && this.mode === 'enroll' && this.open())
+    if (
+      generation === this.generation &&
+      modal === this.modalVersion &&
+      this.mode === 'enroll' &&
+      this.open()
+    )
       await this.catalog(this.pageIndex());
   }
   private success(record: Schedule, modal: number): void {
@@ -513,7 +1127,10 @@ export class SchedulesCoordinator {
   private reportUnconfirmedObservation(): void {
     this.canStopTracking.set(true);
     this.state.set('unknown');
-    this.say('A consulta encontrou a situação esperada. O resultado do pedido segue sem confirmação.', 'info');
+    this.say(
+      'A consulta encontrou a situação esperada. O resultado do pedido segue sem confirmação.',
+      'info',
+    );
   }
 
   async check() {
@@ -524,7 +1141,8 @@ export class SchedulesCoordinator {
       !(p.mode === 'enroll' ? this.student() : this.manager())
     )
       return;
-    const generation = this.generation, modal = this.modalVersion;
+    const generation = this.generation,
+      modal = this.modalVersion;
     this.canStopTracking.set(false);
     this.state.set('checking');
     this.say('Consultando a situação vigente…');
@@ -568,7 +1186,12 @@ export class SchedulesCoordinator {
         );
       }
       await this.load();
-      if (generation === this.generation && modal === this.modalVersion && this.mode === 'enroll' && this.open())
+      if (
+        generation === this.generation &&
+        modal === this.modalVersion &&
+        this.mode === 'enroll' &&
+        this.open()
+      )
         await this.catalog(this.pageIndex());
     } catch (e) {
       if (generation === this.generation) {

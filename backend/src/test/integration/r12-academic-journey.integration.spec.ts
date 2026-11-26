@@ -283,7 +283,7 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       },
       liveStructure.version
     ).expect(200);
-    const targets = [{ id: first.id, version: 2 }];
+    const targets = [{ resourceId: first.id, version: 2 }];
     const reason = 'Inclusão futura explícita';
     const additions = base + '/curricula/' + destination + '/journey-additions';
     await publish(
@@ -292,13 +292,23 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       { version: newer.body.data.version }
     ).expect(422);
     expect((await read(path + '/obligations').expect(200)).body.data).toEqual(history);
-    await publish(
+    const additionKey = randomUUID();
+    const addition = await publish(
       additions,
       { journeys: targets, subjects: [member(subjects[7], 6)], reason },
-      { version: newer.body.data.version }
+      { version: newer.body.data.version, key: additionKey }
     )
       .expect(201)
       .expect('Operation-Receipt', /operation-receipts/);
+    await publish(
+      additions,
+      {
+        journeys: [{ id: first.id, version: 2 }],
+        subjects: [member(subjects[7], 6)],
+        reason,
+      },
+      { version: newer.body.data.version, key: additionKey }
+    ).expect(201, addition.body);
     const after = (await read(path + '/obligations').expect(200)).body.data;
     expect(after).toHaveLength(7);
     expect(after).toEqual(expect.arrayContaining(history));
@@ -373,11 +383,17 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       subjectName: 'Álgebra',
       gradeCeiling: '10',
       lessonVersion: firstLessonVersion,
+      offeringContext: { curriculumName: 'Origem', cohort: 'A', ordinal: 1 },
     };
     const eligible = (await read(catalog, student.access).query(query).expect(200)).body;
     expect(eligible.data).toHaveLength(3);
     expect(eligible.data).toContainEqual(expected);
-    expect(eligible.data).toContainEqual({ ...expected, offeringId: own.id });
+    await read(offers + '/' + external.id, student.access).expect(404);
+    expect(eligible.data).toContainEqual({
+      ...expected,
+      offeringId: own.id,
+      offeringContext: { ...expected.offeringContext, curriculumName: 'Destino' },
+    });
     expect(eligible.data.map((row: { lessonId: string }) => row.lessonId)).not.toContain(
       evenLesson
     );
@@ -428,6 +444,29 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       obligationId: obligation.id,
       ...participation(external.startsOn),
     };
+    const evaluation = await publish(base + '/evaluations', {
+      lessonId: firstLesson,
+      teacherId: teacher.id,
+      type: 'Prova local',
+      maxScore: 5,
+    }).expect(201);
+    await read(base + '/evaluations', student.access)
+      .query({ lessonId: firstLesson })
+      .expect(200, { data: [], page: { next: null } });
+    const selection = {
+      journeyId: journey.id,
+      journeyVersion: 1,
+      offeringId: external.id,
+      lessonId: firstLesson,
+      lessonVersion: expected.lessonVersion,
+    };
+    await publish(attempts, selection, { access: other.access }).expect(404);
+    await publish(
+      attempts,
+      { ...selection, lessonVersion: selection.lessonVersion + 1 },
+      { access: student.access }
+    ).expect(409);
+    await publish(attempts, selection).expect(403);
     const key = randomUUID();
     const recover = () =>
       read(base + '/operation-receipts', student.access)
@@ -436,7 +475,7 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
     await recover()
       .expect(404)
       .expect(response => expect(response.body.error.code).toBe('RECEIPT_UNAVAILABLE'));
-    const first = await publish(attempts, firstInput, { access: student.access, key })
+    const first = await publish(attempts, selection, { access: student.access, key })
       .expect(201)
       .expect('ETag', '"1"');
     expect(first.body.data).toMatchObject({
@@ -445,6 +484,10 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       offeringId: external.id,
       lessonId: firstLesson,
       journeyId: journey.id,
+      participationFrom: external.startsOn,
+      participationTo: external.endsOn,
+      localEvaluationIds: [evaluation.body.data.id],
+      coveredEvaluationIds: [],
     });
     await read(first.headers['operation-receipt'], student.access)
       .expect(200)
@@ -453,11 +496,11 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       .expect(200)
       .expect(response => expect(response.body.data.result).toEqual(first.body.data));
     await read(first.headers['operation-receipt'], other.access).expect(404);
-    await publish(attempts, firstInput, { access: student.access, key }).expect(
+    await publish(attempts, selection, { access: student.access, key }).expect(
       201,
       first.body
     );
-    await publish(attempts, firstInput, { access: student.access })
+    await publish(attempts, selection, { access: student.access })
       .expect(409)
       .expect(response => expect(response.body.error.code).toBe('VERSION_CONFLICT'));
     const stale = await read(catalog, student.access)
@@ -546,6 +589,7 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       offeringVersion: (await read(offers + '/' + own.id).expect(200)).body.data.version,
       lessonVersion: (await read(base + '/lessons/' + firstLesson).expect(200)).body.data
         .version,
+      localEvaluationIds: [evaluation.body.data.id],
     }).expect(201);
     const withdraw = (attemptId: string) =>
       http()
@@ -613,16 +657,19 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       participationTo: '2026-02-28',
     }).expect(201);
     const currentJourney = await createJourney(student.id, current, '2026-03-01');
-    const catalog = () =>
-      read(
-        journeys + '/' + currentJourney.id + '/eligible-lessons',
-        student.access
-      ).query({ year: '2026', calendarPeriod: '1' });
+    const catalog = (access = bearer) =>
+      read(journeys + '/' + currentJourney.id + '/eligible-lessons', access).query({
+        year: '2026',
+        calendarPeriod: '1',
+      });
     const candidate = expect.objectContaining({
       offeringId: currentOffering.id,
       lessonId: currentLesson,
     });
     expect((await catalog().expect(200)).body.data).toContainEqual(candidate);
+    expect((await catalog(student.access).expect(200)).body.data).not.toContainEqual(
+      candidate
+    );
 
     await put(
       attempts + '/' + started.body.data.id + '/participation',
@@ -692,6 +739,26 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       localEvaluationIds: [local],
       coveredEvaluationIds: [prior],
     };
+    const catalog = journeys + '/' + journey.id + '/eligible-lessons';
+    const query = { year: '2026', calendarPeriod: '1' };
+    await read(catalog, student.access)
+      .query(query)
+      .expect(200, {
+        data: [],
+        page: { next: null },
+      });
+    expect((await read(catalog).query(query).expect(200)).body.data).toHaveLength(1);
+    await publish(
+      attempts,
+      {
+        journeyId: journey.id,
+        journeyVersion: 1,
+        offeringId: offering.id,
+        lessonId,
+        lessonVersion: partial.lessonVersion,
+      },
+      { access: student.access }
+    ).expect(409);
     await publish(attempts, partial, { access: student.access }).expect(403);
     for (const coveredEvaluationIds of [[randomUUID()], [local], []]) {
       await publish(attempts, { ...partial, coveredEvaluationIds }).expect(422);
@@ -700,6 +767,9 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       1
     );
     await read(base + '/lessons/' + lessonId, student.access).expect(404);
+    await read(base + '/evaluations', student.access)
+      .query({ lessonId })
+      .expect(200, { data: [], page: { next: null } });
     const created = await publish(attempts, partial).expect(201);
     expect(created.body.data).toMatchObject({
       participationFrom: '2026-03-01',
