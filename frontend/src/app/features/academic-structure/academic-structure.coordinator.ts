@@ -77,6 +77,15 @@ export type Pending = { acknowledged?: boolean; command?: AcademicCommand; recei
 const resourceId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export type StructureEditor = 'shift' | 'policy' | 'structure' | 'offering' | 'associate';
+type AssociationMeeting = NonNullable<OfferingLessonWrite['initialSchedule']>['meetings'][number];
+type AssociationOptions = {
+  lessonId: string;
+  lessonVersion: number;
+  offeringId: string;
+  offeringVersion: number;
+  slots: AssociationMeeting[];
+  next: string | null;
+};
 type AcademicWrite = {
   command: AcademicCommand;
   response: Observable<HttpResponse<Envelope<{ id: string; version: number }>>>;
@@ -164,6 +173,9 @@ export class AcademicStructureCoordinator {
   readonly offeringForm = offeringForm();
   readonly lessonId = new FormControl('', { nonNullable: true });
   readonly confirmSchedule = new FormControl(false, { nonNullable: true });
+  readonly associationSlot = new FormControl('', { nonNullable: true });
+  readonly associationOptions = signal<AssociationOptions | null>(null);
+  private readonly linkedLessonIds = signal<ReadonlySet<string> | null>(null);
   readonly selectedCurriculum = signal<Curriculum | null>(null);
   private readonly catalogDraft = new DraftCloseState();
   private shift: Shift | undefined;
@@ -941,7 +953,7 @@ export class AcademicStructureCoordinator {
     this.structureForm.reset();
     this.offeringForm.reset();
     this.lessonId.reset();
-    this.confirmSchedule.reset();
+    this.resetAssociationOptions();
     this.candidates.set([]);
     this.catalogMessage.set('');
     this.catalogDraft.captureBaseline(this.catalogValue());
@@ -962,13 +974,17 @@ export class AcademicStructureCoordinator {
         });
       } else if (editor === 'associate') {
         const offer = this.offering();
-        const rows = await this.request(this.lessonsApi.all());
+        if (!offer) throw new Error('Selecione uma realização disponível.');
+        const { rows, linked } = await this.request(
+          forkJoin({ rows: this.lessonsApi.all(), linked: this.relatedOfferingLessons(offer) }),
+        );
         if (read !== this.editorRead) return;
+        this.linkedLessonIds.set(new Set(linked.flat().map(({ lessonId }) => lessonId)));
         this.candidates.set(
           rows.filter(
             (lesson) =>
               lesson.state === 'active' &&
-              offer?.subjects.some(({ subjectId }) => subjectId === lesson.subjectId) &&
+              offer.subjects.some(({ subjectId }) => subjectId === lesson.subjectId) &&
               !this.offeringLessons().some(({ lessonId }) => lessonId === lesson.id),
           ),
         );
@@ -1037,7 +1053,11 @@ export class AcademicStructureCoordinator {
         return { ...value, cohort: value.cohort.trim() };
       }
       case 'associate':
-        return { lessonId: this.lessonId.value, confirmSchedule: this.confirmSchedule.value };
+        return {
+          lessonId: this.lessonId.value,
+          confirmSchedule: this.confirmSchedule.value,
+          associationSlot: this.associationSlot.value,
+        };
       default:
         return undefined;
     }
@@ -1079,6 +1099,7 @@ export class AcademicStructureCoordinator {
     this.editor.set(null);
     this.catalogDraft.clear();
     this.candidates.set([]);
+    this.linkedLessonIds.set(null);
     this.structure.set(null);
     this.selectedCurriculum.set(null);
     this.shift = undefined;
@@ -1087,7 +1108,131 @@ export class AcademicStructureCoordinator {
     this.structureForm.reset();
     this.offeringForm.reset();
     this.lessonId.reset();
+    this.resetAssociationOptions();
+  }
+
+  private relatedOfferingLessons(offer: Offering): Observable<OfferingLesson[][]> {
+    const subjects = new Set(offer.subjects.map(({ subjectId }) => subjectId));
+    const queries = this.offerings()
+      .filter(
+        (row) =>
+          row.id !== offer.id && row.subjects.some(({ subjectId }) => subjects.has(subjectId)),
+      )
+      .map(({ id }) => this.api.offeringLessons(id));
+    return queries.length ? forkJoin(queries) : of([]);
+  }
+
+  needsInitialAssociation(lesson: Lesson): boolean {
+    return this.linkedLessonIds()?.has(lesson.id) === false;
+  }
+
+  resetAssociationOptions(): void {
     this.confirmSchedule.reset();
+    this.clearAssociationOptions();
+  }
+
+  clearAssociationOptions(): void {
+    this.associationSlot.reset();
+    this.associationOptions.set(null);
+  }
+
+  slotKey(slot: AssociationMeeting): string {
+    return slot.weekday + ':' + slot.startMinute;
+  }
+
+  slotTime(minute: number): string {
+    const hour = Math.floor(minute / 60);
+    return String(hour).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0');
+  }
+
+  async loadAssociationOptions(more = false): Promise<void> {
+    const lesson = this.selectedLesson();
+    const offering = this.offering();
+    if (
+      !this.manager() ||
+      !this.catalogEditorOpen() ||
+      this.editor() !== 'associate' ||
+      this.catalogState() !== 'ready' ||
+      !this.confirmSchedule.value ||
+      !lesson ||
+      !this.needsInitialAssociation(lesson) ||
+      offering?.state !== 'open'
+    )
+      return;
+    const initial = this.initialSchedule(lesson);
+    if (!initial) {
+      this.catalogMessage.set('Revise os encontros cadastrados da aula.');
+      return;
+    }
+    const previous = more ? this.currentAssociationOptions(lesson, offering) : null;
+    if (more && !previous?.next) return;
+    if (!more) this.clearAssociationOptions();
+    const read = ++this.editorRead;
+    this.catalogState.set('checking');
+    this.catalogMessage.set('');
+    try {
+      const page = await this.request(
+        this.lessonsApi.meetingOptions(
+          lesson.teacherId,
+          lesson.durationMinutes,
+          [offering.id],
+          lesson.id,
+          previous?.next ?? undefined,
+        ),
+      );
+      if (read !== this.editorRead) return;
+      if (this.selectedLesson() !== lesson || this.offering() !== offering) return;
+      const slots = [...(previous?.slots ?? [])];
+      const seen = new Set(slots.map((slot) => this.slotKey(slot)));
+      for (const { weekday, startMinute, endMinute } of page.data) {
+        const day = weekdays.find((value) => value === weekday);
+        if (
+          !day ||
+          !Number.isInteger(startMinute) ||
+          startMinute < 0 ||
+          endMinute > 1440 ||
+          endMinute - startMinute !== lesson.durationMinutes ||
+          initial.meetings.some(
+            (meeting) =>
+              meeting.weekday === day &&
+              startMinute < meeting.endMinute &&
+              meeting.startMinute < endMinute,
+          )
+        )
+          continue;
+        const slot = { weekday: day, startMinute, endMinute };
+        const key = this.slotKey(slot);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        slots.push(slot);
+      }
+      this.associationOptions.set({
+        lessonId: lesson.id,
+        lessonVersion: lesson.version,
+        offeringId: offering.id,
+        offeringVersion: offering.version,
+        slots,
+        next: page.page.next,
+      });
+    } catch (error) {
+      if (read === this.editorRead && !this.clearOnDenial(error)) {
+        this.catalogMessage.set(this.errorText(error));
+      }
+    } finally {
+      if (read === this.editorRead) this.catalogState.set('ready');
+    }
+  }
+
+  private currentAssociationOptions(lesson: Lesson, offering: Offering): AssociationOptions | null {
+    const options = this.associationOptions();
+    if (
+      options?.lessonId === lesson.id &&
+      options.lessonVersion === lesson.version &&
+      options.offeringId === offering.id &&
+      options.offeringVersion === offering.version
+    )
+      return options;
+    return null;
   }
 
   private clearOnDenial(error: unknown): boolean {
@@ -1219,11 +1364,19 @@ export class AcademicStructureCoordinator {
       case 'associate': {
         const offer = this.offering();
         const lesson = this.selectedLesson();
-        if (offer?.state !== 'open' || !lesson) return;
-        const initialSchedule = this.confirmSchedule.value
-          ? this.initialSchedule(lesson)
-          : undefined;
-        if (this.confirmSchedule.value && !initialSchedule) return;
+        if (offer?.state !== 'open' || !lesson || !this.linkedLessonIds()) return;
+        const needsInitial = this.needsInitialAssociation(lesson);
+        const initialSchedule = needsInitial ? this.initialSchedule(lesson) : undefined;
+        if (needsInitial) {
+          const options = this.currentAssociationOptions(lesson, offer);
+          if (!this.confirmSchedule.value || !initialSchedule || !options) return;
+          if (this.associationSlot.value) {
+            const slot = options.slots.find((row) => this.slotKey(row) === this.associationSlot.value);
+            if (!slot) return;
+            initialSchedule.meetings.push(slot);
+          }
+          if (!initialSchedule.meetings.length) return;
+        }
         return {
           operation: 'associateAcademicOfferingLesson',
           targetId: offer.id,
@@ -1340,12 +1493,22 @@ export class AcademicStructureCoordinator {
       }
       if (this.editor() === 'associate') {
         const lesson = this.selectedLesson();
-        if (!lesson || this.offering()?.state !== 'open')
+        const offer = this.offering();
+        if (!lesson || offer?.state !== 'open')
           throw new Error('A associação não está disponível.');
-        const { data } = await this.request(this.lessonsApi.get(lesson.id));
+        const { current, linked } = await this.request(
+          forkJoin({
+            current: this.lessonsApi.get(lesson.id),
+            linked: this.relatedOfferingLessons(offer),
+          }),
+        );
         if (read !== this.editorRead) return;
-        this.candidates.update((list) => list.map((row) => (row.id === data.id ? data : row)));
-        this.confirmSchedule.setValue(false);
+        this.linkedLessonIds.set(new Set(linked.flat().map(({ lessonId }) => lessonId)));
+        const lessonData = current.data;
+        this.candidates.update((list) =>
+          list.map((row) => (row.id === lessonData.id ? lessonData : row)),
+        );
+        this.resetAssociationOptions();
       }
       this.catalogState.set('ready');
       this.catalogMessage.set('Dados vigentes consultados. Revise os campos antes de salvar.');

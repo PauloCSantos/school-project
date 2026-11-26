@@ -27,3 +27,8 @@ export const meetingForm = () =>
       validators: [Validators.required, Validators.pattern(/^([01][0-9]|2[0-3]):[0-5][0-9]$/)],
     }),
   });
+
+export function meetingStart(startTime: string): number {
+  const [hours, minutes] = startTime.split(':').map(Number);
+  return hours * 60 + minutes;
+}

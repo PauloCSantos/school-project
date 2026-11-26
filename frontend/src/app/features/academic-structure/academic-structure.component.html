@@ -565,7 +565,7 @@
                 >Aula existente
                 <select
                   [formControl]="model.lessonId"
-                  (change)="model.confirmSchedule.reset()"
+                  (change)="model.resetAssociationOptions()"
                   required
                   data-modal-initial-focus
                 >
@@ -586,11 +586,47 @@
                     </li>
                   }
                 </ul>
-                <label
-                  ><input type="checkbox" [formControl]="model.confirmSchedule" /> Confirmo estes
-                  encontros no calendário e na faixa da realização selecionada para o vínculo
-                  inicial.</label
-                >
+                @if (model.needsInitialAssociation(lesson)) {
+                  <label>
+                    <input
+                      type="checkbox"
+                      [formControl]="model.confirmSchedule"
+                      (change)="model.clearAssociationOptions()"
+                    />
+                    Confirmo o calendário e a faixa da realização selecionada para o vínculo inicial.
+                  </label>
+                  @if (model.confirmSchedule.value) {
+                    <button type="button" (click)="model.loadAssociationOptions()">
+                      Consultar horários compatíveis
+                    </button>
+                    @if (model.associationOptions(); as options) {
+                      @if (options.slots.length) {
+                        <label class="field">
+                          {{ lesson.meetings.length ? 'Encontro adicional' : 'Primeiro encontro' }}
+                          <select [formControl]="model.associationSlot">
+                            <option value="">
+                              {{ lesson.meetings.length
+                                ? 'Manter apenas os encontros existentes'
+                                : 'Selecione um horário compatível' }}
+                            </option>
+                            @for (slot of options.slots; track model.slotKey(slot)) {
+                              <option [value]="model.slotKey(slot)">
+                                {{ days[slot.weekday] }} · {{ model.slotTime(slot.startMinute) }}–{{ model.slotTime(slot.endMinute) }}
+                              </option>
+                            }
+                          </select>
+                        </label>
+                      } @else {
+                        <p>Nenhum horário compatível disponível nesta consulta.</p>
+                      }
+                      @if (options.next) {
+                        <button type="button" (click)="model.loadAssociationOptions(true)">
+                          Consultar mais horários
+                        </button>
+                      }
+                    }
+                  }
+                }
               }
             </div>
           }

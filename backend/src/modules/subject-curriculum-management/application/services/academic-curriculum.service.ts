@@ -136,6 +136,20 @@ export class AcademicCurriculumService implements AcademicCurriculumActivationFa
     });
   }
 
+  /** Eligibility fact for the enrollment coordinator after it authorizes the journey. */
+  isReadyForEnrollment(context: TokenData, curriculumId: string): Promise<boolean> {
+    return this.unitOfWork.read(async () => {
+      const curriculum = await this.curricula.find(context.masterId, curriculumId);
+      if (!curriculum?.isActive) return false;
+      const structure = await this.view(
+        context,
+        curriculum,
+        this.definition(context, curriculum)
+      );
+      return structure.readiness === 'ready';
+    });
+  }
+
   listReady(context: TokenData, query: Record<string, unknown>) {
     return this.unitOfWork.read(async () => {
       const person = await this.operations.management(context);

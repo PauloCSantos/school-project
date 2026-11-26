@@ -1,3 +1,4 @@
+import type { AcademicScheduleCoordinator } from '@/application/coordination/academic-schedule.coordinator';
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import { CanonicalLessonService } from '@/modules/schedule-lesson-management/application/usecases/lesson/canonical.service';
 import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
@@ -29,7 +30,10 @@ export default function initializeLesson(
   database = new MemoryDatabase(),
   lessonRepository = new MemoryLessonRepository(undefined, database),
   canonical?: CanonicalLessonService,
-  coordinator?: Pick<UpdateLesson, 'execute'> & { patch: CanonicalLessonService['patch'] }
+  coordinator?: Pick<UpdateLesson, 'execute'> & {
+    patch: CanonicalLessonService['patch'];
+  },
+  academic?: AcademicScheduleCoordinator
 ): MemoryLessonRepository {
   policiesService.registerResource('lesson', lessonRepository);
 
@@ -73,7 +77,8 @@ export default function initializeLesson(
     authUserMiddleware,
     tokenService,
     canonical,
-    coordinator
+    coordinator,
+    academic
   );
   lessonRoute.routes();
   return lessonRepository;

@@ -21,6 +21,7 @@ import Lesson, {
   MEETING_WEEKDAYS,
   MeetingWeekday,
 } from '../../../domain/entity/lesson.entity';
+import { academicInterval } from '../../../domain/value-object/academic-interval.value-object';
 
 export class LessonError extends AppError {
   constructor(kind: ErrorKindEnum, code: string, message: string) {
@@ -80,7 +81,7 @@ export class CanonicalLessonService {
   ) {
     this.commands = new LessonCommands(lessons, policies, () => missing());
   }
-  private async authorize(
+  async authorize(
     t: TokenData,
     action: Action,
     input: Record<string, unknown> = {}
@@ -136,7 +137,7 @@ export class CanonicalLessonService {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return bad();
     return raw as Record<string, unknown>;
   }
-  private meeting(raw: unknown): MeetingWrite {
+  meeting(raw: unknown): MeetingWrite {
     const b = this.object(raw);
     if (
       Object.keys(b).some(k => !['weekday', 'startTime'].includes(k)) ||
@@ -148,7 +149,7 @@ export class CanonicalLessonService {
       return bad();
     return { weekday: b.weekday as MeetingWeekday, startTime: b.startTime };
   }
-  private input(raw: unknown, patch = false): Partial<Write> {
+  input(raw: unknown, patch = false): Partial<Write> {
     const b = this.object(raw);
     const fields = ['name', 'durationMinutes', 'teacherId', 'subjectId', 'semester'];
     if (!patch) fields.push('studentIds', 'meetings');
@@ -345,11 +346,18 @@ export class CanonicalLessonService {
           times: [],
           meetings: (b.meetings ?? []).map(m => ({ ...m, id: randomUUID() })),
         });
+        this.validateIntervals(lesson);
         return this.envelope(t, lesson);
       });
     });
   }
-  async patch(t: TokenData, id: string, raw: unknown, match: unknown): Promise<Envelope> {
+  async patch(
+    t: TokenData,
+    id: string,
+    raw: unknown,
+    match: unknown,
+    renewMeetings = false
+  ): Promise<Envelope> {
     return this.unitOfWork.write(async () => {
       const b = this.input(raw, true);
       if (!validId(id)) bad();
@@ -363,8 +371,9 @@ export class CanonicalLessonService {
           subject: b.subjectId,
           semester: b.semester,
         },
-        { beforeChange: () => this.match(t, id, match) }
+        { beforeChange: () => this.match(t, id, match), renewMeetings }
       );
+      if (b.durationMinutes !== undefined) this.validateIntervals(next);
       return this.envelope(t, next);
     });
   }
@@ -405,24 +414,97 @@ export class CanonicalLessonService {
       return this.envelope(context, lesson);
     });
   }
+
+  private validateIntervals(lesson: Lesson): void {
+    const intervals = lesson.meetings.map(m =>
+      academicInterval(m.weekday, m.startTime, lesson.duration)
+    );
+    if (intervals.some(interval => !interval)) {
+      throw new LessonError(
+        ErrorKindEnum.VALIDATION,
+        'INVALID_MEETING_INTERVAL',
+        'O encontro deve começar e terminar no mesmo dia.'
+      );
+    }
+    if (
+      intervals.some(
+        (a, index) =>
+          a &&
+          intervals
+            .slice(index + 1)
+            .some(
+              b =>
+                b &&
+                a.weekday === b.weekday &&
+                a.startMinute < b.endMinute &&
+                b.startMinute < a.endMinute
+            )
+      )
+    ) {
+      throw new LessonError(
+        ErrorKindEnum.CONFLICT,
+        'SCHEDULE_CONFLICT',
+        'Os encontros da aula se sobrepõem.'
+      );
+    }
+  }
+
+  async replaceSchedule(
+    context: TokenData,
+    id: string,
+    teacherId: string,
+    duration: number,
+    meetings: readonly LessonMeeting[],
+    match: unknown
+  ): Promise<Envelope> {
+    return this.unitOfWork.write(async () => {
+      await this.authorize(context, Action.UPDATE, { id, teacher: teacherId });
+      const lesson = await this.find(context, id);
+      this.match(context, id, match);
+      lesson.teacher = teacherId;
+      lesson.duration = duration;
+      for (const meeting of lesson.meetings) lesson.removeMeeting(meeting.id);
+      for (const meeting of meetings) lesson.addMeeting(meeting);
+      this.validateIntervals(lesson);
+      await this.lessons.update(context.masterId, id, lesson);
+      return this.envelope(context, lesson);
+    });
+  }
+
   async addMeeting(
     t: TokenData,
     id: string,
     raw: unknown,
     match: unknown,
-    key: unknown
+    key: unknown,
+    verify?: (lesson: Envelope['data']) => Promise<void>
   ): Promise<MeetingEnvelope> {
     return this.unitOfWork.write(async () => {
-      const b = this.meeting(raw);
+      const meeting = this.meeting(raw);
       await this.authorize(t, Action.ADD, { id });
-      return this.retry(t, 'meeting:' + id, b, key, async () => {
-        const e = await this.find(t, id);
-        this.match(t, id, match);
-        const meeting = { ...b, id: randomUUID() };
-        e.addMeeting(meeting);
-        await this.lessons.update(t.masterId, id, e);
-        return { data: meeting };
-      });
+      return this.retry(t, 'meeting:' + id, meeting, key, () =>
+        this.addScheduleMeeting(t, id, meeting, match, verify)
+      );
+    });
+  }
+
+  async addScheduleMeeting(
+    t: TokenData,
+    id: string,
+    slot: MeetingWrite,
+    match: unknown,
+    verify?: (lesson: Envelope['data']) => Promise<void>
+  ): Promise<MeetingEnvelope> {
+    return this.unitOfWork.write(async () => {
+      await this.authorize(t, Action.ADD, { id });
+      const lesson = await this.find(t, id);
+      this.match(t, id, match);
+      const meeting = { ...slot, id: randomUUID() };
+      lesson.addMeeting(meeting);
+      this.validateIntervals(lesson);
+      await this.lessons.update(t.masterId, id, lesson);
+      if (verify) await verify((await this.envelope(t, lesson)).data);
+      return { data: meeting };
     });
   }
   async removeMeeting(

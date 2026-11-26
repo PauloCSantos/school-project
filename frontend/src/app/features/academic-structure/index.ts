@@ -10,4 +10,8 @@ export type {
   SubjectPatch,
   CurriculumWrite,
   CurriculumPatch,
+  Offering,
+  OfferingLesson,
+  ReadyCurriculum,
+  Structure,
 } from './academic.models';

@@ -1393,7 +1393,7 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
     http.expectNone((request) => request.method !== 'GET');
   });
 
-  it('AC-R12-005/008: preserves the historical realization and rejects an association involving its closed lesson', async () => {
+  it('AC-R12-005/008: preserves the historical realization and publishes a separate first dated association', async () => {
     const historical = {
       ...activeOffer,
       id: 'dddddddd-1111-4111-8111-111111111111',
@@ -1408,6 +1408,18 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
       subjectId: active.id,
       lessonVersion: 2,
       gradeCeiling: '8.50',
+    };
+    const firstLessonId = 'dddddddd-2222-4222-8222-222222222222';
+    const lessonWithoutMeetings = {
+      id: 'dddddddd-3333-4333-8333-333333333333',
+      name: 'Aula ainda sem encontros',
+      version: lesson.lessonVersion,
+      state: 'active',
+      subjectId: active.id,
+      teacher: { displayName: 'Pessoa docente' },
+      teacherId: shift.id,
+      durationMinutes: 45,
+      meetings: [],
     };
     const f = await load([{ ...active, gradeCeiling: '9.75' }]);
     await openCatalog(f, [historical, activeOffer], [option]);
@@ -1431,48 +1443,99 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
     await read;
     await stable(f);
     button(f.nativeElement, 'Associar aula existente').click();
+    apiRequest('GET', 'academic/offerings/' + historical.id + '/lessons').flush({
+      data: [lesson],
+      page: { next: null },
+    });
     apiRequest('GET', 'lessons').flush({
       data: [
+        lessonWithoutMeetings,
         {
-          id: lesson.lessonId,
+          ...lessonWithoutMeetings,
+          id: firstLessonId,
           name: lesson.lessonName,
-          version: lesson.lessonVersion,
-          state: 'active',
-          subjectId: active.id,
-          teacher: { displayName: 'Pessoa docente' },
-          teacherId: shift.id,
-          durationMinutes: 45,
           meetings: [{ id: policy.id, weekday: 'monday', startTime: '08:00' }],
         },
       ],
       page: { next: null },
     });
     await stable(f);
-    model.lessonId.setValue(lesson.lessonId);
+    model.lessonId.setValue(lessonWithoutMeetings.id);
     model.confirmSchedule.setValue(true);
+    const querying = model.loadAssociationOptions();
+    apiRequest('GET', 'academic/meeting-options').flush({
+      data: [{ weekday: 'monday', startMinute: 480, endMinute: 525 }],
+      page: { next: null },
+    });
+    await querying;
+    await stable(f);
+    expect(f.nativeElement.textContent).toContain('Selecione um horário compatível');
+    await model.saveCatalog();
+    http.expectNone((r) => r.method === 'PUT');
+
+    model.resetAssociationOptions();
+    model.lessonId.setValue(firstLessonId);
+    await model.saveCatalog();
+    http.expectNone((r) => r.method === 'PUT');
+    model.confirmSchedule.setValue(true);
+    await model.saveCatalog();
+    http.expectNone((r) => r.method === 'PUT');
+    await stable(f);
+    button(f.nativeElement, 'Consultar horários compatíveis').click();
+    const options = apiRequest('GET', 'academic/meeting-options');
+    expect(options.request.params.get('teacherId')).toBe(shift.id);
+    expect(options.request.params.get('durationMinutes')).toBe('45');
+    expect(options.request.params.getAll('offeringIds')).toEqual([activeOffer.id]);
+    expect(options.request.params.get('lessonId')).toBe(firstLessonId);
+    options.flush({
+      data: [
+        { weekday: 'monday', startMinute: 500, endMinute: 545 },
+        { weekday: 'monday', startMinute: 525, endMinute: 570 },
+      ],
+      page: { next: 'next-options' },
+    });
+    await stable(f);
+    expect(model.associationOptions()?.slots.map((slot) => slot.startMinute)).toEqual([525]);
+    button(f.nativeElement, 'Consultar mais horários').click();
+    const moreOptions = apiRequest('GET', 'academic/meeting-options');
+    expect(moreOptions.request.params.get('page[after]')).toBe('next-options');
+    moreOptions.flush({
+      data: [{ weekday: 'thursday', startMinute: 600, endMinute: 645 }],
+      page: { next: null },
+    });
+    await stable(f);
+    expect(f.nativeElement.textContent).toContain('10:00–10:45');
+    model.associationSlot.setValue('thursday:600');
     const save = model.saveCatalog();
     const association = apiRequest(
       'PUT',
-      'academic/offerings/' + activeOffer.id + '/lessons/' + lesson.lessonId,
+      'academic/offerings/' + activeOffer.id + '/lessons/' + firstLessonId,
     );
     expect(association.request.headers.get('If-Match')).toBe('"3"');
+    expect(association.request.headers.get('Idempotency-Key')).toBeTruthy();
     expect(association.request.body).toEqual({
       lessonVersion: 2,
       initialSchedule: {
         teacherId: shift.id,
         durationMinutes: 45,
-        meetings: [{ weekday: 'monday', startMinute: 480, endMinute: 525, meetingId: policy.id }],
+        meetings: [
+          { weekday: 'monday', startMinute: 480, endMinute: 525, meetingId: policy.id },
+          { weekday: 'thursday', startMinute: 600, endMinute: 645 },
+        ],
       },
     });
-    association.flush(error(409, 'OFFERING_CONCLUDED'), {
-      status: 409,
-      statusText: 'Conflict',
+    const updated = { ...activeOffer, version: 4 };
+    association.flush({ data: updated, meta: { version: 4 } }, { headers: { ETag: '"4"' } });
+    await Promise.resolve();
+    flushCatalog([shift], [historical, updated], [option]);
+    await Promise.resolve();
+    apiRequest('GET', 'academic/offerings/' + activeOffer.id + '/lessons').flush({
+      data: [{ ...lesson, offeringId: activeOffer.id, lessonId: firstLessonId, lessonVersion: 3 }],
+      page: { next: null },
     });
     await save;
-    expect(model.lessonId.value).toBe(lesson.lessonId);
-    expect(model.confirmSchedule.value).toBeTrue();
     expect(model.offering()?.id).toBe(activeOffer.id);
-    expect(model.catalogState()).toBe('conflict');
+    expect(model.catalogState()).toBe('success');
     http.expectNone((r) => r.method === 'POST');
   });
 
@@ -1512,8 +1575,14 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
     await selection;
     const editor = model.beginCatalog('associate');
     apiRequest('GET', 'lessons').flush({ data: [lesson], page: { next: null } });
+    apiRequest('GET', 'academic/offerings/' + activeOffer.id + '/lessons').flush({
+      data: [resultRow],
+      page: { next: null },
+    });
     await editor;
     model.lessonId.setValue(lesson.id);
+    await stable(f);
+    expect(button(f.nativeElement, 'Consultar horários compatíveis')).toBeUndefined();
     const save = model.saveCatalog();
     const write = apiRequest('PUT', 'academic/offerings/' + second.id + '/lessons/' + lesson.id);
     expect(write.request.body).toEqual({ lessonVersion: 2 });

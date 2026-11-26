@@ -366,15 +366,56 @@ describe('FEAT-005 canonical lessons through app.ts', () => {
     expect(replay[0].body).toEqual(replay[1].body);
     expect((await get('lessons/' + id)).body.data.meetings).toHaveLength(2);
   });
-  it('AC-FR-007-02/04 NFR-001: teacher owns create/update/participants/meetings but cannot delete or retarget identity', async () => {
+  it('AC-R12-007-01: rejects a meeting that crosses midnight but permits midnight as its end', async () => {
+    const body = { ...payload(), meetings: [{ weekday: 'monday', startTime: '23:30' }] };
+    await post('lessons', body)
+      .expect(422)
+      .expect(result => expect(result.body.error.code).toBe('INVALID_MEETING_INTERVAL'));
+    await post('lessons', { ...body, durationMinutes: 30 }).expect(201);
+  });
+
+  it('REGRESSION: academic schedule refuses an unmapped duration outside its contract', async () => {
+    const legacy = await request(server())
+      .post('/lesson')
+      .auth(token, { type: 'bearer' })
+      .send({
+        name: 'Aula legada',
+        duration: 30.5,
+        teacher: teacherId,
+        subject: subjectId,
+        semester: 1,
+        studentsList: [],
+        days: ['mon'],
+        times: ['08:00'],
+      })
+      .expect(201);
+    const path = 'lessons/' + legacy.body.id;
+    await get(path)
+      .expect(200)
+      .expect(response => expect(response.body.data.durationMinutes).toBe(30.5));
+    await get(path + '/academic-schedule')
+      .expect(422)
+      .expect(response =>
+        expect(response.body.error.code).toBe('ACADEMIC_MAPPING_REQUIRED')
+      );
+  });
+
+  it('AC-FR-007-02/04 and AC-R12-007-06: teacher may edit own lessons and meetings and only read the roster', async () => {
     const denied = await post(
       'lessons',
-      { ...payload(), teacherId: otherTeacherId },
+      { ...payload(), teacherId: otherTeacherId, studentIds: [] },
       randomUUID(),
       teacherToken
     );
     expect(denied.status).toBe(404);
-    const r = await post('lessons', payload(), randomUUID(), teacherToken);
+    await post('lessons', payload(), randomUUID(), teacherToken).expect(403);
+    expect((await get('lessons', teacherToken)).body.data).toEqual([]);
+    const r = await post(
+      'lessons',
+      { ...payload(), studentIds: [] },
+      randomUUID(),
+      teacherToken
+    );
     expect(r.status).toBe(201);
     const id = r.body.data.id;
     expect((await get('lessons/' + id, otherTeacherToken)).status).toBe(404);
@@ -393,17 +434,32 @@ describe('FEAT-005 canonical lessons through app.ts', () => {
     ).toBe(403);
     expect((await patch(id, { name: 'Invasão' }, 2, studentToken)).status).toBe(403);
     expect((await get('lessons/' + id)).body.data.name).toBe('Outra turma');
+    const association = (method: 'put' | 'delete', version: number, access: string) =>
+      request(server())
+        [method]('/api/v1/lessons/' + id + '/students/' + studentId)
+        .set('Authorization', 'Bearer ' + access)
+        .set('If-Match', '"' + version + '"');
+    await association('put', 1, teacherToken).expect(403);
+    await association('put', 2, token).expect(204);
+    await association('delete', 2, teacherToken).expect(403);
+    for (const [route, field] of [
+      ['add', 'newStudentsList'],
+      ['remove', 'studentsListToRemove'],
+    ]) {
+      await request(server())
+        .post('/lesson/student/' + route)
+        .auth(teacherToken, { type: 'bearer' })
+        .send({ id, [field]: [studentId] })
+        .expect(403);
+    }
+    expect((await get('lessons/' + id, teacherToken)).body.data.studentIds).toEqual([
+      studentId,
+    ]);
     expect((await get('lessons/' + id, studentToken)).body.data.studentIds).toEqual([
       studentId,
     ]);
-    const association = (method: 'put' | 'delete', version: number) =>
-      request(server())
-        [method]('/api/v1/lessons/' + id + '/students/' + studentId)
-        .set('Authorization', 'Bearer ' + teacherToken)
-        .set('If-Match', '"' + version + '"');
-    expect((await association('put', 2)).status).toBe(204);
-    expect((await association('delete', 2)).status).toBe(204);
-    expect((await association('delete', 3)).status).toBe(204);
+    await association('delete', 3, token).expect(204);
+    await association('delete', 4, token).expect(204);
     expect((await get('lessons/' + id, studentToken)).status).toBe(404);
     expect((await get('lessons/' + id)).body.data.studentIds).toEqual([]);
     expect(
@@ -413,12 +469,17 @@ describe('FEAT-005 canonical lessons through app.ts', () => {
           { weekday: 'sunday', startTime: '08:00' },
           randomUUID(),
           teacherToken
-        ).set('If-Match', '"3"')
+        ).set('If-Match', '"4"')
       ).status
     ).toBe(201);
   });
   it('REGRESSION AC-FR-007-02: legacy deactivation rejects the lesson teacher without state/version changes', async () => {
-    const created = await post('lessons', payload(), randomUUID(), teacherToken);
+    const created = await post(
+      'lessons',
+      { ...payload(), studentIds: [] },
+      randomUUID(),
+      teacherToken
+    );
     expect(created.status).toBe(201);
     const id = created.body.data.id;
     const before = (await get('lessons/' + id)).body;

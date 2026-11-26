@@ -39,7 +39,8 @@ export interface LessonMutationFacade extends AcademicStructureFacade {
     context: TokenData,
     id: string,
     raw: unknown,
-    match: unknown
+    match: unknown,
+    renewMeetings?: boolean
   ): Promise<import('../usecases/lesson/canonical.service').Envelope>;
   updateLegacyLesson(
     context: TokenData,
@@ -67,3 +68,39 @@ export interface OfferingLessonFacade {
     meetings: ReadonlyArray<Omit<LessonMeeting, 'id'>>
   ): Promise<OfferingLessonReference>;
 }
+
+/** Internal lesson facts and enrollment used after the coordinator authorizes the journey. */
+export interface AcademicEnrollmentLessons {
+  listEnrollmentLessons(
+    context: TokenData
+  ): Promise<(OfferingLessonReference & { semester: 1 | 2 })[]>;
+  enroll(context: TokenData, lessonId: string, studentId: string): Promise<void>;
+  withdraw(context: TokenData, lessonId: string, studentId: string): Promise<void>;
+}
+
+export type { CanonicalLessonService } from '../usecases/lesson/canonical.service';
+export type AcademicSchedulingLessons = Pick<
+  import('../usecases/lesson/canonical.service').CanonicalLessonService,
+  | 'get'
+  | 'authorize'
+  | 'input'
+  | 'meeting'
+  | 'addMeeting'
+  | 'addScheduleMeeting'
+  | 'removeMeeting'
+  | 'student'
+>;
+export { MEETING_WEEKDAYS } from '../../domain/entity/lesson.entity';
+export {
+  academicInterval,
+  academicIntervalsOverlap,
+  type AcademicInterval,
+  type CivilDateRange,
+} from '../../domain/value-object/academic-interval.value-object';
+export {
+  academicMeetingOptions,
+  fitsAcademicShifts,
+  hasAcademicOccupation,
+  weeklyIntervalsOverlap,
+  type DatedOccupation,
+} from '../services/academic-meeting-options.service';

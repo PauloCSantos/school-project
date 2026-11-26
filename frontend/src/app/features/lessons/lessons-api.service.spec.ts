@@ -17,6 +17,17 @@ describe('FEAT-005 canonical transport', () => {
     http = TestBed.inject(HttpTestingController);
   });
   afterEach(() => http.verify());
+  it('AC-R12-007-01/03 sends every served offering without reserving a meeting option', () => {
+    api.meetingOptions('teacher', 60, ['one', 'two'], 'lesson', 'opaque').subscribe();
+    const req = http.expectOne((r) => r.url === 'http://api/api/v1/academic/meeting-options');
+    expect(req.request.method).toBe('GET');
+    expect(req.request.params.getAll('offeringIds')).toEqual(['one', 'two']);
+    expect(req.request.params.get('durationMinutes')).toBe('60');
+    expect(req.request.params.get('lessonId')).toBe('lesson');
+    expect(req.request.params.get('page[after]')).toBe('opaque');
+    expect(req.request.headers.has('Idempotency-Key')).toBeFalse();
+    req.flush({ data: [], page: { next: null } });
+  });
   it('AC-FR-009-01 refreshes the real authorized evaluation adapter past its first page', () => {
     let count = 0;
     api.evaluations().subscribe((rows) => (count = rows.length));

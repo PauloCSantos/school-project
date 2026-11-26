@@ -1,3 +1,16 @@
+import { AcademicOfferingScheduleFacade } from '@/modules/subject-curriculum-management/application/public';
+import { AcademicScheduleCoordinator } from '@/application/coordination/academic-schedule.coordinator';
+import { AcademicScheduleRoute } from '@/modules/schedule-lesson-management/interface/route/academic-schedule.route';
+import { AcademicCatalogService, legacyGradeStudents } from '@/modules/academic-view/application/academic-catalog.service';
+import {
+  academicInterval,
+  academicIntervalsOverlap,
+} from '@/modules/schedule-lesson-management/domain/value-object/academic-interval.value-object';
+import type { OfferingLessonReference } from '@/modules/schedule-lesson-management/application/public';
+import { StructureLessonEnrollment } from '@/modules/schedule-lesson-management/application/usecases/schedule/lesson-enrollment';
+import { MemoryAcademicJourneyRepository } from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/academic-journey.repository';
+import { AcademicJourneyService } from '@/modules/subject-curriculum-management/application/services/academic-journey.service';
+import { AcademicJourneyRoute } from '@/modules/subject-curriculum-management/interface/route/academic-journey.route';
 import { AcademicStructureOperations } from '@/modules/subject-curriculum-management/application/services/academic-structure-operations';
 import type { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { LegacyIndividualRecordsRoute } from '@/modules/evaluation-note-attendance-management/interface/route/legacy-individual-records.route';
@@ -257,7 +270,10 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     database,
     academicState
   );
-  const operations = new AcademicStructureOperations(academicOperationReceipts, activePersonId);
+  const operations = new AcademicStructureOperations(
+    academicOperationReceipts,
+    activePersonId
+  );
   const academicStructure = initializeAcademic(
     expressHttp,
     tokenService,
@@ -293,16 +309,6 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     evaluationTransfer,
     unitOfWork
   );
-  initializeLesson(
-    expressHttp,
-    tokenService,
-    policiesService,
-    isProd,
-    database,
-    lessonRepository,
-    lessonService,
-    teacherTransfer
-  );
   const scheduleRepository = initializeSchedule(
     expressHttp,
     tokenService,
@@ -312,8 +318,39 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     lessonRepository,
     academicStructure,
     peopleReferences,
-    options.clock
+    options.clock,
+    (context, lessonId) => academicState.offerIds(context.masterId, lessonId).length > 0
   );
+  const journeyRepository = new MemoryAcademicJourneyRepository(database);
+  const enrollment = new StructureLessonEnrollment(lessonRepository, unitOfWork);
+  const legacyGradeOccupancy = async (school: string) => {
+    const grades = await scheduleRepository.findAll(school, Number.MAX_SAFE_INTEGER, 0);
+    return { grades, studentsByLesson: legacyGradeStudents(grades) };
+  };
+  const academicSchedule = new AcademicScheduleCoordinator({
+    unitOfWork,
+    lessons: lessonService,
+    transfers: teacherTransfer,
+    enrollment,
+    structure: new AcademicOfferingScheduleFacade(academicState),
+    listAttempts: school => journeyRepository.listAttempts(school),
+    legacyGradeOccupancy,
+    people: peopleReferences,
+    queries: operations,
+    receipts: academicOperationReceipts,
+  });
+  initializeLesson(
+    expressHttp,
+    tokenService,
+    policiesService,
+    isProd,
+    database,
+    lessonRepository,
+    lessonService,
+    teacherTransfer,
+    academicSchedule
+  );
+  new AcademicScheduleRoute(expressHttp, tokenService, academicSchedule).routes();
   const eventRepository = initializeEvent(
     expressHttp,
     tokenService,
@@ -348,7 +385,7 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     new LegacyEvaluationCommands(records, evaluationRepository, unitOfWork)
   );
   const academicRoutine = new AcademicRoutineService(records, evaluationTransfer);
-  initializeR12Academic(
+  const curriculumStructure = initializeR12Academic(
     expressHttp,
     tokenService,
     database,
@@ -358,8 +395,49 @@ export function createApplication(options: { clock?: () => Date } = {}) {
       policies: academicPolicies,
       lessons: lessonStructure,
       routine: academicRoutine,
+      validateSchedule: (context, lessonId) =>
+        academicSchedule.verifyAssociation(context, lessonId),
     }
   );
+  const lessonIntervals = (lesson: OfferingLessonReference) =>
+    lesson.meetings.map(meeting =>
+      academicInterval(meeting.weekday, meeting.startTime, lesson.durationMinutes)
+    );
+  const catalog = new AcademicCatalogService(
+    (first, firstDates, second, secondDates) =>
+      lessonIntervals(first).some(
+        interval =>
+          interval &&
+          lessonIntervals(second).some(
+            peer =>
+              peer && academicIntervalsOverlap(interval, firstDates, peer, secondDates)
+          )
+      ),
+    (lesson, shift) =>
+      lessonIntervals(lesson).every(
+        interval =>
+          interval &&
+          interval.startMinute >= shift.startMinute &&
+          interval.endMinute <= shift.endMinute
+      )
+  );
+  const academicJourneys = new AcademicJourneyService({
+    unitOfWork,
+    journeys: journeyRepository,
+    state: academicState,
+    curricula,
+    subjects,
+    curriculumStructure,
+    operations,
+    receipts: academicOperationReceipts,
+    people: peopleReferences,
+    lessons: enrollment,
+    listLegacyGradeStudents: async school => (await legacyGradeOccupancy(school)).studentsByLesson,
+    routine: academicRoutine,
+    catalog,
+    clock: options.clock,
+  });
+  new AcademicJourneyRoute(expressHttp, tokenService, academicJourneys).routes();
   new AcademicRecordsRoute(expressHttp, tokenService, records, database).routes();
   new LegacyIndividualRecordsRoute(
     expressHttp,

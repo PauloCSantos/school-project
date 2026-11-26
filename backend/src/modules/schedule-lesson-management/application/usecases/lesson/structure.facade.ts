@@ -124,13 +124,17 @@ export class LessonStructureFacade
       ).data
     );
   }
+  replaceSchedule: CanonicalLessonService['replaceSchedule'] = (...args) =>
+    this.canonical.replaceSchedule(...args);
+
   patchLesson(
     context: TokenData,
     id: string,
     raw: unknown,
-    match: unknown
+    match: unknown,
+    renewMeetings?: boolean
   ): Promise<Envelope> {
-    return this.canonical.patch(context, id, raw, match);
+    return this.canonical.patch(context, id, raw, match, renewMeetings);
   }
   updateLegacyLesson(
     context: TokenData,

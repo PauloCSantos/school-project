@@ -103,6 +103,8 @@ describe('FEAT-005 lessons interface', () => {
     await TestBed.configureTestingModule({
       imports: [LessonsComponent],
       providers: [
+        provideHttpClient(),
+        { provide: API_BASE_URL, useValue: 'http://lesson-api.test' },
         { provide: LessonsApi, useValue: api },
         { provide: AcademicApi, useValue: academic },
         { provide: PeopleApi, useValue: people },
@@ -200,7 +202,12 @@ describe('FEAT-005 lessons interface', () => {
     api.patch.and.returnValue(of(envelope(updated)));
     api.get.and.returnValue(of(envelope(updated)));
     await component.submit();
-    expect(api.patch.calls.mostRecent().args).toEqual(['l', { name: 'Novo nome' }, 2]);
+    expect(api.patch.calls.mostRecent().args).toEqual([
+      'l',
+      { name: 'Novo nome' },
+      2,
+      jasmine.any(String),
+    ]);
     expect(api.evaluations).not.toHaveBeenCalled();
     expect(component.state()).toBe('success');
   });
@@ -377,6 +384,282 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     await work;
     await stable(f);
   }
+  const realization = id(30);
+  const attempt = {
+    id: id(31),
+    lessonId: row.id,
+    offeringId: realization,
+    studentId: studentA.id,
+    journeyId: id(34),
+    obligationId: id(35),
+    originCurriculumId: id(32),
+    destinationCurriculumId: id(32),
+    participationFrom: '2026-02-01',
+    localEvaluationIds: [],
+    coveredEvaluationIds: [],
+    state: 'active',
+    version: 3,
+  };
+  const attemptsUrl = origin + '/api/v1/academic/attempts';
+  async function selectRealization(f: ComponentFixture<LessonsComponent>, paginated = false) {
+    const model = f.componentInstance.model;
+    const work = model.loadOfferings();
+    const page = (data: unknown[]) => ({ data, page: { next: null } });
+    http
+      .expectOne((r) => r.url === origin + '/api/v1/academic/offerings')
+      .flush(
+        page([
+          {
+            id: realization,
+            curriculumId: id(32),
+            calendar: { year: 2026, calendarPeriod: 1 },
+            cohort: 'A',
+            ordinal: 1,
+            startsOn: '2026-02-01',
+            endsOn: '2026-07-31',
+            policyId: id(36),
+            shiftId: id(37),
+            subjects: [{ subjectId: row.subjectId, subjectName: subjectRow.name, gradeCeiling: '10' }],
+            state: 'open',
+            version: 4,
+          },
+        ]),
+      );
+    http
+      .expectOne((r) => r.url === origin + '/api/v1/curricula')
+      .flush(page([{ id: id(32), name: 'Currículo A' }]));
+    await stable(f);
+    http
+      .expectOne((r) => r.url === origin + '/api/v1/academic/offerings/' + realization + '/lessons')
+      .flush(page([{
+        offeringId: realization,
+        lessonId: row.id,
+        lessonName: row.name,
+        lessonVersion: row.version,
+        subjectId: row.subjectId,
+        subjectName: subjectRow.name,
+        gradeCeiling: '10',
+      }]));
+    await work;
+    const selection = model.selectOffering(realization);
+    const query = http.expectOne((r) => r.url === attemptsUrl);
+    expect(query.request.params.get('lessonId')).toBe(row.id);
+    expect(query.request.params.get('offeringId')).toBe(realization);
+    expect(query.request.params.has('studentId')).toBeFalse();
+    expect(query.request.params.has('state')).toBeFalse();
+    if (paginated) {
+      query.flush({ data: [], page: { next: 'next-attempts' } });
+      const next = http.expectOne((r) => r.url === attemptsUrl);
+      expect(next.request.params.get('page[after]')).toBe('next-attempts');
+      expect(next.request.params.get('offeringId')).toBe(realization);
+      next.flush(page([attempt]));
+    } else query.flush(page([attempt]));
+    await selection;
+    await stable(f);
+  }
+
+  it('AC-R12-007-06 shows only current participants of the selected offering to its teacher', async () => {
+    session('teacher');
+    const f = await load();
+    const other = { ...studentB, displayName: 'Aluna de outra realização' };
+    await begin(f, 'relations', { ...row, students: [studentA, other] });
+    await selectRealization(f, true);
+    const dialog = f.nativeElement.querySelector('dialog') as HTMLElement;
+    expect(dialog.textContent).toContain(studentA.displayName);
+    expect(dialog.textContent).not.toContain(other.displayName);
+    expect(dialog.textContent).not.toContain('Encerrar participação');
+    expect(dialog.textContent).not.toContain('Associar aluno');
+    await f.componentInstance.model.prepareWithdrawal(studentA.id);
+    http.expectNone((r) => r.url === attemptsUrl);
+  });
+
+  it('AC-R12-007 publishes a chosen linked slot with the existing meeting IDs and versions', async () => {
+    const f = await load();
+    const current = {
+      ...row,
+      durationMinutes: 60,
+      meetings: [{ id: row.meetings[0].id, weekday: 'monday', startTime: '08:00' }],
+    };
+    await begin(f, 'relations', current);
+    await selectRealization(f);
+    button(f.nativeElement, 'Consultar horários compatíveis').click();
+    const options = http.expectOne((req) => req.url === origin + '/api/v1/academic/meeting-options');
+    expect(options.request.params.get('lessonId')).toBe(row.id);
+    expect(options.request.params.getAll('offeringIds')).toEqual([realization]);
+    const slot = { weekday: 'monday', startMinute: 540, endMinute: 600 };
+    options.flush({ data: [slot], page: { next: null } });
+    await stable(f);
+    button(f.nativeElement, 'Adicionar este encontro').click();
+    const path = origin + '/api/v1/lessons/' + row.id + '/academic-schedule';
+    const existing = { weekday: 'monday', startMinute: 480, endMinute: 540, meetingId: current.meetings[0].id };
+    const schedule = {
+      id: row.id,
+      lessonId: row.id,
+      version: current.version,
+      teacherId: row.teacherId,
+      durationMinutes: current.durationMinutes,
+      meetings: [existing],
+    };
+    http.expectOne({ url: path, method: 'GET' }).flush({ data: schedule, meta: { version: schedule.version } });
+    await Promise.resolve();
+    const put = http.expectOne({ url: path, method: 'PUT' });
+    expect(put.request.headers.get('If-Match')).toBe('"' + schedule.version + '"');
+    expect(put.request.headers.get('Idempotency-Key')).toBeTruthy();
+    expect(put.request.body).toEqual({
+      teacherId: schedule.teacherId,
+      durationMinutes: 60,
+      meetings: [existing, slot],
+      offeringVersions: [{ resourceId: realization, version: 4 }],
+    });
+    const version = schedule.version + 1;
+    const meetingId = id(57);
+    put.flush(
+      { data: { ...schedule, version, meetings: [existing, { ...slot, meetingId }] }, meta: { version } },
+      { headers: { ETag: '"' + version + '"' } },
+    );
+    await stable(f);
+    const updated = { ...current, version, meetings: [...current.meetings, { id: meetingId, weekday: 'monday', startTime: '09:00' }] };
+    http.expectOne(origin + '/api/v1/lessons/' + row.id).flush(envelope(updated));
+    await stable(f);
+    lists([updated]);
+    await stable(f);
+    expect(f.componentInstance.model.pending()).toBeNull();
+    expect(f.componentInstance.model.lessons()[0].meetings).toEqual(updated.meetings);
+  });
+
+  it('AC-R12-007-06 obtains the exact attempt and recovers a withdrawal without resending it', async () => {
+    const f = await load();
+    await begin(f, 'relations');
+    await selectRealization(f);
+    const model = f.componentInstance.model;
+    expect(f.nativeElement.querySelector('#lesson-editor').textContent).not.toContain('Associar aluno');
+    await f.componentInstance.student(studentA.id, false);
+    http.expectNone((r) => r.method === 'DELETE');
+    const prepare = model.prepareWithdrawal(studentA.id);
+    const selection = http.expectOne((r) => r.url === attemptsUrl);
+    expect(selection.request.params.get('lessonId')).toBe(row.id);
+    expect(selection.request.params.get('offeringId')).toBe(realization);
+    expect(selection.request.params.get('studentId')).toBe(studentA.id);
+    expect(selection.request.params.get('state')).toBe('active');
+    selection.flush({ data: [attempt], page: { next: null } });
+    await prepare;
+    const target = attemptsUrl + '/' + attempt.id + '/participation';
+    const writing = model.confirmWithdrawal();
+    const deletion = http.expectOne(target);
+    const key = deletion.request.headers.get('Idempotency-Key');
+    expect(key).toBeTruthy();
+    expect(deletion.request.method).toBe('DELETE');
+    expect(deletion.request.headers.get('If-Match')).toBe('"3"');
+    const ended = { ...attempt, state: 'ended', endedOn: '2026-11-26', version: 4 };
+    deletion.flush(
+      { data: { ...ended, studentId: studentB.id }, meta: { version: 4 } },
+      { headers: { ETag: '"4"' } },
+    );
+    await writing;
+    expect(model.state()).toBe('unknown');
+    expect(model.rosterIds()).toEqual([studentA.id]);
+
+    model.close();
+    const checking = model.check();
+    const receipt = http.expectOne((r) => r.url === origin + '/api/v1/operation-receipts');
+    expect(receipt.request.params.get('path')).toBe(
+      '/api/v1/academic/attempts/' + attempt.id + '/participation',
+    );
+    expect(receipt.request.params.get('method')).toBe('DELETE');
+    expect(receipt.request.headers.get('Idempotency-Key')).toBe(key);
+    receipt.flush({
+      data: {
+        receiptId: id(33),
+        operationId: 'endAcademicParticipation',
+        state: 'committed',
+        committedAt: '2026-11-26T12:00:00Z',
+        expiresAt: '2026-11-27T12:00:00Z',
+        resourceIds: [attempt.id],
+        result: ended,
+      },
+      meta: { version: 1 },
+    });
+    // The student remains enrolled in the other realization of this physical lesson.
+    await confirm(f, { ...row, version: 2 }, checking);
+    expect(model.pending()).toBeNull();
+    expect(model.lessons()[0].studentIds).toContain(studentA.id);
+    expect(f.nativeElement.querySelector('#lesson-editor')).toBeNull();
+    expect(f.nativeElement.querySelector('app-state-banner [data-tone="success"]').textContent)
+      .toContain('Operação confirmada.');
+    http.expectNone(target);
+  });
+
+  it('shows a definitive withdrawal refusal on the page when the editor closes during submission', async () => {
+    const f = await load();
+    await begin(f, 'relations');
+    await selectRealization(f);
+    const model = f.componentInstance.model;
+    const preparing = model.prepareWithdrawal(studentA.id);
+    http.expectOne((r) => r.url === attemptsUrl).flush({
+      data: [attempt],
+      page: { next: null },
+    });
+    await preparing;
+    const writing = model.confirmWithdrawal();
+    const deletion = http.expectOne(attemptsUrl + '/' + attempt.id + '/participation');
+    model.close();
+    deletion.flush(error('VERSION_CONFLICT'), { status: 409, statusText: 'Conflict' });
+    await writing;
+    await stable(f);
+    expect(f.nativeElement.querySelector('#lesson-editor')).toBeNull();
+    expect(f.nativeElement.querySelector('app-state-banner [role="alert"]').textContent)
+      .toContain('Os dados mudaram.');
+    expect(model.pending()).toBeNull();
+  });
+  it('AC-R12-002-02 keeps an uncertain linked lesson edit pending until the original receipt confirms it', async () => {
+    const f = await load();
+    await begin(f, 'edit');
+    const c = f.componentInstance;
+    c.form.controls.name.setValue('Nome alterado');
+    const writing = c.submit();
+    const detail = origin + '/api/v1/lessons/' + row.id;
+    const patch = http.expectOne({ url: detail, method: 'PATCH' });
+    const key = patch.request.headers.get('Idempotency-Key');
+    patch.flush(error('OPERATION_PENDING'), { status: 409, statusText: 'Conflict' });
+    await writing;
+    expect(c.state()).toBe('unknown');
+    const check = c.check();
+    const find = () => http.expectOne((r) => r.url === origin + '/api/v1/operation-receipts');
+    const missing = find();
+    expect(missing.request.headers.get('Idempotency-Key')).toBe(key);
+    expect(missing.request.params.get('method')).toBe('PATCH');
+    missing.flush(error('RECEIPT_UNAVAILABLE'), { status: 404, statusText: 'Not Found' });
+    await stable(f);
+    http
+      .expectOne((r) => r.url === origin + '/api/v1/academic/offerings')
+      .flush({ data: [{ id: realization }], page: { next: null } });
+    await stable(f);
+    http
+      .expectOne((r) => r.url === origin + '/api/v1/academic/offerings/' + realization + '/lessons')
+      .flush({ data: [{ lessonId: row.id }], page: { next: null } });
+    await check;
+    expect(c.state()).toBe('unknown');
+    await c.review();
+    http.expectNone((r) => r.url === detail && r.method === 'PATCH');
+    const confirmation = c.check();
+    const receipt = find();
+    expect(receipt.request.headers.get('Idempotency-Key')).toBe(key);
+    const current = { ...row, name: 'Nome alterado', version: 2 };
+    receipt.flush({
+      data: {
+        receiptId: id(39),
+        operationId: 'updateLesson',
+        state: 'committed',
+        committedAt: '2026-11-26T12:00:00Z',
+        expiresAt: '2026-11-27T12:00:00Z',
+        resourceIds: [row.id],
+        result: current,
+      },
+      meta: { version: 1 },
+    });
+    await confirm(f, current, confirmation);
+    expect(c.state()).toBe('success');
+  });
   it('FR015/007: renders authorized relation names as text without people directory, handles null, homonyms and detail freshness', async () => {
     const f = await load();
     const text = f.nativeElement.textContent;
@@ -592,9 +875,41 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     await f.componentInstance.submit();
     http.expectNone((r) => r.method === 'POST');
   });
+  async function consultUnlinkedLesson(
+    f: ComponentFixture<LessonsComponent>,
+    status?: number,
+  ) {
+    const work = f.componentInstance.model.loadOfferings();
+    const path = origin + '/api/v1/';
+    const request = http.expectOne((r) => r.url === path + 'academic/offerings');
+    const page = { data: [], page: { next: null } };
+    const curricula = http.expectOne((r) => r.url === path + 'curricula');
+    curricula.flush(page);
+    if (status) request.flush(error('UNAVAILABLE'), { status, statusText: 'Unavailable' });
+    else request.flush(page);
+    await work;
+    await stable(f);
+  }
+
+  it('AC-R12-007-06 withholds legacy participation until the lesson is confirmed unlinked', async () => {
+    const f = await load();
+    await begin(f, 'relations');
+    const dialog = f.nativeElement.querySelector('#lesson-editor') as HTMLElement;
+    expect(dialog.textContent).not.toContain('Associar aluno');
+    await f.componentInstance.student(studentB.id, false);
+    http.expectNone((r) => r.method === 'DELETE');
+    await consultUnlinkedLesson(f, 503);
+    expect(dialog.textContent).not.toContain('Associar aluno');
+    await f.componentInstance.student(studentB.id, false);
+    http.expectNone((r) => r.method === 'DELETE');
+    await consultUnlinkedLesson(f);
+    expect(dialog.textContent).toContain('Associar aluno');
+  });
+
   it('FR007/D035: versioned participant and meeting writes preserve exact target and query resulting names', async () => {
     const f = await load();
     await begin(f, 'relations');
+    await consultUnlinkedLesson(f);
     await f.componentInstance.student(id(88), true);
     http.expectNone((r) => r.method === 'PUT');
     let current = row;
@@ -628,6 +943,7 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
       f.componentInstance.close();
       await stable(f);
       await begin(f, 'relations', next);
+      if (method === 'DELETE' && suffix.startsWith('/students/')) await consultUnlinkedLesson(f);
       current = next;
     }
     f.componentInstance.meetingForm.setValue({ weekday: 'friday', startTime: '12:00' });

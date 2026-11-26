@@ -17,6 +17,7 @@ import RemoveLessons from '@/modules/schedule-lesson-management/application/usec
 import { ScheduleController } from '@/modules/schedule-lesson-management/interface/controller/schedule.controller';
 import ScheduleRoute from '@/modules/schedule-lesson-management/interface/route/schedule.route';
 import { HttpServer } from '@/modules/@shared/infraestructure/http/http.interface';
+import type { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { RoleUsers } from '@/modules/@shared/type/sharedTypes';
 import TokenService from '@/modules/authentication-authorization-management/infrastructure/services/token.service';
 import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
@@ -31,7 +32,8 @@ export default function initializeSchedule(
   lessons?: MemoryLessonRepository,
   structure?: AcademicStructureFacade,
   people?: PeopleReferencesFacade,
-  clock: () => Date = () => new Date()
+  clock: () => Date = () => new Date(),
+  isAcademic?: (context: TokenData, lessonId: string) => boolean
 ): MemoryScheduleRepository {
   const scheduleRepository = new MemoryScheduleRepository(undefined, database);
   policiesService.registerResource('schedule', scheduleRepository);
@@ -48,7 +50,8 @@ export default function initializeSchedule(
           scheduleRepository,
           new StructureLessonEnrollment(lessons, unitOfWork),
           people,
-          clock
+          clock,
+          isAcademic
         )
       : undefined;
   const createScheduleUsecase = new CreateSchedule(
