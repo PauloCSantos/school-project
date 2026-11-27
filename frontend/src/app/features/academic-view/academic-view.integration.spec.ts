@@ -371,4 +371,178 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     }
     f.destroy();
   });
+
+  const journeysPath = '/api/v1/academic/journeys';
+  const choice = (index: number) => ({
+    id: id(index),
+    studentId: id(90),
+    enteredOn: '2026-02-10',
+    currentOrdinal: 2,
+  });
+  const responsePage = <T>(data: T[], next: string | null = null) => ({
+    data,
+    page: { next },
+  });
+  function action(f: ComponentFixture<AcademicViewComponent>, label: string) {
+    const root = f.nativeElement as HTMLElement;
+    const button = [...root.querySelectorAll('button')].find((item) => item.textContent?.trim() === label);
+    expect(button).toBeDefined();
+    button?.click();
+    f.detectChanges();
+  }
+  function chooseJourney(f: ComponentFixture<AcademicViewComponent>, index: number) {
+    const root = f.nativeElement as HTMLElement;
+    const select = root.querySelector<HTMLSelectElement>('select[name="academicResultJourney"]')!;
+    select.value = id(index);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    f.detectChanges();
+  }
+  function scopedRequest(path: string, cursor?: string) {
+    const request = http.expectOne((query) => query.url === path);
+    expect(request.request.method).toBe('GET');
+    expect(request.request.params.get('page[size]')).toBe('25');
+    expect(request.request.params.get('page[after]')).toBe(cursor ?? null);
+    expect(request.request.headers.get('Authorization')).toBe('Bearer synthetic-access');
+    return request;
+  }
+  const result = (journeyId: string, obligationId: string) => ({
+    journeyId,
+    obligationId,
+    attemptId: id(812),
+    sourceKind: 'local',
+    ceiling: '100.00',
+    currentFinal: '0.00',
+    regularFinal: '0.00',
+    gradePercent: '0.00',
+    attendancePercent: '85.00',
+    attendanceStatus: 'calculated',
+    status: 'failed',
+  });
+
+  // PRD — authorized origins, result and attendance per journey; the legacy query stays independent.
+  it('reads the chosen journey and paginates academic-only results against authorized subject labels', async () => {
+    session('student');
+    const f = await create();
+    submit(f);
+    request().flush(page([row()]));
+    await stable(f);
+
+    action(f, 'Consultar percursos');
+    scopedRequest(journeysPath).flush(responsePage([choice(810)], 'more-journeys +/='));
+    await stable(f);
+    action(f, 'Mais percursos');
+    scopedRequest(journeysPath, 'more-journeys +/=').flush(responsePage([choice(811)]));
+    await stable(f);
+
+    const journeyId = id(811);
+    const path = journeysPath + '/' + journeyId;
+    chooseJourney(f, 811);
+    scopedRequest(path + '/results').flush(
+      responsePage([
+        result(journeyId, id(820)),
+        {
+          ...result(journeyId, id(821)),
+          sourceKind: 'partial_entry',
+          attendancePercent: null,
+          attendanceStatus: 'not_assessable',
+          presentCount: 0,
+          realizedCount: 0,
+          recoveryScore: '85.00',
+          currentFinal: '75.00',
+          status: 'pending',
+        },
+      ], 'next-results +/='),
+    );
+    scopedRequest(path + '/obligations').flush(responsePage([
+      { id: id(820), subjectName: 'Matemática', ordinal: 1 },
+      { id: id(821), subjectName: 'História', ordinal: 2 },
+      { id: id(822), subjectName: 'Química', ordinal: 2 },
+    ]));
+    await stable(f);
+
+    const root = f.nativeElement as HTMLElement;
+    const table = root.querySelector('#journey-result-title')!.parentElement!;
+    expect(table.textContent).toContain('Matemática');
+    expect(table.textContent).toContain('0.00 / 100.00');
+    expect(table.textContent).toContain('Nota de ingresso parcial');
+    expect(table.textContent).toContain('85.00');
+    expect(table.textContent).toContain('75.00 / 100.00');
+    expect(table.textContent).toContain('Não apurável');
+    expect(f.componentInstance.rows()[0].rowId).toBe(row().rowId);
+
+    action(f, 'Mais resultados');
+    scopedRequest(path + '/results', 'next-results +/=').flush(responsePage([{
+      ...result(journeyId, id(822)),
+      attemptId: undefined,
+      sourceKind: 'full_recognition',
+      regularFinal: undefined,
+      currentFinal: '81.00',
+      gradePercent: '81.00',
+      attendancePercent: null,
+      attendanceStatus: 'pending',
+      status: 'pending',
+    }]));
+    await stable(f);
+    expect(table.textContent).toContain('Reconhecimento integral');
+    expect(table.textContent).toContain('81.00 / 100.00');
+    expect(table.textContent).toContain('Pendente');
+    expect(table.textContent).not.toContain('Não apurável');
+    expect(table.textContent).not.toContain('Matemática');
+    http.expectNone((query) => query.url.includes('/recognitions'));
+    http.expectNone((query) => query.url === path + '/obligations');
+  });
+
+  // EDGE CASES — ignore previous scopes and never draw an unrelated result.
+  it('cancels old result and label reads on selection and role/school changes', async () => {
+    const f = await create();
+    action(f, 'Consultar percursos');
+    scopedRequest(journeysPath).flush(responsePage([choice(810), choice(811)]));
+    await stable(f);
+
+    chooseJourney(f, 810);
+    const previous = journeysPath + '/' + id(810);
+    const oldResult = scopedRequest(previous + '/results');
+    const oldLabels = scopedRequest(previous + '/obligations');
+    chooseJourney(f, 811);
+    expect(oldResult.cancelled).toBeTrue();
+    expect(oldLabels.cancelled).toBeTrue();
+
+    const current = journeysPath + '/' + id(811);
+    scopedRequest(current + '/results').flush(responsePage([result(id(810), id(820))]));
+    http.expectOne((query) => query.url === current + '/obligations');
+    await stable(f);
+    expect(f.componentInstance.results()).toEqual([]);
+    expect(f.componentInstance.resultsNotice().state).toBe('unknown');
+
+    action(f, 'Consultar resultados novamente');
+    const resultRead = scopedRequest(current + '/results');
+    const labelRead = scopedRequest(current + '/obligations');
+    session('teacher', id(899));
+    await stable(f);
+    expect(resultRead.cancelled).toBeTrue();
+    expect(labelRead.cancelled).toBeTrue();
+    expect(f.componentInstance.selectedJourney()).toBe('');
+    expect(f.componentInstance.journeys()).toEqual([]);
+    expect(f.componentInstance.results()).toEqual([]);
+    expect(f.componentInstance.resultsNext()).toBeNull();
+  });
+
+  it('removes the selected scope when its current results are denied', async () => {
+    const f = await create();
+    action(f, 'Consultar percursos');
+    scopedRequest(journeysPath).flush(responsePage([choice(810)]));
+    await stable(f);
+    chooseJourney(f, 810);
+    const path = journeysPath + '/' + id(810);
+    const results = scopedRequest(path + '/results');
+    const labels = scopedRequest(path + '/obligations');
+    error(results, 403);
+    await stable(f);
+
+    expect(labels.cancelled).toBeTrue();
+    expect(f.componentInstance.journeysNotice().state).toBe('denied');
+    expect(f.componentInstance.selectedJourney()).toBe('');
+    expect(f.componentInstance.results()).toEqual([]);
+    expect(f.nativeElement.querySelector('select[name="academicResultJourney"]')).toBeNull();
+  });
 });

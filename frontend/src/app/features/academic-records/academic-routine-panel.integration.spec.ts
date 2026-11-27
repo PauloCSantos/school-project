@@ -12,6 +12,7 @@ import type { Lesson } from '../lessons';
 import type {
   AcademicDistribution,
   AcademicOccurrence,
+  AcademicRecovery,
   AcademicResult,
   AcademicRosterEntry,
   Evaluation,
@@ -108,7 +109,7 @@ const distribution: AcademicDistribution = {
   offerings: [{ offeringId: offering.id, version: offering.version, minimumGradePercent: '65.00' }],
 };
 
-describe('FEAT-013 Angular component and academic HTTP integration', () => {
+describe('Angular routine component and academic HTTP integration', () => {
   const distributionUrl = url('lessons/' + lesson.id + '/academic-distribution');
   const occurrencesUrl = url('academic/occurrences');
   const occurrenceUrl = occurrencesUrl + '/' + occurrence.id;
@@ -119,6 +120,10 @@ describe('FEAT-013 Angular component and academic HTTP integration', () => {
   const marksUrl = url('attendance-occurrences');
   const batchUrl = url('evaluations/' + evaluation.id + '/grade-batches');
   const gradesUrl = url('grades');
+  const recoveriesUrl = url('academic/recoveries');
+  const recoveryHistoryUrl = attemptUrl + '/' + attempt.id + '/recoveries';
+  const recoveryPolicyUrl = url('academic/policies/' + offering.policyId);
+  const receiptsUrl = url('operation-receipts');
   const markId = id(20);
   const pending: AcademicRosterEntry = { studentId, attemptId: attempt.id, status: 'pending' };
   let f: ComponentFixture<AcademicRoutinePanelComponent>;
@@ -168,7 +173,7 @@ describe('FEAT-013 Angular component and academic HTTP integration', () => {
     )!;
   }
 
-  async function openPanel(selectedAttempt = attempt) {
+  async function openPanel(selectedAttempt = attempt, otherAttempts: AcademicAttempt[] = []) {
     f.detectChanges();
     http
       .expectOne(distributionUrl)
@@ -182,7 +187,7 @@ describe('FEAT-013 Angular component and academic HTTP integration', () => {
     expect(attempts.request.params.get('offeringId')).toBe(offering.id);
     expect(attempts.request.params.has('state')).toBeFalse();
     expect(attempts.request.params.has('studentId')).toBeFalse();
-    attempts.flush(page([selectedAttempt]));
+    attempts.flush(page([selectedAttempt, ...otherAttempts]));
     await settle();
   }
 
@@ -636,4 +641,317 @@ describe('FEAT-013 Angular component and academic HTTP integration', () => {
     http.expectNone(batchUrl);
     http.expectNone(url('grades'));
   });
+
+  const regularResult: AcademicResult = {
+    journeyId: attempt.journeyId,
+    obligationId: attempt.obligationId,
+    attemptId: attempt.id,
+    sourceKind: 'local',
+    ceiling: '10.00',
+    regularFinal: '6.00',
+    currentFinal: '6.00',
+    gradePercent: '60.00',
+    attendancePercent: null,
+    status: 'failed',
+  };
+  const recoveryResult: AcademicRecovery = {
+    id: id(36),
+    version: 1,
+    attemptId: attempt.id,
+    mode: 'replace_lowest',
+    maximum: '100',
+    score: '80',
+    targetEvaluationId: evaluation.id,
+    convertedScore: '8.00',
+    beforeFinal: '6.00',
+    currentFinal: '8.00',
+    applied: true,
+    createdAt: '2026-06-09T13:00:00.000Z',
+  };
+
+  function recoveryDialog() {
+    return root.querySelector<HTMLDialogElement>('dialog#routine-recovery')!;
+  }
+
+  function recoveryField(name: 'maximum' | 'score') {
+    return recoveryDialog().querySelector<HTMLInputElement>('input[formControlName="' + name + '"]')!;
+  }
+
+  function fillRecovery(maximum: string, score: string) {
+    for (const [name, value] of [
+      ['maximum', maximum],
+      ['score', score],
+    ] as const) {
+      const field = recoveryField(name);
+      field.value = value;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    f.detectChanges();
+  }
+
+  function flushRecoveryReads(
+    mode: AcademicRecovery['mode'] | 'none' = 'replace_lowest',
+    rows: AcademicRecovery[] = [],
+  ) {
+    const history = http.expectOne((request) => request.url === recoveryHistoryUrl);
+    expect(history.request.method).toBe('GET');
+    expect(history.request.params.get('page[size]')).toBe('100');
+    history.flush(page(rows));
+    http.expectOne(recoveryPolicyUrl).flush(
+      envelope({
+        id: offering.policyId,
+        version: 1,
+        requireGrade: true,
+        minimumGradePercent: '65.00',
+        requireAttendance: false,
+        recoveryMode: mode,
+        createdAt: '2026-02-01T00:00:00.000Z',
+      }),
+      { headers: { ETag: '"1"' } },
+    );
+  }
+
+  async function showRecovery(mode: AcademicRecovery['mode'] | 'none' = 'replace_lowest') {
+    select('routineResultAttempt', attempt.id);
+    http.expectOne((request) => request.url === resultsUrl).flush(page([regularResult]));
+    await settle();
+    button('Recuperação').focus();
+    button('Recuperação').click();
+    flushRecoveryReads(mode);
+    await settle();
+    expect(recoveryDialog().open).toBeTrue();
+  }
+
+  async function reloadRecoveryScope(
+    current: AcademicResult,
+    currentAttempt: AcademicAttempt,
+    offered: Offering,
+    evaluationVersion: number,
+  ) {
+    http.expectOne(distributionUrl).flush({
+      data: {
+        ...distribution,
+        evaluations: [{ ...distribution.evaluations[0], version: evaluationVersion }],
+        offerings: [{ offeringId: offered.id, version: offered.version }],
+      },
+      meta: { version: lesson.version },
+    });
+    http.expectOne((request) => request.url === occurrencesUrl).flush(page([occurrence]));
+    await settle();
+    http.expectOne(offeringUrl).flush(envelope(offered));
+    await settle();
+    http.expectOne((request) => request.url === attemptUrl).flush(page([currentAttempt]));
+    await settle();
+    http.expectOne((request) => request.url === resultsUrl).flush(page([current]));
+    await settle();
+  }
+
+  it('DESIGN-POST-01 mantém o recibo da recuperação imediatamente acessível após fechar', async () => {
+    const neighbor: AcademicAttempt = { ...attempt, id: id(35), journeyId: id(34) };
+    await openPanel(attempt, [neighbor]);
+    expect(button('Recuperação')).toBeUndefined();
+    await showRecovery();
+    fillRecovery('100', '101');
+    expect(button('Salvar recuperação').disabled).toBeTrue();
+    http.expectNone(recoveriesUrl);
+    fillRecovery('100', '80');
+    expect(recoveryDialog().textContent).toContain('80.00%');
+    button('Salvar recuperação').click();
+    const sent = http.expectOne(recoveriesUrl);
+    const key = sent.request.headers.get('Idempotency-Key');
+    expect(key).toEqual(jasmine.any(String));
+    expect(sent.request.method).toBe('POST');
+    expect(sent.request.headers.has('If-Match')).toBeFalse();
+    expect(sent.request.body).toEqual({
+      maximum: '100',
+      score: '80',
+      attemptId: attempt.id,
+      attemptVersion: attempt.version,
+      evaluationVersions: [{ resourceId: evaluation.id, version: evaluation.version }],
+    });
+    sent.error(new ProgressEvent('error'));
+    await settle();
+
+    recoveryDialog().querySelector<HTMLButtonElement>('.close-button')!.click();
+    await settle();
+    expect(recoveryDialog().open).toBeFalse();
+    const retryLookup = button('Consultar recibo');
+    expect(retryLookup.closest('dialog')).toBeNull();
+    expect(retryLookup.disabled).toBeFalse();
+    expect(root.ownerDocument.activeElement).toBe(retryLookup);
+    const lookup = () => {
+      button('Consultar recibo').click();
+      const receipt = http.expectOne((request) => request.url === receiptsUrl);
+      expect(receipt.request.method).toBe('GET');
+      expect(receipt.request.headers.get('Idempotency-Key')).toBe(key);
+      expect(receipt.request.params.get('method')).toBe('POST');
+      expect(receipt.request.params.get('path')).toBe('/api/v1/academic/recoveries');
+      return receipt;
+    };
+    lookup().flush(
+      { error: { code: 'RECEIPT_UNAVAILABLE', message: 'Recibo indisponível.' } },
+      { status: 404, statusText: 'Not Found' },
+    );
+    await settle();
+    expect(button('Consultar recibo').disabled).toBeFalse();
+    expect(root.textContent).toContain('Resultado desconhecido');
+    expect(root.textContent).not.toContain('Alteração não aplicada');
+    http.expectNone(recoveriesUrl);
+
+    lookup().flush(
+      {
+        data: {
+          receiptId: id(37),
+          operationId: 'recordAcademicRecovery',
+          state: 'committed',
+          committedAt: recoveryResult.createdAt,
+          expiresAt: '2026-06-10T13:00:00.000Z',
+          resourceIds: [attempt.id, recoveryResult.id],
+          result: recoveryResult,
+        },
+        meta: { version: 1 },
+      },
+      { headers: { ETag: '"1"' } },
+    );
+    await settle();
+    await reloadRecoveryScope(
+      {
+        ...regularResult,
+        currentFinal: '8.00',
+        gradePercent: '80.00',
+        recoveryScore: '80',
+        status: 'approved',
+      },
+      { ...attempt, version: 2 },
+      { ...offering, version: 8 },
+      evaluation.version,
+    );
+    expect(root.textContent).toContain('Operação confirmada.');
+    expect(root.textContent).toContain('8.00 / 10.00');
+    expect(button('Consultar recibo')).toBeUndefined();
+    http.expectNone(recoveriesUrl);
+  });
+
+  it('DESIGN-CP6-01 restaura a recuperação recusada com os valores e precondições atuais', async () => {
+    await openPanel();
+    await showRecovery('replace_final');
+    fillRecovery('100', '80');
+    button('Salvar recuperação').click();
+    const stale = http.expectOne(recoveriesUrl);
+    stale.flush(
+      { error: { code: 'VERSION_CONFLICT', message: 'A versão mudou.' } },
+      { status: 409, statusText: 'Conflict' },
+    );
+    await settle();
+    recoveryDialog().querySelector<HTMLButtonElement>('.close-button')!.click();
+    await settle();
+    button('Recarregar e revisar').click();
+    await reloadRecoveryScope(
+      regularResult,
+      { ...attempt, version: 3 },
+      { ...offering, version: 9 },
+      evaluation.version + 1,
+    );
+    // Conflict recovery reopens the modal after the joined scope refresh.
+    await settle();
+    expect(recoveryDialog().open).toBeTrue();
+    flushRecoveryReads('replace_final');
+    await settle();
+    expect(recoveryDialog().open).toBeTrue();
+    expect(recoveryField('maximum').value).toBe('100');
+    expect(recoveryField('score').value).toBe('80');
+    expect(recoveryDialog().textContent).toContain('Substituição da final');
+    expect(recoveryDialog().textContent).toContain('Nota convertida: 8.00 / 10.00');
+    expect(button('Salvar recuperação').disabled).toBeFalse();
+    expect(button('Recarregar e revisar')).toBeUndefined();
+    expect(button('Consultar recibo')).toBeUndefined();
+    http.expectNone(recoveriesUrl);
+
+    button('Salvar recuperação').click();
+    const retry = http.expectOne(recoveriesUrl);
+    expect(retry.request.headers.get('Idempotency-Key')).not.toBe(
+      stale.request.headers.get('Idempotency-Key'),
+    );
+    expect(retry.request.body).toEqual({
+      ...stale.request.body,
+      attemptVersion: 3,
+      evaluationVersions: [{ resourceId: evaluation.id, version: evaluation.version + 1 }],
+    });
+    retry.flush(
+      { data: { ...recoveryResult, mode: 'replace_final' }, meta: { version: 3 } },
+      {
+        status: 201,
+        statusText: 'Created',
+        headers: { ETag: '"3"', 'Operation-Receipt': '/api/v1/operation-receipts/' + id(37) },
+      },
+    );
+    await settle();
+    expect(recoveryDialog().textContent).toContain('Resultado desconhecido');
+    expect(button('Consultar recibo')).toBeDefined();
+    http.expectNone(recoveriesUrl);
+  });
+
+  it('F01-FR012 respeita política sem recuperação e limpa histórico ao perder autoridade', async () => {
+    const other: AcademicAttempt = { ...attempt, id: id(35), journeyId: id(34) };
+    await openPanel(attempt, [other]);
+    await showRecovery('none');
+    expect(recoveryDialog().textContent).toContain('Sem recuperação');
+    expect(button('Salvar recuperação')).toBeUndefined();
+    http.expectNone(recoveriesUrl);
+    recoveryDialog().querySelector<HTMLButtonElement>('.close-button')!.click();
+    await settle();
+
+    button('Recuperação').click();
+    flushRecoveryReads('replace_lowest', [
+      {
+        ...recoveryResult,
+        id: id(38),
+        score: '50',
+        convertedScore: '5.00',
+        currentFinal: '6.00',
+        applied: false,
+      },
+      {
+        ...recoveryResult,
+        id: id(39),
+        score: '60',
+        convertedScore: '6.00',
+        currentFinal: '6.00',
+        applied: false,
+      },
+      recoveryResult,
+    ]);
+    await settle();
+    expect(recoveryDialog().textContent).toContain('Substituição do menor aproveitamento');
+    const historyRows = [...recoveryDialog().querySelectorAll('li.record')];
+    expect(historyRows.length).toBe(3);
+    expect(historyRows[0].textContent).toContain('50 / 100 → 5.00');
+    expect(historyRows[0].textContent).toContain('Final anterior preservada');
+    expect(historyRows[1].textContent).toContain('60 / 100 → 6.00');
+    expect(historyRows[1].textContent).toContain('Final anterior preservada');
+    expect(historyRows[2].textContent).toContain('Melhoria aplicada');
+
+    recoveryDialog().querySelector<HTMLButtonElement>('.close-button')!.click();
+    await settle();
+    button('Recuperação').click();
+    const history = http.expectOne((request) => request.url === recoveryHistoryUrl);
+    const policy = http.expectOne(recoveryPolicyUrl);
+    const auth = TestBed.inject(AuthService);
+    f.componentRef.setInput('lesson', null);
+    auth.setSession({
+      accessToken: 'new-context-token',
+      expiresIn: 900,
+      context: { organizationId: id(98), role: 'student' },
+    });
+    f.componentRef.setInput('role', 'student');
+    await settle();
+    expect(history.cancelled).toBeTrue();
+    expect(policy.cancelled).toBeTrue();
+    expect(root.querySelector<HTMLDialogElement>('dialog#routine-recovery')?.open ?? false)
+      .toBeFalse();
+    expect(root.textContent).not.toContain('Melhoria aplicada');
+    expect(button('Salvar recuperação')).toBeUndefined();
+    http.expectNone(recoveriesUrl);
+  });
+
 });

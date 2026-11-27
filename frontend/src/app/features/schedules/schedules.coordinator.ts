@@ -14,6 +14,17 @@ import {
   type AcademicAttempt,
   type Participation,
 } from '../../core/services/academic-participation-api.service';
+import { academicDecimal, academicDecimalCents, formatAcademicCents, previewProportionalGrade } from '../../shared/academic-decimal';
+import { AcademicRecognitionApi, type EntryScore, type FullRecognition } from './academic-recognition-api.service';
+import {
+  entryScoreForm,
+  entryScoreWrite,
+  externalAssessmentForm,
+  recognitionForm,
+  recognitionRevisionForm,
+  recognitionRevisionWrite,
+  recognitionWrite,
+} from './academic-recognition.forms';
 import { DraftCloseState, DraftValue } from '../../shared/ui/record-modal/draft-close.state';
 import { AcademicApi, Curriculum, Subject } from '../academic-structure';
 import type { Offering, ReadyCurriculum, Structure } from '../academic-structure';
@@ -30,6 +41,7 @@ import {
   JourneyObligation,
   JourneyOfferingLesson,
   ParticipationEvaluation,
+  type Page,
 } from './schedules-api.service';
 import {
   academicReason,
@@ -51,12 +63,38 @@ type Pending = {
   acknowledged?: boolean;
 };
 const blank = (): ScheduleWrite => ({ studentId: '', curriculumId: '', lessonIds: [] });
-type JourneyEditor = 'ingresso' | 'enquadramento' | 'inclusao' | 'matricula' | 'participacao';
+function normalizedDecimalDraft(value: string): string {
+  const decimal = academicDecimal(value);
+  if (decimal === null) return value.trim();
+  return decimal.includes('.') ? decimal.replace(/\.?0+$/, '') : decimal;
+}
+
+function normalizedSourceDraft(source: { institution: string; reference: string; evidence: string }) {
+  return {
+    institution: source.institution.trim(),
+    reference: source.reference.trim(),
+    evidence: source.evidence.trim(),
+  };
+}
+
+function normalizedRevisionDraft(revision: { manualFinal: string; finalAttendancePercent: string; reason: string }) {
+  return {
+    manualFinal: normalizedDecimalDraft(revision.manualFinal),
+    finalAttendancePercent: normalizedDecimalDraft(revision.finalAttendancePercent),
+    reason: revision.reason.trim(),
+  };
+}
+
+type RecognitionEditor = 'reconhecimento' | 'revisao-reconhecimento' | 'nota-entrada';
+type JourneyEditor = 'ingresso' | 'enquadramento' | 'inclusao' | 'matricula' | 'participacao' | RecognitionEditor;
 type AcademicResult = { id: string; version: number } & Record<string, unknown>;
 type ExpectedAcademicResult = {
   fields: Record<string, string | number>;
-  version: number;
+  version?: number;
   responseVersion?: number;
+  receiptTargets?: readonly string[];
+  published?: Record<string, string>;
+  absent?: readonly string[];
 };
 type AcademicPending = {
   command: AcademicCommand;
@@ -69,6 +107,7 @@ type AcademicPending = {
 export class SchedulesCoordinator {
   readonly api = inject(SchedulesApi);
   private readonly participation = inject(AcademicParticipationApi);
+  private readonly recognition = inject(AcademicRecognitionApi);
   private readonly academic = inject(AcademicApi);
   private readonly receipts = inject(AcademicOperationReceipts);
   private readonly lessonsApi = inject(LessonsApi);
@@ -131,6 +170,17 @@ export class SchedulesCoordinator {
   readonly additionsForm = additionsForm();
   readonly participationForm = participationForm();
   readonly participationReason = academicReason();
+  readonly recognitionForm = recognitionForm();
+  readonly recognitionRevisionForm = recognitionRevisionForm();
+  readonly entryScoreForm = entryScoreForm();
+  readonly recognitionPage = signal<Page<FullRecognition> | null>(null);
+  readonly recognitionDetail = signal<FullRecognition | null>(null);
+  readonly recognitionRevisions = signal<Page<FullRecognition> | null>(null);
+  readonly entryScoreHistory = signal<Page<EntryScore> | null>(null);
+  readonly entryCoveredEvaluations = computed(() => {
+    const ids = new Set(this.currentAttempt()?.coveredEvaluationIds);
+    return this.participationEvaluations().filter((row) => ids.has(row.id));
+  });
   private readonly academicDraft = new DraftCloseState();
   private academicBaseline: DraftValue;
   private academicEpoch = 0;
@@ -220,6 +270,10 @@ export class SchedulesCoordinator {
     this.obligations.set([]);
     this.placements.set([]);
     this.attempts.set([]);
+    this.recognitionPage.set(null);
+    this.recognitionDetail.set(null);
+    this.recognitionRevisions.set(null);
+    this.entryScoreHistory.set(null);
     this.academicCatalog.set([]);
   }
 
@@ -264,6 +318,10 @@ export class SchedulesCoordinator {
     this.obligations.set([]);
     this.placements.set([]);
     this.attempts.set([]);
+    this.recognitionPage.set(null);
+    this.recognitionDetail.set(null);
+    this.recognitionRevisions.set(null);
+    this.entryScoreHistory.set(null);
     this.academicCatalog.set([]);
     if (!id) {
       this.academicBusy.set(false);
@@ -288,6 +346,119 @@ export class SchedulesCoordinator {
     } finally {
       if (this.academicCurrent(generation, epoch)) this.academicBusy.set(false);
     }
+  }
+
+  async loadRecognitions(append = false) {
+    const journey = this.journey();
+    const previous = this.recognitionPage();
+    const cursor = append ? previous?.page.next : undefined;
+    if (!journey || (append && !cursor)) return;
+    await this.readAcademic(async () => {
+      const page = await firstValueFrom(this.recognition.list(journey.id, cursor ?? undefined));
+      if (page.data.some((row) => row.journeyId !== journey.id))
+        throw new Error('Reconhecimento fora do percurso selecionado.');
+      return () => {
+        if (!append) {
+          this.recognitionDetail.set(null);
+          this.recognitionRevisions.set(null);
+        }
+        this.recognitionPage.set(this.appendPage(page, append ? previous : null));
+      };
+    });
+  }
+
+  async loadRecognitionDetail(row: FullRecognition) {
+    if (
+      row.journeyId !== this.journey()?.id ||
+      !this.recognitionPage()?.data.some((current) => current.id === row.id)
+    ) return;
+    await this.readAcademic(async () => {
+      this.recognitionDetail.set(null);
+      this.recognitionRevisions.set(null);
+      const { data, meta } = await firstValueFrom(this.recognition.get(row.id));
+      if (
+        data.id !== row.id || data.journeyId !== row.journeyId ||
+        data.obligationId !== row.obligationId || data.version !== meta.version
+      ) throw new Error('Detalhe do reconhecimento incompatível com o percurso.');
+      return () => {
+        this.recognitionDetail.set(data);
+        this.recognitionRevisions.set(null);
+      };
+    });
+  }
+
+  async loadRecognitionHistory(append = false) {
+    const target = this.recognitionDetail();
+    const previous = this.recognitionRevisions();
+    const cursor = append ? previous?.page.next : undefined;
+    if (!target || target.journeyId !== this.journey()?.id || (append && !cursor)) return;
+    await this.readAcademic(async () => {
+      const page = await firstValueFrom(this.recognition.history(target.id, cursor ?? undefined));
+      if (page.data.some((row) => row.id !== target.id || row.journeyId !== target.journeyId))
+        throw new Error('Histórico incompatível com o reconhecimento selecionado.');
+      return () => this.recognitionRevisions.set(this.appendPage(page, append ? previous : null));
+    });
+  }
+
+  async loadEntryScoreHistory(append = false) {
+    const attempt = this.currentAttempt();
+    const previous = this.entryScoreHistory();
+    const cursor = append ? previous?.page.next : undefined;
+    if (!attempt || this.academicEditor() !== 'nota-entrada' ||
+        attempt.journeyId !== this.journey()?.id || (append && !cursor)) return;
+    await this.readAcademic(async () => {
+      const page = await firstValueFrom(this.recognition.entryHistory(attempt.id, cursor ?? undefined));
+      if (page.data.some((row) => row.attemptId !== attempt.id))
+        throw new Error('Histórico de nota de entrada incompatível com a tentativa.');
+      return () => this.entryScoreHistory.set(this.appendPage(page, append ? previous : null));
+    });
+  }
+
+  private appendPage<T>(page: Page<T>, previous: Page<T> | null): Page<T> {
+    return previous ? { ...page, data: [...previous.data, ...page.data] } : page;
+  }
+
+  private async readAcademic(read: () => Promise<() => void>) {
+    if (!this.manager() || this.academicBusy() || this.academicPending()) return;
+    const epoch = ++this.academicEpoch;
+    const generation = this.generation;
+    this.academicBusy.set(true);
+    this.academicMessage.set('');
+    try {
+      const publish = await read();
+      if (this.academicCurrent(generation, epoch)) publish();
+    } catch (error) {
+      if (this.academicCurrent(generation, epoch)) this.handleAcademicError(error);
+    } finally {
+      if (this.academicCurrent(generation, epoch)) this.academicBusy.set(false);
+    }
+  }
+
+  obligationName(id: string) {
+    return this.obligations().find((row) => row.id === id)?.subjectName ?? 'Obrigação do percurso';
+  }
+
+  recognitionCeiling() {
+    const id = this.recognitionForm.controls.obligationId.value;
+    return this.obligations().find((row) => row.id === id)?.gradeCeiling;
+  }
+
+  addExternalAssessment() {
+    this.recognitionForm.controls.assessments.push(externalAssessmentForm());
+  }
+
+  entryScorePreview() {
+    const attempt = this.currentAttempt();
+    const covered = this.entryCoveredEvaluations();
+    const { score, maximum } = this.entryScoreForm.getRawValue();
+    if (!attempt || covered.length !== attempt.coveredEvaluationIds.length) return null;
+    let sum = 0n;
+    for (const row of covered) {
+      const cents = row.exactMaxScore === undefined ? null : academicDecimalCents(row.exactMaxScore);
+      if (cents === null) return null;
+      sum += cents;
+    }
+    return previewProportionalGrade(score, maximum, formatAcademicCents(sum));
   }
 
   async loadJourneyCatalog() {
@@ -331,7 +502,9 @@ export class SchedulesCoordinator {
     )
       return;
     const journey = this.journey();
-    if (mode !== 'ingresso' && journey?.status !== 'ongoing') return;
+    if (mode !== 'ingresso' && !journey) return;
+    if (mode !== 'ingresso' && mode !== 'revisao-reconhecimento' && mode !== 'nota-entrada' &&
+      journey?.status !== 'ongoing') return;
     this.academicMessage.set('');
     this.recoveredDraft.set(null);
     this.academicEditor.set(mode);
@@ -378,6 +551,27 @@ export class SchedulesCoordinator {
         this.participationReason.reset();
       } else if (mode === 'ingresso') {
         this.journeyForm.reset();
+      } else if (mode === 'reconhecimento') {
+        this.recognitionForm.controls.assessments.clear();
+        this.recognitionForm.reset();
+      } else if (mode === 'revisao-reconhecimento') {
+        const recognition = this.recognitionDetail();
+        if (!recognition || recognition.journeyId !== journey?.id)
+          throw new Error('Selecione um reconhecimento deste percurso.');
+        this.recognitionRevisionForm.reset({
+          manualFinal: recognition.manualFinal,
+          finalAttendancePercent: recognition.finalAttendancePercent ?? '',
+          reason: '',
+        });
+      } else if (mode === 'nota-entrada') {
+        if (!target || !('state' in target) || target.journeyId !== journey?.id)
+          throw new Error('Selecione uma tentativa deste percurso.');
+        const context = await this.entryReferences(target);
+        if (!this.academicCurrent(generation, epoch)) return;
+        if (!context.attempt.coveredEvaluationIds.length)
+          throw new Error('A tentativa não tem cobertura anterior.');
+        this.publishEntryReferences(context);
+        this.entryScoreForm.reset();
       }
       this.academicBaseline = this.academicDraftValue();
       this.academicDraft.captureBaseline(this.academicBaseline);
@@ -389,6 +583,29 @@ export class SchedulesCoordinator {
     } finally {
       if (this.academicCurrent(generation, epoch)) this.academicBusy.set(false);
     }
+  }
+
+  private async entryReferences(attempt: AcademicAttempt) {
+    const { offering, attempt: current, evaluations } = await firstValueFrom(forkJoin({
+      attempt: this.participation.attempt(attempt.id),
+      offering: this.api.offering(attempt.offeringId),
+      evaluations: this.api.lessonEvaluations(attempt.lessonId),
+    }));
+    if (
+      current.data.id !== attempt.id || current.data.journeyId !== attempt.journeyId ||
+      current.data.version !== current.meta.version || current.data.offeringId !== offering.data.id ||
+      current.data.lessonId !== attempt.lessonId
+    ) throw new Error('Tentativa incompatível com a realização selecionada.');
+    return { attempt: current.data, offering: offering.data, evaluations };
+  }
+
+  private publishEntryReferences(result: Awaited<ReturnType<SchedulesCoordinator['entryReferences']>>) {
+    this.currentAttempt.set(result.attempt);
+    this.currentOffering.set(result.offering);
+    this.participationEvaluations.set(result.evaluations.filter((row) =>
+      row.state === 'active' && row.lessonId === result.attempt.lessonId
+    ));
+    this.entryScoreHistory.set(null);
   }
 
   private async enrollmentReferences(candidate: JourneyOfferingLesson) {
@@ -454,7 +671,12 @@ export class SchedulesCoordinator {
       );
       return;
     }
-    if (!journey || journey.status !== 'ongoing') return;
+    if (!journey) return;
+    if (mode === 'reconhecimento' || mode === 'revisao-reconhecimento' || mode === 'nota-entrada') {
+      await this.submitRecognition(mode, journey);
+      return;
+    }
+    if (journey.status !== 'ongoing') return;
     if (mode === 'enquadramento') {
       this.placementForm.markAllAsTouched();
       const value = this.placementForm.getRawValue();
@@ -549,6 +771,76 @@ export class SchedulesCoordinator {
     }
   }
 
+  private async submitRecognition(mode: RecognitionEditor, journey: AcademicJourney) {
+    if (mode === 'reconhecimento') {
+      if (journey.status !== 'ongoing') return;
+      this.recognitionForm.markAllAsTouched();
+      const draft = recognitionWrite(this.recognitionForm, journey, this.recognitionCeiling() ?? '');
+      if (!draft)
+        return this.academicMessage.set('Confira obrigação, origem, nota, frequência e motivo.');
+      const prepared = this.recognition.create(draft);
+      await this.sendAcademic(prepared.operationId, prepared, {
+        fields: { journeyId: journey.id, obligationId: draft.obligationId, reason: draft.reason },
+        version: 1,
+        published: {
+          manualFinal: draft.manualFinal,
+          destinationCeiling: draft.destinationCeiling,
+          ...(draft.finalAttendancePercent === undefined ? {} : {
+            finalAttendancePercent: draft.finalAttendancePercent,
+          }),
+        },
+        absent: draft.finalAttendancePercent === undefined ? ['finalAttendancePercent'] : [],
+        receiptTargets: [journey.id, draft.obligationId],
+      }, journey.id);
+      return;
+    }
+
+    if (mode === 'revisao-reconhecimento') {
+      const current = this.recognitionDetail();
+      if (!current || current.journeyId !== journey.id) return;
+      this.recognitionRevisionForm.markAllAsTouched();
+      const draft = recognitionRevisionWrite(this.recognitionRevisionForm, current);
+      if (!draft)
+        return this.academicMessage.set('Altere a nota ou frequência e informe o motivo.');
+      const prepared = this.recognition.revise(current.id, current.version, draft);
+      await this.sendAcademic(prepared.operationId, prepared, {
+        fields: {
+          id: current.id, journeyId: journey.id, obligationId: current.obligationId,
+          reason: draft.reason,
+        },
+        version: current.version + 1,
+        published: {
+          manualFinal: draft.manualFinal ?? current.manualFinal,
+          destinationCeiling: current.destinationCeiling,
+          ...(typeof draft.finalAttendancePercent === 'string' ? {
+            finalAttendancePercent: draft.finalAttendancePercent,
+          } : {}),
+        },
+        absent: draft.finalAttendancePercent === null ? ['finalAttendancePercent'] : [],
+        receiptTargets: [journey.id, current.obligationId, current.id],
+      }, journey.id);
+      return;
+    }
+
+    const attempt = this.currentAttempt();
+    if (!attempt || attempt.journeyId !== journey.id || this.currentOffering()?.state !== 'open')
+      return;
+    this.entryScoreForm.markAllAsTouched();
+    const versions = this.entryCoveredEvaluations()
+      .filter((row) => row.applicationStatus === 'applied' && !!row.assessedOn &&
+        row.assessedOn < attempt.participationFrom && Number.isSafeInteger(row.version) && row.version > 0)
+      .map(({ id, version }) => ({ resourceId: id, version }));
+    const draft = entryScoreWrite(this.entryScoreForm, attempt.coveredEvaluationIds, versions);
+    if (!draft)
+      return this.academicMessage.set('Confira a nota, o máximo e as avaliações anteriores aplicadas.');
+    const prepared = this.recognition.confirmEntry(attempt.id, attempt.version, draft);
+    await this.sendAcademic(prepared.operationId, prepared, {
+      fields: { attemptId: attempt.id, score: draft.score, maximum: draft.maximum, reason: draft.reason },
+      responseVersion: attempt.version + 1,
+      receiptTargets: [attempt.id],
+    }, journey.id);
+  }
+
   private async createJourneyAttempt(
     journey: AcademicJourney,
     candidate: JourneyOfferingLesson,
@@ -620,10 +912,14 @@ export class SchedulesCoordinator {
       if (generation !== this.generation) return;
       const version = expected.responseVersion ?? expected.version;
       const etag = response.headers.get('ETag');
+      const expectedEtag = '"' + version + '"';
+      const invalidConfirmation = expected.receiptTargets
+        ? etag !== expectedEtag || !prepared.command.receiptId
+        : etag !== null && etag !== expectedEtag;
       if (
         response.status !== (prepared.command.method === 'POST' ? 201 : 200) ||
-        response.body?.meta?.version !== version ||
-        (etag !== null && etag !== '"' + version + '"')
+        !response.body || version === undefined || response.body.meta?.version !== version ||
+        invalidConfirmation
       )
         throw new Error('Resposta sem confirmação válida.');
       await this.confirmAcademicWrite(p, response.body.data);
@@ -675,7 +971,13 @@ export class SchedulesCoordinator {
         this.receipts.lookup<AcademicResult>(p.command),
       );
       if (generation !== this.generation) return;
-      if (receipt.operationId !== p.operationId) throw new Error('Recibo incompatível.');
+      if (
+        receipt.operationId !== p.operationId ||
+        (p.expected.receiptTargets && (
+          !receipt.resourceIds.includes(receipt.result.id) ||
+          p.expected.receiptTargets.some((id) => !receipt.resourceIds.includes(id))
+        ))
+      ) throw new Error('Recibo incompatível.');
       await this.confirmAcademicWrite(p, receipt.result);
     } catch (error) {
       if (generation !== this.generation) return;
@@ -690,18 +992,30 @@ export class SchedulesCoordinator {
     if (
       typeof result?.id !== 'string' ||
       !result.id ||
-      result.version !== p.expected.version ||
-      Object.entries(p.expected.fields).some(([field, value]) => result[field] !== value)
+      !Number.isSafeInteger(result.version) ||
+      result.version < 1 ||
+      (p.expected.version !== undefined && result.version !== p.expected.version) ||
+      Object.entries(p.expected.fields).some(([field, value]) => result[field] !== value) ||
+      Object.entries(p.expected.published ?? {}).some(([field, value]) => {
+        const returned = result[field];
+        return typeof returned !== 'string' ||
+          academicDecimalCents(returned) !== academicDecimalCents(value);
+      }) ||
+      p.expected.absent?.some((field) => result[field] !== undefined)
     )
       throw new Error('Resposta sem confirmação válida.');
     const generation = this.generation;
     const id = p.journeyId ?? result.id;
+    const reloadRecognitions = this.recognitionPage() !== null &&
+      ['recognizeFullAcademicStudy', 'reviseAcademicRecognition'].includes(p.operationId);
     this.academicPending.set(null);
     this.academicBusy.set(false);
     this.academicSucceeded.set(this.academicEditor() !== null);
     await this.loadJourneys();
     if (generation !== this.generation) return;
     await this.selectJourney(id);
+    if (generation === this.generation && reloadRecognitions && this.journey()?.id === id)
+      await this.loadRecognitions();
     if (generation === this.generation && !this.academicMessage())
       this.academicMessage.set('Operação confirmada.');
   }
@@ -732,9 +1046,46 @@ export class SchedulesCoordinator {
       if (journey && mode !== 'ingresso') {
         const { data } = await firstValueFrom(this.api.journey(journey.id));
         if (!this.academicCurrent(generation, epoch)) return;
-        if (data.status !== 'ongoing') throw new Error('O percurso permanece no histórico.');
+        if (data.status !== 'ongoing' && mode !== 'revisao-reconhecimento' && mode !== 'nota-entrada')
+          throw new Error('O percurso permanece no histórico.');
         this.journey.set(data);
-        if (mode === 'inclusao') {
+        if (mode === 'reconhecimento') {
+          const obligations = await firstValueFrom(this.api.obligations(data.id));
+          if (!this.academicCurrent(generation, epoch)) return;
+          this.obligations.set(obligations);
+        } else if (mode === 'revisao-reconhecimento') {
+          const selected = this.recognitionDetail();
+          if (!selected) return;
+          const current = await firstValueFrom(this.recognition.get(selected.id));
+          if (!this.academicCurrent(generation, epoch)) return;
+          if (current.data.id !== selected.id || current.data.journeyId !== data.id ||
+              current.data.version !== current.meta.version)
+            throw new Error('Reconhecimento fora do percurso selecionado.');
+          const draft = this.recognitionRevisionForm.getRawValue();
+          const changes = recognitionRevisionWrite(this.recognitionRevisionForm, selected);
+          const baseline = {
+            manualFinal: current.data.manualFinal,
+            finalAttendancePercent: current.data.finalAttendancePercent ?? '',
+            reason: '',
+          };
+          this.recognitionRevisionForm.setValue({
+            manualFinal: changes?.manualFinal === undefined ? baseline.manualFinal : draft.manualFinal,
+            finalAttendancePercent: changes?.finalAttendancePercent === undefined
+              ? baseline.finalAttendancePercent
+              : draft.finalAttendancePercent,
+            reason: draft.reason,
+          });
+          this.academicBaseline = normalizedRevisionDraft(baseline);
+          this.academicDraft.captureBaseline(this.academicBaseline);
+          this.recognitionDetail.set(current.data);
+          this.recognitionRevisions.set(null);
+        } else if (mode === 'nota-entrada') {
+          const selected = this.currentAttempt();
+          if (!selected) return;
+          const current = await this.entryReferences(selected);
+          if (!this.academicCurrent(generation, epoch)) return;
+          this.publishEntryReferences(current);
+        } else if (mode === 'inclusao') {
           const current = await firstValueFrom(
             forkJoin({
               structure: this.academic.structure(data.curriculumId),
@@ -798,6 +1149,10 @@ export class SchedulesCoordinator {
     const additions = this.additionsForm.getRawValue(),
       participation = this.participationForm.getRawValue();
     const reason = this.participationReason.value;
+    const recognition = this.recognitionDetail();
+    const fullDraft = this.recognitionForm.getRawValue();
+    const revisionDraft = this.recognitionRevisionForm.getRawValue();
+    const entryDraft = this.entryScoreForm.getRawValue();
     return () => {
       this.currentCandidate.set(candidate);
       this.currentOffering.set(offering);
@@ -809,6 +1164,17 @@ export class SchedulesCoordinator {
       this.additionsForm.setValue(additions);
       this.participationForm.setValue(participation);
       this.participationReason.setValue(reason);
+      if (mode === 'reconhecimento') {
+        const assessments = this.recognitionForm.controls.assessments;
+        assessments.clear();
+        fullDraft.assessments.forEach(() => assessments.push(externalAssessmentForm()));
+        this.recognitionForm.setValue(fullDraft);
+      } else if (mode === 'revisao-reconhecimento') {
+        this.recognitionDetail.set(recognition);
+        this.recognitionRevisionForm.setValue(revisionDraft);
+      } else if (mode === 'nota-entrada') {
+        this.entryScoreForm.setValue(entryDraft);
+      }
       this.academicBaseline = baseline;
       this.academicDraft.captureBaseline(baseline);
       this.academicEditor.set(mode);
@@ -849,6 +1215,31 @@ export class SchedulesCoordinator {
         return this.placementForm.getRawValue();
       case 'inclusao':
         return this.additionsForm.getRawValue();
+      case 'reconhecimento': {
+        const draft = this.recognitionForm.getRawValue();
+        return {
+          ...draft,
+          ...normalizedRevisionDraft(draft),
+          source: normalizedSourceDraft(draft.source),
+          originResult: draft.originResult.trim(),
+          assessments: draft.assessments.map((assessment) => ({
+            label: assessment.label.trim(),
+            score: normalizedDecimalDraft(assessment.score),
+            maximum: normalizedDecimalDraft(assessment.maximum),
+          })),
+        };
+      }
+      case 'revisao-reconhecimento':
+        return normalizedRevisionDraft(this.recognitionRevisionForm.getRawValue());
+      case 'nota-entrada': {
+        const draft = this.entryScoreForm.getRawValue();
+        return {
+          source: normalizedSourceDraft(draft.source),
+          score: normalizedDecimalDraft(draft.score),
+          maximum: normalizedDecimalDraft(draft.maximum),
+          reason: draft.reason.trim(),
+        };
+      }
       case 'matricula':
       case 'participacao':
         return { ...this.participationForm.getRawValue(), reason: this.participationReason.value };
@@ -878,6 +1269,11 @@ export class SchedulesCoordinator {
     this.additionsForm.reset();
     this.participationForm.reset();
     this.participationReason.reset();
+    this.recognitionForm.controls.assessments.clear();
+    this.recognitionForm.reset();
+    this.recognitionRevisionForm.reset();
+    this.entryScoreForm.reset();
+    this.entryScoreHistory.set(null);
   }
 
   private academicCurrent(generation: number, epoch: number) {

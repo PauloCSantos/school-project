@@ -16,6 +16,8 @@ import {
   AcademicOccurrence,
   AcademicOccurrenceStateWrite,
   AcademicOccurrenceWrite,
+  AcademicRecovery,
+  AcademicRecoveryWrite,
   AcademicResult,
   AcademicRosterEntry,
   AttendanceOccurrence,
@@ -71,6 +73,27 @@ export class AcademicRecordsApi {
 
   results(journeyId: string) {
     return this.list<AcademicResult>('academic/journeys/' + encodeURIComponent(journeyId) + '/results');
+  }
+
+  recoveries(attemptId: string) {
+    return this.list<AcademicRecovery>(
+      'academic/attempts/' + encodeURIComponent(attemptId) + '/recoveries',
+    );
+  }
+
+  recoveryPolicy(policyId: string) {
+    return this.http.get<
+      Envelope<{ id: string; recoveryMode: AcademicRecovery['mode'] | 'none' }>
+    >(this.base + 'academic/policies/' + encodeURIComponent(policyId));
+  }
+
+  recordRecovery(body: AcademicRecoveryWrite) {
+    return this.prepare<AcademicRecovery>(
+      'POST',
+      'academic/recoveries',
+      'recordAcademicRecovery',
+      body,
+    );
   }
 
   requirements(attemptId: string) {

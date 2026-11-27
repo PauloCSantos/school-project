@@ -69,9 +69,13 @@ export type JourneyAddition = {
 };
 export type ParticipationEvaluation = {
   id: string;
+  version: number;
   lessonId: string;
   type: string;
   maxScore: number;
+  exactMaxScore?: string;
+  applicationStatus?: 'applied' | 'planned';
+  assessedOn?: string;
   state: string;
 };
 

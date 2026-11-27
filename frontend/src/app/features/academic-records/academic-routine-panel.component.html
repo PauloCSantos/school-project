@@ -1,4 +1,4 @@
-@if (lesson() && routine.error()) {
+@if (lesson() && routine.error() && !routine.recoveryOpen()) {
   <app-state-banner state="error" [message]="routine.error()" />
 }
 @if (routine.lesson(); as selected) {
@@ -19,7 +19,7 @@
               #offeringSelect
               name="routineOffering"
               [value]="routine.offeringId()"
-              [disabled]="routine.locked()"
+              [disabled]="routine.loading() || !routine.canSwitchScope()"
               (change)="routine.selectOffering(offeringSelect.value)"
             >
               <option value="">Selecione a realização</option>
@@ -34,7 +34,7 @@
           </label>
         </header>
 
-        @if (routine.message()) {
+        @if (routine.message() && !routine.recoveryOpen()) {
           <app-state-banner
             [state]="
               routine.state() === 'unknown'
@@ -45,11 +45,13 @@
             "
             [message]="routine.message()"
             [recoveryLabel]="
-              routine.state() === 'unknown'
-                ? 'Consultar recibo'
-                : routine.state() === 'conflict'
-                  ? 'Recarregar e revisar'
-                  : ''
+              routine.canResumeRecovery()
+                ? ''
+                : routine.state() === 'unknown'
+                  ? 'Consultar recibo'
+                  : routine.state() === 'conflict'
+                    ? 'Recarregar e revisar'
+                    : ''
             "
             (recoveryRequested)="routine.recover()"
           />
@@ -372,7 +374,9 @@
           }
 
           <section class="card" aria-labelledby="routine-results-title">
-            <h4 id="routine-results-title">Resultados regulares</h4>
+            <h4 #recoveryFallback id="routine-results-title" tabindex="-1">
+              Resultados da tentativa
+            </h4>
             @if (routine.attempts().length) {
               <label class="field">
                 Tentativa para apuração
@@ -380,7 +384,7 @@
                   #resultAttempt
                   name="routineResultAttempt"
                   [value]="routine.selectedAttemptId()"
-                  [disabled]="routine.locked()"
+                  [disabled]="routine.loading() || !routine.canSwitchScope()"
                   (change)="routine.selectResultAttempt(resultAttempt.value)"
                 >
                   <option value="">Selecione a tentativa</option>
@@ -401,6 +405,22 @@
                         result.regularFinal === null || result.regularFinal === undefined
                           ? 'Pendente'
                           : result.regularFinal + ' / ' + result.ceiling
+                      }}
+                    </dd>
+                  </div>
+                  @if (result.recoveryScore !== null && result.recoveryScore !== undefined) {
+                    <div>
+                      <dt>Nota recuperativa</dt>
+                      <dd>{{ result.recoveryScore }}</dd>
+                    </div>
+                  }
+                  <div>
+                    <dt>Final vigente</dt>
+                    <dd>
+                      {{
+                        result.currentFinal === null
+                          ? 'Pendente'
+                          : result.currentFinal + ' / ' + result.ceiling
                       }}
                     </dd>
                   </div>
@@ -426,6 +446,21 @@
                   <p>Sem resultado corrente para a tentativa selecionada.</p>
                 }
               }
+              @if (routine.writer() && routine.selectedAttempt()) {
+                <button
+                  type="button"
+                  [disabled]="!routine.canOpenRecovery() && !routine.canResumeRecovery()"
+                  (click)="routine.canResumeRecovery() ? routine.recover() : routine.openRecovery()"
+                >
+                  {{
+                    routine.canResumeRecovery()
+                      ? routine.state() === 'unknown'
+                        ? 'Consultar recibo'
+                        : 'Recarregar e revisar'
+                      : 'Recuperação'
+                  }}
+                </button>
+              }
             } @else {
               <p>
                 {{
@@ -435,6 +470,144 @@
                 }}
               </p>
             }
+            <app-record-modal
+              identity="routine-recovery"
+              variant="edit"
+              title="Recuperação acadêmica"
+              [context]="
+                routine.selectedAttempt() ? studentName(routine.selectedAttempt()!.studentId) : ''
+              "
+              [opened]="routine.recoveryOpen()"
+              [draftChanged]="routine.hasRecoveryDraft()"
+              [fallbackFocus]="recoveryFallback"
+              [state]="
+                routine.error() || routine.recoveryError()
+                  ? 'error'
+                  : routine.state() === 'unknown'
+                    ? 'unknown'
+                    : routine.state() === 'conflict'
+                      ? 'conflict'
+                      : routine.state() === 'saving' || routine.state() === 'checking'
+                        ? 'loading'
+                        : 'ready'
+              "
+              [message]="routine.recoveryError() || routine.error() || routine.message()"
+              [recoveryLabel]="
+                routine.state() === 'unknown'
+                  ? 'Consultar recibo'
+                  : routine.state() === 'conflict'
+                    ? 'Recarregar e revisar'
+                    : routine.recoveryError()
+                      ? 'Atualizar histórico'
+                      : ''
+              "
+              (recoveryRequested)="
+                routine.recoveryError() && routine.state() === 'ready'
+                  ? routine.loadRecoveryHistory()
+                  : routine.recover()
+              "
+              (closeRequested)="routine.closeRecovery()"
+            >
+              @if (routine.recoveryOpen()) {
+                <p>Modalidade: {{ routine.recoveryModeLabel() }}</p>
+                @if (routine.recoveryLoading()) {
+                  <p role="status">Consultando histórico de recuperação…</p>
+                }
+                @if (routine.recoveryInputAllowed()) {
+                  <form
+                    id="routine-recovery-form"
+                    [formGroup]="routine.recoveryForm"
+                    (ngSubmit)="routine.saveRecovery()"
+                  >
+                    <fieldset [disabled]="routine.locked()" aria-label="Nota recuperativa">
+                      <label class="field">
+                        Nota recuperativa
+                        <input
+                          formControlName="score"
+                          inputmode="decimal"
+                          aria-describedby="routine-recovery-scale-help"
+                          [attr.aria-invalid]="
+                            routine.recoveryForm.controls.score.touched &&
+                            (routine.recoveryForm.controls.score.invalid ||
+                              routine.recoveryForm.hasError('exceedsMaximum'))
+                              ? true
+                              : null
+                          "
+                          data-modal-initial-focus
+                        />
+                      </label>
+                      <label class="field">
+                        Máximo da recuperação
+                        <input
+                          formControlName="maximum"
+                          inputmode="decimal"
+                          aria-describedby="routine-recovery-scale-help"
+                          [attr.aria-invalid]="
+                            routine.recoveryForm.controls.maximum.touched &&
+                            routine.recoveryForm.controls.maximum.invalid
+                              ? true
+                              : null
+                          "
+                        />
+                      </label>
+                      <p id="routine-recovery-scale-help">
+                        Informe um máximo positivo e uma nota entre zero e esse máximo.
+                      </p>
+                      @if (routine.recoveryPreview(); as preview) {
+                        <p aria-live="polite">
+                          Prévia de aproveitamento: {{ preview.percentage }}%.
+                          @if (preview.converted; as converted) {
+                            Nota convertida: {{ converted }} / {{ preview.ceiling }}.
+                          }
+                          A apuração é confirmada ao salvar.
+                        </p>
+                      }
+                    </fieldset>
+                  </form>
+                } @else if (!routine.recoveryLoading() && routine.recoveryMode() !== 'none') {
+                  <p>O lançamento exige realização aberta e notas regulares completas.</p>
+                }
+
+                <h5>Tentativas de recuperação</h5>
+                @if (!routine.recoveryLoading() && !routine.recoveryError()) {
+                  <ul class="records">
+                    @for (entry of routine.recoveryHistory(); track entry.id) {
+                      <li class="record">
+                        <span>
+                          {{ civilDate(entry.createdAt.slice(0, 10)) }}
+                          · {{ entry.score }} / {{ entry.maximum }} → {{ entry.convertedScore }}
+                          @if (entry.targetEvaluationId; as target) {
+                            · {{ evaluationName(target) }}
+                          }
+                        </span>
+                        <span>
+                          Final vigente {{ entry.currentFinal }} ·
+                          {{ entry.applied ? 'Melhoria aplicada' : 'Final anterior preservada' }}
+                        </span>
+                      </li>
+                    } @empty {
+                      <li>Sem recuperações registradas.</li>
+                    }
+                  </ul>
+                }
+              }
+              <div modalActions>
+                @if (routine.recoveryInputAllowed()) {
+                  <button
+                    type="submit"
+                    form="routine-recovery-form"
+                    [disabled]="
+                      routine.locked() ||
+                      routine.recoveryLoading() ||
+                      !!routine.recoveryError() ||
+                      routine.recoveryForm.invalid
+                    "
+                  >
+                    Salvar recuperação
+                  </button>
+                }
+              </div>
+            </app-record-modal>
           </section>
         </div>
       </section>

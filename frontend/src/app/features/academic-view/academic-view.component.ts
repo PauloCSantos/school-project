@@ -14,7 +14,8 @@ import {
 import { RecordListComponent } from '../../shared/ui/record-list/record-list.component';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Subscription } from 'rxjs';
+import { Subscription, forkJoin, of } from 'rxjs';
+import type { AcademicResult } from '../../shared/academic-result';
 import { AuthService } from '../../core/services/auth.service';
 import { ApiError } from '../../core/interceptors/api-error.interceptor';
 import {
@@ -22,6 +23,8 @@ import {
   AcademicRow,
   AcademicViewApi,
   InvalidAcademicResponse,
+  JourneyChoice,
+  ObligationLabel,
   civilDate,
 } from './academic-view-api.service';
 
@@ -46,6 +49,26 @@ type State =
   | 'conflict'
   | 'error'
   | 'unknown';
+type ReadNotice = { state: PresentationState; message: string };
+const noNotice: ReadNotice = { state: 'ready', message: '' };
+
+function queryNotice(error: unknown): ReadNotice {
+  const status =
+    error instanceof ApiError
+      ? error.envelope.statusCode
+      : error instanceof HttpErrorResponse
+        ? error.status
+        : 0;
+  if (status === 401) return { state: 'expired', message: 'Sua sessão terminou.' };
+  if (status === 403 || status === 404)
+    return { state: 'denied', message: 'Consulta indisponível no contexto atual.' };
+  if (status === 409)
+    return { state: 'conflict', message: 'Os dados mudaram. Inicie uma nova consulta.' };
+  if (error instanceof InvalidAcademicResponse)
+    return { state: 'unknown', message: 'A resposta acadêmica não pôde ser confirmada.' };
+  return { state: 'error', message: 'Não foi possível consultar. Tente novamente.' };
+}
+
 @Component({
   selector: 'app-academic-view',
   standalone: true,
@@ -80,6 +103,28 @@ export class AcademicViewComponent {
     const state = this.state();
     return state === 'result' ? 'ready' : state === 'invalid' ? 'error' : state;
   });
+  readonly journeys = signal<JourneyChoice[]>([]);
+  readonly journeysNext = signal<string | null>(null);
+  readonly journeysNotice = signal(noNotice);
+  readonly selectedJourney = signal('');
+  readonly results = signal<AcademicResult[]>([]);
+  readonly resultsNext = signal<string | null>(null);
+  readonly resultsNotice = signal(noNotice);
+  private readonly obligations = signal<ReadonlyMap<string, ObligationLabel>>(new Map());
+  readonly sourceLabel: Record<AcademicResult['sourceKind'], string> = {
+    local: 'Participação local',
+    full_recognition: 'Reconhecimento integral',
+    partial_entry: 'Nota de ingresso parcial',
+  };
+  readonly resultLabel: Record<AcademicResult['status'], string> = {
+    pending: 'Pendente',
+    approved: 'Aprovado',
+    failed: 'Reprovado',
+  };
+  private journeyRead?: Subscription;
+  private resultRead?: Subscription;
+  private journeyRevision = 0;
+  private resultRevision = 0;
   private request?: Subscription;
   private revision = 0;
   private period: AcademicPeriod | null = null;
@@ -87,12 +132,16 @@ export class AcademicViewComponent {
     const destroy = inject(DestroyRef);
     this.auth.contextChanged.pipe(takeUntilDestroyed(destroy)).subscribe(() => {
       this.reset();
+      this.resetJourneys();
       this.form.reset(undefined, { emitEvent: false });
       this.state.set('expired');
       this.message.set('O contexto foi encerrado. Entre novamente ou consulte no contexto atual.');
     });
     this.form.valueChanges.pipe(takeUntilDestroyed(destroy)).subscribe(() => this.changeDates());
-    destroy.onDestroy(() => this.reset());
+    destroy.onDestroy(() => {
+      this.reset();
+      this.resetJourneys();
+    });
   }
   changeDates() {
     this.reset();
@@ -124,6 +173,126 @@ export class AcademicViewComponent {
     const cursor = this.next()!;
     this.load(cursor);
   }
+  loadJourneys(cursor?: string) {
+    if (!this.allowed() || this.journeysNotice().state === 'loading') return;
+    this.resetJourneys();
+    const revision = this.journeyRevision;
+    const generation = this.auth.generation;
+    this.journeysNotice.set({ state: 'loading', message: 'Consultando percursos…' });
+    const current = () => revision === this.journeyRevision && generation === this.auth.generation;
+
+    this.journeyRead = this.api.journeys(cursor).subscribe({
+      next: ({ data, page }) => {
+        if (!current()) return;
+        this.journeys.set(data);
+        this.journeysNext.set(page.next);
+        this.journeysNotice.set(
+          data.length ? noNotice : { state: 'empty', message: 'Nenhum percurso no seu recorte.' },
+        );
+      },
+      error: (error: unknown) => {
+        if (current()) this.journeysNotice.set(queryNotice(error));
+      },
+    });
+  }
+
+  nextJourneys() {
+    const cursor = this.journeysNext();
+    if (cursor) this.loadJourneys(cursor);
+  }
+
+  selectJourney(id: string) {
+    if (id === this.selectedJourney()) return;
+    this.resetResults();
+    if (!id || !this.allowed() || !this.journeys().some((row) => row.id === id)) return;
+    this.selectedJourney.set(id);
+    this.loadResults();
+  }
+
+  nextResults() {
+    const cursor = this.resultsNext();
+    if (cursor) this.loadResults(cursor);
+  }
+
+  loadResults(cursor?: string) {
+    const journeyId = this.selectedJourney();
+    if (!journeyId || !this.allowed()) return;
+    const revision = ++this.resultRevision;
+    const generation = this.auth.generation;
+    this.resultRead?.unsubscribe();
+    this.results.set([]);
+    this.resultsNext.set(null);
+    this.resultsNotice.set({ state: 'loading', message: 'Consultando resultados do percurso…' });
+    const current = () =>
+      revision === this.resultRevision &&
+      generation === this.auth.generation &&
+      journeyId === this.selectedJourney();
+
+    this.resultRead = forkJoin({
+      results: this.api.results(journeyId, cursor),
+      labels: cursor ? of([...this.obligations().values()]) : this.api.obligationLabels(journeyId),
+    }).subscribe({
+      next: ({ results, labels }) => {
+        if (!current()) return;
+        const byId = new Map(labels.map((row) => [row.id, row]));
+        if (results.data.some((row) => !byId.has(row.obligationId))) {
+          this.resultsNotice.set(queryNotice(new InvalidAcademicResponse()));
+          return;
+        }
+        this.obligations.set(byId);
+        this.results.set(results.data);
+        this.resultsNext.set(results.page.next);
+        this.resultsNotice.set(
+          results.data.length
+            ? noNotice
+            : { state: 'empty', message: 'Nenhum resultado vigente para este percurso.' },
+        );
+      },
+      error: (error: unknown) => {
+        if (!current()) return;
+        const notice = queryNotice(error);
+        if (notice.state === 'denied' || notice.state === 'expired') {
+          this.resetJourneys();
+          this.journeysNotice.set(notice);
+          return;
+        }
+        this.resultsNotice.set(notice);
+      },
+    });
+  }
+
+  subjectLabel(id: string): string {
+    const obligation = this.obligations().get(id);
+    return obligation ? obligation.subjectName + ' · Ordinal ' + obligation.ordinal : '';
+  }
+
+  attendanceLabel(result: AcademicResult): string {
+    if (result.attendanceStatus === 'not_assessable') return 'Não apurável';
+    if (result.attendanceStatus === 'pending') return 'Pendente';
+    return result.attendancePercent === null ? 'Não informada' : result.attendancePercent + '%';
+  }
+
+  private resetJourneys() {
+    this.journeyRevision++;
+    this.journeyRead?.unsubscribe();
+    this.journeyRead = undefined;
+    this.journeys.set([]);
+    this.journeysNext.set(null);
+    this.journeysNotice.set(noNotice);
+    this.resetResults();
+  }
+
+  private resetResults() {
+    this.resultRevision++;
+    this.resultRead?.unsubscribe();
+    this.resultRead = undefined;
+    this.selectedJourney.set('');
+    this.results.set([]);
+    this.resultsNext.set(null);
+    this.resultsNotice.set(noNotice);
+    this.obligations.set(new Map());
+  }
+
   private reset() {
     this.revision++;
     this.request?.unsubscribe();

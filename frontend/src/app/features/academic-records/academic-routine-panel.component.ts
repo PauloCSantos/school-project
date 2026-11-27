@@ -4,6 +4,7 @@ import {
   RecordAction,
   RecordActionsComponent,
 } from '../../shared/ui/record-actions/record-actions.component';
+import { RecordModalComponent } from '../../shared/ui/record-modal/record-modal.component';
 import { StateBannerComponent } from '../../shared/ui/state-banner/state-banner.component';
 import type { AcademicAttempt } from '../../core/services/academic-participation-api.service';
 import type { Offering } from '../academic-structure';
@@ -28,7 +29,12 @@ const weekdays: Record<string, string> = {
 
 @Component({
   selector: 'app-academic-routine-panel',
-  imports: [ReactiveFormsModule, StateBannerComponent, RecordActionsComponent],
+  imports: [
+    ReactiveFormsModule,
+    StateBannerComponent,
+    RecordActionsComponent,
+    RecordModalComponent,
+  ],
   providers: [AcademicRoutineCoordinator],
   templateUrl: './academic-routine-panel.component.html',
   styleUrl: './academic-routine-panel.component.scss',
@@ -55,7 +61,7 @@ export class AcademicRoutinePanelComponent {
   constructor() {
     effect(() => {
       const lesson = this.lesson();
-      if (this.routine.state() === 'ready') {
+      if (this.routine.canSwitchScope()) {
         untracked(() => void this.routine.selectLesson(lesson));
       }
     });

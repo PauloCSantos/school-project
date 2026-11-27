@@ -11,6 +11,7 @@ import {
 import { AuthService } from '../../core/services/auth.service';
 import type { Offering } from '../academic-structure';
 import type { Lesson } from '../lessons';
+import { previewProportionalGrade } from '../../shared/academic-decimal';
 import { AcademicRecordsApi, type PreparedAcademicWrite } from './academic-records-api.service';
 import type {
   AcademicDistribution,
@@ -18,6 +19,8 @@ import type {
   AcademicDistributionWrite,
   AcademicGradeBatchItem,
   AcademicOccurrence,
+  AcademicRecovery,
+  AcademicRecoveryWrite,
   AcademicResult,
   AcademicRosterEntry,
   Evaluation,
@@ -37,6 +40,7 @@ import {
   previewConvertedGrade,
   validCivilDate,
 } from './academic-routine.forms';
+import { recoveryForm, recoveryValues } from './academic-recovery.forms';
 
 type WriteState = 'ready' | 'saving' | 'checking' | 'unknown' | 'conflict';
 type BatchRow = {
@@ -63,6 +67,8 @@ type PendingWrite = {
   afterCommit?: (data: unknown) => void;
   invalidItems?: readonly AcademicGradeBatchItem[];
   batchEvaluationId?: string;
+  recovery?: boolean;
+  expectedAggregateVersion?: number;
 };
 
 const readError = 'Não foi possível consultar os dados acadêmicos.';
@@ -126,6 +132,27 @@ export class AcademicRoutineCoordinator {
   readonly roster = signal<AcademicRosterEntry[]>([]);
   readonly selectedAttemptId = signal('');
   readonly results = signal<AcademicResult[]>([]);
+  readonly selectedAttempt = computed(
+    () => this.attempts().find((attempt) => attempt.id === this.selectedAttemptId()) ?? null,
+  );
+  readonly recoveryForm = recoveryForm();
+  readonly recoveryOpen = signal(false);
+  readonly recoveryHistory = signal<AcademicRecovery[]>([]);
+  readonly recoveryLoading = signal(false);
+  readonly recoveryError = signal('');
+  readonly recoveryMode = signal<AcademicRecovery['mode'] | 'none' | null>(null);
+  readonly recoveryModeLabel = computed(() => {
+    switch (this.recoveryMode()) {
+      case 'none':
+        return 'Sem recuperação';
+      case 'replace_final':
+        return 'Substituição da final';
+      case 'replace_lowest':
+        return 'Substituição do menor aproveitamento';
+      default:
+        return 'Definida pela política histórica da realização';
+    }
+  });
   readonly loading = signal(false);
   readonly rosterLoading = signal(false);
   readonly attemptsLoading = signal(false);
@@ -137,6 +164,30 @@ export class AcademicRoutineCoordinator {
     ['master', 'administrator', 'teacher'].includes(this.auth.context()?.role ?? ''),
   );
   readonly locked = computed(() => this.loading() || this.state() !== 'ready');
+  readonly canResumeRecovery = computed(
+    () =>
+      (this.state() === 'unknown' || this.state() === 'conflict') &&
+      !!this.pending?.recovery &&
+      !this.recoveryOpen(),
+  );
+  readonly canSwitchScope = computed(
+    () => this.state() === 'ready' || (this.state() === 'unknown' && this.canResumeRecovery()),
+  );
+  readonly canOpenRecovery = computed(
+    () => this.writer() && !this.locked() && !!this.selectedAttempt(),
+  );
+  readonly recoveryInputAllowed = computed(() => {
+    const offering = this.offering();
+    return (
+      this.writer() &&
+      this.lesson()?.state === 'active' &&
+      offering?.state === 'open' &&
+      offering.version === this.policy()?.version &&
+      (this.distribution()?.evaluations.length ?? 0) > 0 &&
+      this.results().some((result) => result.regularFinal != null) &&
+      this.recoveryMode() !== 'none'
+    );
+  });
   readonly canWrite = computed(
     () =>
       this.writer() &&
@@ -205,6 +256,7 @@ export class AcademicRoutineCoordinator {
   private attemptRead = 0;
   private rosterRead = 0;
   private resultRead = 0;
+  private recoveryRead = 0;
 
   constructor() {
     this.distributionForm.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
@@ -239,6 +291,7 @@ export class AcademicRoutineCoordinator {
     this.occurrenceId.set('');
     this.roster.set([]);
     this.selectedAttemptId.set('');
+    this.clearRecovery();
     this.results.set([]);
     this.replaceDistributionDraft([]);
     this.batchForm.controls.evaluationId.reset();
@@ -267,7 +320,7 @@ export class AcademicRoutineCoordinator {
       this.lesson.set(lesson);
       return;
     }
-    if (this.state() !== 'ready') return;
+    if (!this.canSwitchScope()) return;
     this.clearSelection();
     this.lesson.set(lesson);
     if (lesson) await this.refresh(false);
@@ -345,7 +398,7 @@ export class AcademicRoutineCoordinator {
   }
 
   async selectOffering(id: string): Promise<void> {
-    if (this.state() !== 'ready') return;
+    if (!this.canSwitchScope() || id === this.offeringId()) return;
     await this.loadOffering(id, false);
   }
 
@@ -362,6 +415,7 @@ export class AcademicRoutineCoordinator {
     if (!preserveDraft || selected !== previous) {
       this.attempts.set([]);
       this.selectedAttemptId.set('');
+      this.clearRecovery();
       this.results.set([]);
       this.resultRead++;
       this.resultsLoading.set(false);
@@ -470,13 +524,14 @@ export class AcademicRoutineCoordinator {
   }
 
   async selectResultAttempt(id: string): Promise<void> {
-    if (this.state() !== 'ready') return;
+    if (!this.canSwitchScope() || id === this.selectedAttemptId()) return;
     await this.loadResult(id);
   }
 
   private async loadResult(id: string): Promise<void> {
     const read = ++this.resultRead;
     const attempt = this.attempts().find((entry) => entry.id === id);
+    if ((attempt?.id ?? '') !== this.selectedAttemptId()) this.clearRecovery();
     this.selectedAttemptId.set(attempt?.id ?? '');
     this.results.set([]);
     this.resultsLoading.set(false);
@@ -496,6 +551,145 @@ export class AcademicRoutineCoordinator {
     } finally {
       if (read === this.resultRead) this.resultsLoading.set(false);
     }
+  }
+
+  async openRecovery(): Promise<void> {
+    if (!this.canOpenRecovery()) return;
+    this.recoveryOpen.set(true);
+    await this.loadRecoveryHistory();
+  }
+
+  async loadRecoveryHistory(): Promise<void> {
+    const attempt = this.selectedAttempt();
+    const offering = this.offering();
+    const role = this.auth.context()?.role;
+    if (!this.recoveryOpen() || !attempt || !offering || !this.writer()) return;
+    const read = ++this.recoveryRead;
+    this.recoveryLoading.set(true);
+    this.recoveryError.set('');
+    try {
+      const { history, policy } = await this.request(
+        forkJoin({
+          history: this.api.recoveries(attempt.id),
+          policy:
+            role === 'master' || role === 'administrator'
+              ? this.api.recoveryPolicy(offering.policyId)
+              : of(null),
+        }),
+      );
+      if (read !== this.recoveryRead) return;
+      if (
+        policy &&
+        (policy.data.id !== offering.policyId ||
+          !['none', 'replace_final', 'replace_lowest'].includes(policy.data.recoveryMode))
+      )
+        throw new Error(readError);
+      const scoped = history.filter((entry) => entry.attemptId === attempt.id);
+      this.recoveryHistory.set(scoped);
+      this.recoveryMode.set(policy?.data.recoveryMode ?? scoped.at(-1)?.mode ?? null);
+    } catch (error) {
+      if (read === this.recoveryRead && !this.rejectAuthority(error)) {
+        this.recoveryHistory.set([]);
+        this.recoveryMode.set(null);
+        this.recoveryError.set(this.errorText(error));
+      }
+    } finally {
+      if (read === this.recoveryRead) this.recoveryLoading.set(false);
+    }
+  }
+
+  hasRecoveryDraft(): boolean {
+    if (!this.recoveryOpen() || this.state() !== 'ready') return false;
+    const { maximum, score } = this.recoveryForm.getRawValue();
+    return !!(maximum.trim() || score.trim());
+  }
+
+  closeRecovery(): void {
+    if (this.state() === 'saving' || this.state() === 'checking') return;
+    this.recoveryOpen.set(false);
+    if (this.pending?.recovery) return;
+    this.clearRecovery();
+    this.message.set('');
+    this.error.set('');
+  }
+
+  private clearRecovery(): void {
+    this.recoveryRead++;
+    this.recoveryOpen.set(false);
+    this.recoveryForm.reset();
+    this.recoveryHistory.set([]);
+    this.recoveryMode.set(null);
+    this.recoveryLoading.set(false);
+    this.recoveryError.set('');
+    if (this.pending?.recovery) {
+      this.pending = null;
+      this.state.set('ready');
+      this.message.set('');
+    }
+  }
+
+  recoveryPreview() {
+    const values = recoveryValues(this.recoveryForm);
+    if (!values) return null;
+    const ceiling = this.results()[0]?.ceiling;
+    const percentage = previewProportionalGrade(values.score, values.maximum, '100');
+    const converted =
+      ceiling && this.recoveryMode() === 'replace_final'
+        ? previewProportionalGrade(values.score, values.maximum, ceiling)
+        : null;
+    return { percentage, converted, ceiling };
+  }
+
+  async saveRecovery(): Promise<void> {
+    const attempt = this.selectedAttempt();
+    const distribution = this.distribution();
+    const values = recoveryValues(this.recoveryForm);
+    if (
+      !this.recoveryOpen() ||
+      !this.recoveryInputAllowed() ||
+      this.locked() ||
+      this.recoveryLoading() ||
+      this.recoveryError() ||
+      !attempt ||
+      !distribution ||
+      !values
+    )
+      return;
+    const body: AcademicRecoveryWrite = {
+      ...values,
+      attemptId: attempt.id,
+      attemptVersion: attempt.version,
+      evaluationVersions: distribution.evaluations.map(({ evaluationId, version }) => ({
+        resourceId: evaluationId,
+        version,
+      })),
+    };
+
+    await this.publish({
+      write: this.api.recordRecovery(body),
+      resourceIds: [attempt.id],
+      httpStatus: 201,
+      recovery: true,
+      expectedAggregateVersion: attempt.version + 1,
+      matches: (data) =>
+        object(data) &&
+        typeof data['id'] === 'string' &&
+        version(data['version']) &&
+        data['attemptId'] === attempt.id &&
+        (data['mode'] === 'replace_final' || data['mode'] === 'replace_lowest') &&
+        typeof data['maximum'] === 'string' &&
+        compareAcademicDecimals(data['maximum'], values.maximum) === 0 &&
+        typeof data['score'] === 'string' &&
+        compareAcademicDecimals(data['score'], values.score) === 0 &&
+        typeof data['currentFinal'] === 'string' &&
+        academicDecimal(data['currentFinal']) !== null &&
+        typeof data['applied'] === 'boolean',
+      afterCommit: () => {
+        this.recoveryOpen.set(false);
+        this.recoveryForm.reset();
+        this.recoveryHistory.set([]);
+      },
+    });
   }
 
   private offeringVersions() {
@@ -715,7 +909,10 @@ export class AcademicRoutineCoordinator {
       const validBody =
         body &&
         version(body.meta?.version) &&
-        (!etag || etag === '"' + body.meta.version + '"') &&
+        (pending.expectedAggregateVersion === undefined
+          ? !etag || etag === '"' + body.meta.version + '"'
+          : body.meta.version === pending.expectedAggregateVersion &&
+            etag === '"' + pending.expectedAggregateVersion + '"') &&
         pending.matches(body.data);
       if (
         response.status !== pending.httpStatus ||
@@ -792,6 +989,10 @@ export class AcademicRoutineCoordinator {
       this.pending = null;
       this.state.set('ready');
       this.message.set('Alteração não aplicada. Revise o rascunho antes de salvar.');
+      if (pending.recovery) {
+        this.recoveryOpen.set(true);
+        await this.loadRecoveryHistory();
+      }
       return;
     }
     this.message.set('Consultando recibo…');
