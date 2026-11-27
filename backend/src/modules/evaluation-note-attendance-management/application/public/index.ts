@@ -1,3 +1,4 @@
+import type { AcademicGradingAttempt } from '@/modules/subject-curriculum-management/application/public';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { Weekday } from '@/modules/schedule-lesson-management/application/public';
 
@@ -69,3 +70,87 @@ export interface AcademicPolicyFacade {
   current(context: TokenData): Promise<AcademicPolicy>;
   get(context: TokenData, policyId: string): Promise<AcademicPolicy>;
 }
+
+export type AcademicAttemptEvaluationRequirement = Readonly<{
+  evaluationId: string;
+  status: 'required_pending' | 'required_recorded' | 'exempt';
+}>;
+
+/** The caller resolves the authorized attempt in the same read snapshot. */
+export interface AcademicGradingQueryFacade {
+  evaluationRequirements(
+    context: TokenData,
+    attempt: AcademicGradingAttempt
+  ): Promise<AcademicAttemptEvaluationRequirement[]>;
+  regularResult(
+    context: TokenData,
+    attempt: AcademicGradingAttempt,
+    ceiling: string,
+    policy: AcademicPolicy
+  ): Promise<AcademicRegularResult>;
+}
+
+export type AcademicIndividualGrade = Readonly<{
+  id: string;
+  version: number;
+  state: string;
+  evaluationId: string;
+  studentId: string;
+  score: number;
+  exactScore?: string;
+  attemptId?: string;
+  student: Readonly<{ id: string; displayName: string | null }>;
+}>;
+
+/** The caller resolves the authorized attempt in the same write candidate. */
+export interface AcademicIndividualGradeFacade {
+  createIndividualGrade(
+    context: TokenData,
+    input: Readonly<{
+      body: unknown;
+      scoreLexeme: string;
+      attempt: AcademicGradingAttempt;
+    }>
+  ): Promise<{ data: AcademicIndividualGrade; meta: { version: number } }>;
+  deactivateIndividualGrade(
+    context: TokenData,
+    input: { gradeId: string; match: unknown; attempt: AcademicGradingAttempt }
+  ): Promise<AcademicIndividualGrade>;
+  correctIndividualGrade(
+    context: TokenData,
+    input: Readonly<{
+      gradeId: string;
+      score: string;
+      reason?: string;
+      match: unknown;
+      attempt: AcademicGradingAttempt;
+    }>
+  ): Promise<{ data: AcademicIndividualGrade; meta: { version: number } }>;
+}
+
+export type AcademicDistribution = Readonly<{
+  lessonId: string;
+  gradeCeiling: string;
+  regularMaximumTotal: string;
+  complete: boolean;
+  evaluations: readonly Readonly<{
+    evaluationId: string;
+    version: number;
+    maximum: string;
+  }>[];
+  offerings: readonly Readonly<{
+    offeringId: string;
+    version: number;
+    minimumGradePercent?: string;
+    minimumAttendancePercent?: string;
+  }>[];
+}>;
+
+export type AcademicRegularResult = Readonly<{
+  attemptId: string;
+  ceiling: string;
+  regularFinal: string | null;
+  gradePercent: string | null;
+  pendingEvaluationIds: readonly string[];
+  policy: AcademicPolicy;
+}>;

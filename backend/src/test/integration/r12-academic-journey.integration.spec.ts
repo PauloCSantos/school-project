@@ -452,6 +452,8 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       teacherId: teacher.id,
       type: 'Prova local',
       maxScore: 5,
+      assessedOn: external.startsOn,
+      applicationStatus: 'planned',
     }).expect(201);
     await read(base + '/evaluations', student.access)
       .query({ lessonId: firstLesson })
@@ -894,17 +896,25 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
     expect(legacy.body).toEqual(schedule.body);
     const offering = await offer(destination, 1, 2026);
     const lessonId = await lesson(offering.id, algebra, teacher.id, 1);
-    const createEvaluation = async (type: string) =>
+    const createEvaluation = async (type: string, assessedOn: string) =>
       (
         await publish(
           base + '/evaluations',
-          { lessonId, teacherId: teacher.id, type, maxScore: 5 },
+          {
+            lessonId,
+            teacherId: teacher.id,
+            type,
+            maxScore: 5,
+            assessedOn,
+            applicationStatus: 'applied',
+            appliedAt: assessedOn + 'T10:00:00-03:00',
+          },
           { access: teacher.access }
         ).expect(201)
       ).body.data.id as string;
     const [prior, local] = await Promise.all([
-      createEvaluation('Prova anterior'),
-      createEvaluation('Prova local'),
+      createEvaluation('Prova anterior', '2026-02-10'),
+      createEvaluation('Prova local', '2026-05-10'),
     ]);
     const journey = await createJourney(student.id, destination, '2026-03-01');
     const obligationId = (
@@ -1002,9 +1012,22 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
     await put(path, changes, 1).expect(409);
     const grade = await publish(
       base + '/grades',
-      { evaluationId: local, studentId: student.id, score: 4 },
+      { evaluationId: local, studentId: student.id, score: 4, attemptId: created.body.data.id },
       { access: teacher.access }
     ).expect(201);
+    await read(journeys + '/' + journey.id + '/results', student.access)
+      .expect(200)
+      .expect(response => expect(response.body.data).toEqual([
+        expect.objectContaining({
+          attemptId: created.body.data.id,
+          sourceKind: 'partial_entry',
+          regularFinal: null,
+          currentFinal: null,
+          gradePercent: null,
+          status: 'pending',
+        }),
+      ]));
+
     const key = randomUUID();
     const end = (version: number, access = bearer, commandKey: string = key) =>
       http()

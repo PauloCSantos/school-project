@@ -11,6 +11,9 @@ import { mapErrorToHttp } from '@/modules/@shared/infraestructure/http/error.map
 import TokenService from '@/modules/authentication-authorization-management/infrastructure/services/token.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { AcademicRecordsService } from '../../application/services/academic-records.service';
+import type { AcademicGradeCoordinator } from '@/application/coordination/academic-grade.coordinator';
+import type { AcademicEvaluationCoordinator } from '@/application/coordination/academic-evaluation.coordinator';
+
 type Request = HttpRequest<
   Record<string, string>,
   Record<string, unknown>,
@@ -22,7 +25,9 @@ export class AcademicRecordsRoute {
     private readonly server: HttpServer,
     private readonly token: TokenService,
     private readonly service: AcademicRecordsService,
-    private readonly database: MemoryDatabase
+    private readonly database: MemoryDatabase,
+    private readonly grades: Pick<AcademicGradeCoordinator, 'create' | 'correct' | 'deactivate'>,
+    private readonly evaluations: Pick<AcademicEvaluationCoordinator, 'create' | 'patch' | 'deactivate'>
   ) {}
   routes(): void {
     const safe =
@@ -65,12 +70,15 @@ export class AcademicRecordsRoute {
         }
       };
     const response = (
-      body: { meta?: { version: number } },
+      { receiptId, ...body }: { meta?: { version: number }; receiptId?: string },
       statusCode = 200
     ): HttpResponseData => ({
       statusCode,
       body,
-      ...(body.meta ? { headers: { ETag: '"' + body.meta.version + '"' } } : {}),
+      headers: {
+        ...(body.meta ? { ETag: '"' + body.meta.version + '"' } : {}),
+        ...(receiptId ? { 'Operation-Receipt': '/api/v1/operation-receipts/' + receiptId } : {}),
+      },
     });
     for (const [name, k] of [
       ['evaluations', 'evaluation'],
@@ -91,12 +99,18 @@ export class AcademicRecordsRoute {
       );
       this.server.post(
         root,
-        safe(async (r, t) =>
-          response(
-            await this.service.create(k, t, r.body, r.headers['idempotency-key']),
-            201
-          )
-        ),
+        safe(async (r, t) => {
+          const body = r.body as Record<string, unknown> | null;
+          const key = r.headers['idempotency-key'];
+          if (k === 'note' && body && Object.hasOwn(body, 'attemptId'))
+            return response(await this.grades.create(t, body, key, r.jsonNumberLexemes?.get('/score')), 201);
+
+          if (k === 'evaluation')
+            return response(await this.evaluations.create(
+              t, r.body, key, r.jsonNumberLexemes?.get('/maxScore')
+            ), 201);
+          return response(await this.service.create(k, t, r.body, key), 201);
+        }),
         []
       );
       this.server.get(
@@ -116,9 +130,18 @@ export class AcademicRecordsRoute {
               'BAD_REQUEST',
               'Use application/merge-patch+json.'
             );
-          return response(
-            await this.service.patch(k, t, r.params.id, r.body, r.headers['if-match'])
-          );
+          const body = r.body as Record<string, unknown> | null;
+          const match = r.headers['if-match'];
+          if (k === 'note' && body && Object.hasOwn(body, 'attemptId'))
+            return response(await this.grades.correct(
+              t, r.params.id, body, r.headers['idempotency-key'], match, r.jsonNumberLexemes?.get('/score')
+            ));
+
+          if (k === 'evaluation')
+            return response(await this.evaluations.patch(
+              t, r.params.id, r.body, r.headers['idempotency-key'], match, r.jsonNumberLexemes?.get('/maxScore')
+            ));
+          return response(await this.service.patch(k, t, r.params.id, r.body, match));
         }),
         []
       );
@@ -126,7 +149,19 @@ export class AcademicRecordsRoute {
         this.server.delete(
           root + '/:id',
           safe(async (r, t) => {
-            await this.service.deactivate(k, t, r.params.id, r.headers['if-match']);
+            const match = r.headers['if-match'];
+            if (k === 'evaluation') {
+              const receiptId = await this.evaluations.deactivate(
+                t, r.params.id, r.headers['idempotency-key'], match
+              );
+              return response({ receiptId }, 204);
+            }
+            const note = await this.service.get('note', t, r.params.id);
+            if (note.data.attemptId) {
+              const receiptId = await this.grades.deactivate(t, r.params.id, r.headers['idempotency-key'], match);
+              return response({ receiptId }, 204);
+            }
+            await this.service.deactivate(k, t, r.params.id, match);
             return { statusCode: 204, body: undefined };
           }),
           []

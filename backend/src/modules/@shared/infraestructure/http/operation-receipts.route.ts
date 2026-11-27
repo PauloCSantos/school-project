@@ -82,7 +82,7 @@ export class AcademicOperationReceiptsRoute {
             'Sessão inválida.'
           );
         }
-        const data = await handler(request, context);
+        const { aggregateVersion: _aggregateVersion, ...data } = await handler(request, context);
         return {
           statusCode: 200,
           headers: { ...headers, ETag: '"1"' },

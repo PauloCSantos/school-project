@@ -1,6 +1,20 @@
+import type { AcademicGradingAttempt } from '@/modules/subject-curriculum-management/application/public';
+import {
+  AcademicDecimal,
+  AcademicRatio,
+} from '@/modules/@shared/domain/value-object/academic-decimal.value-object';
+import { isRequiredAfterWithdrawal } from '../../domain/entity/evaluation-application';
+import type {
+  AcademicGradingFactsGateway,
+  AcademicResultsGateway,
+} from '../gateway/academic-results.gateway';
 import type { TokenData } from '@/modules/@shared/type/sharedTypes';
 import type {
+  AcademicAttemptEvaluationRequirement,
+  AcademicGradingQueryFacade,
   AcademicRoutineFacade,
+  AcademicPolicy,
+  AcademicRegularResult,
   EvaluationReference,
   GradeReference,
   AttendanceRecord,
@@ -67,5 +81,109 @@ export class AcademicRoutineService
     input: { lessonId: string; teacherId: string }
   ): Promise<void> {
     return this.transfers.transferTeacher(context, input);
+  }
+}
+
+/** Uses the caller's authorized attempt and the Routine module's grading facts. */
+export class AcademicGradingQueryService implements AcademicGradingQueryFacade {
+  constructor(
+    private readonly facts: AcademicGradingFactsGateway,
+    private readonly results: AcademicResultsGateway
+  ) {}
+
+  async regularResult(
+    context: TokenData,
+    attempt: AcademicGradingAttempt,
+    ceiling: string,
+    policy: AcademicPolicy
+  ): Promise<AcademicRegularResult> {
+    const facts = await this.facts.readGradingFacts(
+      context.masterId,
+      attempt.lessonId,
+      attempt.studentId
+    );
+    const exempt = new Set(
+      (await this.evaluationRequirements(context, attempt))
+        .filter(row => row.status === 'exempt')
+        .map(row => row.evaluationId)
+    );
+    const selected = attempt.localEvaluationIds.filter(id => !exempt.has(id));
+    const pendingEvaluationIds: string[] = [];
+    let total = AcademicRatio.fromFraction(0n, 1n);
+    for (const evaluationId of selected) {
+      const reference = this.results.gradeForObligation({
+        organizationId: context.masterId,
+        obligationId: attempt.obligationId,
+        studentId: attempt.studentId,
+        evaluationId,
+      });
+      const grade = facts.grades.find(row => row.evaluationId === evaluationId &&
+        (row.attemptId === attempt.id || row.id === reference));
+      if (grade?.exactScore === undefined) {
+        pendingEvaluationIds.push(evaluationId);
+      } else {
+        total = total.add(AcademicDecimal.parse(grade.exactScore).publish().toRatio());
+      }
+    }
+    const complete = !attempt.hasEntryCoverage && selected.length > 0 &&
+      pendingEvaluationIds.length === 0;
+    const percentage = complete ? total
+      .divide(AcademicDecimal.parse(ceiling).toRatio())
+      .multiply(AcademicRatio.fromFraction(100n, 1n)) : null;
+    return {
+      attemptId: attempt.id,
+      ceiling,
+      regularFinal: complete ? total.publish().toString() : null,
+      gradePercent: percentage?.publish().toString() ?? null,
+      pendingEvaluationIds,
+      policy,
+    };
+  }
+
+  async evaluationRequirements(
+    context: TokenData,
+    attempt: AcademicGradingAttempt
+  ): Promise<AcademicAttemptEvaluationRequirement[]> {
+    if (attempt.state === 'active' || !attempt.localEvaluationIds.length) return [];
+
+    const facts = await this.facts.readGradingFacts(
+      context.masterId,
+      attempt.lessonId,
+      attempt.studentId
+    );
+    const evaluations = new Map(facts.evaluations.map(item => [item.id, item]));
+
+    return [...new Set(attempt.localEvaluationIds)].sort().map(evaluationId => {
+      const evaluation = evaluations.get(evaluationId);
+      if (
+        evaluation?.applicationStatus !== 'applied' ||
+        !isRequiredAfterWithdrawal(
+          evaluation,
+          attempt.participationFrom,
+          attempt.closure.effectiveThrough,
+          attempt.closure.recordedAt
+        )
+      ) {
+        return { evaluationId, status: 'exempt' };
+      }
+
+      const referencedGradeId = this.results.gradeForObligation({
+        organizationId: context.masterId,
+        obligationId: attempt.obligationId,
+        studentId: attempt.studentId,
+        evaluationId,
+      });
+      const recorded = facts.grades.some(
+        grade =>
+          grade.studentId === attempt.studentId &&
+          grade.evaluationId === evaluationId &&
+          (grade.attemptId === attempt.id || grade.id === referencedGradeId)
+      );
+
+      return {
+        evaluationId,
+        status: recorded ? 'required_recorded' : 'required_pending',
+      };
+    });
   }
 }

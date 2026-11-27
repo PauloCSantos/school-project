@@ -232,7 +232,7 @@ describe('R1.2 B01 academic receipts in the real application', () => {
       method: 'PATCH',
       path: base + '/evaluations/' + evaluationId,
     },
-    operationId: 'updateEvaluation',
+    operationId: 'fixtureEvaluationWrite',
     payload: { type: 'Prova revisada', maxScore: '9.50' },
     preconditions: { ifMatch: '"1"' },
     authorize: actor => authorize(actor, [evaluationId]),
@@ -325,7 +325,7 @@ describe('R1.2 B01 academic receipts in the real application', () => {
     ).expect(201);
     snapshot = evaluation.body.data;
     evaluationId = evaluation.body.data.id;
-    app.academicOperationReceipts.registerAuthorization('updateEvaluation', authorize);
+    app.academicOperationReceipts.registerAuthorization('fixtureEvaluationWrite', authorize);
   });
 
   it('returns the immutable authorized snapshot by ID and original key before mutable version checks', async () => {
@@ -341,7 +341,7 @@ describe('R1.2 B01 academic receipts in the real application', () => {
       .expect('Cache-Control', 'no-store');
     expect(byKey.body).toEqual({ data: receipt, meta: { version: 1 } });
     expect(byKey.body.data).toMatchObject({
-      operationId: 'updateEvaluation',
+      operationId: 'fixtureEvaluationWrite',
       state: 'committed',
       resourceIds: [evaluationId],
       result: { exactMaxScore: '9.50', maxScore: 9.5 },

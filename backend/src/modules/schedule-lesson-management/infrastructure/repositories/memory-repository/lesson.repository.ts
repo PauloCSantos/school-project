@@ -36,6 +36,11 @@ export default class MemoryLessonRepository implements LessonGateway {
         .get(JSON.stringify([tenant, id])) ?? 1
     );
   }
+  advanceVersion(tenant: string, id: string): number {
+    this.bump(tenant, id);
+    return this.version(tenant, id);
+  }
+
   private bump(tenant: string, id: string): void {
     this.database
       .collection<Map<string, number>>('lesson.versions', () => new Map())
