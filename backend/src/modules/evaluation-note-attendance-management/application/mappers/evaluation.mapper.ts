@@ -1,3 +1,4 @@
+import type { EvaluationApplication } from '../../domain/entity/evaluation-application';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import Evaluation from '@/modules/evaluation-note-attendance-management/domain/entity/evaluation.entity';
 export type EvaluationMapperProps = {
@@ -7,6 +8,8 @@ export type EvaluationMapperProps = {
   type: string;
   value: number;
   state: string;
+  exactMaximum?: string;
+  application?: EvaluationApplication;
 };
 import { toStateType } from '@/modules/@shared/utils/formatting';
 import { ValidationError } from '@/modules/@shared/application/errors/validation.error';
@@ -35,6 +38,8 @@ export class EvaluationMapper {
       type: input.type,
       value: input.value,
       state: input.state,
+      ...(input.exactMaximum === undefined ? {} : { exactMaximum: input.exactMaximum }),
+      ...(input.application === undefined ? {} : { application: input.application }),
     };
   }
   /**
@@ -69,6 +74,8 @@ export class EvaluationMapper {
       type: input.type,
       value: input.value,
       state: toStateType(input.state),
+      exactMaximum: input.exactMaximum,
+      application: input.application,
     });
   }
 

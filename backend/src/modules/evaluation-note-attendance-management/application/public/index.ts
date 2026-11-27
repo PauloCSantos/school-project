@@ -1,3 +1,5 @@
+import type { FunctionCalledEnum as Action } from '@/modules/@shared/enums/enums';
+import type { AcademicGradingAttempt } from '@/modules/subject-curriculum-management/application/public';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { Weekday } from '@/modules/schedule-lesson-management/application/public';
 
@@ -30,6 +32,7 @@ export type AttendanceRecord = AttendanceInput & {
   id: string;
   version: number;
   state: string;
+  realizedOccurrenceId?: string;
   student: { id: string; displayName: string | null };
 };
 /** Target individual attendance contract; a collective legacy facade is not an implementation. */
@@ -68,4 +71,188 @@ export type AcademicPolicy = Readonly<{
 export interface AcademicPolicyFacade {
   current(context: TokenData): Promise<AcademicPolicy>;
   get(context: TokenData, policyId: string): Promise<AcademicPolicy>;
+}
+
+export type AcademicAttemptEvaluationRequirement = Readonly<{
+  evaluationId: string;
+  status: 'required_pending' | 'required_recorded' | 'exempt';
+}>;
+
+/** The caller resolves the authorized attempt in the same read snapshot. */
+export interface AcademicGradingQueryFacade {
+  evaluationRequirements(
+    context: TokenData,
+    attempt: AcademicGradingAttempt
+  ): Promise<AcademicAttemptEvaluationRequirement[]>;
+  regularResult(
+    context: TokenData,
+    attempt: AcademicGradingAttempt,
+    ceiling: string,
+    policy: AcademicPolicy
+  ): Promise<AcademicRegularResult>;
+}
+
+export type AcademicIndividualGrade = Readonly<{
+  id: string;
+  version: number;
+  state: string;
+  evaluationId: string;
+  studentId: string;
+  score: number;
+  exactScore?: string;
+  attemptId?: string;
+  student: Readonly<{ id: string; displayName: string | null }>;
+}>;
+
+/** The caller resolves the authorized attempt in the same write candidate. */
+export interface AcademicIndividualGradeFacade {
+  createIndividualGrade(
+    context: TokenData,
+    input: Readonly<{
+      body: unknown;
+      scoreLexeme: string;
+      attempt: AcademicGradingAttempt;
+    }>
+  ): Promise<{ data: AcademicIndividualGrade; meta: { version: number } }>;
+  deactivateIndividualGrade(
+    context: TokenData,
+    input: { gradeId: string; match: unknown; attempt: AcademicGradingAttempt }
+  ): Promise<AcademicIndividualGrade>;
+  correctIndividualGrade(
+    context: TokenData,
+    input: Readonly<{
+      gradeId: string;
+      score: string;
+      reason?: string;
+      match: unknown;
+      attempt: AcademicGradingAttempt;
+    }>
+  ): Promise<{ data: AcademicIndividualGrade; meta: { version: number } }>;
+}
+
+export type AcademicDistribution = Readonly<{
+  lessonId: string;
+  gradeCeiling: string;
+  regularMaximumTotal: string;
+  complete: boolean;
+  evaluations: readonly Readonly<{
+    evaluationId: string;
+    version: number;
+    maximum: string;
+  }>[];
+  offerings: readonly Readonly<{
+    offeringId: string;
+    version: number;
+    minimumGradePercent?: string;
+    minimumAttendancePercent?: string;
+  }>[];
+}>;
+
+export type LinkedEvaluationWrite = Readonly<{
+  maxScoreLexeme?: string;
+  ceiling: string;
+  periods: readonly Readonly<{ startsOn: string; endsOn: string }>[];
+  attempts: readonly AcademicGradingAttempt[];
+  coveredEvaluationIds: readonly string[];
+  now: string;
+  requireOpen(): void;
+}>;
+
+type EvaluationCommandEnvelope = {
+  data: { id: string; version: number; lessonId?: string };
+  meta: { version: number };
+};
+
+export interface AcademicEvaluationRecordsFacade {
+  get(kind: 'evaluation', context: TokenData, id: string): Promise<EvaluationCommandEnvelope>;
+  create(
+    kind: 'evaluation', context: TokenData, body: unknown, key: unknown,
+    linked?: LinkedEvaluationWrite
+  ): Promise<EvaluationCommandEnvelope>;
+  patch(
+    kind: 'evaluation', context: TokenData, id: string, body: unknown, match: unknown,
+    linked?: LinkedEvaluationWrite
+  ): Promise<EvaluationCommandEnvelope>;
+  deactivate(
+    kind: 'evaluation', context: TokenData, id: string, match: unknown,
+    linked?: LinkedEvaluationWrite
+  ): Promise<void>;
+  authorizeEvaluationWrite(
+    context: TokenData, action: Action.CREATE | Action.UPDATE | Action.DELETE,
+    references: { id?: string; lesson?: string; teacher?: string }
+  ): Promise<void>;
+}
+
+export interface AcademicDistributionRecordsFacade {
+  distributionEvaluations(
+    context: TokenData, lessonId: string, linked: boolean
+  ): Promise<AcademicDistribution['evaluations']>;
+  replaceDistributionMaxima(
+    context: TokenData, lessonId: string, evaluations: AcademicDistribution['evaluations']
+  ): Promise<void>;
+}
+
+type ExpectedGrade =
+  | Readonly<{ kind: 'absent' }>
+  | Readonly<{ kind: 'existing'; gradeId: string; version: number }>;
+
+export type GradeBatchItem = Readonly<{
+  studentId: string;
+  attemptId: string;
+  score: string;
+  expected: ExpectedGrade;
+}>;
+
+export interface AcademicGradeBatchFacade {
+  write(
+    context: TokenData,
+    evaluationId: string,
+    items: readonly Readonly<{ item: GradeBatchItem; attempt: AcademicGradingAttempt }>[]
+  ): Promise<AcademicIndividualGrade[]>;
+}
+
+export { academicMaximum, distribution } from '../services/academic-distribution.service';
+export { parseGradeBatchItems } from '../services/academic-grade-batch.service';
+
+export type AcademicRegularResult = Readonly<{
+  attemptId: string;
+  ceiling: string;
+  regularFinal: string | null;
+  gradePercent: string | null;
+  pendingEvaluationIds: readonly string[];
+  policy: AcademicPolicy;
+}>;
+
+export type {
+  AcademicOccurrenceParticipant,
+  AcademicOccurrenceState,
+  RealizedAcademicOccurrence,
+} from '../../domain/entity/realized-academic-occurrence.entity';
+
+export type AcademicOccurrenceRosterEntry = Readonly<{
+  studentId: string;
+  attemptId: string;
+}> &
+  (
+    | Readonly<{ status: 'pending' }>
+    | Readonly<{
+        status: 'recorded';
+        attendanceId: string;
+        attendanceVersion: number;
+        present: boolean;
+      }>
+  );
+
+export type AcademicAttendanceResult = Readonly<{
+  attendanceStatus: 'calculated' | 'pending' | 'not_assessable';
+  attendancePercent: string | null;
+  presentCount: number;
+  realizedCount: number;
+}>;
+
+export interface AcademicAttendanceQueryFacade {
+  attendanceResult(
+    context: TokenData,
+    attempt: AcademicGradingAttempt
+  ): Promise<AcademicAttendanceResult>;
 }

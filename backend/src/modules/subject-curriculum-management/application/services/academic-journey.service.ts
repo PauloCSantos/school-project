@@ -25,7 +25,7 @@ import type { AcademicJourneyGateway } from '../gateway/academic-journey.gateway
 import type { AcademicStateGateway } from '../gateway/academic-state.gateway';
 import type CurriculumGateway from '../gateway/curriculum.gateway';
 import type SubjectGateway from '../gateway/subject.gateway';
-import type { AcademicCurriculumSubject, AcademicOffering } from '../public';
+import type { AcademicCurriculumSubject, AcademicGradingAttempt, AcademicGradingStructureFacade, AcademicOffering } from '../public';
 import type { AcademicCurriculumService } from './academic-curriculum.service';
 import {
   academicBadRequest,
@@ -165,7 +165,7 @@ function projectAttempt({ closure: _closure, ...attempt }: AcademicAttemptRecord
   };
 }
 
-export class AcademicJourneyService {
+export class AcademicJourneyService implements AcademicGradingStructureFacade {
   private readonly clock: () => Date;
 
   constructor(private readonly d: JourneyDependencies) {
@@ -919,6 +919,58 @@ export class AcademicJourneyService {
     return this.d.unitOfWork.read(async () =>
       projectAttempt(await this.visibleAttempt(context, attemptId))
     );
+  }
+
+  private gradingAttempt(row: AcademicAttemptRecord): AcademicGradingAttempt {
+    const scope = {
+      id: row.id,
+      obligationId: row.obligationId,
+      studentId: row.studentId,
+      lessonId: row.lessonId,
+      offeringId: row.offeringId,
+      localEvaluationIds: [...row.localEvaluationIds],
+      hasEntryCoverage: row.coveredEvaluationIds.length > 0,
+      participationFrom: row.participationFrom,
+      participationTo: row.participationTo,
+    };
+    if (row.state === 'active') return { ...scope, state: 'active' };
+    if (!row.closure)
+      return academicInvalid('ACADEMIC_MAPPING_REQUIRED', 'A retirada precisa de um registro de encerramento.');
+    const { recordedAt, effectiveThrough } = row.closure;
+    return { ...scope, state: 'ended', closure: { recordedAt, effectiveThrough } };
+  }
+
+  getGradingAttempt(context: TokenData, attemptId: string) {
+    return this.d.unitOfWork.read(async () =>
+      this.gradingAttempt(await this.visibleAttempt(context, attemptId))
+    );
+  }
+
+  listGradingAttempts(context: TokenData, journeyId: string) {
+    return this.d.unitOfWork.read(async () => {
+      const journey = await this.visibleJourney(context, journeyId);
+      return (await this.readableAttempts(context))
+        .filter(attempt => attempt.journeyId === journey.id)
+        .map(attempt => {
+          const obligation = journey.obligations.find(row => row.id === attempt.obligationId)
+            ?? academicNotFound();
+          return { ...this.gradingAttempt(attempt), subjectId: obligation.subjectId };
+        });
+    });
+  }
+
+  async visibleGradingOfferings(context: TokenData, lessonId: string) {
+    const attempts = await this.readableAttempts(context);
+    return new Set(attempts.filter(row => row.lessonId === lessonId).map(row => row.offeringId));
+  }
+
+  gradingCoverageForLesson(context: TokenData, lessonId: string) {
+    const rows = this.d.journeys.listAttempts(context.masterId)
+      .filter(attempt => attempt.lessonId === lessonId);
+    return {
+      attempts: rows.map(row => this.gradingAttempt(row)),
+      coveredEvaluationIds: [...new Set(rows.flatMap(row => row.coveredEvaluationIds))],
+    };
   }
 
   private dates(

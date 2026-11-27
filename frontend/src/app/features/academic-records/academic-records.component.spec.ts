@@ -10,6 +10,8 @@ import { AcademicRecordsComponent } from './academic-records.component';
 import { AcademicRecord, Evaluation, Grade, AttendanceOccurrence } from './academic-records.models';
 import { Lesson } from '../lessons';
 import { AuthService } from '../../core/services/auth.service';
+import type { AcademicAttempt } from '../../core/services/academic-participation-api.service';
+import type { Offering } from '../academic-structure';
 const lesson: Lesson = {
   id: 'l',
   name: 'Aula',
@@ -119,9 +121,9 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     await f.whenStable();
     f.detectChanges();
   }
-  function lists(es = [e], gs = [g], os = [o]) {
+  function lists(es = [e], gs = [g], os = [o], lessons = [l]) {
     for (const [path, data] of [
-      ['lessons', [l]],
+      ['lessons', lessons],
       ['evaluations', es],
       ['grades', gs],
       ['attendance-occurrences', os],
@@ -301,6 +303,11 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     c.evaluationForm.controls.lessonId.setValue(l.id);
     const selecting = c.selectLesson();
     http.expectOne(url('lessons/' + l.id)).flush(env(l));
+    await stable(f);
+    http.expectOne(url('lessons/' + l.id + '/academic-distribution')).flush({
+      data: { lessonId: l.id, offerings: [] },
+      meta: { version: l.version },
+    });
     await selecting;
     c.evaluationForm.controls.type.setValue('Prova');
     c.evaluationForm.controls.maxScore.setValue(20);
@@ -908,6 +915,316 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     session('worker');
     await c.load();
     http.expectNone((req) => req.url.startsWith(url('')));
+    f.destroy();
+  });
+
+  // PRD AC-R12-007-06: server classification and physical grades use the exact attempt.
+  const offering: Offering = {
+    id: id(71), version: 4, curriculumId: id(72), ordinal: 1, cohort: 'Turma A',
+    calendar: { year: 2026, calendarPeriod: 2 }, startsOn: '2026-08-01', endsOn: '2026-12-01',
+    state: 'open', policyId: id(74), shiftId: id(75),
+    subjects: [{ subjectId: l.subjectId, subjectName: 'Matemática', gradeCeiling: '5.00' }],
+  };
+  const secondOffering: Offering = { ...offering, id: id(76), cohort: 'Turma B' };
+  const planned: Evaluation = {
+    ...e, type: 'Prova 2', exactMaxScore: '5.00', assessedOn: '2026-10-19', applicationStatus: 'planned',
+  };
+  const declaredApplication = {
+    applicationStatus: 'applied' as const,
+    assessedOn: '2026-10-19',
+    appliedAt: '2026-10-19T09:00:00-03:00',
+  };
+  const endedAttempt: AcademicAttempt = {
+    id: id(77), version: 2, studentId: student.id, journeyId: id(78),
+    offeringId: offering.id, lessonId: l.id, obligationId: id(79),
+    destinationCurriculumId: offering.curriculumId, originCurriculumId: offering.curriculumId,
+    participationFrom: offering.startsOn, endedOn: '2026-10-19',
+    localEvaluationIds: [e.id], coveredEvaluationIds: [], state: 'ended',
+  };
+  const secondAttempt: AcademicAttempt = {
+    ...endedAttempt, id: id(80), offeringId: secondOffering.id, obligationId: id(81),
+  };
+  const retiredLesson = {
+    ...l, students: [other], studentIds: [other.id],
+  };
+  const distributionUrl = url('lessons/' + l.id + '/academic-distribution');
+  const applicationUrl = url('evaluations/' + e.id);
+  const attemptUrl = url('academic/attempts');
+  const requirementUrl = (attempt: AcademicAttempt) => attemptUrl + '/' + attempt.id + '/evaluation-requirements';
+
+  function distribution(current: Evaluation, offers: Offering[]) {
+    return {
+      data: {
+        lessonId: l.id, gradeCeiling: '5.00', regularMaximumTotal: '5.00', complete: true,
+        evaluations: [{ evaluationId: current.id, maximum: '5.00', version: current.version }],
+        offerings: offers.map((offer) => ({ offeringId: offer.id, version: offer.version })),
+      },
+      meta: { version: l.version },
+    };
+  }
+
+  async function openRoutine(current: Evaluation, grades: Grade[], offers: Offering[] = [offering]) {
+    const f = TestBed.createComponent(AcademicRecordsComponent);
+    f.detectChanges();
+    lists([current], grades, [o], [retiredLesson]);
+    await stable(f);
+    f.componentInstance.model.lessonFilter.setValue(l.id);
+    await stable(f);
+    http.expectOne(distributionUrl).flush(distribution(current, offers));
+    http.expectOne((r) => r.url === url('academic/occurrences')).flush(page([]));
+    await stable(f);
+    for (const offer of offers) {
+      http.expectOne(url('academic/offerings/' + offer.id)).flush({
+        data: offer, meta: { version: offer.version },
+      });
+    }
+    await stable(f);
+    if (offers.length === 1) {
+      http.expectOne((r) => r.url === attemptUrl).flush(page([endedAttempt]));
+      await stable(f);
+    }
+    return f;
+  }
+
+  async function chooseOffering(f: ComponentFixture<AcademicRecordsComponent>, selected: AcademicAttempt) {
+    const control = f.nativeElement.querySelector('select[name="routineOffering"]') as HTMLSelectElement;
+    control.value = selected.offeringId;
+    control.dispatchEvent(new Event('change'));
+    await stable(f);
+    const read = http.expectOne((r) => r.url === attemptUrl);
+    expect(read.request.params.get('offeringId')).toBe(selected.offeringId);
+    read.flush(page([selected]));
+    await stable(f);
+  }
+
+  async function settleRoutineRefresh(
+    f: ComponentFixture<AcademicRecordsComponent>,
+    current: Evaluation,
+    grades: Grade[],
+    attempt: AcademicAttempt,
+    status: 'required_recorded' | 'required_pending',
+  ) {
+    let requirementReads = 0;
+    for (let wave = 0; wave < 6; wave++) {
+      await stable(f);
+      for (const read of http.match((r) => r.method === 'GET')) {
+        const target = read.request.url;
+        if (target === distributionUrl) read.flush(distribution(current, [offering]));
+        else if (target === url('academic/offerings/' + offering.id)) {
+          read.flush({ data: offering, meta: { version: offering.version } });
+        } else if (target === attemptUrl) read.flush(page([attempt]));
+        else if (target === url('academic/occurrences')) read.flush(page([]));
+        else if (target === requirementUrl(attempt)) {
+          requirementReads++;
+          read.flush(page([{ evaluationId: current.id, status }]));
+        } else if (target === url('lessons')) read.flush(page([retiredLesson]));
+        else if (target === url('evaluations')) read.flush(page([current]));
+        else if (target === url('grades')) read.flush(page(grades));
+        else if (target === url('attendance-occurrences')) read.flush(page([o]));
+        else fail('GET inesperado: ' + target);
+      }
+    }
+    await stable(f);
+    expect(requirementReads).toBe(1);
+  }
+
+  it('F01-FR007 cria a primeira avaliação planejada pela aula vinculada e reagenda o mesmo registro', async () => {
+    const f = TestBed.createComponent(AcademicRecordsComponent);
+    f.detectChanges();
+    lists([], [], []);
+    await stable(f);
+    const c = f.componentInstance.model;
+    const root = f.nativeElement as HTMLElement;
+    await begin(f, 'evaluations', 'create');
+    const lessonChoice = root.querySelector('dialog select[name="lessonId"]') as HTMLSelectElement;
+    lessonChoice.value = l.id;
+    lessonChoice.dispatchEvent(new Event('change'));
+    http.expectOne(url('lessons/' + l.id)).flush(env(l));
+    await stable(f);
+    const mapped = distribution(planned, [offering]);
+    http.expectOne(distributionUrl).flush({
+      ...mapped,
+      data: { ...mapped.data, regularMaximumTotal: '0.00', complete: false, evaluations: [] },
+    });
+    await stable(f);
+    expect(c.evaluationForm.controls.applicationStatus.value).toBe('planned');
+    expect(root.querySelector('dialog input[name="assessedOn"]')).not.toBeNull();
+    expect(root.querySelector('dialog input[name="appliedAt"]')).toBeNull();
+    c.evaluationForm.patchValue({
+      type: planned.type, maxScore: planned.maxScore, assessedOn: planned.assessedOn,
+    });
+    const creating = c.submit(form);
+    const create = http.expectOne({ method: 'POST', url: url('evaluations') });
+    expect(create.request.headers.get('Idempotency-Key')).toBeTruthy();
+    expect(create.request.body).toEqual({
+      lessonId: l.id, teacherId: l.teacherId, type: planned.type, maxScore: planned.maxScore,
+      assessedOn: planned.assessedOn, applicationStatus: 'planned',
+    });
+    create.flush(env(planned), { status: 201, statusText: 'Created' });
+    await stable(f);
+    lists([planned], [], []);
+    await creating;
+    expect(c.state()).toBe('success');
+    c.close();
+    await stable(f);
+
+    await begin(f, 'evaluations', 'edit', planned);
+    const rescheduled = { ...planned, assessedOn: '2026-10-26', version: 2 };
+    c.evaluationForm.controls.assessedOn.setValue(rescheduled.assessedOn);
+    const editing = c.submit(form);
+    const patch = http.expectOne({ method: 'PATCH', url: applicationUrl });
+    expect(patch.request.headers.get('If-Match')).toBe('"1"');
+    expect(patch.request.body).toEqual({ assessedOn: rescheduled.assessedOn });
+    patch.flush(env(rescheduled));
+    await stable(f);
+    lists([rescheduled], [], []);
+    await editing;
+    expect(c.evaluationForm.controls.maxScore.value).toBe(planned.maxScore);
+    expect(c.evaluationForm.controls.applicationStatus.value).toBe('planned');
+    expect(c.state()).toBe('success');
+    f.destroy();
+  });
+
+  it('F01-FR007 confirma a aplicação pelo instante real e recupera a mesma operação por recibo', async () => {
+    const physicalGrade = { ...g, exactScore: '0', attemptId: endedAttempt.id };
+    const f = await openRoutine(planned, [physicalGrade]);
+    const c = f.componentInstance.model;
+    const history = c.selectHistoricalAttempt(endedAttempt.id);
+    http.expectOne((r) => r.url === requirementUrl(endedAttempt))
+      .flush(page([{ evaluationId: e.id, status: 'exempt' }]));
+    await history;
+    await stable(f);
+    const root = f.nativeElement as HTMLElement;
+    expect(root.querySelector('.history-table tbody')?.textContent).toContain('Dispensada nesta tentativa');
+    expect(root.querySelector('.history-table tbody td')?.textContent?.trim()).toBe('0');
+
+    f.componentInstance.runAction('evaluations', 'confirmApplication', planned);
+    http.expectOne((r) => r.url === url('lessons')).flush(page([retiredLesson]));
+    await stable(f);
+    http.expectOne(applicationUrl).flush(env(planned));
+    await stable(f);
+    const dialog = root.querySelector('dialog[open]') as HTMLDialogElement;
+    expect(document.activeElement).toBe(dialog.querySelector('input[name="assessedOn"]'));
+    c.evaluationForm.patchValue({ assessedOn: declaredApplication.assessedOn, appliedAt: '2026-10-20T09:00:00-03:00' });
+    await c.submit(form);
+    await stable(f);
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('deslocamento UTC');
+    expect(dialog.querySelector('input[name="appliedAt"]')?.getAttribute('aria-describedby')).toContain('application-help');
+    http.expectNone((r) => r.method === 'PATCH');
+
+    c.evaluationForm.patchValue({ appliedAt: declaredApplication.appliedAt });
+    const confirming = c.submit(form);
+    const command = http.expectOne({ method: 'PATCH', url: applicationUrl });
+    expect(command.request.body).toEqual(declaredApplication);
+    expect(command.request.headers.get('If-Match')).toBe('"1"');
+    const key = command.request.headers.get('Idempotency-Key');
+    command.error(new ProgressEvent('network'));
+    await confirming;
+    expect(c.state()).toBe('unknown');
+    await c.submit(form);
+    http.expectNone((r) => r.method === 'PATCH');
+
+    const reading = c.check();
+    const byCommand = http.expectOne((r) => r.url === url('operation-receipts'));
+    expect(byCommand.request.headers.get('Idempotency-Key')).toBe(key);
+    expect(byCommand.request.params.get('method')).toBe('PATCH');
+    expect(byCommand.request.params.get('path')).toBe('/api/v1/evaluations/' + e.id);
+    const applied = { ...planned, ...declaredApplication, version: 2 };
+    byCommand.flush({
+      data: {
+        receiptId: id(82), operationId: 'updateEvaluation', state: 'committed',
+        committedAt: '2026-10-20T10:01:00Z', expiresAt: '2026-10-21T10:01:00Z',
+        resourceIds: [e.id, l.id], result: applied,
+      },
+      meta: { version: 1 },
+    });
+    await settleRoutineRefresh(f, applied, [physicalGrade], endedAttempt, 'required_recorded');
+    await reading;
+    expect(c.state()).toBe('success');
+    expect(c.evaluationForm.controls.maxScore.value).toBe(planned.maxScore);
+    expect(root.querySelector('.history-table tbody')?.textContent).toContain('Registrada');
+    expect(root.querySelector('.history-table tbody td')?.textContent?.trim()).toBe('0');
+    http.expectNone((r) => r.method === 'PATCH');
+    f.destroy();
+  });
+
+  it('F01-FR007 lança zero na pendência histórica da gestão e relê a situação confirmada', async () => {
+    const applied = { ...planned, ...declaredApplication };
+    const f = await openRoutine(applied, []);
+    const c = f.componentInstance.model;
+    const history = c.selectHistoricalAttempt(endedAttempt.id);
+    http.expectOne((r) => r.url === requirementUrl(endedAttempt))
+      .flush(page([{ evaluationId: e.id, status: 'required_pending' }]));
+    await history;
+    await stable(f);
+    const root = f.nativeElement as HTMLElement;
+    const launch = button(root.querySelector('.history-table') as HTMLElement, 'Lançar nota');
+    launch.click();
+    http.expectOne((r) => r.url === url('lessons')).flush(page([retiredLesson]));
+    await stable(f);
+    expect(c.gradeForm.controls.studentId.disabled).toBeTrue();
+    expect(c.gradeForm.controls.studentId.value).toBe(student.id);
+    c.gradeForm.controls.linkedScore.setValue('0');
+    const writing = c.submit(form);
+    const command = http.expectOne({ method: 'POST', url: url('grades') });
+    expect(JSON.parse(await (command.request.body as Blob).text())).toEqual({
+      studentId: student.id, evaluationId: e.id, attemptId: endedAttempt.id, score: 0,
+    });
+    const saved = { ...g, exactScore: '0', attemptId: endedAttempt.id };
+    command.flush(env(saved), { status: 201, statusText: 'Created' });
+    await settleRoutineRefresh(f, applied, [saved], endedAttempt, 'required_recorded');
+    await writing;
+    expect(c.state()).toBe('success');
+    expect(root.querySelector('.history-table tbody td')?.textContent?.trim()).toBe('0');
+    expect(root.querySelector('.history-table tbody')?.textContent).toContain('Registrada');
+    f.destroy();
+  });
+
+  it('F01-FR007 isola duas tentativas da mesma aula e ignora a leitura cancelada', async () => {
+    const oneGrade = { ...g, exactScore: '0', attemptId: endedAttempt.id };
+    const f = await openRoutine(planned, [oneGrade], [offering, secondOffering]);
+    const c = f.componentInstance.model;
+    const root = f.nativeElement as HTMLElement;
+    await chooseOffering(f, endedAttempt);
+    const read = c.selectHistoricalAttempt(endedAttempt.id);
+    http.expectOne((r) => r.url === requirementUrl(endedAttempt) && !r.params.has('page[after]'))
+      .flush({ data: [], page: { next: 'opaque-cursor' } });
+    const secondPage = http.expectOne((r) => r.url === requirementUrl(endedAttempt) && r.params.get('page[after]') === 'opaque-cursor');
+    secondPage.flush(page([{ evaluationId: e.id, status: 'required_recorded' }]));
+    await read;
+    await stable(f);
+    expect(root.querySelector('.history-table tbody td')?.textContent?.trim()).toBe('0');
+
+    const staleRead = c.selectHistoricalAttempt(endedAttempt.id);
+    const stale = http.expectOne((r) => r.url === requirementUrl(endedAttempt));
+    await chooseOffering(f, secondAttempt);
+    expect(stale.cancelled).toBeTrue();
+    await staleRead;
+    expect(c.historicalAttempt()).toBeNull();
+
+    const next = c.selectHistoricalAttempt(secondAttempt.id);
+    http.expectOne((r) => r.url === requirementUrl(secondAttempt))
+      .flush(page([{ evaluationId: e.id, status: 'required_pending' }]));
+    await next;
+    await stable(f);
+    expect(root.querySelector('.history-table tbody td')?.textContent?.trim()).toBe('—');
+    expect(root.querySelector('.history-table tbody')?.textContent).toContain('Pendente');
+
+    const blank = c.selectHistoricalAttempt(secondAttempt.id);
+    http.expectOne((r) => r.url === requirementUrl(secondAttempt)).flush(page([]));
+    await blank;
+    await stable(f);
+    expect(root.querySelector('.history-table tbody')?.textContent).toContain('Sem classificação');
+
+    const fault = c.selectHistoricalAttempt(secondAttempt.id);
+    http.expectOne((r) => r.url === requirementUrl(secondAttempt)).flush(
+      { error: { code: 'UNAVAILABLE', message: 'Consulta indisponível', requestId: id(99) } },
+      { status: 500, statusText: 'Internal Server Error' },
+    );
+    await fault;
+    await stable(f);
+    expect(root.querySelector('.history-table tbody')?.textContent).toContain('Sem classificação');
+    expect(root.querySelector('#history-title')?.parentElement?.textContent).toContain('Consulta indisponível');
     f.destroy();
   });
 });

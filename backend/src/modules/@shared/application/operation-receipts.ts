@@ -28,6 +28,7 @@ export interface AcademicOperationReceipt {
   expiresAt: string;
   resourceIds: string[];
   result: ReceiptResult;
+  aggregateVersion?: number;
 }
 
 export interface StoredAcademicReceipt {
@@ -60,7 +61,7 @@ export interface AcademicReceiptCommand {
   preconditions: JsonValue;
   /** Revalidate authority only. Mutable locks and versions belong in apply. */
   authorize: CommandAuthorization;
-  apply: () => Promise<{ resourceIds: string[]; result: ReceiptResult }>;
+  apply: (receiptId: string) => Promise<{ resourceIds: string[]; result: ReceiptResult; aggregateVersion?: number }>;
 }
 
 const retentionMs = 24 * 60 * 60 * 1000;
@@ -230,20 +231,22 @@ export class AcademicOperationReceipts {
       if (!authorizeReceipt) throw new Error('Unknown receipt operation');
       this.repository.afterWriteSettled(() => this.pending.delete(addressHash));
       this.pending.set(addressHash, authorize);
-      const effect = await apply();
+      const receiptId = randomUUID();
+      const effect = await apply(receiptId);
       // Keep a JSON snapshot separate from the producer's returned object.
       const result: ReceiptResult = JSON.parse(canonicalJson(effect.result));
       await authorizeReceipt(context, effect.resourceIds, structuredClone(result));
       const committed = this.clock().getTime();
       const expiresAt = committed + retentionMs;
       const receipt: AcademicOperationReceipt = {
-        receiptId: randomUUID(),
+        receiptId,
         operationId,
         state: 'committed',
         committedAt: new Date(committed).toISOString(),
         expiresAt: new Date(expiresAt).toISOString(),
         resourceIds: [...effect.resourceIds],
         result,
+        ...(effect.aggregateVersion === undefined ? {} : { aggregateVersion: effect.aggregateVersion }),
       };
       this.repository.save({ addressHash, fingerprint, scope, expiresAt, receipt });
       return structuredClone(receipt);

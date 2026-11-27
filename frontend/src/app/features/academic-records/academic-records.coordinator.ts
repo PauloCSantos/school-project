@@ -1,15 +1,24 @@
 import { Injectable, DestroyRef, computed, inject, signal } from '@angular/core';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Observable, firstValueFrom, forkJoin, takeUntil } from 'rxjs';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import { Observable, Subject, firstValueFrom, forkJoin, takeUntil } from 'rxjs';
 import { AuthService } from '../../core/services/auth.service';
 import { ApiError } from '../../core/interceptors/api-error.interceptor';
 import { DraftCloseState, DraftValue } from '../../shared/ui/record-modal/draft-close.state';
 import { LessonsApi, Lesson } from '../lessons';
 import { DisplayReference } from '../users';
-import { AcademicRecordsApi } from './academic-records-api.service';
+import { AcademicRecordsApi, PreparedAcademicWrite } from './academic-records-api.service';
+import { AcademicCommand, AcademicOperationReceipts } from '../../core/services/academic-operation-receipts.service';
+import type { AcademicAttempt } from '../../core/services/academic-participation-api.service';
+import type { Offering } from '../academic-structure';
+import {
+  academicDecimal, academicScaleMaximum, compareAcademicDecimals, evaluationForm, gradeForm,
+  validApplicationInstant, validCivilDate,
+} from './academic-routine.forms';
 import {
   AcademicRecord,
+  AcademicAttemptEvaluationRequirement,
+  EvaluationApplication,
   AttendanceOccurrence,
   Evaluation,
   Grade,
@@ -33,7 +42,13 @@ type Pending = {
   resultId?: string;
   refused?: boolean;
   acknowledged?: boolean;
+  academic?: { command: AcademicCommand; operationId: string };
+  scoreLexeme?: string;
+  confirmingApplication?: boolean;
+  historicalGrade?: HistoricalGradeIntent;
 };
+type HistoricalGradeIntent = { attempt: AcademicAttempt; evaluationId: string };
+
 @Injectable()
 export class AcademicRecordsCoordinator {
   readonly api = inject(AcademicRecordsApi);
@@ -44,6 +59,7 @@ export class AcademicRecordsCoordinator {
     );
   }
   private readonly lessonApi = inject(LessonsApi);
+  private readonly receipts = inject(AcademicOperationReceipts);
   readonly auth = inject(AuthService);
   readonly allowed = computed(() =>
     ['master', 'administrator', 'teacher', 'student'].includes(this.auth.context()?.role ?? ''),
@@ -81,23 +97,36 @@ export class AcademicRecordsCoordinator {
   kind: Kind = 'evaluations';
   mode: Mode = 'create';
   record: AcademicRecord | null = null;
-  readonly evaluationForm = new FormGroup({
-    lessonId: new FormControl('', { nonNullable: true, validators: Validators.required }),
-    type: new FormControl('', {
-      nonNullable: true,
-      validators: [Validators.required, Validators.maxLength(100)],
-    }),
-    maxScore: new FormControl<number | null>(null, [
-      Validators.required,
-      Validators.min(Number.MIN_VALUE),
-    ]),
+  readonly evaluationForm = evaluationForm();
+  readonly gradeForm = gradeForm();
+  readonly confirmingApplication = signal(false);
+  readonly applicationError = signal('');
+  private readonly academicLessonLinked = signal<string | null>(null);
+  private readonly routineWritable = signal(false);
+  readonly routineOffering = signal<Offering | null>(null);
+  readonly routineRecordsVersion = signal(0);
+  readonly attempts = signal<AcademicAttempt[]>([]);
+  readonly historicalAttempt = signal<AcademicAttempt | null>(null);
+  readonly historyLoading = signal(false);
+  readonly historyError = signal('');
+  private readonly requirements = signal<AcademicAttemptEvaluationRequirement[]>([]);
+  readonly endedAttempts = computed(() => this.attempts().filter((attempt) => attempt.state === 'ended'));
+  readonly historyRows = computed(() => {
+    const attempt = this.historicalAttempt();
+    if (!attempt) return [];
+    const grades = this.grades().filter((grade) => grade.attemptId === attempt.id && grade.state === 'active');
+    const requirements = new Map(this.requirements().map((row) => [row.evaluationId, row.status]));
+    return attempt.localEvaluationIds.map((evaluationId) => ({
+      evaluationId,
+      evaluation: this.evaluation(evaluationId),
+      grade: grades.find((grade) => grade.evaluationId === evaluationId),
+      status: requirements.get(evaluationId),
+    }));
   });
-  readonly gradeForm = new FormGroup({
-    evaluationId: new FormControl('', { nonNullable: true, validators: Validators.required }),
-    studentId: new FormControl('', { nonNullable: true, validators: Validators.required }),
-    score: new FormControl<number | null>(null, [Validators.required, Validators.min(0)]),
-    reason: new FormControl('', { nonNullable: true, validators: Validators.maxLength(500) }),
-  });
+  historicalGrade: HistoricalGradeIntent | undefined;
+  private routineLessonId = '';
+  private readonly historyChanged = new Subject<void>();
+  private historyVersion = 0;
   readonly attendanceForm = new FormGroup({
     lessonId: new FormControl('', { nonNullable: true, validators: Validators.required }),
     studentId: new FormControl('', { nonNullable: true, validators: Validators.required }),
@@ -106,6 +135,7 @@ export class AcademicRecordsCoordinator {
     present: new FormControl(false, { nonNullable: true }),
   });
   readonly lessonFilter = new FormControl('', { nonNullable: true });
+  readonly lessonFilterId = toSignal(this.lessonFilter.valueChanges, { initialValue: '' });
   get form() {
     return this.kind === 'evaluations'
       ? this.evaluationForm
@@ -136,6 +166,8 @@ export class AcademicRecordsCoordinator {
     this.evaluationForm.enable();
     this.gradeForm.enable();
     this.attendanceForm.enable();
+    this.applicationError.set('');
+    this.academicLessonLinked.set(null);
   }
   private readonly localDraft = new DraftCloseState();
   private generation = 0;
@@ -151,7 +183,11 @@ export class AcademicRecordsCoordinator {
       this.pending.set(null);
       this.canStopTracking.set(false);
       this.record = null;
+      this.historicalGrade = undefined;
+      this.confirmingApplication.set(false);
+      this.routineRecordsVersion.set(0);
       this.resetForms();
+      this.clearRoutineScope();
       this.lessonFilter.reset();
       this.lessons.set([]);
       this.evaluations.set([]);
@@ -163,6 +199,9 @@ export class AcademicRecordsCoordinator {
       this.error.set('');
       this.message.set('');
     });
+    this.lessonFilter.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      this.clearRoutineScope();
+    });
   }
   lesson(id?: string) {
     return this.lessons().find((x) => x.id === id);
@@ -170,6 +209,108 @@ export class AcademicRecordsCoordinator {
   evaluation(id?: string) {
     return this.evaluations().find((x) => x.id === id);
   }
+  setRoutineScope(scope: { lessonId?: string | null; offering: Offering | null; attempts: readonly AcademicAttempt[] }) {
+    const lessonId = this.lessonFilter.value;
+    if (scope.lessonId && scope.lessonId !== lessonId) return;
+    if (!scope.offering || !lessonId || !this.allowed()) {
+      this.clearRoutineScope();
+      return;
+    }
+    const sameOffering = this.routineOffering()?.id === scope.offering.id && lessonId === this.routineLessonId;
+    this.routineLessonId = lessonId;
+    this.routineOffering.set(scope.offering);
+    this.attempts.set(scope.attempts.filter((row) =>
+      row.lessonId === lessonId && row.offeringId === scope.offering?.id &&
+      (this.auth.context()?.role !== 'teacher' || row.state === 'active')
+    ));
+    const selected = this.historicalAttempt();
+    if (!sameOffering || (selected && !this.endedAttempts().some((row) => row.id === selected.id))) {
+      void this.selectHistoricalAttempt('');
+    }
+  }
+
+  setRoutineWritable(writable: boolean) {
+    this.routineWritable.set(writable);
+  }
+
+  private clearRoutineScope() {
+    this.routineLessonId = '';
+    this.routineOffering.set(null);
+    this.routineWritable.set(false);
+    this.attempts.set([]);
+    void this.selectHistoricalAttempt('');
+  }
+
+  async selectHistoricalAttempt(id: string) {
+    const version = ++this.historyVersion;
+    this.historyChanged.next();
+    const attempt = this.endedAttempts().find((row) => row.id === id) ?? null;
+    this.historicalAttempt.set(attempt);
+    this.requirements.set([]);
+    this.historyError.set('');
+    this.historyLoading.set(!!attempt);
+    if (!attempt) return;
+    try {
+      const requirements = await this.request(this.api.requirements(attempt.id).pipe(takeUntil(this.historyChanged)));
+      if (version === this.historyVersion) this.requirements.set(requirements);
+    } catch (error) {
+      if (version === this.historyVersion) this.historyError.set(this.errorText(error));
+    } finally {
+      if (version === this.historyVersion) this.historyLoading.set(false);
+    }
+  }
+
+  canLaunchHistoricalGrade(evaluationId: string) {
+    const attempt = this.historicalAttempt();
+    const offering = this.routineOffering();
+    return !!attempt && !!offering && offering.id === attempt.offeringId &&
+      offering.state === 'open' && this.routineWritable() && this.manager() && !this.pending() &&
+      this.historyRows().some((row) => row.evaluationId === evaluationId &&
+        row.status === 'required_pending' && row.evaluation?.state === 'active');
+  }
+
+  beginHistoricalGrade(evaluationId: string) {
+    const attempt = this.historicalAttempt();
+    if (!attempt || !this.canLaunchHistoricalGrade(evaluationId)) return;
+    return this.begin('grades', 'create', null, { historicalGrade: { attempt, evaluationId } });
+  }
+
+  linkedEvaluation() {
+    const record = this.record;
+    return !!(record && isEvaluation(record) && record.applicationStatus) ||
+      this.linkedLesson(this.draft.lessonId);
+  }
+
+  linkedLesson(lessonId: string) {
+    return this.academicLessonLinked() === lessonId ||
+      (!!this.routineOffering() && lessonId === this.routineLessonId) ||
+      this.evaluations().some((evaluation) => evaluation.lessonId === lessonId && !!evaluation.applicationStatus);
+  }
+
+  linkedGrade() {
+    const record = this.record;
+    const evaluation = this.evaluation(this.draft.evaluationId);
+    return !!this.historicalGrade || !!(record && isGrade(record) && record.attemptId) ||
+      !!evaluation?.applicationStatus;
+  }
+
+  gradeAttempts() {
+    const evaluation = this.evaluation(this.draft.evaluationId);
+    return this.attempts().filter((attempt) => attempt.state === 'active' &&
+      attempt.lessonId === evaluation?.lessonId && attempt.localEvaluationIds.includes(evaluation.id) &&
+      this.students().includes(attempt.studentId));
+  }
+
+  selectGradeEvaluation() {
+    this.gradeForm.controls.studentId.reset();
+    this.syncGradeScore();
+  }
+
+  private syncGradeScore() {
+    if (this.linkedGrade()) this.gradeForm.controls.score.disable();
+    else this.gradeForm.controls.score.enable();
+  }
+
   displayName(reference: DisplayReference | undefined) {
     return reference?.displayName || 'Nome indisponível';
   }
@@ -177,7 +318,10 @@ export class AcademicRecordsCoordinator {
     const current = this.record;
     if (current && !isEvaluation(current) && current.studentId === id)
       return this.displayName(current.student);
-    return this.displayName(this.selectedLesson()?.students.find((item) => item.id === id));
+    return this.displayName(
+      (this.selectedLesson() ?? this.lesson(this.routineLessonId))?.students.find((item) => item.id === id) ??
+      this.grades().find((item) => item.studentId === id)?.student,
+    );
   }
   list(kind: Kind) {
     return kind === 'evaluations'
@@ -211,6 +355,15 @@ export class AcademicRecordsCoordinator {
   students() {
     return this.selectedLesson()?.studentIds || [];
   }
+  async refresh() {
+    const generation = this.generation;
+    this.routineRecordsVersion.update((version) => version + 1);
+    await this.load();
+    if (generation !== this.generation) return;
+    const attempt = this.historicalAttempt();
+    if (attempt) await this.selectHistoricalAttempt(attempt.id);
+  }
+
   async load() {
     if (!this.allowed()) return;
     const generation = this.generation,
@@ -243,7 +396,12 @@ export class AcademicRecordsCoordinator {
       if (generation === this.generation && version === this.loadVersion) this.loading.set(false);
     }
   }
-  async begin(kind: Kind, mode: Mode, record: AcademicRecord | null = null) {
+  async begin(
+    kind: Kind,
+    mode: Mode,
+    record: AcademicRecord | null = null,
+    options: { confirmingApplication?: boolean; historicalGrade?: HistoricalGradeIntent } = {},
+  ) {
     if (!this.writer() || this.pending() || this.loading() || (record && record.state !== 'active'))
       return;
     const generation = this.generation,
@@ -251,7 +409,19 @@ export class AcademicRecordsCoordinator {
     this.kind = kind;
     this.mode = mode;
     this.record = null;
+    this.historicalGrade = options.historicalGrade;
+    this.confirmingApplication.set(!!options.confirmingApplication);
     this.resetForms();
+    if (!record && kind === 'evaluations' && this.routineOffering()) {
+      this.evaluationForm.patchValue({ lessonId: this.routineLessonId, applicationStatus: 'planned' });
+    }
+    if (this.historicalGrade) {
+      const { attempt, evaluationId } = this.historicalGrade;
+      this.gradeForm.patchValue({ evaluationId, studentId: attempt.studentId, attemptId: attempt.id });
+      this.gradeForm.controls.evaluationId.disable();
+      this.gradeForm.controls.studentId.disable();
+      this.syncGradeScore();
+    }
     this.message.set('');
     this.state.set('ready');
     this.localDraft.captureBaseline(this.draftValue());
@@ -270,6 +440,14 @@ export class AcademicRecordsCoordinator {
           throw new Error('Consulta sem registro válido.');
         this.record = current.data;
         this.fill(current.data);
+        if (this.confirmingApplication() && isEvaluation(current.data)) {
+          if (current.data.applicationStatus !== 'planned') {
+            this.confirmingApplication.set(false);
+            this.say('A avaliação deixou de estar planejada. Confira os dados vigentes.');
+          } else {
+            this.evaluationForm.patchValue({ applicationStatus: 'applied', assessedOn: '', appliedAt: '' });
+          }
+        }
         this.localDraft.captureBaseline(this.draftValue());
       }
     } catch (e) {
@@ -291,20 +469,27 @@ export class AcademicRecordsCoordinator {
     if (this.mode !== 'create' && this.mode !== 'edit') return undefined;
     if (this.kind === 'evaluations') {
       const value = this.evaluationForm.getRawValue();
-      return { ...value, type: value.type.trim() };
+      return { ...value, type: value.type.trim(), appliedAt: value.appliedAt.trim() };
     }
     if (this.kind === 'grades') {
       const value = this.gradeForm.getRawValue();
-      return { ...value, reason: value.reason.trim() };
+      return {
+        ...value, reason: value.reason.trim(),
+        linkedScore: academicDecimal(value.linkedScore)?.replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '') ??
+          value.linkedScore.trim(),
+      };
     }
     return this.attendanceForm.getRawValue();
   }
 
   private fill(x: AcademicRecord) {
     this.resetForms();
-    if (isEvaluation(x)) this.evaluationForm.patchValue(x);
-    else if (isGrade(x)) {
-      this.gradeForm.patchValue(x);
+    if (isEvaluation(x)) {
+      this.evaluationForm.patchValue(x);
+      if (x.applicationStatus) this.evaluationForm.controls.lessonId.disable();
+    } else if (isGrade(x)) {
+      this.gradeForm.patchValue({ ...x, linkedScore: x.exactScore ?? '' });
+      this.syncGradeScore();
       this.gradeForm.controls.evaluationId.disable();
       this.gradeForm.controls.studentId.disable();
     } else {
@@ -318,6 +503,7 @@ export class AcademicRecordsCoordinator {
       this.attendanceForm.patchValue({ meeting: '', studentId: '' });
     const id = this.draft.lessonId;
     if (!id || this.locked()) return;
+    this.academicLessonLinked.set(null);
     const generation = this.generation,
       version = ++this.modalVersion;
     this.modalLoading.set(true);
@@ -327,6 +513,24 @@ export class AcademicRecordsCoordinator {
       if (!current.data || current.data.id !== id || !current.data.teacherId)
         throw new Error('Relação aula/professor inválida.');
       this.lessons.update((items) => items.map((x) => (x.id === id ? current.data : x)));
+      if (this.kind !== 'grades' && this.mode === 'create' && !this.linkedLesson(id)) {
+        try {
+          const { data } = await this.request(this.api.distribution(id));
+          if (generation !== this.generation || version !== this.modalVersion) return;
+          if (data.lessonId === id && data.offerings?.length) {
+            this.academicLessonLinked.set(id);
+          }
+        } catch (error) {
+          if (generation !== this.generation || version !== this.modalVersion) return;
+          // A lesson retained from R1 can have no applicable academic scale.
+          if (!(error instanceof ApiError && error.envelope.body.code === 'ACADEMIC_SCALE_MAPPING_REQUIRED'))
+            throw error;
+        }
+      }
+      if (this.kind === 'evaluations' && this.mode === 'create' &&
+        this.linkedLesson(id) && !this.evaluationForm.controls.applicationStatus.value) {
+        this.evaluationForm.controls.applicationStatus.setValue('planned');
+      }
     } catch (e) {
       if (generation === this.generation && version === this.modalVersion) {
         if (this.rejectAuthority(e, true)) return;
@@ -339,12 +543,14 @@ export class AcademicRecordsCoordinator {
   }
   async submit(form: HTMLFormElement) {
     if (!this.writer() || this.locked() || !form.reportValidity()) return;
+    if (this.kind === 'grades') this.syncGradeScore();
     if (this.form.invalid) {
       this.form.markAllAsTouched();
       this.say('Preencha os campos obrigatórios com valores válidos.');
       return;
     }
     let body: Writes[Kind] | Patches[Kind];
+    let scoreLexeme: string | undefined;
     if (this.kind === 'evaluations') {
       const lesson = this.selectedLesson(),
         max = this.draft.maxScore;
@@ -358,35 +564,81 @@ export class AcademicRecordsCoordinator {
         this.say('Informe aula, tipo e valor máximo positivo.');
         return;
       }
-      body = {
-        lessonId: lesson.id,
-        teacherId: lesson.teacherId,
-        type: this.draft.type.trim(),
-        maxScore: max,
-      };
+      const linked = this.linkedEvaluation();
+      const current = this.record && isEvaluation(this.record) ? this.record : null;
+      let application: EvaluationApplication = {};
+      if (linked) {
+        if (this.draft.lessonId === this.routineLessonId &&
+          this.routineOffering() && !this.routineWritable()) {
+          this.say('A edição exige que as realizações vinculadas estejam abertas.');
+          return;
+        }
+        if (!academicScaleMaximum(String(max))) {
+          this.say('Informe um máximo positivo com até duas casas decimais.');
+          return;
+        }
+        const status = this.confirmingApplication() ? 'applied' : this.draft.applicationStatus || 'planned';
+        const assessedOn = this.draft.assessedOn;
+        const appliedAt = this.draft.appliedAt.trim();
+        if (current?.applicationStatus !== 'applied') {
+          if (!validCivilDate(assessedOn)) {
+            this.applicationError.set('Informe uma data civil válida para a avaliação.');
+            return;
+          }
+          if (status === 'applied' && !validApplicationInstant(appliedAt, assessedOn)) {
+            this.applicationError.set('Informe um instante com deslocamento UTC cuja data coincida com a data da aplicação.');
+            return;
+          }
+          application = { assessedOn, applicationStatus: status, ...(status === 'applied' ? { appliedAt } : {}) };
+        }
+      }
+      body = this.confirmingApplication()
+        ? application
+        : {
+            lessonId: lesson.id,
+            teacherId: lesson.teacherId,
+            type: this.draft.type.trim(),
+            maxScore: current && linked ? current.maxScore : max,
+            ...application,
+          };
     } else if (this.kind === 'grades') {
-      const evaluation = this.evaluation(this.draft.evaluationId),
-        score = this.draft.score;
+      const evaluation = this.evaluation(this.draft.evaluationId);
+      const linked = this.linkedGrade();
+      const historical = this.historicalGrade;
+      const attemptId = historical?.attempt.id ||
+        (this.record && isGrade(this.record) ? this.record.attemptId : undefined) ||
+        (linked ? this.gradeAttempts().find((row) => row.studentId === this.draft.studentId)?.id : undefined);
+      const exact = linked ? academicDecimal(this.draft.linkedScore) : null;
+      const score = linked && exact !== null ? Number(exact) : this.draft.score;
+      const comparison = exact !== null && evaluation
+        ? compareAcademicDecimals(exact, evaluation.exactMaxScore ?? String(evaluation.maxScore))
+        : null;
       if (
         !evaluation ||
         typeof score !== 'number' ||
         !Number.isFinite(score) ||
         score < 0 ||
-        score > evaluation.maxScore ||
-        (this.mode === 'create' && !this.students().includes(this.draft.studentId))
+        (linked ? !attemptId || comparison === null || comparison > 0 : score > evaluation.maxScore) ||
+        (linked && evaluation.lessonId === this.routineLessonId && !this.routineWritable()) ||
+        (historical && !this.canLaunchHistoricalGrade(historical.evaluationId)) ||
+        (this.mode === 'create' && !historical && !this.students().includes(this.draft.studentId))
       ) {
         this.say(
-          'Selecione avaliação e aluno relacionados; a nota deve estar entre zero e o máximo.',
+          'Selecione avaliação, aluno e participação correspondentes. A nota deve estar entre zero e o máximo.',
         );
         return;
       }
-      body =
-        this.mode === 'create'
-          ? { evaluationId: evaluation.id, studentId: this.draft.studentId, score }
-          : { score, ...(this.draft.reason.trim() ? { reason: this.draft.reason.trim() } : {}) };
+      scoreLexeme = exact ?? undefined;
+      body = this.mode === 'create'
+        ? { evaluationId: evaluation.id, studentId: this.draft.studentId, score, ...(attemptId ? { attemptId } : {}) }
+        : { score, ...(attemptId ? { attemptId } : {}), ...(this.draft.reason.trim() ? { reason: this.draft.reason.trim() } : {}) };
     } else {
-      const lesson = this.selectedLesson(),
-        [weekday, startTime] = this.draft.meeting.split('|'),
+      const lesson = this.selectedLesson();
+      if (this.mode === 'create' && lesson && this.linkedLesson(lesson.id)) {
+        this.say('Escolha a ocorrência realizada e registre a presença na lista da Rotina.');
+        return;
+      }
+      const [weekday, startTime] = this.draft.meeting.split('|'),
         date = new Date(this.draft.occurredOn + 'T00:00:00Z');
       if (
         (this.mode === 'create' && (!lesson || !this.students().includes(this.draft.studentId))) ||
@@ -409,7 +661,7 @@ export class AcademicRecordsCoordinator {
           : {}),
       };
     }
-    if (this.mode === 'edit' && this.kind !== 'grades' && this.record) {
+    if (this.mode === 'edit' && this.kind !== 'grades' && this.record && !this.confirmingApplication()) {
       body = Object.fromEntries(
         Object.entries(body).filter(([key, value]) => this.field(this.record!, key) !== value),
       );
@@ -424,6 +676,9 @@ export class AcademicRecordsCoordinator {
       record: this.record,
       body,
       key: crypto.randomUUID(),
+      scoreLexeme,
+      confirmingApplication: this.confirmingApplication(),
+      historicalGrade: this.historicalGrade,
     });
   }
   async deactivate() {
@@ -516,11 +771,117 @@ export class AcademicRecordsCoordinator {
     )
       return false;
     return Object.entries(p.body).every(
-      ([key, value]) => key === 'reason' || this.field(x, key) === value,
+      ([key, value]) => key === 'reason' || (key === 'score' && !!p.scoreLexeme) ||
+        this.field(x, key) === value,
     );
   }
+  private prepareProtected(p: Pending): PreparedAcademicWrite<AcademicRecord> | null {
+    const record = p.record;
+    const linked =
+      (p.kind === 'evaluations' && this.linkedEvaluation()) ||
+      (p.kind === 'grades' && (!!p.scoreLexeme || !!(record && isGrade(record) && record.attemptId))) ||
+      (p.kind === 'attendance-occurrences' && !!(record && isAttendance(record) && record.realizedOccurrenceId));
+    if (!linked) return null;
+    if (p.mode === 'create') return this.api.prepareCreate(p.kind, p.body as Writes[Kind], p.scoreLexeme);
+    if (p.mode === 'edit' && record)
+      return this.api.preparePatch(p.kind, record.id, p.body as Patches[Kind], record.version, p.scoreLexeme);
+    if (p.mode === 'deactivate' && record && p.kind !== 'attendance-occurrences')
+      return this.api.prepareDeactivate(p.kind, record.id, record.version);
+    return null;
+  }
+
+  private async writeProtected(p: Pending, prepared: PreparedAcademicWrite<AcademicRecord>) {
+    const generation = this.generation;
+    const modal = this.modalVersion;
+    p = {
+      ...p,
+      key: prepared.command.key,
+      academic: { command: prepared.command, operationId: prepared.operationId },
+    };
+    this.pending.set(p);
+    this.state.set('saving');
+    this.say('Salvando…');
+    try {
+      const response = await this.request(prepared.response);
+      if (generation !== this.generation) return;
+      const data = response.body?.data;
+      if (p.mode === 'deactivate' && response.status === 204) {
+        await this.confirmProtected(p, null, modal);
+        return;
+      }
+      if (!data || response.body?.meta.version !== data.version)
+        throw new Error('Resposta sem confirmação válida.');
+      await this.confirmProtected(p, data, modal);
+    } catch (error) {
+      if (generation !== this.generation || this.rejectAuthority(error)) return;
+      const status = this.status(error);
+      if (status === 409 || status === 404 || status === 412) {
+        this.pending.set({ ...p, refused: true });
+        this.state.set('conflict');
+        this.say('A alteração não foi aplicada. Consulte os dados vigentes para revisar o rascunho.');
+      } else if (!status || status >= 500 || (status >= 200 && status < 300)) {
+        this.state.set('unknown');
+        this.say('Resultado desconhecido. Consulte o recibo antes de enviar novamente.');
+      } else {
+        this.pending.set(null);
+        this.state.set('ready');
+        if (p.confirmingApplication) this.applicationError.set(this.errorText(error));
+        else this.say(this.errorText(error));
+      }
+    }
+  }
+
+  private async confirmProtected(p: Pending, record: AcademicRecord | null, modal: number) {
+    if (p.mode !== 'deactivate') {
+      if (!record || !this.valid(record, p.kind, p.record?.id) || !this.satisfied(p, record))
+        throw new Error('A confirmação não corresponde ao comando enviado.');
+      if (p.scoreLexeme && (!isGrade(record) || record.exactScore === undefined ||
+        compareAcademicDecimals(p.scoreLexeme, record.exactScore) !== 0))
+        throw new Error('A nota exata não foi confirmada.');
+    }
+    const generation = this.generation;
+    this.success(record, modal);
+    this.applicationError.set('');
+    if (generation === this.generation) await this.refresh();
+  }
+
+  private async checkProtected(p: Pending, academic: NonNullable<Pending['academic']>, generation: number, modal: number) {
+    try {
+      if (p.refused) {
+        const current = p.record && (await this.request(this.api.get(p.kind, p.record.id))).data;
+        if (generation !== this.generation) return;
+        if (current && !this.valid(current, p.kind, p.record?.id))
+          throw new Error('Consulta sem registro válido.');
+        await this.load();
+        if (generation !== this.generation) return;
+        const attempt = this.historicalAttempt();
+        if (attempt) await this.selectHistoricalAttempt(attempt.id);
+        if (generation !== this.generation) return;
+        this.pending.set({ ...p, record: current });
+        this.state.set('verified');
+        this.say('Consulta concluída. Revise o rascunho sobre os dados atuais.');
+        return;
+      }
+
+      const receipt = await this.request(this.receipts.lookup<AcademicRecord>(academic.command));
+      if (generation !== this.generation) return;
+      if (receipt.operationId !== academic.operationId ||
+        (p.record && !receipt.resourceIds.includes(p.record.id)))
+        throw new Error('Recibo incompatível com o comando enviado.');
+      await this.confirmProtected(p, p.mode === 'deactivate' ? null : receipt.result, modal);
+    } catch (error) {
+      if (generation !== this.generation || this.rejectAuthority(error)) return;
+      this.state.set(p.refused ? 'conflict' : 'unknown');
+      this.say(p.refused
+        ? 'A consulta dos dados vigentes falhou. O rascunho permanece disponível.'
+        : 'O recibo ainda não confirmou a operação. Consulte novamente.');
+    }
+  }
+
   private async write(p: Pending) {
     this.canStopTracking.set(false);
+    const prepared = this.prepareProtected(p);
+    if (prepared) return this.writeProtected(p, prepared);
     p = { ...p, acknowledged: false };
     const generation = this.generation, modal = this.modalVersion;
     this.pending.set(p);
@@ -617,6 +978,7 @@ export class AcademicRecordsCoordinator {
     this.canStopTracking.set(false);
     this.state.set('checking');
     this.say('Consultando a situação vigente…');
+    if (p.academic) return this.checkProtected(p, p.academic, generation, modal);
     try {
       let current: AcademicRecord | undefined;
       if (p.mode === 'deactivate') {
@@ -672,7 +1034,7 @@ export class AcademicRecordsCoordinator {
   async review() {
     const p = this.pending();
     if (!p || this.state() !== 'verified') return;
-    if (p.mode === 'create') {
+    if (p.mode === 'create' && !p.academic) {
       if (!p.refused) {
         await this.write(p);
         return;
@@ -695,7 +1057,15 @@ export class AcademicRecordsCoordinator {
     if (p.kind === 'evaluations') {
       this.evaluationForm.patchValue(p.body as Patches['evaluations']);
     } else if (p.kind === 'grades') {
-      this.gradeForm.patchValue(p.body as Patches['grades']);
+      this.gradeForm.patchValue({
+        ...p.body as Patches['grades'],
+        ...(p.scoreLexeme === undefined ? {} : { linkedScore: p.scoreLexeme }),
+      });
+      if (p.historicalGrade) {
+        this.gradeForm.controls.evaluationId.disable();
+        this.gradeForm.controls.studentId.disable();
+      }
+      this.syncGradeScore();
     } else {
       const body = p.body as Patches['attendance-occurrences'] | Writes['attendance-occurrences'];
       const base = p.record && isAttendance(p.record) ? p.record : null;
@@ -710,6 +1080,8 @@ export class AcademicRecordsCoordinator {
     const p = this.pending();
     if (!p || !this.canResumePending()) return;
     this.record = p.record;
+    this.confirmingApplication.set(!!p.confirmingApplication);
+    this.historicalGrade = p.historicalGrade;
     if (p.record) this.fill(p.record);
     this.localDraft.captureBaseline(this.draftValue());
     this.restoreIntent(p);
@@ -721,6 +1093,8 @@ export class AcademicRecordsCoordinator {
     this.modalLoading.set(false);
     this.localDraft.clear();
     this.record = null;
+    this.confirmingApplication.set(false);
+    this.historicalGrade = undefined;
     this.resetForms();
     if (!this.pending()) {
       this.state.set('ready');

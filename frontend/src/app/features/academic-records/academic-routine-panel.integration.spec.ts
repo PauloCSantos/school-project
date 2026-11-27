@@ -1,0 +1,639 @@
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { apiErrorInterceptor } from '../../core/interceptors/api-error.interceptor';
+import { authInterceptor } from '../../core/interceptors/auth.interceptor';
+import { AuthService } from '../../core/services/auth.service';
+import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
+import type { AcademicAttempt } from '../../core/services/academic-participation-api.service';
+import type { Offering } from '../academic-structure';
+import type { Lesson } from '../lessons';
+import type {
+  AcademicDistribution,
+  AcademicOccurrence,
+  AcademicResult,
+  AcademicRosterEntry,
+  Evaluation,
+  Grade,
+} from './academic-records.models';
+import { AcademicRoutinePanelComponent } from './academic-routine-panel.component';
+
+const base = 'http://academic-routine.test';
+const url = (path: string) => base + '/api/v1/' + path;
+const page = <T>(data: T[]) => ({ data, page: { next: null } });
+const envelope = <T extends { version: number }>(data: T) => ({
+  data,
+  meta: { version: data.version },
+});
+const id = (number: number) => `00000000-1111-4111-8111-${String(number).padStart(12, '0')}`;
+const studentId = id(1);
+const student = { id: studentId, displayName: 'Lia Martins' };
+const teacherId = id(2);
+const lesson: Lesson = {
+  id: id(3),
+  version: 6,
+  name: 'Álgebra',
+  subjectId: id(4),
+  teacherId,
+  teacher: { id: teacherId, displayName: 'Rui Gomes' },
+  students: [student],
+  studentIds: [studentId],
+  durationMinutes: 60,
+  semester: 1,
+  state: 'active',
+  meetings: [{ id: id(5), weekday: 'monday', startTime: '09:00' }],
+};
+const offering: Offering = {
+  id: id(6),
+  version: 7,
+  curriculumId: id(7),
+  ordinal: 1,
+  cohort: 'Turma A',
+  calendar: { year: 2026, calendarPeriod: 1 },
+  startsOn: '2026-02-01',
+  endsOn: '2026-07-31',
+  state: 'open',
+  policyId: id(8),
+  shiftId: id(9),
+  subjects: [{ subjectId: lesson.subjectId, subjectName: 'Matemática', gradeCeiling: '10.00' }],
+};
+const evaluation: Evaluation = {
+  id: id(10),
+  version: 4,
+  state: 'active',
+  lessonId: lesson.id,
+  teacherId,
+  teacher: lesson.teacher,
+  type: 'Prova 1',
+  maxScore: 10,
+  exactMaxScore: '10.00',
+  applicationStatus: 'applied',
+  assessedOn: '2026-06-01',
+  appliedAt: '2026-06-01T10:00:00-03:00',
+};
+const attempt: AcademicAttempt = {
+  id: id(11),
+  version: 1,
+  journeyId: id(12),
+  offeringId: offering.id,
+  lessonId: lesson.id,
+  obligationId: id(13),
+  studentId,
+  destinationCurriculumId: offering.curriculumId,
+  originCurriculumId: offering.curriculumId,
+  participationFrom: offering.startsOn,
+  localEvaluationIds: [evaluation.id],
+  coveredEvaluationIds: [],
+  state: 'active',
+};
+const occurrence: AcademicOccurrence = {
+  id: id(14),
+  version: 1,
+  lessonId: lesson.id,
+  occurredOn: '2026-06-01',
+  meetingId: id(15),
+  weekday: 'monday',
+  startMinute: 480,
+  endMinute: 540,
+  state: 'realized',
+  coverageVersion: 1,
+};
+const distribution: AcademicDistribution = {
+  lessonId: lesson.id,
+  gradeCeiling: '10.00',
+  regularMaximumTotal: '10.00',
+  complete: true,
+  evaluations: [{ evaluationId: evaluation.id, version: evaluation.version, maximum: '10.00' }],
+  offerings: [{ offeringId: offering.id, version: offering.version, minimumGradePercent: '65.00' }],
+};
+
+describe('FEAT-013 Angular component and academic HTTP integration', () => {
+  const distributionUrl = url('lessons/' + lesson.id + '/academic-distribution');
+  const occurrencesUrl = url('academic/occurrences');
+  const occurrenceUrl = occurrencesUrl + '/' + occurrence.id;
+  const rosterUrl = occurrenceUrl + '/roster';
+  const attemptUrl = url('academic/attempts');
+  const offeringUrl = url('academic/offerings/' + offering.id);
+  const resultsUrl = url('academic/journeys/' + attempt.journeyId + '/results');
+  const marksUrl = url('attendance-occurrences');
+  const batchUrl = url('evaluations/' + evaluation.id + '/grade-batches');
+  const gradesUrl = url('grades');
+  const markId = id(20);
+  const pending: AcademicRosterEntry = { studentId, attemptId: attempt.id, status: 'pending' };
+  let f: ComponentFixture<AcademicRoutinePanelComponent>;
+  let http: HttpTestingController;
+  let root: HTMLElement;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      imports: [AcademicRoutinePanelComponent],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(withInterceptors([apiErrorInterceptor, authInterceptor])),
+        provideHttpClientTesting(),
+        { provide: API_BASE_URL, useValue: base },
+      ],
+    });
+    http = TestBed.inject(HttpTestingController);
+    TestBed.inject(AuthService).setSession({
+      accessToken: 'synthetic-token',
+      expiresIn: 900,
+      context: { organizationId: id(99), role: 'master' },
+    });
+    f = TestBed.createComponent(AcademicRoutinePanelComponent);
+    f.componentRef.setInput('role', 'master');
+    f.componentRef.setInput('lesson', lesson);
+    f.componentRef.setInput('evaluations', [evaluation]);
+    root = f.nativeElement;
+  });
+
+  afterEach(() => http.verify());
+
+  async function settle() {
+    await f.whenStable();
+    f.detectChanges();
+  }
+
+  function select(name: string, value: string) {
+    const element = root.querySelector<HTMLSelectElement>('select[name="' + name + '"]')!;
+    element.value = value;
+    element.dispatchEvent(new Event('change'));
+    f.detectChanges();
+  }
+
+  function button(label: string) {
+    return [...root.querySelectorAll('button')].find(
+      (candidate) => candidate.textContent?.trim() === label,
+    )!;
+  }
+
+  async function openPanel(selectedAttempt = attempt) {
+    f.detectChanges();
+    http
+      .expectOne(distributionUrl)
+      .flush({ data: distribution, meta: { version: lesson.version } });
+    http.expectOne((request) => request.url === occurrencesUrl).flush(page([occurrence]));
+    await settle();
+    http.expectOne(offeringUrl).flush(envelope(offering));
+    await settle();
+    const attempts = http.expectOne((request) => request.url === attemptUrl);
+    expect(attempts.request.params.get('lessonId')).toBe(lesson.id);
+    expect(attempts.request.params.get('offeringId')).toBe(offering.id);
+    expect(attempts.request.params.has('state')).toBeFalse();
+    expect(attempts.request.params.has('studentId')).toBeFalse();
+    attempts.flush(page([selectedAttempt]));
+    await settle();
+  }
+
+  async function refreshMarking(
+    records: AcademicRosterEntry[],
+    offered: Offering,
+    occurrences = [occurrence],
+    grades?: Grade[],
+    failAttempts = false,
+  ) {
+    let rosterReads = 0;
+    for (let wave = 0; wave < 5; wave++) {
+      await settle();
+      for (const request of http.match((candidate) => candidate.method === 'GET')) {
+        const path = request.request.url;
+        if (occurrences.some((entry) => path === occurrencesUrl + '/' + entry.id + '/roster')) {
+          rosterReads++;
+          request.flush(page(records));
+        } else if (path === occurrenceUrl) request.flush(envelope(occurrence));
+        else if (path === distributionUrl) {
+          request.flush({
+            data: {
+              ...distribution,
+              offerings: [{ offeringId: offered.id, version: offered.version }],
+            },
+            meta: { version: lesson.version },
+          });
+        } else if (path === offeringUrl) request.flush(envelope(offered));
+        else if (path === occurrencesUrl) request.flush(page(occurrences));
+        else if (path === attemptUrl) {
+          if (failAttempts) {
+            request.flush(
+              { error: { code: 'INTERNAL_ERROR', message: 'Falha temporária.' } },
+              { status: 500, statusText: 'Internal Server Error' },
+            );
+          } else request.flush(page([attempt]));
+        } else if (path === gradesUrl && grades) {
+          expect(request.request.params.get('evaluationId')).toBe(evaluation.id);
+          request.flush(page(grades));
+        } else fail('GET inesperado: ' + path);
+      }
+    }
+    await settle();
+    return rosterReads;
+  }
+
+  it('F01-FR011 marca no encontro salvo e usa a versão obtida antes de corrigir', async () => {
+    await openPanel();
+    select('routineOccurrence', occurrence.id);
+    http.expectOne((request) => request.url === rosterUrl).flush(page([pending]));
+    await settle();
+    expect(root.textContent).toContain('Marcação pendente');
+    button('Marcar ausente').click();
+    const create = http.expectOne(marksUrl);
+    expect(create.request.method).toBe('POST');
+    expect(create.request.body).toEqual({
+      lessonId: lesson.id,
+      studentId,
+      occurredOn: occurrence.occurredOn,
+      weekday: 'monday',
+      startTime: '08:00',
+      present: false,
+      realizedOccurrenceId: occurrence.id,
+    });
+    create.flush(
+      envelope({
+        ...create.request.body,
+        id: markId,
+        version: 1,
+        state: 'active',
+        student,
+      }),
+      {
+        status: 201,
+        statusText: 'Created',
+        headers: { 'Operation-Receipt': '/api/v1/operation-receipts/' + id(21) },
+      },
+    );
+    const marked = {
+      ...pending,
+      status: 'recorded' as const,
+      attendanceId: markId,
+      attendanceVersion: 1,
+      present: false,
+    };
+    await refreshMarking([marked], { ...offering, version: 8 });
+    button('Marcar presente').click();
+    const amend = http.expectOne(marksUrl + '/' + markId + '/entries/' + studentId);
+    expect(amend.request.method).toBe('PUT');
+    expect(amend.request.headers.get('If-Match')).toBe('"1"');
+    expect(amend.request.headers.has('Idempotency-Key')).toBeTrue();
+    amend.flush(null, {
+      status: 204,
+      statusText: 'No Content',
+      headers: { 'Operation-Receipt': '/api/v1/operation-receipts/' + id(22) },
+    });
+    const rereads = await refreshMarking([{ ...marked, attendanceVersion: 2, present: true }], {
+      ...offering,
+      version: 9,
+    });
+    expect(rereads).toBeGreaterThan(0);
+    expect(button('Marcar presente').disabled).toBeTrue();
+  });
+
+  it('F01-FR010/F011 renderiza frequência não apurável somente para a classificação explícita', async () => {
+    const ended: AcademicAttempt = { ...attempt, state: 'ended', endedOn: '2026-05-31' };
+    await openPanel(ended);
+    expect(root.textContent).toContain('65.00%');
+    expect(root.textContent).toContain('Desabilitado');
+    const result: AcademicResult = {
+      journeyId: ended.journeyId,
+      obligationId: ended.obligationId,
+      attemptId: ended.id,
+      sourceKind: 'local',
+      ceiling: '10.00',
+      regularFinal: null,
+      currentFinal: null,
+      gradePercent: null,
+      attendancePercent: null,
+      status: 'pending',
+    };
+    select('routineResultAttempt', ended.id);
+    http
+      .expectOne((request) => request.url === resultsUrl)
+      .flush(
+        page([
+          { ...result, attendanceStatus: 'not_assessable', presentCount: 0, realizedCount: 0 },
+        ]),
+      );
+    await settle();
+    expect(root.textContent).toContain('Não apurável');
+    for (const scenario of [
+      { fields: {}, label: 'Não informada' },
+      { fields: { attendanceStatus: 'pending', realizedCount: 1 }, label: 'Pendente' },
+      {
+        fields: {
+          attendanceStatus: 'calculated',
+          attendancePercent: '50.00',
+          realizedCount: 2,
+          presentCount: 1,
+        },
+        label: '50.00%',
+      },
+    ]) {
+      select('routineResultAttempt', '');
+      select('routineResultAttempt', ended.id);
+      http
+        .expectOne((request) => request.url === resultsUrl)
+        .flush(page([{ ...result, ...scenario.fields }]));
+      await settle();
+      const frequency = [...root.querySelectorAll('dt')].find(
+        (label) => label.textContent?.trim() === 'Frequência',
+      )!;
+      expect(frequency.nextElementSibling?.textContent?.trim()).toBe(scenario.label);
+    }
+  });
+
+  it('F01-FR010 seleciona os mínimos vinculados a cada realização', async () => {
+    const other = { ...offering, id: id(27), version: 3, cohort: 'Turma B', policyId: id(28) };
+    f.detectChanges();
+    http.expectOne(distributionUrl).flush({
+      data: {
+        ...distribution,
+        offerings: [
+          ...distribution.offerings!,
+          { offeringId: other.id, version: other.version, minimumAttendancePercent: '80.00' },
+        ],
+      },
+      meta: { version: lesson.version },
+    });
+    http.expectOne((request) => request.url === occurrencesUrl).flush(page([occurrence]));
+    await settle();
+    http.expectOne(offeringUrl).flush(envelope(offering));
+    http.expectOne(url('academic/offerings/' + other.id)).flush(envelope(other));
+    await settle();
+    select('routineOffering', offering.id);
+    http.expectOne((request) => request.url === attemptUrl).flush(page([attempt]));
+    await settle();
+    expect(root.textContent).toContain('65.00%');
+    expect(root.textContent).not.toContain('80.00%');
+    select('routineOffering', other.id);
+    const selected = http.expectOne((request) => request.url === attemptUrl);
+    expect(selected.request.params.get('offeringId')).toBe(other.id);
+    selected.flush(page([]));
+    await settle();
+    expect(root.textContent).not.toContain('65.00%');
+    expect(root.textContent).toContain('80.00%');
+  });
+
+  it('F01-FR011 declara sem marcar e cancela uma ocorrência com versão', async () => {
+    await openPanel();
+    const date = root.querySelector<HTMLInputElement>('input[formControlName="occurredOn"]')!;
+    date.value = '2026-06-08';
+    date.dispatchEvent(new Event('input'));
+    const meeting = root.querySelector<HTMLSelectElement>('select[formControlName="meetingId"]')!;
+    meeting.value = lesson.meetings[0].id;
+    meeting.dispatchEvent(new Event('change'));
+    await settle();
+    button('Declarar ocorrência').click();
+    const declaration = http.expectOne(occurrencesUrl);
+    expect(declaration.request.method).toBe('POST');
+    expect(declaration.request.headers.has('Idempotency-Key')).toBeTrue();
+    expect(declaration.request.body).toEqual({
+      lessonId: lesson.id,
+      lessonVersion: lesson.version,
+      occurredOn: '2026-06-08',
+      meetingId: lesson.meetings[0].id,
+      state: 'realized',
+    });
+    const created = {
+      ...occurrence,
+      id: id(29),
+      occurredOn: '2026-06-08',
+      meetingId: lesson.meetings[0].id,
+      startMinute: 540,
+      endMinute: 600,
+    };
+    declaration.flush(envelope(created), {
+      status: 201,
+      statusText: 'Created',
+      headers: { 'Operation-Receipt': '/api/v1/operation-receipts/' + id(30) },
+    });
+    await refreshMarking([pending], { ...offering, version: 8 }, [occurrence, created]);
+    expect(root.textContent).toContain('Marcação pendente');
+    http.expectNone(marksUrl);
+    const reason = root.querySelector<HTMLInputElement>('input[formControlName="reason"]')!;
+    reason.closest('details')!.open = true;
+    reason.value = 'Encontro cancelado';
+    reason.dispatchEvent(new Event('input'));
+    await settle();
+    button('Salvar situação').click();
+    const cancellation = http.expectOne(occurrencesUrl + '/' + created.id + '/state');
+    expect(cancellation.request.method).toBe('PUT');
+    expect(cancellation.request.headers.get('If-Match')).toBe('"1"');
+    expect(cancellation.request.body).toEqual({ state: 'cancelled', reason: 'Encontro cancelado' });
+    const cancelled = { ...created, version: 2, state: 'cancelled' as const };
+    cancellation.flush(envelope(cancelled), {
+      headers: { 'Operation-Receipt': '/api/v1/operation-receipts/' + id(31) },
+    });
+    await refreshMarking([pending], { ...offering, version: 9 }, [occurrence, cancelled]);
+    expect(button('Marcar presente')).toBeUndefined();
+    expect(button('Marcar ausente')).toBeUndefined();
+    http.expectNone(marksUrl);
+  });
+
+  it('F01-FR008/F018 limita distribuição e restaura o recálculo após conflito sem reenviar', async () => {
+    f.componentRef.setInput('grades', [
+      {
+        id: id(24),
+        version: 1,
+        state: 'active',
+        studentId,
+        student,
+        evaluationId: evaluation.id,
+        attemptId: attempt.id,
+        score: 9.995,
+        exactScore: '9.995',
+      },
+    ]);
+    await openPanel();
+    const maximum = () =>
+      root.querySelector<HTMLInputElement>('#routine-distribution-title ~ form input')!;
+    const enter = async (value: string) => {
+      maximum().value = value;
+      maximum().dispatchEvent(new Event('input'));
+      await settle();
+    };
+    await enter('11');
+    expect(button('Salvar distribuição').disabled).toBeTrue();
+    http.expectNone((request) => request.method === 'PUT');
+    await enter('9');
+    expect(button('Salvar distribuição').disabled).toBeFalse();
+    expect(root.textContent).toContain('9.995 → 9.00');
+    expect(root.textContent).toContain('Distribuição incompleta');
+    button('Salvar distribuição').click();
+    const update = http.expectOne(
+      (request) => request.url === distributionUrl && request.method === 'PUT',
+    );
+    expect(update.request.headers.get('If-Match')).toBe('"6"');
+    expect(update.request.body).toEqual({
+      offeringVersions: [{ resourceId: offering.id, version: offering.version }],
+      evaluations: [{ evaluationId: evaluation.id, version: evaluation.version, maximum: '9' }],
+    });
+    update.flush(
+      { error: { code: 'VERSION_CONFLICT', message: 'A versão mudou.' } },
+      { status: 409, statusText: 'Conflict' },
+    );
+    await settle();
+    button('Recarregar e revisar').click();
+    await refreshMarking([], { ...offering, version: 8 });
+    expect(maximum().value).toBe('9');
+    expect(button('Salvar distribuição').disabled).toBeFalse();
+    expect(root.textContent).toContain('Alteração não aplicada.');
+    http.expectNone((request) => request.method === 'PUT');
+  });
+
+  it('F01-FR009 relê a nota após conflito de lote e conserva o valor digitado', async () => {
+    await openPanel();
+    select('batchEvaluation', evaluation.id);
+    await settle();
+    const score = () =>
+      root.querySelector<HTMLInputElement>('#routine-grade-batch-title + form input')!;
+    score().value = '8.5';
+    score().dispatchEvent(new Event('input'));
+    button('Salvar lote').click();
+    const stale = http.expectOne(batchUrl);
+    expect(stale.request.body.items[0].expected).toEqual({ kind: 'absent' });
+    stale.flush(
+      { error: { code: 'VERSION_CONFLICT', message: 'A nota foi publicada em outro envio.' } },
+      { status: 409, statusText: 'Conflict' },
+    );
+    await settle();
+    const revisedOffering = { ...offering, version: 8 };
+    button('Recarregar e revisar').click();
+    await refreshMarking([], revisedOffering, [occurrence], undefined, true);
+    expect(score().value).toBe('8.5');
+    expect(button('Salvar lote').matches(':disabled')).toBeTrue();
+    http.expectNone(batchUrl);
+
+    button('Recarregar e revisar').click();
+    const latestGrade: Grade = {
+      id: id(24),
+      version: 3,
+      state: 'active',
+      studentId,
+      student,
+      evaluationId: evaluation.id,
+      attemptId: attempt.id,
+      score: 7,
+      exactScore: '7',
+    };
+    await refreshMarking([], revisedOffering, [occurrence], [latestGrade]);
+    expect(score().value).toBe('8.5');
+    expect(button('Salvar lote').matches(':disabled')).toBeFalse();
+    http.expectNone(batchUrl);
+
+    button('Salvar lote').click();
+    const retry = http.expectOne(batchUrl);
+    expect(retry.request.body.items[0]).toEqual({
+      studentId,
+      attemptId: attempt.id,
+      score: '8.5',
+      expected: { kind: 'existing', gradeId: latestGrade.id, version: latestGrade.version },
+    });
+    expect(retry.request.headers.get('Idempotency-Key')).not.toBe(
+      stale.request.headers.get('Idempotency-Key'),
+    );
+    retry.flush(
+      { error: { code: 'GRADE_BATCH_INVALID', message: 'Revise o lote.' } },
+      { status: 422, statusText: 'Unprocessable Entity' },
+    );
+    await settle();
+  });
+
+  it('F01-FR009 mantém o valor quando um item é recusado e confirma o lote integral', async () => {
+    await openPanel();
+    select('batchEvaluation', evaluation.id);
+    await settle();
+    const score = root.querySelector<HTMLInputElement>('#routine-grade-batch-title + form input')!;
+    const enter = (text: string) => {
+      score.value = text;
+      score.dispatchEvent(new Event('input'));
+    };
+    enter('11');
+    button('Salvar lote').click();
+    http.expectNone(batchUrl);
+    enter('0');
+    button('Salvar lote').click();
+    http.expectOne(batchUrl).flush(
+      {
+        error: {
+          code: 'GRADE_BATCH_INVALID',
+          message: 'Corrija o item indicado.',
+          details: { field: 'items[0].score', reason: 'NOT_ELIGIBLE' },
+        },
+      },
+      { status: 422, statusText: 'Unprocessable Entity' },
+    );
+    await settle();
+    expect(score.getAttribute('aria-invalid')).toBe('true');
+    expect(score.value).toBe('0');
+    expect(button('Salvar lote').disabled).toBeFalse();
+    http.expectNone(batchUrl);
+    button('Salvar lote').click();
+    const committed = http.expectOne(batchUrl);
+    const receiptId = id(26);
+    committed.flush(
+      {
+        data: {
+          evaluationId: evaluation.id,
+          receiptId,
+          grades: [
+            {
+              id: id(25),
+              version: 1,
+              state: 'active',
+              studentId,
+              student,
+              evaluationId: evaluation.id,
+              attemptId: attempt.id,
+              score: 0,
+              exactScore: '0',
+            },
+          ],
+        },
+        meta: { version: evaluation.version },
+      },
+      { headers: { 'Operation-Receipt': '/api/v1/operation-receipts/' + receiptId } },
+    );
+    await refreshMarking([], { ...offering, version: 8 });
+    expect(root.textContent).toContain('Operação confirmada.');
+    const savedScore = root.querySelector<HTMLInputElement>(
+      '#routine-grade-batch-title + form input',
+    )!;
+    expect(savedScore.value).toBe('');
+    http.expectNone(url('grades'));
+  });
+
+  it('F01-FR002/F009 mantém envio único e consulta a mesma chave após resultado desconhecido', async () => {
+    await openPanel();
+    select('batchEvaluation', evaluation.id);
+    await settle();
+    const score = root.querySelector<HTMLInputElement>('#routine-grade-batch-title + form input')!;
+    score.value = '0';
+    score.dispatchEvent(new Event('input'));
+    button('Salvar lote').click();
+    const sent = http.expectOne(batchUrl);
+    expect(sent.request.method).toBe('POST');
+    expect(sent.request.body).toEqual({
+      lessonVersion: lesson.version,
+      offeringVersions: [{ resourceId: offering.id, version: offering.version }],
+      items: [{ studentId, attemptId: attempt.id, score: '0', expected: { kind: 'absent' } }],
+    });
+    const key = sent.request.headers.get('Idempotency-Key');
+    sent.error(new ProgressEvent('error'));
+    await settle();
+    button('Consultar recibo').click();
+    const lookup = http.expectOne((request) => request.url === url('operation-receipts'));
+    expect(lookup.request.headers.get('Idempotency-Key')).toBe(key);
+    expect(lookup.request.params.get('method')).toBe('POST');
+    expect(lookup.request.params.get('path')).toBe(
+      '/api/v1/evaluations/' + evaluation.id + '/grade-batches',
+    );
+    lookup.flush(
+      { error: { code: 'RECEIPT_UNAVAILABLE', message: 'Recibo indisponível.' } },
+      { status: 404, statusText: 'Not Found' },
+    );
+    await settle();
+    expect(score.value).toBe('0');
+    expect(button('Consultar recibo')).toBeDefined();
+    http.expectNone(batchUrl);
+    http.expectNone(url('grades'));
+  });
+});

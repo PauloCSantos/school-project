@@ -10,7 +10,7 @@
       />
     </div>
     <div class="row">
-      <button type="button" class="refresh" (click)="model.load()" [disabled]="model.loading()">
+      <button type="button" class="refresh" (click)="model.refresh()" [disabled]="model.loading()">
         Atualizar
       </button>
       <button type="button" (click)="changeContext()">Trocar contexto</button>
@@ -43,6 +43,68 @@
         </select></label
       >
     </app-list-filter>
+    <app-academic-routine-panel
+      [lesson]="model.lesson(model.lessonFilterId()) ?? null"
+      [role]="auth.context()?.role ?? null"
+      [evaluations]="model.evaluations()"
+      [grades]="model.grades()"
+      [recordsVersion]="model.routineRecordsVersion()"
+      (routineCommitted)="model.load()"
+      (evaluationAction)="runAction('evaluations', $event.action, $event.evaluation)"
+      (routineScope)="model.setRoutineScope($event)"
+      (routineWritable)="model.setRoutineWritable($event)"
+    />
+    @if (model.routineOffering() && auth.context()?.role !== 'teacher') {
+      <section class="card" aria-labelledby="history-title">
+        <h3 id="history-title">Notas da tentativa encerrada</h3>
+        <label class="field history-filter">
+          Tentativa encerrada
+          <select
+            #historySelect
+            name="historicalAttempt"
+            [value]="model.historicalAttempt()?.id ?? ''"
+            (change)="model.selectHistoricalAttempt(historySelect.value)"
+          >
+            <option value="">Selecione a tentativa</option>
+            @for (attempt of model.endedAttempts(); track attempt.id) {
+              <option [value]="attempt.id">
+                {{ model.studentName(attempt.studentId) }} · {{ attempt.endedOn }} · {{ attempt.id }}
+              </option>
+            }
+          </select>
+        </label>
+        @if (model.historyLoading()) {
+          <p role="status">Consultando exigibilidade da tentativa…</p>
+        }
+        @if (model.historyError()) {
+          <app-state-banner state="error" [message]="model.historyError()" />
+        }
+        @if (model.historicalAttempt()) {
+          <div class="history-table">
+            <table>
+              <caption>Notas e situação por avaliação desta tentativa</caption>
+              <thead>
+                <tr><th scope="col">Avaliação</th><th scope="col">Nota histórica</th><th scope="col">Situação</th><th scope="col">Ações</th></tr>
+              </thead>
+              <tbody>
+              @for (row of model.historyRows(); track row.evaluationId) {
+                <tr>
+                  <th scope="row">{{ row.evaluation?.type ?? row.evaluationId }}</th>
+                  <td>{{ row.grade?.exactScore ?? row.grade?.score ?? '—' }}</td>
+                  <td>{{ requirementLabel(row.status) }}</td>
+                  <td>
+                    @if (model.canLaunchHistoricalGrade(row.evaluationId)) {
+                      <button type="button" (click)="beginHistoricalGrade(row.evaluationId)">Lançar nota</button>
+                    }
+                  </td>
+                </tr>
+              }
+              </tbody>
+            </table>
+          </div>
+        }
+      </section>
+    }
     @for (kind of kinds; track kind) {
       <article class="card">
         <app-record-list
@@ -65,7 +127,7 @@
                 kind === 'evaluations' ? 'Avaliações' : kind === 'grades' ? 'Notas' : 'Presenças'
               }}
             </h3>
-            @if (model.writer()) {
+            @if (model.writer() && (kind !== 'attendance-occurrences' || !model.linkedLesson(model.lessonFilterId()))) {
               <button
                 type="button"
                 class="primary"
@@ -98,8 +160,11 @@
                   <strong>{{ item.type }}</strong>
                   <p>
                     {{ model.lesson(item.lessonId)?.name || item.lessonId }} · Máximo
-                    {{ item.maxScore }}
+                    {{ item.exactMaxScore ?? item.maxScore }}
                   </p>
+                  @if (item.applicationStatus) {
+                    <p>{{ applicationStatusLabel(item.applicationStatus) }} · {{ item.assessedOn }}</p>
+                  }
                   <p class="muted">
                     Professor: {{ model.displayName(item.teacher) }}
                     <small>{{ item.teacherId }}</small>
@@ -149,7 +214,7 @@
     #editor
     identity="academic-record-modal"
     [draftChanged]="model.hasDraftChanges()"
-    [fallbackFocus]="editorFallback"
+    [fallbackFocus]="editorFocusFallback(editorFallback)"
     [opened]="model.open()"
     [title]="modalTitle()"
     [variant]="
@@ -175,6 +240,7 @@
         <fieldset [disabled]="model.locked()">
           <div class="grid">
             @if (model.kind === 'evaluations') {
+              @if (!model.confirmingApplication()) {
               <label class="field"
                 >Aula<select
                   name="lessonId"
@@ -213,15 +279,61 @@
                   required
                   min="0"
                   step="any"
+                  [readonly]="model.linkedEvaluation() && model.mode === 'edit'"
                   [formControl]="model.evaluationForm.controls.maxScore"
               /></label>
+              } @else {
+                <p class="application-context">
+                  Aula {{ model.selectedLesson()?.name }} ·
+                  Realização {{ model.routineOffering()?.cohort || 'vinculada à aula' }}
+                </p>
+                <p class="application-context">
+                  A data e o instante informados definem se a nota é exigível na tentativa encerrada.
+                  O máximo da avaliação permanece igual.
+                </p>
+              }
+              @if (model.linkedEvaluation() && (model.mode === 'create' || model.confirmingApplication() || model.draft.applicationStatus !== 'applied')) {
+                @if (model.mode === 'create') {
+                  <label class="field">
+                    Situação da avaliação
+                    <select name="applicationStatus" [formControl]="model.evaluationForm.controls.applicationStatus">
+                      <option value="planned">Planejada</option>
+                      <option value="applied">Já aplicada</option>
+                    </select>
+                  </label>
+                }
+                <label class="field">
+                  {{ model.confirmingApplication() || model.draft.applicationStatus === 'applied' ? 'Data real da aplicação' : 'Data planejada' }}
+                  <input type="date" name="assessedOn" required
+                    [formControl]="model.evaluationForm.controls.assessedOn"
+                    [attr.aria-invalid]="model.applicationError() ? 'true' : null"
+                    [attr.aria-describedby]="model.applicationError() ? 'application-error' : null"
+                    (input)="model.applicationError.set('')"
+                  />
+                </label>
+                @if (model.confirmingApplication() || model.draft.applicationStatus === 'applied') {
+                  <label class="field application-context">
+                    Instante da aplicação
+                    <input type="text" name="appliedAt" required
+                      [formControl]="model.evaluationForm.controls.appliedAt"
+                      [attr.aria-invalid]="model.applicationError() ? 'true' : null"
+                      [attr.aria-describedby]="model.applicationError() ? 'application-help application-error' : 'application-help'"
+                      (input)="model.applicationError.set('')"
+                    />
+                    <small class="hint" id="application-help">Informe data, hora e deslocamento UTC. Exemplo 2026-11-26T09:00:00-03:00.</small>
+                  </label>
+                }
+                @if (model.applicationError()) {
+                  <p id="application-error" role="alert" class="application-context">{{ model.applicationError() }}</p>
+                }
+              }
             } @else if (model.kind === 'grades') {
               <label class="field"
                 >Avaliação<select
                   name="evaluationId"
                   required
                   [formControl]="model.gradeForm.controls.evaluationId"
-                  (change)="model.gradeForm.controls.studentId.reset()"
+                  (change)="model.selectGradeEvaluation()"
                 >
                   <option value="">Selecione a avaliação</option>
                   @for (item of model.evaluations(); track item.id) {
@@ -240,16 +352,29 @@
                   [formControl]="model.gradeForm.controls.studentId"
                 >
                   <option value="">Selecione o aluno</option>
-                  @for (id of model.students(); track id) {
-                    <option [value]="id">{{ model.studentName(id) }} · {{ id }}</option>
+                  @if (model.linkedGrade() && model.mode === 'create' && !model.historicalGrade) {
+                    @for (attempt of model.gradeAttempts(); track attempt.id) {
+                      <option [value]="attempt.studentId">{{ model.studentName(attempt.studentId) }} · {{ attempt.studentId }}</option>
+                    }
+                  } @else {
+                    @for (id of model.students(); track id) {
+                      <option [value]="id">{{ model.studentName(id) }} · {{ id }}</option>
+                    }
                   }
-                  @if (model.mode === 'edit' && !model.students().includes(model.draft.studentId)) {
+                  @if ((model.mode === 'edit' || model.historicalGrade) && !model.students().includes(model.draft.studentId)) {
                     <option [value]="model.draft.studentId">
                       {{ model.studentName(model.draft.studentId) }} · {{ model.draft.studentId }}
                     </option>
                   }
                 </select></label
               >
+              @if (model.linkedGrade()) {
+                <label class="field">
+                  Nota
+                  <input name="score" type="text" inputmode="decimal" required
+                    [formControl]="model.gradeForm.controls.linkedScore" />
+                </label>
+              } @else {
               <label class="field"
                 >Nota<input
                   name="score"
@@ -260,6 +385,7 @@
                   step="any"
                   [formControl]="model.gradeForm.controls.score"
               /></label>
+              }
               @if (model.mode === 'edit') {
                 <label class="field"
                   >Motivo da correção (opcional)<input
@@ -339,19 +465,23 @@
                 Presente</label
               >
               <p class="hint">
-                Desmarcado registra ausência deste aluno. Um Salvar opera somente o aluno
-                selecionado.
+                @if (model.mode === 'create' && model.linkedLesson(model.draft.lessonId)) {
+                  Escolha a ocorrência realizada e registre a presença na lista da Rotina.
+                } @else {
+                  Desmarcado registra ausência deste aluno. Um Salvar opera somente o aluno selecionado.
+                }
               </p>
             }
           </div>
           <div class="actions">
-            <button type="submit" class="primary">
+            <button type="submit" class="primary"
+              [disabled]="model.kind === 'attendance-occurrences' && model.mode === 'create' && model.linkedLesson(model.draft.lessonId)">
               {{
-                model.mode === 'create'
-                  ? model.kind === 'grades'
-                    ? 'Lançar nota'
-                    : 'Salvar'
-                  : 'Salvar correção'
+                model.confirmingApplication()
+                  ? 'Confirmar aplicação'
+                  : model.mode === 'create'
+                    ? model.kind === 'grades' ? 'Lançar nota' : 'Salvar'
+                    : 'Salvar correção'
               }}
             </button>
           </div>
@@ -381,7 +511,9 @@
     }
     <div modalActions>
       @if (model.pending() && ['unknown', 'conflict', 'verified'].includes(model.state())) {
-        <button type="button" (click)="model.check()">Consultar situação vigente</button>
+        <button type="button" (click)="model.check()">
+          {{ model.pending()?.academic && !model.pending()?.refused ? 'Consultar recibo' : 'Consultar situação vigente' }}
+        </button>
         @if (model.canStopTracking()) {
           <button type="button" (click)="model.stopTracking()">Encerrar acompanhamento</button>
         }

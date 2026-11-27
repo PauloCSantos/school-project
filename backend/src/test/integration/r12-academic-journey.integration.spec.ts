@@ -452,6 +452,8 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       teacherId: teacher.id,
       type: 'Prova local',
       maxScore: 5,
+      assessedOn: external.startsOn,
+      applicationStatus: 'planned',
     }).expect(201);
     await read(base + '/evaluations', student.access)
       .query({ lessonId: firstLesson })
@@ -600,7 +602,68 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
         .auth(bearer, { type: 'bearer' })
         .set('Idempotency-Key', randomUUID())
         .set('If-Match', etag(1));
+    const scheduledLesson = (await read(base + '/lessons/' + firstLesson).expect(200))
+      .body.data;
+    const occurredOn = '2026-07-27';
+    const occurrence = (
+      await publish(base + '/academic/occurrences', {
+        lessonId: firstLesson,
+        lessonVersion: scheduledLesson.version,
+        occurredOn,
+        meetingId: scheduledLesson.meetings[0].id,
+        state: 'realized',
+      }).expect(201)
+    ).body.data;
+    const roster = base + '/academic/occurrences/' + occurrence.id + '/roster';
+    expect((await read(roster).expect(200)).body.data).toHaveLength(2);
+    today = '2026-07-26';
     await withdraw(first.body.data.id).expect(200);
+    expect((await read(roster).expect(200)).body.data).toEqual([
+      { studentId: student.id, attemptId: shared.body.data.id, status: 'pending' },
+    ]);
+    const offeringVersions = () =>
+      Promise.all(
+        [external.id, own.id].map(async id =>
+          (await read(offers + '/' + id).expect(200)).body.data.version as number
+        )
+      );
+    const versionsBeforeMark = await offeringVersions();
+    const mark = (
+      await publish(
+        base + '/attendance-occurrences',
+        {
+          lessonId: firstLesson,
+          studentId: student.id,
+          occurredOn,
+          weekday: 'monday',
+          startTime: scheduledLesson.meetings[0].startTime,
+          present: true,
+          realizedOccurrenceId: occurrence.id,
+        },
+        { access: teacher.access }
+      ).expect(201)
+    ).body.data;
+    expect(await offeringVersions()).toEqual(
+      versionsBeforeMark.map(version => version + 1)
+    );
+    expect((await read(roster).expect(200)).body.data).toEqual([
+      {
+        studentId: student.id,
+        attemptId: shared.body.data.id,
+        status: 'recorded',
+        attendanceId: mark.id,
+        attendanceVersion: mark.version,
+        present: true,
+      },
+    ]);
+    expect((await read(path + '/results').expect(200)).body.data).toContainEqual(
+      expect.objectContaining({
+        attemptId: shared.body.data.id,
+        attendanceStatus: 'calculated',
+        attendancePercent: '100.00',
+        realizedCount: 1,
+      })
+    );
     await read(base + '/lessons/' + firstLesson, student.access).expect(200);
     await read(attempts + '/' + first.body.data.id, teacher.access).expect(404);
     await read(attempts, teacher.access)
@@ -894,17 +957,25 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
     expect(legacy.body).toEqual(schedule.body);
     const offering = await offer(destination, 1, 2026);
     const lessonId = await lesson(offering.id, algebra, teacher.id, 1);
-    const createEvaluation = async (type: string) =>
+    const createEvaluation = async (type: string, assessedOn: string) =>
       (
         await publish(
           base + '/evaluations',
-          { lessonId, teacherId: teacher.id, type, maxScore: 5 },
+          {
+            lessonId,
+            teacherId: teacher.id,
+            type,
+            maxScore: 5,
+            assessedOn,
+            applicationStatus: 'applied',
+            appliedAt: assessedOn + 'T10:00:00-03:00',
+          },
           { access: teacher.access }
         ).expect(201)
       ).body.data.id as string;
     const [prior, local] = await Promise.all([
-      createEvaluation('Prova anterior'),
-      createEvaluation('Prova local'),
+      createEvaluation('Prova anterior', '2026-02-10'),
+      createEvaluation('Prova local', '2026-05-10'),
     ]);
     const journey = await createJourney(student.id, destination, '2026-03-01');
     const obligationId = (
@@ -963,12 +1034,26 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       coveredEvaluationIds: [prior],
     });
     expect(created.body.data).not.toHaveProperty('grade');
+    const scheduledLesson = (await read(base + '/lessons/' + lessonId).expect(200)).body
+      .data;
+    const occurrence = await publish(
+      base + '/academic/occurrences',
+      {
+        lessonId,
+        lessonVersion: scheduledLesson.version,
+        occurredOn: '2026-03-09',
+        meetingId: scheduledLesson.meetings[0].id,
+        state: 'realized',
+      },
+      { access: teacher.access }
+    ).expect(201);
     const attendance = await publish(
       base + '/attendance-occurrences',
       {
         lessonId,
         studentId: student.id,
         occurredOn: '2026-03-09',
+        realizedOccurrenceId: occurrence.body.data.id,
         weekday: 'monday',
         startTime: '08:00',
         present: true,
@@ -1002,9 +1087,22 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
     await put(path, changes, 1).expect(409);
     const grade = await publish(
       base + '/grades',
-      { evaluationId: local, studentId: student.id, score: 4 },
+      { evaluationId: local, studentId: student.id, score: 4, attemptId: created.body.data.id },
       { access: teacher.access }
     ).expect(201);
+    await read(journeys + '/' + journey.id + '/results', student.access)
+      .expect(200)
+      .expect(response => expect(response.body.data).toEqual([
+        expect.objectContaining({
+          attemptId: created.body.data.id,
+          sourceKind: 'partial_entry',
+          regularFinal: null,
+          currentFinal: null,
+          gradePercent: null,
+          status: 'pending',
+        }),
+      ]));
+
     const key = randomUUID();
     const end = (version: number, access = bearer, commandKey: string = key) =>
       http()

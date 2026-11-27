@@ -115,3 +115,30 @@ export {
 } from '../services/academic-structure-operations';
 
 export { AcademicOfferingScheduleFacade } from '../services/academic-offering-schedule.facade';
+
+export type AcademicGradingAttempt = Readonly<{
+  id: string;
+  obligationId: string;
+  studentId: string;
+  lessonId: string;
+  offeringId: string;
+  localEvaluationIds: readonly string[];
+  hasEntryCoverage: boolean;
+  participationFrom: string;
+  participationTo?: string;
+}> &
+  (
+    | Readonly<{ state: 'active' }>
+    | Readonly<{
+        state: 'ended';
+        closure: Readonly<{ recordedAt: string; effectiveThrough: string }>;
+      }>
+  );
+
+export interface AcademicGradingStructureFacade {
+  getGradingAttempt(context: TokenData, id: string): Promise<AcademicGradingAttempt>;
+  listGradingAttempts(
+    context: TokenData,
+    journeyId: string
+  ): Promise<readonly (AcademicGradingAttempt & Readonly<{ subjectId: string }>)[]>;
+}
