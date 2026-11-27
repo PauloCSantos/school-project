@@ -280,20 +280,29 @@ describe('R1.2 attendance through academic HTTP composition', () => {
   });
 
   it('REGRESSION: shortcuts require the mark version and a receipt, preserving an explicit absence', async () => {
-    const f = await academicRoutineFixture(createApplication, '10', undefined, '66.67');
+    const f = await academicRoutineFixture(createApplication, '10', '80', '66.67');
     const evaluation = (
       await f.evaluation('Prova', '10', '2026-06-01', '2026-06-01T12:00:00Z').expect(201)
     ).body.data;
     const { student, journey, attempt } = await f.enroll('Fabio');
-    await f
-      .post('/api/v1/grades')
+    const gradesPath = '/api/v1/grades';
+    const grade = (await f
+      .post(gradesPath)
       .send({
         evaluationId: evaluation.id,
         studentId: student.id,
         attemptId: attempt.id,
         score: 8,
       })
-      .expect(201);
+      .expect(201)).body.data;
+    const replacement = (await f.post('/api/v1/academic/policies').send({
+      requireGrade: true,
+      minimumGradePercent: '90',
+      requireAttendance: true,
+      minimumAttendancePercent: '90',
+      recoveryMode: 'none',
+    }).expect(201)).body.data;
+    expect(replacement.id).not.toBe(f.policy.id);
     const occurrence = await declare(f, '2026-06-01');
     const otherDates = [await declare(f, '2026-06-08'), await declare(f, '2026-06-15')];
     await f
@@ -334,8 +343,21 @@ describe('R1.2 attendance through academic HTTP composition', () => {
     expect(await result(f, journey.id, attempt.id)).toMatchObject({
       attendanceStatus: 'calculated',
       attendancePercent: '66.67',
+      gradePercent: '80.00',
       status: 'approved',
     });
+
+    const gradePath = gradesPath + '/' + grade.id;
+    const lowered = (await f.patch(gradePath, grade.version).send({ attemptId: attempt.id, score: 7 }).expect(200))
+      .body.data;
+    expect(await result(f, journey.id, attempt.id)).toMatchObject({
+      attendanceStatus: 'calculated',
+      attendancePercent: '66.67',
+      gradePercent: '70.00',
+      status: 'failed',
+    });
+    await f.patch(gradePath, lowered.version).send({ attemptId: attempt.id, score: 8 }).expect(200);
+
     const absent = await f.remove(entry, attendance.version + 1).expect(204);
     await f.get(absent.headers['operation-receipt']).expect(200);
     await f
