@@ -1,0 +1,157 @@
+:host {
+  display: block;
+}
+
+.routine,
+.routine-grid,
+.card,
+.field,
+fieldset {
+  display: grid;
+  gap: var(--spacing-md);
+}
+
+.routine,
+.card {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radii-md);
+  padding: var(--spacing-md);
+  background: var(--color-surface);
+  min-width: 0;
+}
+
+.routine-header,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--spacing-sm);
+}
+
+.routine-header {
+  justify-content: space-between;
+}
+
+.routine-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+
+h3,
+h4,
+h5,
+p,
+dl,
+dd,
+fieldset,
+ul {
+  margin: 0;
+}
+
+ul {
+  padding-left: var(--spacing-md);
+}
+
+fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+form,
+.records {
+  display: grid;
+  gap: var(--spacing-sm);
+}
+
+.field {
+  gap: var(--spacing-xs);
+  min-width: 0;
+}
+
+select,
+input,
+button {
+  box-sizing: border-box;
+  min-height: 44px;
+  max-width: 100%;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radii-sm);
+  color: var(--color-text);
+  background: var(--color-surface);
+  font: inherit;
+}
+
+button {
+  width: fit-content;
+  cursor: pointer;
+}
+
+button[type='submit'] {
+  color: var(--color-on-primary);
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 3px;
+}
+
+.criteria {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-md);
+}
+
+.criteria dt,
+.status,
+.record span + span {
+  color: var(--color-muted);
+}
+
+.criteria dd {
+  font-weight: var(--weight-semibold);
+}
+
+.records {
+  padding: 0;
+  list-style: none;
+}
+
+.record {
+  display: grid;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-sm) 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.record span,
+.recalculation {
+  overflow-wrap: anywhere;
+}
+
+.field-error {
+  color: var(--color-error);
+}
+
+details[open] form {
+  margin-top: var(--spacing-sm);
+}
+
+@media (max-width: 750px) {
+  .routine-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.distribution-row {
+  display: grid;
+  gap: var(--spacing-xs);
+}

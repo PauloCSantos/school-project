@@ -2,17 +2,34 @@ import { DisplayReference } from '../users';
 
 export type Kind = 'evaluations' | 'grades' | 'attendance-occurrences';
 type Resource = { id: string; version: number; state: 'active' | 'inactive' };
-export type EvaluationWrite = {
+export type EvaluationApplicationStatus = 'planned' | 'applied';
+export type EvaluationApplication = {
+  assessedOn?: string;
+  applicationStatus?: EvaluationApplicationStatus;
+  appliedAt?: string;
+};
+export type EvaluationWrite = EvaluationApplication & {
   lessonId: string;
   teacherId: string;
   type: string;
   maxScore: number;
 };
 export type EvaluationPatch = Partial<EvaluationWrite>;
-export type Evaluation = Resource & EvaluationWrite & { teacher: DisplayReference };
-export type GradeWrite = { evaluationId: string; studentId: string; score: number };
-export type GradePatch = { score: number; reason?: string };
-export type Grade = Resource & GradeWrite & { student: DisplayReference };
+export type Evaluation = Resource & EvaluationWrite & {
+  teacher: DisplayReference;
+  exactMaxScore?: string;
+};
+export type GradeWrite = {
+  evaluationId: string;
+  studentId: string;
+  score: number;
+  attemptId?: string;
+};
+export type GradePatch = { score: number; reason?: string; attemptId?: string };
+export type Grade = Resource & GradeWrite & {
+  student: DisplayReference;
+  exactScore?: string;
+};
 export type AttendanceWrite = {
   lessonId: string;
   studentId: string;
@@ -20,6 +37,7 @@ export type AttendanceWrite = {
   weekday: string;
   startTime: string;
   present: boolean;
+  realizedOccurrenceId?: string;
 };
 export type AttendancePatch = Partial<
   Pick<AttendanceWrite, 'occurredOn' | 'weekday' | 'startTime' | 'present'>
@@ -45,3 +63,83 @@ export type Envelope<T> = { data: T; meta: { version: number } };
 export const isEvaluation = (x: AcademicRecord): x is Evaluation => 'maxScore' in x;
 export const isGrade = (x: AcademicRecord): x is Grade => 'score' in x;
 export const isAttendance = (x: AcademicRecord): x is AttendanceOccurrence => 'present' in x;
+
+export type AcademicVersion = { resourceId: string; version: number };
+export type AcademicDistributionItem = { evaluationId: string; version: number; maximum: string };
+export type AcademicDistributionWrite = {
+  evaluations: AcademicDistributionItem[];
+  offeringVersions: AcademicVersion[];
+};
+export type AcademicDistribution = {
+  lessonId: string;
+  gradeCeiling: string;
+  regularMaximumTotal: string;
+  complete: boolean;
+  evaluations: AcademicDistributionItem[];
+  offerings?: {
+    offeringId: string;
+    version: number;
+    minimumGradePercent?: string;
+    minimumAttendancePercent?: string;
+  }[];
+};
+
+export type AcademicGradeBatchItem = {
+  studentId: string;
+  attemptId: string;
+  score: string;
+  expected: { kind: 'absent' } | { kind: 'existing'; gradeId: string; version: number };
+};
+export type AcademicGradeBatchWrite = {
+  items: AcademicGradeBatchItem[];
+  lessonVersion: number;
+  offeringVersions: AcademicVersion[];
+};
+export type AcademicGradeBatchResult = {
+  evaluationId: string;
+  grades: Grade[];
+  receiptId: string;
+};
+
+export type AcademicAttemptEvaluationRequirement = {
+  evaluationId: string;
+  status: 'required_pending' | 'required_recorded' | 'exempt';
+};
+export type AcademicResult = {
+  journeyId: string;
+  obligationId: string;
+  attemptId?: string;
+  sourceKind: 'local' | 'full_recognition' | 'partial_entry';
+  ceiling: string;
+  regularFinal?: string | null;
+  currentFinal: string | null;
+  recoveryScore?: string | null;
+  gradePercent: string | null;
+  attendancePercent: string | null;
+  presentCount?: number;
+  realizedCount?: number;
+  status: 'pending' | 'approved' | 'failed';
+  attendanceStatus?: 'calculated' | 'pending' | 'not_assessable';
+};
+
+export type AcademicOccurrenceState = 'realized' | 'cancelled';
+export type AcademicOccurrenceWrite = {
+  lessonId: string;
+  lessonVersion: number;
+  occurredOn: string;
+  meetingId: string;
+  state: AcademicOccurrenceState;
+};
+export type AcademicOccurrence = Omit<AcademicOccurrenceWrite, 'lessonVersion'> & {
+  id: string;
+  version: number;
+  weekday: string;
+  startMinute: number;
+  endMinute: number;
+  coverageVersion: number;
+};
+export type AcademicOccurrenceStateWrite = { state: AcademicOccurrenceState; reason: string };
+export type AcademicRosterEntry = { studentId: string; attemptId: string } & (
+  | { status: 'pending'; attendanceId?: never; attendanceVersion?: never; present?: never }
+  | { status: 'recorded'; attendanceId: string; attendanceVersion: number; present: boolean }
+);
