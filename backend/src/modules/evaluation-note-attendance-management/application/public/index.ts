@@ -264,3 +264,20 @@ export interface AcademicRecoveryQueryFacade {
     gradePercent: string;
   }> | null>;
 }
+
+export type FullRecognitionResult = Readonly<{
+  obligationId: string;
+  version: number;
+  destinationCeiling: string;
+  manualFinal: string;
+  finalAttendancePercent?: string;
+  policyId: string;
+}>;
+
+/** The caller resolves and authorizes the journey in the same read snapshot. */
+export interface AcademicRecognitionQueryFacade {
+  listFullRecognitionResults(
+    context: TokenData,
+    journeyId: string
+  ): Promise<readonly FullRecognitionResult[]>;
+}

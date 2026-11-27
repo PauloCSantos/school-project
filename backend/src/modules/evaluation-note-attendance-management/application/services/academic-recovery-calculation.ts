@@ -41,14 +41,17 @@ function replaceLowest(
   base: RecoveryBase,
   proportion: AcademicRatio,
   target: RecoveryContribution
-): RecoveryCandidate {
+): RecoveryCandidate | undefined {
   const exact = proportion.multiply(target.maximum.toRatio());
   const convertedScore = exact.publish();
-  const replacement = target.source === 'origin' ? exact : convertedScore.toRatio();
+  const replacement = convertedScore.toRatio();
+  const improvesExactOrigin =
+    target.source !== 'origin' || exact.compare(target.exactPoints) > 0;
   const final =
-    replacement.compare(target.points) > 0
+    improvesExactOrigin && replacement.compare(target.points) > 0
       ? sum(base.contributions.filter(row => row !== target)).add(replacement)
       : sum(base.contributions);
+  if (final.compare(base.ceiling.toRatio()) > 0) return undefined;
   return {
     targetEvaluationId: target.evaluationId,
     convertedScore,
@@ -62,8 +65,10 @@ export function calculateRecovery(
 ): RecoveryCandidate | undefined {
   const proportion = input.score.toRatio().divide(input.maximum.toRatio());
   if (input.mode === 'replace_final') {
+    const regular = sum(base.contributions);
+    if (regular.compare(base.ceiling.toRatio()) > 0) return undefined;
     const convertedScore = proportion.multiply(base.ceiling.toRatio()).publish();
-    const regularFinal = sum(base.contributions).publish();
+    const regularFinal = regular.publish();
     return {
       convertedScore,
       final: convertedScore.compare(regularFinal) > 0 ? convertedScore : regularFinal,
@@ -84,14 +89,18 @@ export function calculateRecovery(
     const order = lowest ? ratio.compare(lowest) : -1;
     if (order > 0) continue;
 
+    if (order < 0) {
+      lowest = ratio;
+      best = undefined;
+    }
     const candidate = replaceLowest(base, proportion, target);
+    if (!candidate) continue;
+
     const finalOrder = best ? candidate.final.compare(best.final) : 1;
     if (
-      order < 0 ||
       finalOrder > 0 ||
       (finalOrder === 0 && target.evaluationId < best!.targetEvaluationId!)
     ) {
-      lowest = ratio;
       best = candidate;
     }
   }

@@ -88,7 +88,7 @@ describe('exact proportional recovery', () => {
     expect(result?.final.toString()).toBe('0.02');
   });
 
-  it('keeps origin contributions exact through the resulting final and never retargets history', () => {
+  it('uses the published replacement and exact retained origin points without retargeting history', () => {
     const oneThird = AcademicRatio.fromFraction(1n, 3n);
     const base = {
       ceiling: decimal('3.02'),
@@ -105,9 +105,26 @@ describe('exact proportional recovery', () => {
     });
     expect(result?.targetEvaluationId).toBe('origin-b');
     expect(result?.convertedScore.toString()).toBe('0.40');
-    expect(result?.final.toString()).toBe('1.41');
+    expect(result?.final.toString()).toBe('1.40');
     expect(
       calculateRecovery(base, { ...input, targetEvaluationId: 'missing' })
+    ).toBeUndefined();
+  });
+
+  it('rejects an origin substitution above the full ceiling before decimal publication', () => {
+    const base = {
+      ceiling: decimal('999999999999.99'),
+      contributions: [
+        contribution('origin', '900000000000', AcademicRatio.fromFraction(1n, 2n), 'origin'),
+        contribution('local', '500000000000', AcademicRatio.fromFraction(1n, 1n)),
+      ],
+    };
+    expect(
+      calculateRecovery(base, {
+        ...input,
+        score: decimal('100'),
+        targetEvaluationId: 'origin',
+      })
     ).toBeUndefined();
   });
 

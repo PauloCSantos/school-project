@@ -124,6 +124,7 @@ export type AcademicGradingAttempt = Readonly<{
   offeringId: string;
   localEvaluationIds: readonly string[];
   hasEntryCoverage: boolean;
+  coveredEvaluationIds: readonly string[];
   participationFrom: string;
   participationTo?: string;
 }> &
@@ -146,10 +147,29 @@ export interface AcademicGradingStructureFacade {
 export type AcademicRecoveryAttempt = AcademicGradingAttempt & Readonly<{
   subjectId: string;
   version: number;
-  coveredEvaluationIds: readonly string[];
 }>;
 
 export interface AcademicRecoveryStructureFacade {
   getRecoveryAttempt(context: TokenData, id: string): Promise<AcademicRecoveryAttempt>;
   advanceAcademicAttemptVersion(context: TokenData, id: string, expected: number): Promise<number>;
+}
+
+export interface AcademicRecognitionStructureFacade {
+  getRecognitionJourney(
+    context: TokenData,
+    journeyId: string
+  ): Promise<
+    Readonly<{
+      id: string;
+      version: number;
+      status: 'ongoing' | 'completed';
+      policyId: string;
+      obligations: readonly Readonly<{ id: string; gradeCeiling: string }>[];
+    }>
+  >;
+  advanceRecognitionJourneyVersion(
+    context: TokenData,
+    journeyId: string,
+    expected: number
+  ): Promise<void>;
 }

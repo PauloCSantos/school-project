@@ -3,11 +3,13 @@ import {
   AcademicDecimal,
   AcademicRatio,
 } from '@/modules/@shared/domain/value-object/academic-decimal.value-object';
+import type { AcademicRecognitionGateway } from '../gateway/academic-recognition.gateway';
 import type { RecoveryContribution } from './academic-recovery-calculation';
 import { isRequiredAfterWithdrawal } from '../../domain/entity/evaluation-application';
 import type {
   AcademicGradingFactsGateway,
   AcademicResultsGateway,
+  GradingEvaluation,
 } from '../gateway/academic-results.gateway';
 import type { TokenData } from '@/modules/@shared/type/sharedTypes';
 import type {
@@ -90,7 +92,8 @@ export class AcademicRoutineService
 export class AcademicGradingQueryService implements AcademicGradingQueryFacade {
   constructor(
     private readonly facts: AcademicGradingFactsGateway,
-    private readonly results: AcademicResultsGateway
+    private readonly results: AcademicResultsGateway,
+    private readonly entries: Pick<AcademicRecognitionGateway, 'currentEntryScore'>
   ) {}
 
   async regularResult(
@@ -99,22 +102,31 @@ export class AcademicGradingQueryService implements AcademicGradingQueryFacade {
     ceiling: string,
     policy: AcademicPolicy
   ): Promise<AcademicRegularResult> {
-    const { localGrades } = await this.gradingSnapshot(context, attempt);
+    const { evaluations, localGrades } = await this.gradingSnapshot(context, attempt);
     const pendingEvaluationIds: string[] = [];
     let total = AcademicRatio.fromFraction(0n, 1n);
     for (const { evaluationId, score } of localGrades) {
       if (!score) pendingEvaluationIds.push(evaluationId);
       else total = total.add(score.publish().toRatio());
     }
-    const complete = !attempt.hasEntryCoverage && localGrades.length > 0 &&
+    const origin = this.originContributions(context, attempt, evaluations);
+    const complete =
+      origin !== null &&
+      localGrades.length + origin.length > 0 &&
       pendingEvaluationIds.length === 0;
-    const percentage = complete ? total
-      .divide(AcademicDecimal.parse(ceiling).toRatio())
-      .multiply(AcademicRatio.fromFraction(100n, 1n)) : null;
+    if (origin) {
+      for (const contribution of origin) total = total.add(contribution.points);
+    }
+    const maximum = AcademicDecimal.parse(ceiling).toRatio();
+    const regularFinal = complete && total.compare(maximum) <= 0 ? total.publish() : null;
+    const percentage = regularFinal
+      ?.toRatio()
+      .divide(maximum)
+      .multiply(AcademicRatio.fromFraction(100n, 1n));
     return {
       attemptId: attempt.id,
       ceiling,
-      regularFinal: complete ? total.publish().toString() : null,
+      regularFinal: regularFinal?.toString() ?? null,
       gradePercent: percentage?.publish().toString() ?? null,
       pendingEvaluationIds,
       policy,
@@ -124,7 +136,8 @@ export class AcademicGradingQueryService implements AcademicGradingQueryFacade {
   async recoverySnapshot(context: TokenData, attempt: AcademicGradingAttempt) {
     const { evaluations, localGrades } = await this.gradingSnapshot(context, attempt);
     const versions = evaluations.map(row => ({ resourceId: row.id, version: row.version }));
-    if (attempt.hasEntryCoverage || !localGrades.length)
+    const origin = this.originContributions(context, attempt, evaluations);
+    if (!origin || localGrades.length + origin.length === 0)
       return { versions, contributions: null };
 
     const maxima = new Map(evaluations.map(row => [row.id, row.exactMaximum]));
@@ -143,7 +156,46 @@ export class AcademicGradingQueryService implements AcademicGradingQueryFacade {
         source: 'local',
       });
     }
-    return { versions, contributions };
+    return { versions, contributions: [...contributions, ...origin] };
+  }
+
+  private originContributions(
+    context: TokenData,
+    attempt: AcademicGradingAttempt,
+    evaluations: readonly GradingEvaluation[]
+  ): RecoveryContribution[] | null {
+    if (!attempt.hasEntryCoverage) return [];
+
+    const entry = this.entries.currentEntryScore(context.masterId, attempt.id);
+    const covered = new Set(attempt.coveredEvaluationIds);
+    const prior = new Set(
+      evaluations
+        .filter(
+          row => row.applicationStatus === 'applied' && row.assessedOn < attempt.participationFrom
+        )
+        .map(row => row.id)
+    );
+    if (
+      !entry ||
+      entry.coveredEvaluations.length !== covered.size ||
+      entry.coveredEvaluations.some(row => !covered.has(row.evaluationId) || !prior.has(row.evaluationId))
+    )
+      return null;
+
+    const ratio = AcademicDecimal.parse(entry.score)
+      .toRatio()
+      .divide(AcademicDecimal.parse(entry.maximum).toRatio());
+    return entry.coveredEvaluations.map(row => {
+      const maximum = AcademicDecimal.parse(row.maximum);
+      const exactPoints = maximum.toRatio().multiply(ratio);
+      return {
+        evaluationId: row.evaluationId,
+        maximum,
+        points: exactPoints,
+        exactPoints,
+        source: 'origin',
+      };
+    });
   }
 
   private async gradingSnapshot(context: TokenData, attempt: AcademicGradingAttempt) {

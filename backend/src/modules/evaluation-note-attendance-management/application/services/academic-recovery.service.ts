@@ -119,9 +119,12 @@ function bestResult(
   contributions: readonly RecoveryContribution[],
   history: readonly AcademicRecoveryRecord[]
 ) {
-  let final = contributions
-    .reduce((total, item) => total.add(item.points), zero.toRatio())
-    .publish();
+  const base = contributions.reduce(
+    (total, item) => total.add(item.points),
+    zero.toRatio()
+  );
+  if (base.compare(ceiling.toRatio()) > 0) return null;
+  let final = base.publish();
   const latest = history.at(-1);
   let score = latest?.score ?? null;
   for (const row of history) {
@@ -252,8 +255,8 @@ export class AcademicRecoveryService implements AcademicRecoveryQueryFacade {
           );
           if (
             !candidate ||
-            candidate.final.compare(ceiling) > 0 ||
-            before.final.compare(ceiling) > 0
+            !before ||
+            candidate.final.compare(ceiling) > 0
           )
             return academicInvalid(
               'RECOVERY_INCOMPLETE',
@@ -304,8 +307,9 @@ export class AcademicRecoveryService implements AcademicRecoveryQueryFacade {
     const { contributions } = await this.d.grading.recoverySnapshot(context, attempt);
     if (!contributions) return null;
     const maximum = AcademicDecimal.parse(ceiling);
-    const { final, score } = bestResult(maximum, contributions, history);
-    if (final.compare(maximum) > 0) return null;
+    const result = bestResult(maximum, contributions, history);
+    if (!result) return null;
+    const { final, score } = result;
     return {
       currentFinal: final.toString(),
       recoveryScore: score,

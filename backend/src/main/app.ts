@@ -1,3 +1,7 @@
+import { AcademicEntryScoreService } from '@/modules/evaluation-note-attendance-management/application/services/academic-entry-score.service';
+import { AcademicRecognitionService } from '@/modules/evaluation-note-attendance-management/application/services/academic-recognition.service';
+import { AcademicRecognitionRoute } from '@/modules/evaluation-note-attendance-management/interface/route/academic-recognition.route';
+import { MemoryAcademicRecognitionRepository } from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/academic-recognition.repository';
 import { AcademicDistributionCoordinator } from '@/application/coordination/academic-distribution.coordinator';
 import { AcademicEvaluationCoordinator } from '@/application/coordination/academic-evaluation.coordinator';
 import { AcademicGradeCoordinator } from '@/application/coordination/academic-grade.coordinator';
@@ -497,7 +501,31 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     records,
   });
   new AcademicOccurrencesRoute(expressHttp, tokenService, academicOccurrences, database).routes();
-  const gradingQuery = new AcademicGradingQueryService(records, new MemoryAcademicResults(database));
+  const recognitionHistory = new MemoryAcademicRecognitionRepository(database);
+  const academicRecognition = new AcademicRecognitionService({
+    unitOfWork,
+    structure: academicJourneys,
+    history: recognitionHistory,
+    receipts: academicOperationReceipts,
+    operations,
+    clock: options.clock,
+  });
+  const academicEntryScore = new AcademicEntryScoreService({
+    unitOfWork,
+    structure: academicJourneys,
+    offerings: academicOfferings,
+    facts: records,
+    history: recognitionHistory,
+    receipts: academicOperationReceipts,
+    operations,
+    clock: options.clock,
+  });
+  new AcademicRecognitionRoute(
+    expressHttp, tokenService, academicRecognition, academicEntryScore, database
+  ).routes();
+  const gradingQuery = new AcademicGradingQueryService(
+    records, new MemoryAcademicResults(database), recognitionHistory
+  );
   const academicRecovery = new AcademicRecoveryService({
     unitOfWork,
     structure: academicJourneys,
@@ -518,7 +546,8 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     academicOfferings,
     boundPolicy,
     operations.page.bind(operations),
-    academicRecovery
+    academicRecovery,
+    academicRecognition
   );
   new AcademicResultsRoute(
     expressHttp, tokenService, distributions, academicGrades, academicResults
