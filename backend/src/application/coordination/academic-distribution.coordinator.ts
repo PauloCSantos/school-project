@@ -9,10 +9,9 @@ import type { TokenData } from '@/modules/@shared/type/sharedTypes';
 import {
   academicMaximum,
   distribution,
-} from '@/modules/evaluation-note-attendance-management/application/services/academic-distribution.service';
-import type {
-  AcademicDistribution,
-  AcademicPolicy,
+  type AcademicDistribution,
+  type AcademicDistributionRecordsFacade,
+  type AcademicPolicy,
 } from '@/modules/evaluation-note-attendance-management/application/public';
 import type { OfferingLessonFacade } from '@/modules/schedule-lesson-management/application/public';
 import {
@@ -27,22 +26,8 @@ import {
   type AcademicStructureFacade,
 } from '@/modules/subject-curriculum-management/application/public';
 
-type Evaluations = AcademicDistribution['evaluations'];
 type Version = { id: string; version: number };
 type DistributionEnvelope = { data: AcademicDistribution; meta: { version: number } };
-
-interface DistributionRecords {
-  distributionEvaluations(
-    context: TokenData,
-    lessonId: string,
-    linked: boolean
-  ): Promise<Evaluations>;
-  replaceDistributionMaxima(
-    context: TokenData,
-    lessonId: string,
-    evaluations: Evaluations
-  ): Promise<void>;
-}
 
 const operation = 'replaceAcademicDistribution';
 
@@ -122,7 +107,7 @@ export class AcademicDistributionCoordinator {
       context: TokenData,
       lessonId: string
     ) => Promise<number>,
-    private readonly records: DistributionRecords,
+    private readonly records: AcademicDistributionRecordsFacade,
     private readonly receipts: AcademicOperationReceipts,
     private readonly visibleGradingOfferings: (
       context: TokenData,

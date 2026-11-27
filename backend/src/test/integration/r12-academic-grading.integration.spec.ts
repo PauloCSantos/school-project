@@ -29,6 +29,29 @@ const gradeFields = (evaluationId: string, studentId: string, attemptId: string)
 });
 
 describe('R1.2 B01 academic grading across the HTTP composition', () => {
+  it('accepts evaluation commands when shared offerings use equivalent decimal ceilings', async () => {
+    const f = await academicRoutineFixture(createApplication, '100');
+    const subjectPath = api + '/subjects/' + f.lessonBody.subjectId;
+    const subject = (await f.get(subjectPath).expect(200)).body.data;
+    await f.patch(subjectPath, subject.version).send({ gradeCeiling: '100.00' }).expect(200);
+    const curriculumId = await f.curriculumFor('Ciclo de teto equivalente');
+    const second = (
+      await f.post(offerings).send({ ...f.offerBody, curriculumId, cohort: 'B' }).expect(201)
+    ).body.data;
+    await f.associate(second.id);
+    const distribution = (await f.get(f.distribution).expect(200)).body.data;
+    expect(distribution.offerings).toHaveLength(2);
+
+    const evaluation = (await f.evaluation('Teto equivalente', '20', '2026-06-01').expect(201))
+      .body.data;
+    const path = evaluations + '/' + evaluation.id;
+    const revised = (
+      await f.patch(path, evaluation.version).send({ assessedOn: '2026-06-08' }).expect(200)
+    ).body.data;
+    expect(revised.assessedOn).toBe('2026-06-08');
+    await f.remove(path, revised.version).expect(204);
+  });
+
   it('classifies and paginates the exact ended attempt, supports authorized historical grading and keeps shared grades unique', async () => {
     const f = await academicRoutineFixture(createApplication, '100');
     const atBoundary = (

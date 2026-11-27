@@ -1,3 +1,4 @@
+import type { FunctionCalledEnum as Action } from '@/modules/@shared/enums/enums';
 import type { AcademicGradingAttempt } from '@/modules/subject-curriculum-management/application/public';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { Weekday } from '@/modules/schedule-lesson-management/application/public';
@@ -146,6 +147,72 @@ export type AcademicDistribution = Readonly<{
     minimumAttendancePercent?: string;
   }>[];
 }>;
+
+export type LinkedEvaluationWrite = Readonly<{
+  maxScoreLexeme?: string;
+  ceiling: string;
+  periods: readonly Readonly<{ startsOn: string; endsOn: string }>[];
+  attempts: readonly AcademicGradingAttempt[];
+  coveredEvaluationIds: readonly string[];
+  now: string;
+  requireOpen(): void;
+}>;
+
+type EvaluationCommandEnvelope = {
+  data: { id: string; version: number; lessonId?: string };
+  meta: { version: number };
+};
+
+export interface AcademicEvaluationRecordsFacade {
+  get(kind: 'evaluation', context: TokenData, id: string): Promise<EvaluationCommandEnvelope>;
+  create(
+    kind: 'evaluation', context: TokenData, body: unknown, key: unknown,
+    linked?: LinkedEvaluationWrite
+  ): Promise<EvaluationCommandEnvelope>;
+  patch(
+    kind: 'evaluation', context: TokenData, id: string, body: unknown, match: unknown,
+    linked?: LinkedEvaluationWrite
+  ): Promise<EvaluationCommandEnvelope>;
+  deactivate(
+    kind: 'evaluation', context: TokenData, id: string, match: unknown,
+    linked?: LinkedEvaluationWrite
+  ): Promise<void>;
+  authorizeEvaluationWrite(
+    context: TokenData, action: Action.CREATE | Action.UPDATE | Action.DELETE,
+    references: { id?: string; lesson?: string; teacher?: string }
+  ): Promise<void>;
+}
+
+export interface AcademicDistributionRecordsFacade {
+  distributionEvaluations(
+    context: TokenData, lessonId: string, linked: boolean
+  ): Promise<AcademicDistribution['evaluations']>;
+  replaceDistributionMaxima(
+    context: TokenData, lessonId: string, evaluations: AcademicDistribution['evaluations']
+  ): Promise<void>;
+}
+
+type ExpectedGrade =
+  | Readonly<{ kind: 'absent' }>
+  | Readonly<{ kind: 'existing'; gradeId: string; version: number }>;
+
+export type GradeBatchItem = Readonly<{
+  studentId: string;
+  attemptId: string;
+  score: string;
+  expected: ExpectedGrade;
+}>;
+
+export interface AcademicGradeBatchFacade {
+  write(
+    context: TokenData,
+    evaluationId: string,
+    items: readonly Readonly<{ item: GradeBatchItem; attempt: AcademicGradingAttempt }>[]
+  ): Promise<AcademicIndividualGrade[]>;
+}
+
+export { academicMaximum, distribution } from '../services/academic-distribution.service';
+export { parseGradeBatchItems } from '../services/academic-grade-batch.service';
 
 export type AcademicRegularResult = Readonly<{
   attemptId: string;

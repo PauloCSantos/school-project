@@ -4,34 +4,35 @@ import {
   isAcademicCommandKey,
   type AcademicOperationReceipts,
 } from '@/modules/@shared/application/operation-receipts';
-import type {
-  AcademicRecordsService,
-  LinkedEvaluationWrite,
-} from '@/modules/evaluation-note-attendance-management/application/services/academic-records.service';
-import { academicMaximum } from '@/modules/evaluation-note-attendance-management/application/services/academic-distribution.service';
+import {
+  academicMaximum,
+  type AcademicEvaluationRecordsFacade,
+  type LinkedEvaluationWrite,
+} from '@/modules/evaluation-note-attendance-management/application/public';
+import type { OfferingLessonFacade } from '@/modules/schedule-lesson-management/application/public';
 import {
   academicBadRequest,
+  academicConflict,
   academicId,
+  academicInvalid,
+  type AcademicOfferingScheduleFacade,
 } from '@/modules/subject-curriculum-management/application/public';
 
-type EvaluationScope = (
-  context: TokenData,
-  lessonId: string,
-  maxScoreLexeme?: string
-) => Promise<LinkedEvaluationWrite | undefined>;
-
-type EvaluationEnvelope = Awaited<ReturnType<AcademicRecordsService['get']>>;
+type EvaluationEnvelope = Awaited<ReturnType<AcademicEvaluationRecordsFacade['get']>>;
+type Coverage = Pick<LinkedEvaluationWrite, 'attempts' | 'coveredEvaluationIds'>;
 const api = '/api/v1/evaluations';
 
 export class AcademicEvaluationCoordinator {
   constructor(
-    private readonly records: Pick<
-      AcademicRecordsService,
-      'create' | 'get' | 'patch' | 'deactivate' | 'authorizeEvaluationWrite'
-    >,
+    private readonly records: AcademicEvaluationRecordsFacade,
     private readonly receipts: AcademicOperationReceipts,
-    private readonly scope: EvaluationScope,
-    private readonly advanceOfferings: (context: TokenData, lessonId: string) => void
+    private readonly lessons: Pick<OfferingLessonFacade, 'getOfferingLesson'>,
+    private readonly offerings: Pick<
+      AcademicOfferingScheduleFacade,
+      'offeringIds' | 'offering' | 'advanceOfferings'
+    >,
+    private readonly gradingCoverage: (context: TokenData, lessonId: string) => Coverage,
+    private readonly clock: () => Date = () => new Date()
   ) {
     for (const operation of [
       'createEvaluation',
@@ -157,6 +158,46 @@ export class AcademicEvaluationCoordinator {
         },
       })
     ).receiptId;
+  }
+
+  private async scope(
+    context: TokenData,
+    lessonId: string,
+    maxScoreLexeme?: string
+  ): Promise<LinkedEvaluationWrite | undefined> {
+    if (!academicId(lessonId)) return undefined;
+    const ids = this.offerings.offeringIds(context, lessonId.toLowerCase());
+    if (!ids.length) return undefined;
+    const lesson = await this.lessons.getOfferingLesson(context, lessonId.toLowerCase());
+    const offerings = ids.map(id => this.offerings.offering(context, id));
+    const scales = offerings.map(offering =>
+      offering.subjects.find(subject => subject.subjectId === lesson.subjectId)?.gradeCeiling
+    );
+    const [ceiling] = scales;
+    if (ceiling === undefined)
+      return academicInvalid(
+        'ACADEMIC_SCALE_MAPPING_REQUIRED', 'As realizações precisam de escalas compatíveis.'
+      );
+    const maximum = academicMaximum(ceiling);
+    if (scales.some(scale => scale === undefined || academicMaximum(scale).compare(maximum) !== 0))
+      return academicInvalid(
+        'ACADEMIC_SCALE_MAPPING_REQUIRED', 'As realizações precisam de escalas compatíveis.'
+      );
+    return {
+      maxScoreLexeme,
+      ceiling,
+      periods: offerings,
+      ...this.gradingCoverage(context, lesson.id),
+      now: this.clock().toISOString(),
+      requireOpen: () => {
+        if (offerings.some(offer => offer.state !== 'open'))
+          academicConflict('OFFERING_CONCLUDED', 'A realização concluída permanece preservada.');
+      },
+    };
+  }
+
+  private advanceOfferings(context: TokenData, lessonId: string) {
+    this.offerings.advanceOfferings(context, this.offerings.offeringIds(context, lessonId));
   }
 
   private payload(raw: Record<string, unknown>, maxScoreLexeme?: string) {

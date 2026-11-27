@@ -5,7 +5,7 @@ import { AcademicResultsQueryService } from '@/modules/academic-view/application
 import { AcademicGradeBatchService } from '@/modules/evaluation-note-attendance-management/application/services/academic-grade-batch.service';
 import { AcademicResultsRoute } from '@/modules/evaluation-note-attendance-management/interface/route/academic-results.route';
 import { MemoryAcademicResults } from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/academic-results.repository';
-import { academicConflict, academicId, academicInvalid } from '@/modules/subject-curriculum-management/application/public';
+import { academicInvalid } from '@/modules/subject-curriculum-management/application/public';
 import { AcademicOfferingScheduleFacade } from '@/modules/subject-curriculum-management/application/public';
 import { AcademicScheduleCoordinator } from '@/application/coordination/academic-schedule.coordinator';
 import { AcademicScheduleRoute } from '@/modules/schedule-lesson-management/interface/route/academic-schedule.route';
@@ -509,33 +509,10 @@ export function createApplication(options: { clock?: () => Date } = {}) {
   const academicEvaluations = new AcademicEvaluationCoordinator(
     records,
     academicOperationReceipts,
-    async (context, lessonId, maxScoreLexeme) => {
-      if (!academicId(lessonId)) return undefined;
-      const ids = academicOfferings.offeringIds(context, lessonId.toLowerCase());
-      if (!ids.length) return undefined;
-      const lesson = await lessonStructure.getOfferingLesson(context, lessonId.toLowerCase());
-      const offerings = ids.map(id => academicOfferings.offering(context, id));
-      const ceiling = offerings[0].subjects.find(subject => subject.subjectId === lesson.subjectId)
-        ?.gradeCeiling;
-      if (!ceiling || offerings.some(offer => !offer.subjects.some(subject =>
-        subject.subjectId === lesson.subjectId && subject.gradeCeiling === ceiling
-      ))) return academicInvalid(
-        'ACADEMIC_SCALE_MAPPING_REQUIRED', 'As realizações precisam de escalas compatíveis.'
-      );
-      return {
-        maxScoreLexeme,
-        ceiling,
-        periods: offerings,
-        ...academicJourneys.gradingCoverageForLesson(context, lesson.id),
-        now: (options.clock?.() ?? new Date()).toISOString(),
-        requireOpen: () => {
-          if (offerings.some(offer => offer.state !== 'open'))
-            academicConflict('OFFERING_CONCLUDED', 'A realização concluída permanece preservada.');
-        },
-      };
-    },
-    (context, lessonId) =>
-      academicOfferings.advanceOfferings(context, academicOfferings.offeringIds(context, lessonId))
+    lessonStructure,
+    academicOfferings,
+    (context, lessonId) => academicJourneys.gradingCoverageForLesson(context, lessonId),
+    options.clock
   );
   new AcademicRecordsRoute(
     expressHttp, tokenService, records, database, academicGrades, academicEvaluations, academicOccurrences

@@ -1,8 +1,5 @@
 import type { AcademicGradingAttempt } from '@/modules/subject-curriculum-management/application/public';
-import type {
-  AcademicGradeBatchRecords,
-  GradeBatchItem,
-} from './academic-grade-batch.service';
+import type { AcademicGradeBatchRecords } from './academic-grade-batch.service';
 import {
   academicDecimal,
   academicMaximum,
@@ -18,7 +15,11 @@ import {
 } from '../../domain/entity/evaluation-application';
 import type {
   AcademicDistribution,
+  AcademicDistributionRecordsFacade,
+  AcademicEvaluationRecordsFacade,
   AcademicIndividualGradeFacade,
+  GradeBatchItem,
+  LinkedEvaluationWrite,
 } from '../public';
 import type {
   AcademicGradingFactsGateway,
@@ -80,15 +81,6 @@ type Data = {
   realizedOccurrenceId?: string;
 };
 type Envelope = { data: Data; meta: { version: number } };
-export type LinkedEvaluationWrite = Readonly<{
-  maxScoreLexeme?: string;
-  ceiling: string;
-  periods: readonly Readonly<{ startsOn: string; endsOn: string }>[];
-  attempts: readonly AcademicGradingAttempt[];
-  coveredEvaluationIds: readonly string[];
-  now: string;
-  requireOpen(): void;
-}>;
 
 export class RecordsError extends AppError {}
 const fail = (kind: ErrorKindEnum, code: string, message: string): never => {
@@ -134,6 +126,8 @@ const stable = (v: unknown): unknown =>
 export class AcademicRecordsService
   implements
     AcademicGradingFactsGateway,
+    AcademicDistributionRecordsFacade,
+    AcademicEvaluationRecordsFacade,
     AcademicIndividualGradeFacade,
     AcademicGradeBatchRecords
 {

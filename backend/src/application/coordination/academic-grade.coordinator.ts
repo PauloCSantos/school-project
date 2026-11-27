@@ -1,8 +1,4 @@
 import type { AcademicGradingAttempt } from '@/modules/subject-curriculum-management/application/public';
-import {
-  AcademicGradeBatchService,
-  parseGradeBatchItems,
-} from '@/modules/evaluation-note-attendance-management/application/services/academic-grade-batch.service';
 import type { OfferingLessonFacade } from '@/modules/schedule-lesson-management/application/public';
 import { AcademicDecimal } from '@/modules/@shared/domain/value-object/academic-decimal.value-object';
 import {
@@ -13,9 +9,11 @@ import type { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
 import type { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { ErrorKindEnum, RoleUsersEnum } from '@/modules/@shared/enums/enums';
 import { AppError } from '@/modules/@shared/errors/errors';
-import type {
-  AcademicIndividualGrade,
-  AcademicIndividualGradeFacade,
+import {
+  parseGradeBatchItems,
+  type AcademicGradeBatchFacade,
+  type AcademicIndividualGrade,
+  type AcademicIndividualGradeFacade,
 } from '@/modules/evaluation-note-attendance-management/application/public';
 import {
   academicBadRequest,
@@ -46,7 +44,7 @@ type BatchEnvelope = {
   meta: { version: number };
 };
 type BatchDependencies = {
-  grades: AcademicGradeBatchService;
+  grades: AcademicGradeBatchFacade;
   lessons: Pick<OfferingLessonFacade, 'getOfferingLesson'>;
   evaluation(
     context: TokenData,

@@ -5,18 +5,7 @@ import { ErrorKindEnum } from '@/modules/@shared/enums/enums';
 import { AppError } from '@/modules/@shared/errors/errors';
 import type { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { validId } from '@/modules/@shared/utils/validations';
-import type { AcademicIndividualGrade } from '../public';
-
-type ExpectedGrade =
-  | Readonly<{ kind: 'absent' }>
-  | Readonly<{ kind: 'existing'; gradeId: string; version: number }>;
-
-export type GradeBatchItem = Readonly<{
-  studentId: string;
-  attemptId: string;
-  score: string;
-  expected: ExpectedGrade;
-}>;
+import type { AcademicGradeBatchFacade, AcademicIndividualGrade, GradeBatchItem } from '../public';
 
 type GradeBatchField = 'studentId' | 'attemptId' | 'score' | 'expected';
 
@@ -41,7 +30,7 @@ function record(
 const identifier = (value: unknown): value is string =>
   typeof value === 'string' && validId(value);
 
-function expectedGrade(raw: unknown, index: number): ExpectedGrade {
+function expectedGrade(raw: unknown, index: number): GradeBatchItem['expected'] {
   const expected = record(raw, ['kind', 'gradeId', 'version']);
   if (expected?.kind === 'absent' && Object.keys(expected).length === 1)
     return { kind: 'absent' };
@@ -104,7 +93,7 @@ export interface AcademicGradeBatchRecords {
   ): Promise<AcademicIndividualGrade>;
 }
 
-export class AcademicGradeBatchService {
+export class AcademicGradeBatchService implements AcademicGradeBatchFacade {
   constructor(
     private readonly unitOfWork: UnitOfWork,
     private readonly records: AcademicGradeBatchRecords
