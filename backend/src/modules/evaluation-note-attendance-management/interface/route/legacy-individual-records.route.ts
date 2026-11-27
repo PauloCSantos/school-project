@@ -9,9 +9,10 @@ import type {
 } from '@/modules/@shared/infraestructure/http/http.interface';
 import { mapErrorToHttp } from '@/modules/@shared/infraestructure/http/error.mapper';
 import { AppError } from '@/modules/@shared/errors/errors';
-import { ErrorKindEnum } from '@/modules/@shared/enums/enums';
+import { FunctionCalledEnum as Action, ErrorKindEnum } from '@/modules/@shared/enums/enums';
 import type TokenService from '@/modules/authentication-authorization-management/infrastructure/services/token.service';
 import type { AcademicRecordsService } from '../../application/services/academic-records.service';
+import type { AcademicOccurrencesService } from '../../application/services/academic-occurrences.service';
 type Kind = 'note' | 'attendance';
 type Row = Awaited<ReturnType<AcademicRecordsService['get']>>['data'];
 type Request = HttpRequest<
@@ -40,7 +41,8 @@ export class LegacyIndividualRecordsRoute {
     private readonly server: HttpServer,
     private readonly tokens: TokenService,
     private readonly records: AcademicRecordsService,
-    private readonly unitOfWork: UnitOfWork
+    private readonly unitOfWork: UnitOfWork,
+    private readonly occurrences: Pick<AcademicOccurrencesService, 'updateMark'>
   ) {}
   private body(raw: unknown, allowed: string[]): Record<string, unknown> {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return invalid();
@@ -94,6 +96,12 @@ export class LegacyIndividualRecordsRoute {
       } catch (error) {
         return mapErrorToHttp(error);
       }
+    };
+  }
+  private commandHeaders(result: { receiptId: string; meta: { version: number } }) {
+    return {
+      'ETag': '"' + result.meta.version + '"',
+      'Operation-Receipt': '/api/v1/operation-receipts/' + result.receiptId,
     };
   }
   routes(): void {
@@ -208,6 +216,17 @@ export class LegacyIndividualRecordsRoute {
                 : {}),
             };
           }
+          if (kind === 'attendance' && current.data.realizedOccurrenceId) {
+            const result = await this.occurrences.updateMark(
+              t, b.id, undefined, r.headers['if-match'], r.headers['idempotency-key'],
+              { method: 'PATCH', action: Action.UPDATE, path: '/attendance', body: raw }
+            );
+            return {
+              statusCode: 200,
+              body: this.project(kind, result.data),
+              headers: this.commandHeaders(result),
+            };
+          }
           const result = await this.records.patch(
             kind,
             t,
@@ -224,6 +243,17 @@ export class LegacyIndividualRecordsRoute {
         this.safe(async (r, t) => {
           const current = await this.records.get(kind, t, r.params.id);
           const version = '"' + current.meta.version + '"';
+          if (kind === 'attendance' && current.data.realizedOccurrenceId) {
+            const result = await this.occurrences.updateMark(
+              t, r.params.id, current.data.studentId, r.headers['if-match'], r.headers['idempotency-key'],
+              { method: 'DELETE', action: Action.REMOVE, path: '/attendance/' + r.params.id, body: { present: false } }
+            );
+            return {
+              statusCode: 200,
+              body: { message: 'Operation completed successfully' },
+              headers: this.commandHeaders(result),
+            };
+          }
           if (kind === 'attendance')
             await this.records.entry(
               t,
@@ -258,6 +288,18 @@ export class LegacyIndividualRecordsRoute {
           )
             return invalid();
           const current = await this.records.get('attendance', t, b.id);
+          if (current.data.realizedOccurrenceId) {
+            const result = await this.occurrences.updateMark(
+              t, b.id, students[0], r.headers['if-match'], r.headers['idempotency-key'],
+              { method: 'POST', action: remove ? Action.REMOVE : Action.ADD,
+                path: '/attendance/' + action + '/students', body: { present: !remove } }
+            );
+            return {
+              statusCode: 200,
+              body: { message: 'Operation completed successfully' },
+              headers: this.commandHeaders(result),
+            };
+          }
           await this.records.entry(
             t,
             b.id,

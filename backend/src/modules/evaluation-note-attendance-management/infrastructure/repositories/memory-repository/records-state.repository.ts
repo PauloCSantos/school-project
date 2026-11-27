@@ -1,10 +1,10 @@
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import type {
   RecordAudit,
+  RecordAuditKind,
   RecordReplay,
   RecordsStateGateway,
 } from '../../../application/gateway/records-state.gateway';
-import type { RecordKind } from '../../../application/services/academic-records.service';
 export class MemoryRecordsState implements RecordsStateGateway {
   constructor(private readonly database: MemoryDatabase) {}
   replay(scope: string): RecordReplay | undefined {
@@ -23,7 +23,7 @@ export class MemoryRecordsState implements RecordsStateGateway {
       .collection<RecordAudit[]>('records.audit', () => [])
       .push(structuredClone(delta));
   }
-  history(organizationId: string, kind: RecordKind, id: string): RecordAudit[] {
+  history(organizationId: string, kind: RecordAuditKind, id: string): RecordAudit[] {
     return structuredClone(
       this.database
         .collection<RecordAudit[]>('records.audit', () => [])

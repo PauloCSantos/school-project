@@ -74,6 +74,7 @@ export class AcademicRoutineService
       weekday: row.weekday! as Weekday,
       startTime: row.startTime!,
       present: row.present!,
+      ...(row.realizedOccurrenceId ? { realizedOccurrenceId: row.realizedOccurrenceId } : {}),
     }));
   }
   transferTeacher(

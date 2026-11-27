@@ -31,6 +31,7 @@ export type AttendanceRecord = AttendanceInput & {
   id: string;
   version: number;
   state: string;
+  realizedOccurrenceId?: string;
   student: { id: string; displayName: string | null };
 };
 /** Target individual attendance contract; a collective legacy facade is not an implementation. */
@@ -154,3 +155,37 @@ export type AcademicRegularResult = Readonly<{
   pendingEvaluationIds: readonly string[];
   policy: AcademicPolicy;
 }>;
+
+export type {
+  AcademicOccurrenceParticipant,
+  AcademicOccurrenceState,
+  RealizedAcademicOccurrence,
+} from '../../domain/entity/realized-academic-occurrence.entity';
+
+export type AcademicOccurrenceRosterEntry = Readonly<{
+  studentId: string;
+  attemptId: string;
+}> &
+  (
+    | Readonly<{ status: 'pending' }>
+    | Readonly<{
+        status: 'recorded';
+        attendanceId: string;
+        attendanceVersion: number;
+        present: boolean;
+      }>
+  );
+
+export type AcademicAttendanceResult = Readonly<{
+  attendanceStatus: 'calculated' | 'pending' | 'not_assessable';
+  attendancePercent: string | null;
+  presentCount: number;
+  realizedCount: number;
+}>;
+
+export interface AcademicAttendanceQueryFacade {
+  attendanceResult(
+    context: TokenData,
+    attempt: AcademicGradingAttempt
+  ): Promise<AcademicAttendanceResult>;
+}

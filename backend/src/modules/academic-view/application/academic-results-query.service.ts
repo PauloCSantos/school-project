@@ -2,6 +2,7 @@ import type { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
 import type { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { AcademicDecimal } from '@/modules/@shared/domain/value-object/academic-decimal.value-object';
 import type {
+  AcademicAttendanceQueryFacade,
   AcademicGradingQueryFacade,
   AcademicPolicy,
 } from '@/modules/evaluation-note-attendance-management/application/public';
@@ -19,6 +20,7 @@ export class AcademicResultsQueryService {
     private readonly unitOfWork: UnitOfWork,
     private readonly structure: AcademicGradingStructureFacade,
     private readonly grading: AcademicGradingQueryFacade,
+    private readonly attendance: AcademicAttendanceQueryFacade,
     private readonly offerings: Pick<
       AcademicOfferingScheduleFacade,
       'offering' | 'offeringIds'
@@ -80,20 +82,26 @@ export class AcademicResultsQueryService {
             );
             if (!subject) return academicNotFound();
             const policy = await this.boundPolicy(context, offering.policyId);
-            const calculated = await this.grading.regularResult(
-              context,
-              attempt,
-              subject.gradeCeiling,
-              policy
-            );
+            const [calculated, frequency] = await Promise.all([
+              this.grading.regularResult(context, attempt, subject.gradeCeiling, policy),
+              this.attendance.attendanceResult(context, attempt),
+            ]);
             let status: 'pending' | 'approved' | 'failed' = 'pending';
-            if (calculated.gradePercent !== null && !policy.requireAttendance) {
-              const meetsMinimum =
+            if (
+              calculated.gradePercent !== null &&
+              (!policy.requireAttendance || frequency.attendancePercent !== null)
+            ) {
+              const meetsGrade =
                 !policy.requireGrade ||
                 AcademicDecimal.parse(calculated.gradePercent).compare(
                   AcademicDecimal.parse(policy.minimumGradePercent!)
                 ) >= 0;
-              status = meetsMinimum ? 'approved' : 'failed';
+              const meetsAttendance =
+                !policy.requireAttendance ||
+                AcademicDecimal.parse(frequency.attendancePercent!).compare(
+                  AcademicDecimal.parse(policy.minimumAttendancePercent!)
+                ) >= 0;
+              status = meetsGrade && meetsAttendance ? 'approved' : 'failed';
             }
             return {
               journeyId: journeyId.toLowerCase(),
@@ -106,7 +114,7 @@ export class AcademicResultsQueryService {
               regularFinal: calculated.regularFinal,
               currentFinal: calculated.regularFinal,
               gradePercent: calculated.gradePercent,
-              attendancePercent: null,
+              ...frequency,
               status,
             };
           })

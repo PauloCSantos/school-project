@@ -51,6 +51,9 @@ import { AcademicPolicyService } from '@/modules/evaluation-note-attendance-mana
 import { AcademicPolicyRoute } from '@/modules/evaluation-note-attendance-management/interface/route/academic-policy.route';
 import { MemoryAcademicPolicyRepository } from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/academic-policy.repository';
 import { AcademicRecordsService } from '@/modules/evaluation-note-attendance-management/application/services/academic-records.service';
+import { AcademicOccurrencesService } from '@/modules/evaluation-note-attendance-management/application/services/academic-occurrences.service';
+import { AcademicOccurrencesRoute } from '@/modules/evaluation-note-attendance-management/interface/route/academic-occurrences.route';
+import { MemoryAcademicOccurrenceRepository } from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/academic-occurrence.repository';
 import { AcademicRecordsRoute } from '@/modules/evaluation-note-attendance-management/interface/route/academic-records.route';
 import MemoryLessonRepository from '@/modules/schedule-lesson-management/infrastructure/repositories/memory-repository/lesson.repository';
 import MemoryEvaluationRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/evaluation.repository';
@@ -375,6 +378,7 @@ export function createApplication(options: { clock?: () => Date } = {}) {
   const attendanceRepository = new MemoryAttendanceRepository(undefined, database);
   policiesService.registerResource('note', noteRepository);
   policiesService.registerResource('attendance', attendanceRepository);
+  const recordsState = new MemoryRecordsState(database);
   const records = new AcademicRecordsService(
     unitOfWork,
     evaluationRepository,
@@ -383,7 +387,7 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     lessonStructure,
     policiesService,
     peopleReferences,
-    new MemoryRecordsState(database),
+    recordsState,
     (context, lessonId) => academicOfferings.offeringIds(context, lessonId).length > 0
   );
   initializeEvaluation(
@@ -477,10 +481,24 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     academicOperationReceipts,
     (context, lessonId) => academicJourneys.visibleGradingOfferings(context, lessonId)
   );
+  const academicOccurrences = new AcademicOccurrencesService({
+    unitOfWork,
+    occurrences: new MemoryAcademicOccurrenceRepository(database),
+    lessons: lessonStructure,
+    offerings: academicOfferings,
+    attempts: (context, lessonId) => academicJourneys.gradingCoverageForLesson(context, lessonId).attempts,
+    student: async context => (await peopleReferences.ownParticipant(context)).profileId,
+    page: operations.page.bind(operations),
+    receipts: academicOperationReceipts,
+    journal: recordsState,
+    records,
+  });
+  new AcademicOccurrencesRoute(expressHttp, tokenService, academicOccurrences, database).routes();
   const academicResults = new AcademicResultsQueryService(
     unitOfWork,
     academicJourneys,
     new AcademicGradingQueryService(records, new MemoryAcademicResults(database)),
+    academicOccurrences,
     academicOfferings,
     boundPolicy,
     operations.page.bind(operations)
@@ -520,13 +538,14 @@ export function createApplication(options: { clock?: () => Date } = {}) {
       academicOfferings.advanceOfferings(context, academicOfferings.offeringIds(context, lessonId))
   );
   new AcademicRecordsRoute(
-    expressHttp, tokenService, records, database, academicGrades, academicEvaluations
+    expressHttp, tokenService, records, database, academicGrades, academicEvaluations, academicOccurrences
   ).routes();
   new LegacyIndividualRecordsRoute(
     expressHttp,
     tokenService,
     records,
-    unitOfWork
+    unitOfWork,
+    academicOccurrences
   ).routes();
   initializeAcademicView(
     expressHttp,

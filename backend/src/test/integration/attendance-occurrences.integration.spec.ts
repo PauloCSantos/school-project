@@ -4,6 +4,8 @@ import { MemoryUnitOfWork } from '@/modules/@shared/infraestructure/memory/memor
 import Attendance from '@/modules/evaluation-note-attendance-management/domain/entity/attendance.entity';
 import MemoryAttendanceRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/attendance.repository';
 import { MemoryRecordsState } from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/records-state.repository';
+import { declareAcademicOccurrence } from '@/modules/evaluation-note-attendance-management/domain/entity/realized-academic-occurrence.entity';
+import { MemoryAcademicOccurrenceRepository } from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/academic-occurrence.repository';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 
 describe('Individual attendance persistence boundary', () => {
@@ -78,5 +80,45 @@ describe('Individual attendance persistence boundary', () => {
     );
     expect(journal.history(randomUUID(), 'attendance', record.id.value)).toEqual([]);
     expect((await repo.find(tenant, record.id.value))?.student).toBe(record.student);
+  });
+  it('EDGE CASES: a failed occurrence publication does not expose a partial snapshot', async () => {
+    const database = new MemoryDatabase();
+    const unit = new MemoryUnitOfWork(database);
+    const occurrences = new MemoryAcademicOccurrenceRepository(database);
+    const marks = new MemoryAttendanceRepository(undefined, database);
+    const input = props();
+    const participant = { attemptId: randomUUID(), studentId: input.student };
+    const occurrence = declareAcademicOccurrence({
+      id: randomUUID(),
+      lessonId: input.lesson,
+      occurredOn: '2026-10-19',
+      meetingId: randomUUID(),
+      weekday: 'monday',
+      startMinute: 480,
+      endMinute: 540,
+      state: 'realized',
+      eligibleParticipants: [participant],
+    });
+    const mark = new Attendance({ ...input, realizedOccurrenceId: occurrence.id });
+    await expect(
+      unit.write(async () => {
+        occurrences.save(tenant, occurrence);
+        await marks.create(tenant, mark);
+        throw new Error('failed publication');
+      })
+    ).rejects.toThrow('failed publication');
+    expect(occurrences.find(tenant, occurrence.id)).toBeUndefined();
+    expect(await marks.find(tenant, mark.id.value)).toBeNull();
+    await unit.write(async () => {
+      occurrences.save(tenant, occurrence);
+      await marks.create(tenant, mark);
+    });
+    expect(occurrences.find(tenant, occurrence.id)?.eligibleParticipants).toEqual([
+      participant,
+    ]);
+    expect(occurrences.find(randomUUID(), occurrence.id)).toBeUndefined();
+    expect((await marks.find(tenant, mark.id.value))?.realizedOccurrenceId).toBe(
+      occurrence.id
+    );
   });
 });

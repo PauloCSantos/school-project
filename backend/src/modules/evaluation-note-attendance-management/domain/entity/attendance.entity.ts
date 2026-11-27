@@ -18,6 +18,7 @@ export type AttendanceProps = {
   studentsPresent?: string[];
   student?: string;
   present?: boolean;
+  realizedOccurrenceId?: string;
   state?: States;
 };
 
@@ -34,6 +35,7 @@ export default class Attendance {
   private _day: DayOfWeek;
   private readonly _student: string;
   private _present: boolean;
+  readonly realizedOccurrenceId?: string;
   private _lifecycle: Lifecycle;
 
   /**
@@ -52,6 +54,7 @@ export default class Attendance {
     this._day = input.day;
     this._student = input.student ?? input.studentsPresent![0];
     this._present = input.present ?? true;
+    this.realizedOccurrenceId = input.realizedOccurrenceId;
     this._lifecycle = Lifecycle.from(input.state ?? StatesEnum.ACTIVE);
   }
 
@@ -71,6 +74,10 @@ export default class Attendance {
 
     if (input.id && !(input.id instanceof Id)) {
       throw new ValidationError('Invalid id');
+    }
+
+    if (input.realizedOccurrenceId !== undefined && !validId(input.realizedOccurrenceId)) {
+      throw new ValidationError('Academic occurrence id is not valid');
     }
 
     if (!validId(input.lesson)) {
@@ -193,6 +200,17 @@ export default class Attendance {
   get student(): string {
     return this._student;
   }
+  sameOccurrenceAs(other: Attendance): boolean {
+    if (this.student !== other.student) return false;
+    if (this.realizedOccurrenceId || other.realizedOccurrenceId)
+      return this.realizedOccurrenceId === other.realizedOccurrenceId;
+    return (
+      this.lesson === other.lesson &&
+      this.date.toISOString().slice(0, 10) === other.date.toISOString().slice(0, 10) &&
+      this.hour === other.hour
+    );
+  }
+
   get present(): boolean {
     return this._present;
   }

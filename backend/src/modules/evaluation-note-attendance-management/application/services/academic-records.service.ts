@@ -77,6 +77,7 @@ type Data = {
   weekday?: string;
   startTime?: string;
   present?: boolean;
+  realizedOccurrenceId?: string;
 };
 type Envelope = { data: Data; meta: { version: number } };
 export type LinkedEvaluationWrite = Readonly<{
@@ -189,6 +190,15 @@ export class AcademicRecordsService
         ? entity.lesson
         : undefined)) as string | undefined;
     if (lessonId) {
+      if (
+        t.role === RoleUsersEnum.STUDENT &&
+        entity instanceof Attendance &&
+        entity.realizedOccurrenceId &&
+        action === Action.FIND
+      ) {
+        if (entity.student !== (await this.people.ownParticipant(t)).profileId) missing();
+        return;
+      }
       const lesson = await this.lessons.getLesson(t, lessonId);
       if (
         (action === Action.CREATE || input.lesson !== undefined) &&
@@ -308,6 +318,7 @@ export class AcademicRecordsService
         startTime: e.hour,
         studentId: e.student,
         present: e.present,
+        ...(e.realizedOccurrenceId ? { realizedOccurrenceId: e.realizedOccurrenceId } : {}),
       };
     }
     return {
@@ -477,6 +488,7 @@ export class AcademicRecordsService
     return (await this.attendances.findAll(t.masterId, Number.MAX_SAFE_INTEGER, 0)).find(
       e =>
         e.id.value !== own &&
+        !e.realizedOccurrenceId &&
         e.lesson === lessonId &&
         e.date.toISOString().slice(0, 10) === b.occurredOn &&
         e.hour === b.startTime &&
@@ -513,6 +525,96 @@ export class AcademicRecordsService
       ...(reason ? { reason } : {}),
     });
   }
+  private missingAcademicOccurrence(): never {
+    return fail(
+      ErrorKindEnum.VALIDATION,
+      'ACADEMIC_OCCURRENCE_REQUIRED',
+      'Use a ocorrência acadêmica realizada para registrar a marcação.'
+    );
+  }
+
+  async authorizeAttendanceWrite(
+    context: TokenData,
+    action: Action,
+    target: { lessonId: string } | { attendanceId: string }
+  ): Promise<void> {
+    if ('attendanceId' in target)
+      return this.authorize('attendance', context, action, { id: target.attendanceId });
+    await this.policies.verifyPolicies(Module.ATTENDANCE, action, context);
+    await this.lessons.getLesson(context, target.lessonId);
+  }
+
+  async linkedAttendanceMarks(
+    context: TokenData,
+    occurrenceIds: ReadonlySet<string>
+  ) {
+    const rows = await this.attendances.findAll(context.masterId, Number.MAX_SAFE_INTEGER, 0);
+    return rows.flatMap(row =>
+      row.realizedOccurrenceId && occurrenceIds.has(row.realizedOccurrenceId) &&
+      row.isActive && !row.isPending
+        ? [{
+            id: row.id.value,
+            version: this.attendances.version(context.masterId, row.id.value),
+            occurrenceId: row.realizedOccurrenceId,
+            studentId: row.student,
+            present: row.present,
+          }]
+        : []
+    );
+  }
+
+  async createLinkedAttendance(
+    context: TokenData,
+    occurrenceId: string,
+    raw: unknown
+  ) {
+    const body = this.input('attendance', raw);
+    const attendance = new Attendance({
+      lesson: body.lessonId as string,
+      date: new Date(body.occurredOn as string),
+      day: shortDays[weekdays.indexOf(body.weekday as string)],
+      hour: body.startTime as Hour,
+      student: body.studentId as string,
+      present: body.present as boolean,
+      realizedOccurrenceId: occurrenceId,
+    });
+    const existing = (
+      await this.attendances.findAll(context.masterId, Number.MAX_SAFE_INTEGER, 0)
+    ).find(row => row.sameOccurrenceAs(attendance));
+    if (existing) {
+      if (existing.present !== attendance.present) return collision();
+      return { ...(await this.envelope('attendance', context, existing)), changed: false };
+    }
+    await this.save(context, attendance, true);
+    return { ...(await this.envelope('attendance', context, attendance)), changed: true };
+  }
+
+  async updateLinkedAttendance(
+    context: TokenData,
+    id: string,
+    match: unknown,
+    raw: unknown
+  ) {
+    const attendance = (await this.attendances.find(context.masterId, id)) ?? missing();
+    if (!attendance.realizedOccurrenceId) return missing();
+    const body = this.input('attendance', raw, true);
+    this.match('attendance', context, id, match);
+    if (Object.keys(body).some(key => key !== 'present'))
+      return fail(
+        ErrorKindEnum.VALIDATION,
+        'HISTORICAL_OCCURRENCE_IMMUTABLE',
+        'O encontro histórico da ocorrência é imutável.'
+      );
+    if (attendance.present === body.present) {
+      return { ...(await this.envelope('attendance', context, attendance)), changed: false };
+    }
+    const before = (await this.envelope('attendance', context, attendance, false)).data;
+    attendance.present = body.present as boolean;
+    await this.save(context, attendance, false);
+    await this.audit('attendance', context, attendance, before);
+    return { ...(await this.envelope('attendance', context, attendance)), changed: true };
+  }
+
   async countAttendanceOccurrences(
     t: TokenData,
     input: AttendanceOccurrenceQuery
@@ -1046,8 +1148,11 @@ export class AcademicRecordsService
           note: b.score as number,
         });
       } else {
-        await this.temporal(t, b.lessonId as string, b);
-        const existing = await this.attendanceCollision(t, b.lessonId as string, b);
+        const lessonId = b.lessonId as string;
+        const linkedLesson = this.linkedLesson(t, lessonId);
+        if (!linkedLesson) await this.temporal(t, lessonId, b);
+        const existing = await this.attendanceCollision(t, lessonId, b);
+        if (!existing && linkedLesson) return this.missingAcademicOccurrence();
         const present = b.present as boolean;
         if (existing) {
           if (
@@ -1165,6 +1270,7 @@ export class AcademicRecordsService
         await this.grade(t, e.evaluation, b.score as number, e.student, id);
         e.note = b.score as number;
       } else {
+        if (e.realizedOccurrenceId) return this.missingAcademicOccurrence();
         const final = {
           occurredOn: e.date.toISOString().slice(0, 10),
           weekday: weekdays[shortDays.indexOf(e.day)],
@@ -1240,6 +1346,7 @@ export class AcademicRecordsService
         id,
       });
       const e = (await this.attendances.find(t.masterId, id)) ?? missing();
+      if (e.realizedOccurrenceId) return this.missingAcademicOccurrence();
       this.match('attendance', t, id, match);
       if (e.student !== studentId) missing();
       if (e.present === !remove) return;

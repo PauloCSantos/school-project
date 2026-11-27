@@ -602,7 +602,68 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
         .auth(bearer, { type: 'bearer' })
         .set('Idempotency-Key', randomUUID())
         .set('If-Match', etag(1));
+    const scheduledLesson = (await read(base + '/lessons/' + firstLesson).expect(200))
+      .body.data;
+    const occurredOn = '2026-07-27';
+    const occurrence = (
+      await publish(base + '/academic/occurrences', {
+        lessonId: firstLesson,
+        lessonVersion: scheduledLesson.version,
+        occurredOn,
+        meetingId: scheduledLesson.meetings[0].id,
+        state: 'realized',
+      }).expect(201)
+    ).body.data;
+    const roster = base + '/academic/occurrences/' + occurrence.id + '/roster';
+    expect((await read(roster).expect(200)).body.data).toHaveLength(2);
+    today = '2026-07-26';
     await withdraw(first.body.data.id).expect(200);
+    expect((await read(roster).expect(200)).body.data).toEqual([
+      { studentId: student.id, attemptId: shared.body.data.id, status: 'pending' },
+    ]);
+    const offeringVersions = () =>
+      Promise.all(
+        [external.id, own.id].map(async id =>
+          (await read(offers + '/' + id).expect(200)).body.data.version as number
+        )
+      );
+    const versionsBeforeMark = await offeringVersions();
+    const mark = (
+      await publish(
+        base + '/attendance-occurrences',
+        {
+          lessonId: firstLesson,
+          studentId: student.id,
+          occurredOn,
+          weekday: 'monday',
+          startTime: scheduledLesson.meetings[0].startTime,
+          present: true,
+          realizedOccurrenceId: occurrence.id,
+        },
+        { access: teacher.access }
+      ).expect(201)
+    ).body.data;
+    expect(await offeringVersions()).toEqual(
+      versionsBeforeMark.map(version => version + 1)
+    );
+    expect((await read(roster).expect(200)).body.data).toEqual([
+      {
+        studentId: student.id,
+        attemptId: shared.body.data.id,
+        status: 'recorded',
+        attendanceId: mark.id,
+        attendanceVersion: mark.version,
+        present: true,
+      },
+    ]);
+    expect((await read(path + '/results').expect(200)).body.data).toContainEqual(
+      expect.objectContaining({
+        attemptId: shared.body.data.id,
+        attendanceStatus: 'calculated',
+        attendancePercent: '100.00',
+        realizedCount: 1,
+      })
+    );
     await read(base + '/lessons/' + firstLesson, student.access).expect(200);
     await read(attempts + '/' + first.body.data.id, teacher.access).expect(404);
     await read(attempts, teacher.access)
@@ -973,12 +1034,26 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       coveredEvaluationIds: [prior],
     });
     expect(created.body.data).not.toHaveProperty('grade');
+    const scheduledLesson = (await read(base + '/lessons/' + lessonId).expect(200)).body
+      .data;
+    const occurrence = await publish(
+      base + '/academic/occurrences',
+      {
+        lessonId,
+        lessonVersion: scheduledLesson.version,
+        occurredOn: '2026-03-09',
+        meetingId: scheduledLesson.meetings[0].id,
+        state: 'realized',
+      },
+      { access: teacher.access }
+    ).expect(201);
     const attendance = await publish(
       base + '/attendance-occurrences',
       {
         lessonId,
         studentId: student.id,
         occurredOn: '2026-03-09',
+        realizedOccurrenceId: occurrence.body.data.id,
         weekday: 'monday',
         startTime: '08:00',
         present: true,

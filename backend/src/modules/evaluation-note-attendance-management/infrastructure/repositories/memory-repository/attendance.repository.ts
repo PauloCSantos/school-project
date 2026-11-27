@@ -97,12 +97,7 @@ export default class MemoryAttendanceRepository implements AttendanceGateway {
    */
   async create(masterId: string, attendance: Attendance): Promise<string> {
     const existing = (await this.findAll(masterId, Number.MAX_SAFE_INTEGER, 0)).find(
-      e =>
-        e.lesson === attendance.lesson &&
-        e.student === attendance.student &&
-        e.date.toISOString().slice(0, 10) ===
-          attendance.date.toISOString().slice(0, 10) &&
-        e.hour === attendance.hour
+      e => e.sameOccurrenceAs(attendance)
     );
     if (existing) {
       if (existing.day === attendance.day && existing.present === attendance.present)
@@ -127,13 +122,7 @@ export default class MemoryAttendanceRepository implements AttendanceGateway {
   async update(masterId: string, attendance: Attendance): Promise<Attendance> {
     if (
       (await this.findAll(masterId, Number.MAX_SAFE_INTEGER, 0)).some(
-        e =>
-          e.id.value !== attendance.id.value &&
-          e.lesson === attendance.lesson &&
-          e.student === attendance.student &&
-          e.date.toISOString().slice(0, 10) ===
-            attendance.date.toISOString().slice(0, 10) &&
-          e.hour === attendance.hour
+        e => e.id.value !== attendance.id.value && e.sameOccurrenceAs(attendance)
       )
     )
       throw new ConflictError('Ocorrência já existente.');

@@ -10,6 +10,7 @@ export type AttendanceMapperProps = {
   state: string;
   student: string;
   present: boolean;
+  realizedOccurrenceId?: string;
 };
 import { toStateType } from '@/modules/@shared/utils/formatting';
 import { ValidationError as MapperError } from '@/modules/@shared/domain/errors/validation.error';
@@ -42,6 +43,7 @@ export class AttendanceMapper {
       state: input.state,
       student: input.student,
       present: input.present,
+      ...(input.realizedOccurrenceId ? { realizedOccurrenceId: input.realizedOccurrenceId } : {}),
     };
   }
   /**
@@ -83,6 +85,7 @@ export class AttendanceMapper {
       lesson: input.lesson,
       student: input.student,
       present: input.present,
+      realizedOccurrenceId: input.realizedOccurrenceId,
       state: toStateType(input.state),
     });
   }
