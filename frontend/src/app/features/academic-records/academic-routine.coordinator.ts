@@ -62,6 +62,7 @@ type PendingWrite = {
   matches: (data: unknown) => boolean;
   afterCommit?: (data: unknown) => void;
   invalidItems?: readonly AcademicGradeBatchItem[];
+  batchEvaluationId?: string;
 };
 
 const readError = 'Não foi possível consultar os dados acadêmicos.';
@@ -272,7 +273,7 @@ export class AcademicRoutineCoordinator {
     if (lesson) await this.refresh(false);
   }
 
-  async refresh(preserveDraft = true): Promise<void> {
+  async refresh(preserveDraft = true, preserveDraftOnError = false): Promise<void> {
     const id = this.lesson()?.id;
     if (!id) return;
     const read = ++this.lessonRead;
@@ -308,7 +309,7 @@ export class AcademicRoutineCoordinator {
           ? this.offeringDetails()[0].id
           : '';
       await Promise.all([
-        this.loadOffering(offering, preserveDraft),
+        this.loadOffering(offering, preserveDraft, preserveDraftOnError),
         this.loadRoster(this.occurrenceId()),
       ]);
     } catch (error) {
@@ -348,7 +349,11 @@ export class AcademicRoutineCoordinator {
     await this.loadOffering(id, false);
   }
 
-  private async loadOffering(id: string, preserveDraft: boolean): Promise<void> {
+  private async loadOffering(
+    id: string,
+    preserveDraft: boolean,
+    preserveDraftOnError = false,
+  ): Promise<void> {
     const lessonId = this.lesson()?.id;
     const read = ++this.attemptRead;
     const selected = this.offeringDetails().some((entry) => entry.id === id) ? id : '';
@@ -386,8 +391,10 @@ export class AcademicRoutineCoordinator {
     } catch (error) {
       if (read !== this.attemptRead) return;
       if (!this.rejectAuthority(error)) {
-        this.attempts.set([]);
-        this.rebuildBatch();
+        if (!preserveDraftOnError || selected !== previous) {
+          this.attempts.set([]);
+          this.rebuildBatch();
+        }
         this.error.set(this.errorText(error));
       }
     } finally {
@@ -581,6 +588,7 @@ export class AcademicRoutineCoordinator {
       resourceIds: [evaluationId, ...items.map((entry) => entry.attemptId)],
       httpStatus: 200,
       invalidItems: items,
+      batchEvaluationId: evaluationId,
       matches: (data) =>
         object(data) &&
         data['evaluationId'] === evaluationId &&
@@ -759,8 +767,23 @@ export class AcademicRoutineCoordinator {
     this.error.set('');
     if (state === 'conflict') {
       this.message.set('Consultando a situação vigente…');
-      await this.refresh(true);
-      if (context !== this.contextVersion || this.pending !== pending) return;
+      try {
+        const evaluationId = pending.batchEvaluationId;
+        await this.refresh(true, evaluationId !== undefined);
+        if (context !== this.contextVersion || this.pending !== pending) return;
+        if (!this.error() && evaluationId) {
+          const grades = await this.request(this.api.gradesForEvaluation(evaluationId));
+          if (context !== this.contextVersion || this.pending !== pending) return;
+          this.gradeRecords.update((records) => [
+            ...records.filter((grade) => grade.evaluationId !== evaluationId),
+            ...grades.filter((grade) => grade.evaluationId === evaluationId),
+          ]);
+          this.rebuildBatch(true);
+        }
+      } catch (error) {
+        if (context !== this.contextVersion || this.rejectAuthority(error)) return;
+        this.error.set(this.errorText(error));
+      }
       if (this.error()) {
         this.state.set('conflict');
         this.message.set('Revise a situação vigente antes de enviar.');

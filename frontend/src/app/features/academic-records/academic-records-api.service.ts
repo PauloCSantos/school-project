@@ -55,6 +55,10 @@ export class AcademicRecordsApi {
     return this.list<Records[K]>(kind);
   }
 
+  gradesForEvaluation(evaluationId: string) {
+    return this.list<Records['grades']>('grades', { evaluationId });
+  }
+
   distribution(lessonId: string) {
     return this.http.get<Envelope<AcademicDistribution>>(this.base + this.distributionPath(lessonId));
   }

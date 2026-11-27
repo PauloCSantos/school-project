@@ -15,6 +15,7 @@ import type {
   AcademicResult,
   AcademicRosterEntry,
   Evaluation,
+  Grade,
 } from './academic-records.models';
 import { AcademicRoutinePanelComponent } from './academic-routine-panel.component';
 
@@ -117,6 +118,7 @@ describe('FEAT-013 Angular component and academic HTTP integration', () => {
   const resultsUrl = url('academic/journeys/' + attempt.journeyId + '/results');
   const marksUrl = url('attendance-occurrences');
   const batchUrl = url('evaluations/' + evaluation.id + '/grade-batches');
+  const gradesUrl = url('grades');
   const markId = id(20);
   const pending: AcademicRosterEntry = { studentId, attemptId: attempt.id, status: 'pending' };
   let f: ComponentFixture<AcademicRoutinePanelComponent>;
@@ -188,6 +190,8 @@ describe('FEAT-013 Angular component and academic HTTP integration', () => {
     records: AcademicRosterEntry[],
     offered: Offering,
     occurrences = [occurrence],
+    grades?: Grade[],
+    failAttempts = false,
   ) {
     let rosterReads = 0;
     for (let wave = 0; wave < 5; wave++) {
@@ -208,8 +212,17 @@ describe('FEAT-013 Angular component and academic HTTP integration', () => {
           });
         } else if (path === offeringUrl) request.flush(envelope(offered));
         else if (path === occurrencesUrl) request.flush(page(occurrences));
-        else if (path === attemptUrl) request.flush(page([attempt]));
-        else fail('GET inesperado: ' + path);
+        else if (path === attemptUrl) {
+          if (failAttempts) {
+            request.flush(
+              { error: { code: 'INTERNAL_ERROR', message: 'Falha temporária.' } },
+              { status: 500, statusText: 'Internal Server Error' },
+            );
+          } else request.flush(page([attempt]));
+        } else if (path === gradesUrl && grades) {
+          expect(request.request.params.get('evaluationId')).toBe(evaluation.id);
+          request.flush(page(grades));
+        } else fail('GET inesperado: ' + path);
       }
     }
     await settle();
@@ -464,6 +477,64 @@ describe('FEAT-013 Angular component and academic HTTP integration', () => {
     expect(button('Salvar distribuição').disabled).toBeFalse();
     expect(root.textContent).toContain('Alteração não aplicada.');
     http.expectNone((request) => request.method === 'PUT');
+  });
+
+  it('F01-FR009 relê a nota após conflito de lote e conserva o valor digitado', async () => {
+    await openPanel();
+    select('batchEvaluation', evaluation.id);
+    await settle();
+    const score = () =>
+      root.querySelector<HTMLInputElement>('#routine-grade-batch-title + form input')!;
+    score().value = '8.5';
+    score().dispatchEvent(new Event('input'));
+    button('Salvar lote').click();
+    const stale = http.expectOne(batchUrl);
+    expect(stale.request.body.items[0].expected).toEqual({ kind: 'absent' });
+    stale.flush(
+      { error: { code: 'VERSION_CONFLICT', message: 'A nota foi publicada em outro envio.' } },
+      { status: 409, statusText: 'Conflict' },
+    );
+    await settle();
+    const revisedOffering = { ...offering, version: 8 };
+    button('Recarregar e revisar').click();
+    await refreshMarking([], revisedOffering, [occurrence], undefined, true);
+    expect(score().value).toBe('8.5');
+    expect(button('Salvar lote').matches(':disabled')).toBeTrue();
+    http.expectNone(batchUrl);
+
+    button('Recarregar e revisar').click();
+    const latestGrade: Grade = {
+      id: id(24),
+      version: 3,
+      state: 'active',
+      studentId,
+      student,
+      evaluationId: evaluation.id,
+      attemptId: attempt.id,
+      score: 7,
+      exactScore: '7',
+    };
+    await refreshMarking([], revisedOffering, [occurrence], [latestGrade]);
+    expect(score().value).toBe('8.5');
+    expect(button('Salvar lote').matches(':disabled')).toBeFalse();
+    http.expectNone(batchUrl);
+
+    button('Salvar lote').click();
+    const retry = http.expectOne(batchUrl);
+    expect(retry.request.body.items[0]).toEqual({
+      studentId,
+      attemptId: attempt.id,
+      score: '8.5',
+      expected: { kind: 'existing', gradeId: latestGrade.id, version: latestGrade.version },
+    });
+    expect(retry.request.headers.get('Idempotency-Key')).not.toBe(
+      stale.request.headers.get('Idempotency-Key'),
+    );
+    retry.flush(
+      { error: { code: 'GRADE_BATCH_INVALID', message: 'Revise o lote.' } },
+      { status: 422, statusText: 'Unprocessable Entity' },
+    );
+    await settle();
   });
 
   it('F01-FR009 mantém o valor quando um item é recusado e confirma o lote integral', async () => {
