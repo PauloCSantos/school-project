@@ -5,6 +5,7 @@ import type {
   AcademicAttendanceQueryFacade,
   AcademicGradingQueryFacade,
   AcademicPolicy,
+  AcademicRecoveryQueryFacade,
 } from '@/modules/evaluation-note-attendance-management/application/public';
 import {
   academicNotFound,
@@ -29,7 +30,8 @@ export class AcademicResultsQueryService {
       context: TokenData,
       policyId: string
     ) => Promise<AcademicPolicy>,
-    private readonly page: AcademicStructureOperations['page']
+    private readonly page: AcademicStructureOperations['page'],
+    private readonly recoveries: AcademicRecoveryQueryFacade
   ) {}
 
   evaluationRequirements(context: TokenData, attemptId: string, query: Query) {
@@ -82,18 +84,20 @@ export class AcademicResultsQueryService {
             );
             if (!subject) return academicNotFound();
             const policy = await this.boundPolicy(context, offering.policyId);
-            const [calculated, frequency] = await Promise.all([
+            const [calculated, frequency, recovery] = await Promise.all([
               this.grading.regularResult(context, attempt, subject.gradeCeiling, policy),
               this.attendance.attendanceResult(context, attempt),
+              this.recoveries.current(context, attempt, subject.gradeCeiling),
             ]);
+            const gradePercent = recovery?.gradePercent ?? calculated.gradePercent;
             let status: 'pending' | 'approved' | 'failed' = 'pending';
             if (
-              calculated.gradePercent !== null &&
+              gradePercent !== null &&
               (!policy.requireAttendance || frequency.attendancePercent !== null)
             ) {
               const meetsGrade =
                 !policy.requireGrade ||
-                AcademicDecimal.parse(calculated.gradePercent).compare(
+                AcademicDecimal.parse(gradePercent).compare(
                   AcademicDecimal.parse(policy.minimumGradePercent!)
                 ) >= 0;
               const meetsAttendance =
@@ -112,8 +116,9 @@ export class AcademicResultsQueryService {
                 : ('local' as const),
               ceiling: calculated.ceiling,
               regularFinal: calculated.regularFinal,
-              currentFinal: calculated.regularFinal,
-              gradePercent: calculated.gradePercent,
+              currentFinal: recovery?.currentFinal ?? calculated.regularFinal,
+              gradePercent,
+              ...(recovery ? { recoveryScore: recovery.recoveryScore } : {}),
               ...frequency,
               status,
             };

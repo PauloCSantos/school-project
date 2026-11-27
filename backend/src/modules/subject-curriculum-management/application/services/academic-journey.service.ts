@@ -946,6 +946,31 @@ export class AcademicJourneyService implements AcademicGradingStructureFacade {
     );
   }
 
+  getRecoveryAttempt(context: TokenData, attemptId: string) {
+    return this.d.unitOfWork.read(async () => {
+      const row = await this.visibleAttempt(context, attemptId);
+      const obligation = this.d.journeys.getJourney(context.masterId, row.journeyId)
+        ?.obligations.find(item => item.id === row.obligationId) ?? academicNotFound();
+      return {
+        ...this.gradingAttempt(row),
+        subjectId: obligation.subjectId,
+        version: row.version,
+        coveredEvaluationIds: [...row.coveredEvaluationIds],
+      };
+    });
+  }
+
+  advanceAcademicAttemptVersion(context: TokenData, attemptId: string, expected: number) {
+    return this.d.unitOfWork.write(async () => {
+      if (!manager(context) && context.role !== 'teacher') return forbidden();
+      const row = await this.visibleAttempt(context, attemptId);
+      currentVersion(expected, row.version);
+      const version = row.version + 1;
+      this.d.journeys.saveAttempt(context.masterId, { ...row, version });
+      return version;
+    });
+  }
+
   listGradingAttempts(context: TokenData, journeyId: string) {
     return this.d.unitOfWork.read(async () => {
       const journey = await this.visibleJourney(context, journeyId);

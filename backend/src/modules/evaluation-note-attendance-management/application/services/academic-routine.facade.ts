@@ -3,6 +3,7 @@ import {
   AcademicDecimal,
   AcademicRatio,
 } from '@/modules/@shared/domain/value-object/academic-decimal.value-object';
+import type { RecoveryContribution } from './academic-recovery-calculation';
 import { isRequiredAfterWithdrawal } from '../../domain/entity/evaluation-application';
 import type {
   AcademicGradingFactsGateway,
@@ -98,35 +99,14 @@ export class AcademicGradingQueryService implements AcademicGradingQueryFacade {
     ceiling: string,
     policy: AcademicPolicy
   ): Promise<AcademicRegularResult> {
-    const facts = await this.facts.readGradingFacts(
-      context.masterId,
-      attempt.lessonId,
-      attempt.studentId
-    );
-    const exempt = new Set(
-      (await this.evaluationRequirements(context, attempt))
-        .filter(row => row.status === 'exempt')
-        .map(row => row.evaluationId)
-    );
-    const selected = attempt.localEvaluationIds.filter(id => !exempt.has(id));
+    const { localGrades } = await this.gradingSnapshot(context, attempt);
     const pendingEvaluationIds: string[] = [];
     let total = AcademicRatio.fromFraction(0n, 1n);
-    for (const evaluationId of selected) {
-      const reference = this.results.gradeForObligation({
-        organizationId: context.masterId,
-        obligationId: attempt.obligationId,
-        studentId: attempt.studentId,
-        evaluationId,
-      });
-      const grade = facts.grades.find(row => row.evaluationId === evaluationId &&
-        (row.attemptId === attempt.id || row.id === reference));
-      if (grade?.exactScore === undefined) {
-        pendingEvaluationIds.push(evaluationId);
-      } else {
-        total = total.add(AcademicDecimal.parse(grade.exactScore).publish().toRatio());
-      }
+    for (const { evaluationId, score } of localGrades) {
+      if (!score) pendingEvaluationIds.push(evaluationId);
+      else total = total.add(score.publish().toRatio());
     }
-    const complete = !attempt.hasEntryCoverage && selected.length > 0 &&
+    const complete = !attempt.hasEntryCoverage && localGrades.length > 0 &&
       pendingEvaluationIds.length === 0;
     const percentage = complete ? total
       .divide(AcademicDecimal.parse(ceiling).toRatio())
@@ -141,6 +121,59 @@ export class AcademicGradingQueryService implements AcademicGradingQueryFacade {
     };
   }
 
+  async recoverySnapshot(context: TokenData, attempt: AcademicGradingAttempt) {
+    const { evaluations, localGrades } = await this.gradingSnapshot(context, attempt);
+    const versions = evaluations.map(row => ({ resourceId: row.id, version: row.version }));
+    if (attempt.hasEntryCoverage || !localGrades.length)
+      return { versions, contributions: null };
+
+    const maxima = new Map(evaluations.map(row => [row.id, row.exactMaximum]));
+    const contributions: RecoveryContribution[] = [];
+    for (const { evaluationId, score } of localGrades) {
+      const maximum = maxima.get(evaluationId);
+      if (!score || maximum === undefined) return { versions, contributions: null };
+      const scale = AcademicDecimal.parse(maximum);
+      if (scale.compare(AcademicDecimal.parse('0')) <= 0 || score.compare(scale) > 0)
+        return { versions, contributions: null };
+      contributions.push({
+        evaluationId,
+        maximum: scale,
+        points: score.publish().toRatio(),
+        exactPoints: score.toRatio(),
+        source: 'local',
+      });
+    }
+    return { versions, contributions };
+  }
+
+  private async gradingSnapshot(context: TokenData, attempt: AcademicGradingAttempt) {
+    const facts = await this.facts.readGradingFacts(
+      context.masterId,
+      attempt.lessonId,
+      attempt.studentId
+    );
+    const exempt = new Set(
+      this.requirements(context, attempt, facts)
+        .filter(row => row.status === 'exempt')
+        .map(row => row.evaluationId)
+    );
+    const localGrades = attempt.localEvaluationIds.filter(id => !exempt.has(id)).map(evaluationId => {
+      const reference = this.results.gradeForObligation({
+        organizationId: context.masterId,
+        obligationId: attempt.obligationId,
+        studentId: attempt.studentId,
+        evaluationId,
+      });
+      const grade = facts.grades.find(row => row.evaluationId === evaluationId &&
+        (row.attemptId === attempt.id || row.id === reference));
+      const score = grade?.exactScore === undefined
+        ? undefined
+        : AcademicDecimal.parse(grade.exactScore);
+      return { evaluationId, score };
+    });
+    return { evaluations: facts.evaluations, localGrades };
+  }
+
   async evaluationRequirements(
     context: TokenData,
     attempt: AcademicGradingAttempt
@@ -152,6 +185,15 @@ export class AcademicGradingQueryService implements AcademicGradingQueryFacade {
       attempt.lessonId,
       attempt.studentId
     );
+    return this.requirements(context, attempt, facts);
+  }
+
+  private requirements(
+    context: TokenData,
+    attempt: AcademicGradingAttempt,
+    facts: Awaited<ReturnType<AcademicGradingFactsGateway['readGradingFacts']>>
+  ): AcademicAttemptEvaluationRequirement[] {
+    if (attempt.state === 'active' || !attempt.localEvaluationIds.length) return [];
     const evaluations = new Map(facts.evaluations.map(item => [item.id, item]));
 
     return [...new Set(attempt.localEvaluationIds)].sort().map(evaluationId => {

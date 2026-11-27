@@ -142,3 +142,14 @@ export interface AcademicGradingStructureFacade {
     journeyId: string
   ): Promise<readonly (AcademicGradingAttempt & Readonly<{ subjectId: string }>)[]>;
 }
+
+export type AcademicRecoveryAttempt = AcademicGradingAttempt & Readonly<{
+  subjectId: string;
+  version: number;
+  coveredEvaluationIds: readonly string[];
+}>;
+
+export interface AcademicRecoveryStructureFacade {
+  getRecoveryAttempt(context: TokenData, id: string): Promise<AcademicRecoveryAttempt>;
+  advanceAcademicAttemptVersion(context: TokenData, id: string, expected: number): Promise<number>;
+}

@@ -931,14 +931,19 @@ export class AcademicRecordsService
       const evaluations = records.map((evaluation): GradingEvaluation => {
         const id = evaluation.id.value;
         const application = evaluation.application;
+        const reference = {
+          id,
+          version: this.evaluations.version(organizationId, id),
+          exactMaximum: evaluation.exactMaximum,
+        };
         return application?.status === 'applied'
           ? {
-              id,
+              ...reference,
               applicationStatus: 'applied',
               assessedOn: application.assessedOn,
               appliedAt: application.appliedAt,
             }
-          : { id, applicationStatus: application?.status ?? 'legacy' };
+          : { ...reference, applicationStatus: application?.status ?? 'legacy' };
       });
       const ids = new Set(evaluations.map(evaluation => evaluation.id));
       const grades = (

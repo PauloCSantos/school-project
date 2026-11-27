@@ -1,6 +1,9 @@
 import { AcademicDistributionCoordinator } from '@/application/coordination/academic-distribution.coordinator';
 import { AcademicEvaluationCoordinator } from '@/application/coordination/academic-evaluation.coordinator';
 import { AcademicGradeCoordinator } from '@/application/coordination/academic-grade.coordinator';
+import { AcademicRecoveryService } from '@/modules/evaluation-note-attendance-management/application/services/academic-recovery.service';
+import { AcademicRecoveryRoute } from '@/modules/evaluation-note-attendance-management/interface/route/academic-recovery.route';
+import { MemoryAcademicRecoveryRepository } from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/academic-recovery.repository';
 import { AcademicResultsQueryService } from '@/modules/academic-view/application/academic-results-query.service';
 import { AcademicGradeBatchService } from '@/modules/evaluation-note-attendance-management/application/services/academic-grade-batch.service';
 import { AcademicResultsRoute } from '@/modules/evaluation-note-attendance-management/interface/route/academic-results.route';
@@ -494,14 +497,28 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     records,
   });
   new AcademicOccurrencesRoute(expressHttp, tokenService, academicOccurrences, database).routes();
+  const gradingQuery = new AcademicGradingQueryService(records, new MemoryAcademicResults(database));
+  const academicRecovery = new AcademicRecoveryService({
+    unitOfWork,
+    structure: academicJourneys,
+    offerings: academicOfferings,
+    grading: gradingQuery,
+    policy: boundPolicy,
+    history: new MemoryAcademicRecoveryRepository(database),
+    receipts: academicOperationReceipts,
+    operations,
+    clock: options.clock,
+  });
+  new AcademicRecoveryRoute(expressHttp, tokenService, academicRecovery, database).routes();
   const academicResults = new AcademicResultsQueryService(
     unitOfWork,
     academicJourneys,
-    new AcademicGradingQueryService(records, new MemoryAcademicResults(database)),
+    gradingQuery,
     academicOccurrences,
     academicOfferings,
     boundPolicy,
-    operations.page.bind(operations)
+    operations.page.bind(operations),
+    academicRecovery
   );
   new AcademicResultsRoute(
     expressHttp, tokenService, distributions, academicGrades, academicResults

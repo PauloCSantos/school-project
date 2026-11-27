@@ -256,3 +256,11 @@ export interface AcademicAttendanceQueryFacade {
     attempt: AcademicGradingAttempt
   ): Promise<AcademicAttendanceResult>;
 }
+
+export interface AcademicRecoveryQueryFacade {
+  current(context: TokenData, attempt: AcademicGradingAttempt, ceiling: string): Promise<Readonly<{
+    currentFinal: string;
+    recoveryScore: string | null;
+    gradePercent: string;
+  }> | null>;
+}
