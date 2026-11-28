@@ -10,6 +10,7 @@ import {
   AcademicViewApi,
   InvalidAcademicResponse,
 } from './academic-view-api.service';
+import { AcademicOperationReceipts } from '../../core/services/academic-operation-receipts.service';
 import { AuthService } from '../../core/services/auth.service';
 import { SidebarComponent } from '../../core/layout/sidebar/sidebar.component';
 import { routes } from '../../app.routes';
@@ -45,6 +46,7 @@ describe('FEAT-008 contextual academic query', () => {
       providers: [
         provideRouter(routes),
         { provide: AcademicViewApi, useValue: api },
+        { provide: AcademicOperationReceipts, useValue: {} },
         { provide: AuthService, useValue: { context, contextChanged: changes, generation: 0 } },
       ],
     }).compileComponents();

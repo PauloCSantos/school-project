@@ -21,6 +21,11 @@ import {
   AcademicResult,
   AcademicRosterEntry,
   AttendanceOccurrence,
+  ConcludedCorrection,
+  ConcludedCorrectionWrite,
+  ConcludedReversalWrite,
+  OfferingPending,
+  OfferingPendingSummary,
   Envelope,
   Kind,
   Patches,
@@ -69,6 +74,44 @@ export class AcademicRecordsApi {
     return this.http.get<Envelope<Offering>>(
       this.base + 'academic/offerings/' + encodeURIComponent(offeringId),
     );
+  }
+
+  pendingSummary(offeringId: string) {
+    return this.http.get<Envelope<OfferingPendingSummary>>(
+      this.base + this.offeringPath(offeringId) + '/pending-summary',
+    );
+  }
+
+  pendingItems(offeringId: string) {
+    return this.list<OfferingPending>(this.offeringPath(offeringId) + '/pending');
+  }
+
+  closeOffering(offeringId: string, version: number) {
+    return this.prepare<Offering>(
+      'POST', this.offeringPath(offeringId) + '/close', 'closeAcademicOffering', {}, version,
+    );
+  }
+
+  corrections(offeringId: string) {
+    return this.list<ConcludedCorrection>(this.offeringPath(offeringId) + '/corrections');
+  }
+
+  correctConcluded(offeringId: string, version: number, body: ConcludedCorrectionWrite) {
+    return this.prepare<ConcludedCorrection>(
+      'POST', this.offeringPath(offeringId) + '/corrections',
+      'correctConcludedAcademicRecord', body, version,
+    );
+  }
+
+  reverseConcluded(offeringId: string, version: number, body: ConcludedReversalWrite) {
+    return this.prepare<ConcludedCorrection>(
+      'POST', this.offeringPath(offeringId) + '/reversals',
+      'reverseConcludedAcademicCorrection', body, version,
+    );
+  }
+
+  private offeringPath(offeringId: string) {
+    return 'academic/offerings/' + encodeURIComponent(offeringId);
   }
 
   results(journeyId: string) {

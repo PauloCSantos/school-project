@@ -20,6 +20,9 @@ import {
   AcademicAttemptEvaluationRequirement,
   EvaluationApplication,
   AttendanceOccurrence,
+  ConcludedCorrection,
+  OfferingPending,
+  OfferingPendingSummary,
   Evaluation,
   Grade,
   Kind,
@@ -29,6 +32,17 @@ import {
   isGrade,
   isAttendance,
 } from './academic-records.models';
+import { correctionForm, correctionWrite } from './concluded-corrections.forms';
+
+type ClosureIntent =
+  | { kind: 'pending' | 'history'; offering: Offering }
+  | { kind: 'correction'; offering: Offering; record: Grade | AttendanceOccurrence }
+  | { kind: 'reversal'; offering: Offering; event: ConcludedCorrection };
+type ClosureCommand = {
+  command: AcademicCommand;
+  operationId: string;
+  matches: (value: unknown) => boolean;
+};
 export type Mode = 'create' | 'edit' | 'deactivate' | 'entries';
 type State = 'ready' | 'saving' | 'checking' | 'unknown' | 'conflict' | 'verified' | 'success';
 type Pending = {
@@ -123,6 +137,25 @@ export class AcademicRecordsCoordinator {
       status: requirements.get(evaluationId),
     }));
   });
+  readonly closure = signal<ClosureIntent | null>(null);
+  readonly routineBusy = signal(false);
+  readonly closureOpen = signal(false);
+  readonly closureState = signal<'ready' | 'loading' | 'saving' | 'conflict' | 'unknown' | 'success'>('ready');
+  readonly closureMessage = signal('');
+  readonly closureNotice = signal('');
+  readonly closureSummary = signal<OfferingPendingSummary | null>(null);
+  readonly closureItems = signal<OfferingPending[]>([]);
+  readonly closureHistory = signal<ConcludedCorrection[]>([]);
+  readonly closureTarget = signal<Grade | AttendanceOccurrence | null>(null);
+  readonly closureCommand = signal<ClosureCommand | null>(null);
+  readonly closureUnconfirmed = signal(false);
+  readonly closureForm = correctionForm();
+  private readonly closureDraft = new DraftCloseState();
+  private readonly closureFields = toSignal(this.closureForm.valueChanges, {
+    initialValue: this.closureForm.getRawValue(),
+  });
+  private closureLoad = 0;
+
   historicalGrade: HistoricalGradeIntent | undefined;
   private routineLessonId = '';
   private readonly historyChanged = new Subject<void>();
@@ -187,6 +220,7 @@ export class AcademicRecordsCoordinator {
       this.confirmingApplication.set(false);
       this.routineRecordsVersion.set(0);
       this.resetForms();
+      this.resetClosure();
       this.clearRoutineScope();
       this.lessonFilter.reset();
       this.lessons.set([]);
@@ -200,6 +234,7 @@ export class AcademicRecordsCoordinator {
       this.message.set('');
     });
     this.lessonFilter.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      if (!this.closureCommand()) this.resetClosure();
       this.clearRoutineScope();
     });
   }
@@ -241,6 +276,292 @@ export class AcademicRecordsCoordinator {
     void this.selectHistoricalAttempt('');
   }
 
+  closureTitle() {
+    const intent = this.closure();
+    if (intent?.kind === 'reversal') return 'Reverter ajuste';
+    if (intent?.kind === 'correction') return isGrade(intent.record) ? 'Corrigir nota' : 'Corrigir presença';
+    return intent?.kind === 'history'
+      ? 'Histórico de ajustes'
+      : this.manager() ? 'Conferir e concluir realização' : 'Consultar pendências';
+  }
+
+  canCorrectConcluded(record: AcademicRecord): record is Grade | AttendanceOccurrence {
+    if (!this.manager() || this.routineOffering()?.state !== 'concluded' || record.state !== 'active')
+      return false;
+    if (isGrade(record)) return !!record.attemptId && this.attempts().some(attempt => attempt.id === record.attemptId);
+    return isAttendance(record) && !!record.realizedOccurrenceId &&
+      this.attempts().some(attempt => attempt.studentId === record.studentId && attempt.lessonId === record.lessonId);
+  }
+
+  beginClosure(kind: 'pending' | 'history') {
+    const offering = this.routineOffering();
+    if (!offering || !this.writer() || (kind === 'history' && !this.manager())) return;
+    return this.openClosure({ kind, offering });
+  }
+
+  beginConcludedCorrection(record: AcademicRecord) {
+    const offering = this.routineOffering();
+    if (!offering || !this.canCorrectConcluded(record)) return;
+    return this.openClosure({ kind: 'correction', offering, record });
+  }
+
+  beginConcludedReversal(event: ConcludedCorrection) {
+    const offering = this.closure()?.offering;
+    if (offering?.id === event.offeringId && this.manager())
+      return this.openClosure({ kind: 'reversal', offering, event });
+    return undefined;
+  }
+
+  private async openClosure(intent: ClosureIntent) {
+    if (this.open() || this.closureCommand() || this.pending() ||
+        this.routineBusy() || this.closureState() === 'loading') return;
+    this.resetClosure();
+    this.closure.set(intent);
+    const needsTarget = intent.kind === 'correction' || intent.kind === 'reversal';
+    if (!needsTarget) this.closureOpen.set(true);
+    const generation = this.generation;
+    await this.loadClosure(intent);
+    const current = this.closure();
+    if (needsTarget && generation === this.generation &&
+        current?.kind === intent.kind && current.offering.id === intent.offering.id)
+      this.closureOpen.set(true);
+  }
+
+  private closeFields() {
+    this.closureFields();
+    const { reason, score, presence, side } = this.closureForm.getRawValue();
+    return { reason: reason.trim(), score: academicDecimal(score) ?? score.trim(), presence, side };
+  }
+
+  closureDraftChanged() {
+    const kind = this.closure()?.kind;
+    return !!this.closureTarget() && this.closureState() !== 'success' && !this.closureCommand() &&
+      (kind === 'correction' || kind === 'reversal') &&
+      this.closureDraft.hasChanges(this.closeFields());
+  }
+
+  private async loadClosure(intent: ClosureIntent, preserveDraft = false) {
+    const sequence = ++this.closureLoad;
+    this.closureState.set('loading');
+    this.closureMessage.set('');
+    try {
+      const offering = (await this.request(this.api.offering(intent.offering.id))).data;
+      if (sequence !== this.closureLoad) return;
+      if (offering.id !== intent.offering.id) throw new Error('Realização sem confirmação.');
+      if (intent.kind === 'pending') {
+        const { summary, items } = await this.request(forkJoin({
+          summary: this.api.pendingSummary(offering.id), items: this.api.pendingItems(offering.id),
+        }));
+        if (sequence !== this.closureLoad) return;
+        if (summary.data.offeringId !== offering.id || summary.meta.version !== offering.version ||
+            summary.data.pendingCount !== items.length || typeof summary.data.canClose !== 'boolean' ||
+            (summary.data.canClose && items.length > 0)) throw new Error('As pendências mudaram durante a consulta.');
+        this.closureSummary.set(summary.data);
+        this.closureItems.set(items);
+      } else if (intent.kind === 'history') {
+        const events = await this.request(this.api.corrections(offering.id));
+        if (sequence !== this.closureLoad) return;
+        this.closureHistory.set(events.filter(event => event.offeringId === offering.id));
+      } else if ('record' in intent || 'event' in intent) {
+        const kind = 'record' in intent
+          ? isGrade(intent.record) ? 'grades' : 'attendance-occurrences'
+          : intent.event.targetKind === 'grade' ? 'grades' : 'attendance-occurrences';
+        const id = 'record' in intent ? intent.record.id : intent.event.targetId;
+        const { data } = await this.request(this.api.get(kind, id));
+        if (sequence !== this.closureLoad) return;
+        if (data.id !== id || data.state !== 'active') throw new Error('O registro exige uma nova seleção.');
+        this.closureTarget.set(data);
+      }
+      this.closure.set({ ...intent, offering });
+      if (this.routineOffering()?.id === offering.id) this.routineOffering.set(offering);
+      if (!preserveDraft) this.closureDraft.captureBaseline(this.closeFields());
+      this.closureState.set('ready');
+      if (preserveDraft) this.closureMessage.set('Dados atualizados. Confira as informações antes de confirmar.');
+    } catch (error) {
+      if (sequence !== this.closureLoad || this.rejectClosureAuthority(error)) return;
+      this.closureState.set('conflict');
+      this.closureMessage.set(this.errorText(error));
+    }
+  }
+
+  private rejectClosureAuthority(error: unknown, receipt = false) {
+    if (!(receipt ? [401, 403] : [401, 403, 404]).includes(this.status(error))) return false;
+    const offeringId = this.closure()?.offering.id;
+    this.resetClosure();
+    if (offeringId && this.routineOffering()?.id === offeringId) this.clearRoutineScope();
+    this.closureNotice.set('A ação não está autorizada no contexto atual.');
+    return true;
+  }
+
+  async submitClosure() {
+    const intent = this.closure();
+    if (!this.manager() || !intent || !this.closureOpen() || this.closureState() !== 'ready') return;
+    const { id, version, state } = intent.offering;
+    if (intent.kind === 'pending' && state === 'open' && this.closureSummary()?.canClose) {
+      await this.writeClosure(this.api.closeOffering(id, version), result => {
+        const value = result as Partial<Offering> | undefined;
+        return value?.id === id && value.state === 'concluded' && value.version === version + 1;
+      });
+      return;
+    }
+    if (state !== 'concluded' || (intent.kind !== 'correction' && intent.kind !== 'reversal')) return;
+    const target = this.closureTarget();
+    if (!target) return;
+    const changes = this.closeFields();
+    const matches = (result: unknown) => {
+      const value = result as Partial<ConcludedCorrection> | undefined;
+      return typeof value?.id === 'string' && /^[0-9a-f-]{36}$/i.test(value.id) &&
+        typeof value.version === 'number' && Number.isSafeInteger(value.version) && value.version > 0 &&
+        typeof value.actorId === 'string' && /^[0-9a-f-]{36}$/i.test(value.actorId) &&
+        typeof value.recordedAt === 'string' && Number.isFinite(Date.parse(value.recordedAt)) &&
+        value.offeringId === id && value.targetId === target.id &&
+        value.targetKind === (isGrade(target) ? 'grade' : 'attendance') &&
+        value.previousVersion === target.version &&
+        typeof value.newVersion === 'number' && Number.isSafeInteger(value.newVersion) &&
+        value.newVersion >= target.version && value.reason === changes.reason &&
+        (intent.kind !== 'reversal' || value.reversesId === intent.event.id);
+    };
+    if (intent.kind === 'correction') {
+      const evaluation = isGrade(target) ? this.evaluation(target.evaluationId) : undefined;
+      const body = correctionWrite(this.closureForm, target, evaluation?.exactMaxScore ?? String(evaluation?.maxScore ?? ''));
+      if (body) {
+        await this.writeClosure(this.api.correctConcluded(id, version, body), value =>
+          matches(value) && (body.target.kind === 'grade'
+            ? compareAcademicDecimals(String((value as ConcludedCorrection).after), body.target.score) === 0
+            : (value as ConcludedCorrection).after === body.target.present)
+        );
+        return;
+      }
+    } else if (changes.side && this.closureForm.valid) {
+      await this.writeClosure(this.api.reverseConcluded(id, version, {
+        historicalCorrectionId: intent.event.id, targetVersion: target.version,
+        reason: changes.reason, valueSide: changes.side,
+      }), value => {
+        const current = (value as ConcludedCorrection | undefined)?.after;
+        const expected = intent.event[changes.side || 'before'];
+        return matches(value) && (typeof current === 'string' && typeof expected === 'string'
+          ? compareAcademicDecimals(current, expected) === 0
+          : current === expected);
+      });
+      return;
+    }
+    this.closureForm.markAllAsTouched();
+    this.closureMessage.set('Informe um valor válido e um motivo para confirmar.');
+  }
+
+  private async writeClosure<T>(prepared: PreparedAcademicWrite<T>, matches: ClosureCommand['matches']) {
+    const pending = { command: prepared.command, operationId: prepared.operationId, matches };
+    const scope = this.closure()?.offering;
+    this.closureCommand.set(pending);
+    this.closureState.set('saving');
+    this.closureMessage.set('Enviando…');
+    try {
+      const response = await this.request(prepared.response);
+      if (this.closureCommand() !== pending) return;
+      const version = response.body?.meta?.version;
+      const etag = response.headers.get('ETag');
+      if (!scope || !matches(response.body?.data) || version !== scope.version + 1 ||
+          (etag !== null && etag !== '"' + version + '"')) throw new Error('Operação sem confirmação válida.');
+      this.finishClosure('Operação confirmada.');
+    } catch (error) {
+      if (this.closureCommand() !== pending || this.rejectClosureAuthority(error)) return;
+      const status = this.status(error);
+      if (!status || status >= 500 || (status >= 200 && status < 300)) {
+        this.closureState.set('unknown');
+        this.closureMessage.set('Resultado desconhecido. Consulte o recibo do pedido original.');
+        return;
+      }
+      this.closureCommand.set(null);
+      this.closureState.set(status === 409 || (status === 422 && this.closure()?.kind === 'pending') ? 'conflict' : 'ready');
+      this.closureMessage.set(this.errorText(error));
+    }
+  }
+
+  async recoverClosure() {
+    const intent = this.closure();
+    if (!intent) return;
+    const pending = this.closureCommand();
+    if (this.closureState() === 'conflict') {
+      await this.loadClosure(intent, true);
+      return;
+    }
+    if (!pending || this.closureState() !== 'unknown') return;
+    this.closureState.set('loading');
+    try {
+      const receipt = await this.request(this.receipts.lookup(pending.command));
+      if (this.closureCommand() !== pending) return;
+      if (receipt.operationId !== pending.operationId || !receipt.resourceIds.includes(intent.offering.id) ||
+          !pending.matches(receipt.result)) throw new Error('Recibo incompatível com esta operação.');
+      this.finishClosure('Operação confirmada pelo recibo.');
+    } catch (error) {
+      if (this.closureCommand() !== pending || this.rejectClosureAuthority(error, true)) return;
+      let unchanged = false;
+      if (this.status(error) === 404) {
+        try {
+          const { data } = await this.request(this.api.offering(intent.offering.id));
+          if (this.closureCommand() !== pending) return;
+          unchanged = data.id === intent.offering.id && data.version === intent.offering.version;
+        } catch (readError) {
+          if (this.closureCommand() !== pending || this.rejectClosureAuthority(readError)) return;
+        }
+      }
+      this.closureState.set('unknown');
+      this.closureUnconfirmed.set(unchanged);
+      this.closureMessage.set(unchanged
+        ? 'A versão da realização permanece igual à versão enviada.'
+        : 'O recibo ainda não confirmou o pedido.');
+    }
+  }
+
+  closureNotApplied() {
+    if (!this.closure() || !this.closureUnconfirmed() || this.closureState() !== 'unknown') return;
+    this.closureCommand.set(null);
+    this.closureUnconfirmed.set(false);
+    // Keep the original precondition. A late publication makes another write conflict.
+    this.closureState.set('ready');
+    this.closureMessage.set('');
+  }
+
+  resumeClosure() {
+    if (this.closureCommand() && !this.open()) this.closureOpen.set(true);
+  }
+
+  closeClosure() {
+    if (this.closureCommand()) this.closureOpen.set(false);
+    else this.resetClosure();
+  }
+
+  private finishClosure(message: string) {
+    if (this.closureOpen()) {
+      this.closureCommand.set(null);
+      this.closureUnconfirmed.set(false);
+      this.closureState.set('success');
+      this.closureMessage.set(message);
+      this.closureDraft.captureBaseline(this.closeFields());
+    } else {
+      this.resetClosure();
+      this.closureNotice.set(message);
+    }
+    void this.refresh();
+  }
+
+  private resetClosure() {
+    this.closureLoad++;
+    this.closure.set(null);
+    this.closureOpen.set(false);
+    this.closureState.set('ready');
+    this.closureCommand.set(null);
+    this.closureSummary.set(null);
+    this.closureItems.set([]);
+    this.closureHistory.set([]);
+    this.closureTarget.set(null);
+    this.closureUnconfirmed.set(false);
+    this.closureMessage.set('');
+    this.closureNotice.set('');
+    this.closureForm.reset();
+    this.closureDraft.clear();
+  }
+
   async selectHistoricalAttempt(id: string) {
     const version = ++this.historyVersion;
     this.historyChanged.next();
@@ -264,7 +585,7 @@ export class AcademicRecordsCoordinator {
     const attempt = this.historicalAttempt();
     const offering = this.routineOffering();
     return !!attempt && !!offering && offering.id === attempt.offeringId &&
-      offering.state === 'open' && this.routineWritable() && this.manager() && !this.pending() &&
+      offering.state === 'open' && this.routineWritable() && this.manager() && !this.pending() && !this.closureCommand() &&
       this.historyRows().some((row) => row.evaluationId === evaluationId &&
         row.status === 'required_pending' && row.evaluation?.state === 'active');
   }

@@ -1273,4 +1273,211 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     expect(root.querySelector('select[name="routineResultAttempt"]')).toBeNull();
     http.expectNone((req) => req.method !== 'GET');
   });
+  const closurePath = url('academic/offerings/' + offering.id);
+  const closureDetail = (data: Offering) => ({ data, meta: { version: data.version } });
+
+  async function selectClosure(
+    f: ComponentFixture<AcademicRecordsComponent>, data: Offering, pending: { code: string; resourceId: string; message: string }[],
+  ) {
+    const model = f.componentInstance.model;
+    const task = model.beginClosure('pending');
+    http.expectOne(closurePath).flush(closureDetail(data));
+    await stable(f);
+    http.expectOne(closurePath + '/pending-summary').flush({
+      data: { offeringId: data.id, pendingCount: pending.length, canClose: !pending.length && model.manager() },
+      meta: { version: data.version },
+    });
+    const items = http.expectOne(r => r.url === closurePath + '/pending');
+    if (pending.length > 1) {
+      items.flush({ data: [pending[0]], page: { next: 'opaque-remaining' } });
+      const more = http.expectOne(r => r.url === closurePath + '/pending');
+      expect(more.request.params.get('page[after]')).toBe('opaque-remaining');
+      more.flush(page(pending.slice(1)));
+    } else items.flush(page(pending));
+    await task;
+    await stable(f);
+  }
+
+  async function refreshedClosure(
+    f: ComponentFixture<AcademicRecordsComponent>, data: Offering, current: Evaluation, grades: Grade[],
+  ) {
+    for (let wave = 0; wave < 6; wave++) {
+      await stable(f);
+      for (const read of http.match(req => req.method === 'GET')) {
+        const target = read.request.url;
+        if (target === distributionUrl) read.flush(distribution(current, [data]));
+        else if (target === closurePath) read.flush(closureDetail(data));
+        else if (target === attemptUrl) read.flush(page([endedAttempt]));
+        else if (target === url('academic/occurrences')) read.flush(page([]));
+        else if (target === url('lessons')) read.flush(page([retiredLesson]));
+        else if (target === url('evaluations')) read.flush(page([current]));
+        else if (target === url('grades')) read.flush(page(grades));
+        else if (target === url('attendance-occurrences')) read.flush(page([o]));
+        else fail('GET inesperado: ' + target);
+      }
+    }
+    await stable(f);
+  }
+
+  it('PRD AC-R12-014: mostra pendências paginadas e fecha somente a realização confirmada pela API', async () => {
+    const f = await openRoutine(planned, []);
+    const root = f.nativeElement as HTMLElement;
+    const model = f.componentInstance.model;
+    expect(root.textContent).toContain('Conferir e concluir realização');
+    await selectClosure(f, offering, [
+      { code: 'GRADE_MISSING', resourceId: e.id, message: 'Avaliação aplicada sem nota' },
+      { code: 'ATTENDANCE_MISSING', resourceId: o.id, message: 'Marcação abrangida pendente' },
+    ]);
+    expect(root.textContent).toContain('Avaliação aplicada sem nota');
+    expect(root.textContent).toContain('Marcação abrangida pendente');
+    expect(button(root, 'Fechar realização').disabled).toBeTrue();
+    await model.submitClosure();
+    http.expectNone(closurePath + '/close');
+    model.closeClosure();
+    await stable(f);
+    await selectClosure(f, { ...offering, version: 9 }, []);
+    button(root, 'Fechar realização').click();
+    const write = http.expectOne(closurePath + '/close');
+    expect(write.request.headers.get('If-Match')).toBe('"9"');
+    expect(write.request.headers.get('Idempotency-Key')).toBeTruthy();
+    expect(write.request.body).toEqual({});
+    const closed: Offering = { ...offering, version: 10, state: 'concluded', closedAt: '2026-12-01T12:00:00Z' };
+    write.flush(closureDetail(closed), { headers: { ETag: '"10"' } });
+    await refreshedClosure(f, closed, planned, []);
+    expect(root.querySelector('dialog[open]')?.textContent).toContain('Operação confirmada');
+    expect(model.closureState()).toBe('success');
+    expect(model.closureDraftChanged()).toBeFalse();
+    root.querySelector<HTMLButtonElement>('dialog[open] .close-button')!.click();
+    await stable(f);
+    expect(root.querySelector('dialog[open]')).toBeNull();
+    http.expectNone(url('academic/offerings/' + secondOffering.id + '/close'));
+  });
+
+  it('PRD AC-R12-014/015: professor consulta pendência sem abrir escrita ou histórico', async () => {
+    session('teacher');
+    const f = await openRoutine(planned, []);
+    const root = f.nativeElement as HTMLElement;
+    expect(root.textContent).toContain('Consultar pendências');
+    await selectClosure(f, offering, []);
+    expect(button(root, 'Fechar realização')).toBeUndefined();
+    await f.componentInstance.model.submitClosure();
+    await f.componentInstance.model.beginClosure('history');
+    http.expectNone(r => r.method !== 'GET' || r.url === closurePath + '/corrections');
+  });
+
+  it('PRD AC-R12-015 e D-073: ajuste pontual usa form, versão nova após conflito e recibo original após Escape', async () => {
+    const current = { ...planned, ...declaredApplication };
+    const linked = { ...g, attemptId: endedAttempt.id, exactScore: '0' };
+    const closed: Offering = { ...offering, state: 'concluded' };
+    const f = await openRoutine(current, [linked], [closed]);
+    const root = f.nativeElement as HTMLElement;
+    const model = f.componentInstance.model;
+    const begin = model.beginConcludedCorrection(linked);
+    http.expectOne(closurePath).flush(closureDetail(closed));
+    await stable(f);
+    http.expectOne(url('grades/' + linked.id)).flush(env(linked));
+    await begin;
+    await stable(f);
+    const dialog = root.querySelector<HTMLDialogElement>('dialog[open]')!;
+    expect(dialog.open).toBeTrue();
+    expect(dialog.textContent).toContain('Nota atual 0');
+    expect(dialog.querySelector('[name="concludedScore"]')).toBe(document.activeElement);
+    model.closureForm.setValue({ score: '4,0', reason: 'Ajuste administrativo', presence: '', side: '' });
+    await stable(f);
+    expect(model.closureDraftChanged()).toBeTrue();
+    button(dialog, 'Registrar ajuste').click();
+    const post = http.expectOne(closurePath + '/corrections');
+    const key = post.request.headers.get('Idempotency-Key');
+    expect(post.request.headers.get('If-Match')).toBe('"4"');
+    expect(post.request.body).toEqual({
+      reason: 'Ajuste administrativo', target: { kind: 'grade', gradeId: linked.id, version: 1, score: '4.0' },
+    });
+    post.flush({ error: { code: 'VERSION_CONFLICT', message: 'Versão mudou.', requestId: id(98) } },
+      { status: 409, statusText: 'Conflict' });
+    await stable(f);
+    button(dialog, 'Consultar dados vigentes').click();
+    const revised = { ...closed, version: 5 };
+    http.expectOne(closurePath).flush(closureDetail(revised));
+    await stable(f);
+    http.expectOne(url('grades/' + linked.id)).flush(env({ ...linked, version: 2 }));
+    await stable(f);
+    expect(model.closureForm.controls.reason.value).toBe('Ajuste administrativo');
+    expect(model.closureForm.controls.score.value).toBe('4,0');
+    http.expectNone(closurePath + '/corrections');
+
+    button(dialog, 'Registrar ajuste').click();
+    const retry = http.expectOne(closurePath + '/corrections');
+    const retryKey = retry.request.headers.get('Idempotency-Key');
+    expect(retryKey).not.toBe(key);
+    expect(retry.request.headers.get('If-Match')).toBe('"5"');
+    expect(retry.request.body.target.version).toBe(2);
+    retry.error(new ProgressEvent('error'));
+    await stable(f);
+    dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+    await stable(f);
+    expect(root.querySelector('dialog[open]')).toBeNull();
+    button(root, 'Retomar operação').click();
+    await stable(f);
+    button(root, 'Consultar recibo').click();
+    const receipt = http.expectOne(req => req.url === url('operation-receipts'));
+    expect(receipt.request.headers.get('Idempotency-Key')).toBe(retryKey);
+    expect(receipt.request.params.get('path')).toBe('/api/v1/academic/offerings/' + offering.id + '/corrections');
+    receipt.flush({ data: {
+      receiptId: id(96), state: 'committed', operationId: 'correctConcludedAcademicRecord',
+      committedAt: '2026-11-28T12:00:00Z', expiresAt: '2026-11-29T12:00:00Z',
+      resourceIds: [offering.id, id(97)],
+      result: {
+        id: id(97), offeringId: offering.id, targetKind: 'grade', targetId: linked.id,
+        version: 1, previousVersion: 2, newVersion: 3, before: '0', after: '4',
+        reason: 'Ajuste administrativo', actorId: id(99), recordedAt: '2026-11-28T12:00:00Z',
+      },
+    }, meta: { version: 1 } });
+    await refreshedClosure(f, { ...revised, version: 6 }, current, [{ ...linked, score: 4, version: 3 }]);
+    expect(root.querySelector('dialog[open]')?.textContent).toContain('Operação confirmada pelo recibo');
+    expect(model.closureDraftChanged()).toBeFalse();
+    http.expectNone(closurePath + '/corrections');
+  });
+
+  it('REGRESSION AC-R12-015-04: reverte evento com valor escolhido, motivo e versão vigente do alvo', async () => {
+    const current = { ...planned, ...declaredApplication };
+    const linked = { ...g, attemptId: endedAttempt.id, score: 4, exactScore: '4', version: 3 };
+    const closed: Offering = { ...offering, state: 'concluded' };
+    const f = await openRoutine(current, [linked], [closed]);
+    const root = f.nativeElement as HTMLElement;
+    const model = f.componentInstance.model;
+    const history = model.beginClosure('history');
+    http.expectOne(closurePath).flush(closureDetail(closed));
+    await stable(f);
+    const event = {
+      id: id(97), offeringId: offering.id, targetKind: 'grade',
+      targetId: linked.id, version: 1, previousVersion: 2, newVersion: 3, before: '0.00', after: '4.00',
+      reason: 'Busca do registro', actorId: id(99), recordedAt: '2026-11-28T12:00:00Z',
+    };
+    http.expectOne(req => req.url === closurePath + '/corrections').flush(page([event]));
+    await history;
+    await stable(f);
+    expect(root.querySelector('dialog[open]')?.textContent).toContain('Busca do registro');
+    button(root, 'Reverter ajuste').click();
+    http.expectOne(closurePath).flush(closureDetail(closed));
+    await stable(f);
+    http.expectOne(url('grades/' + linked.id)).flush(env(linked));
+    await stable(f);
+    model.closureForm.patchValue({ side: 'after', reason: 'Conferência de versão' });
+    await stable(f);
+    button(root, 'Registrar reversão').click();
+    const write = http.expectOne(closurePath + '/reversals');
+    expect(write.request.headers.get('If-Match')).toBe('"4"');
+    expect(write.request.body).toEqual({
+      historicalCorrectionId: event.id, targetVersion: 3, valueSide: 'after', reason: 'Conferência de versão',
+    });
+    write.flush({
+      data: { ...event, id: id(98), before: '4', after: '4', reversesId: event.id,
+        previousVersion: 3, reason: 'Conferência de versão' },
+      meta: { version: 5 },
+    }, { status: 201, statusText: 'Created', headers: { ETag: '"5"' } });
+    await refreshedClosure(f, { ...closed, version: 5 }, current, [linked]);
+    expect(model.closureState()).toBe('success');
+    expect(root.querySelector('dialog[open]')?.textContent).toContain('Operação confirmada');
+  });
+
 });

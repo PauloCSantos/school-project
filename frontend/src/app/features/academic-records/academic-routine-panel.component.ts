@@ -51,6 +51,8 @@ export class AcademicRoutinePanelComponent {
   }>();
   readonly routineWritable = output<boolean>();
   readonly recordsVersion = input(0);
+  readonly administrationPending = input(false);
+  readonly routineBusy = output<boolean>();
   readonly routineCommitted = output<void>();
   readonly evaluationAction = output<{
     evaluation: Evaluation;
@@ -59,6 +61,8 @@ export class AcademicRoutinePanelComponent {
   protected readonly routine = inject(AcademicRoutineCoordinator);
 
   constructor() {
+    effect(() => this.routine.administrationPending.set(this.administrationPending()));
+    effect(() => this.routineBusy.emit(this.routine.state() !== 'ready' || this.routine.recoveryOpen()));
     effect(() => {
       const lesson = this.lesson();
       if (this.routine.canSwitchScope()) {

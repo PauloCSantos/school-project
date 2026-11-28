@@ -85,9 +85,24 @@ export class AcademicRecordsComponent implements OnInit {
     this.auth.logout().subscribe();
     void this.router.navigate(['/login'], { replaceUrl: true });
   }
+  readonly closurePresentation = computed<PresentationState>(() => {
+    const state = this.model.closureState();
+    return state === 'saving' ? 'loading' : state === 'success' ? 'ready' : state;
+  });
+
+  correctionValue(value: string | boolean) {
+    return typeof value === 'boolean' ? value ? 'Presente' : 'Ausente' : value;
+  }
+
   availableActions(kind: Kind, item: AcademicRecord): RecordAction[] {
     if (!this.model.writer() || item.state !== 'active') return [];
-    const disabled = this.model.loading() || this.model.modalLoading() || !!this.model.pending();
+    const disabled = this.model.loading() || this.model.modalLoading() || !!this.model.pending() || !!this.model.closureCommand();
+    if (this.model.routineOffering()?.state === 'concluded') {
+      return this.model.canCorrectConcluded(item)
+        ? [{ id: 'correctConcluded', label: isGrade(item) ? 'Corrigir nota concluída' : 'Corrigir presença concluída',
+             disabled: disabled || !!this.model.closureCommand() }]
+        : [];
+    }
     const planned = isEvaluation(item) && item.applicationStatus === 'planned';
     return [
       {
@@ -129,6 +144,7 @@ export class AcademicRecordsComponent implements OnInit {
       this.focusField = true;
       void this.model.begin('evaluations', 'edit', item, { confirmingApplication: true });
     }
+    if (action === 'correctConcluded') void this.model.beginConcludedCorrection(item);
     if (action === 'edit' || action === 'deactivate') void this.begin(kind, action, item);
   }
   begin(kind: Kind, mode: Mode, record: AcademicRecord | null = null) {

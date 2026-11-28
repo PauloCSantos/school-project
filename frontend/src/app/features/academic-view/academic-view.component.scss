@@ -143,3 +143,21 @@ small {
 .journey-query label + button {
   margin-top: 1rem;
 }
+
+.fulfillment {
+  display: grid;
+  gap: 12px;
+}
+
+.conclusion-history,
+.decision-periods {
+  overflow-wrap: anywhere;
+}
+
+#academic-conclusion-form fieldset {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}

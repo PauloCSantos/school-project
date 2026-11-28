@@ -419,6 +419,208 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     status: 'failed',
   });
 
+  const selectedPath = journeysPath + '/' + id(810);
+  const tag = 'scope-' + 'f'.repeat(64);
+  const labels = [
+    { id: id(820), subjectName: 'História', ordinal: 1 },
+    { id: id(821), subjectName: 'Química', ordinal: 1 },
+  ];
+
+  function fulfillmentResponse(
+    journeyId: string,
+    scope: 'journey' | 'own_journey' | 'authorized_obligations',
+    version = 5,
+    status: 'pending' | 'unfulfilled' | 'fulfilled' = 'unfulfilled',
+  ) {
+    const obligations = [
+      { obligationId: id(820), status: scope === 'authorized_obligations' ? 'unfulfilled' : 'fulfilled' },
+      ...(scope === 'authorized_obligations' ? [] : [{ obligationId: id(821), status: status === 'fulfilled' ? 'fulfilled' : status === 'unfulfilled' ? 'unfulfilled' : 'pending' }]),
+    ];
+    const base = {
+      scope,
+      journeyId,
+      periods: [{
+        ordinal: 1, status, obligations,
+        obligationCount: obligations.length,
+        fulfilledCount: obligations.filter(item => item.status === 'fulfilled').length,
+      }],
+    };
+    return scope === 'journey' ? {
+      data: { ...base, id: journeyId, version, status, conclusionState: 'pending_verification' },
+      meta: { version },
+    } : {
+      data: scope === 'own_journey' ? { ...base, status } : base,
+      meta: { projectionTag: tag },
+    };
+  }
+
+  async function selected(
+    scope: 'journey' | 'own_journey' | 'authorized_obligations' = 'journey',
+    status: 'pending' | 'unfulfilled' | 'fulfilled' = 'unfulfilled',
+  ) {
+    const f = await create();
+    action(f, 'Consultar percursos');
+    scopedRequest(journeysPath).flush(responsePage([choice(810)]));
+    await stable(f);
+    chooseJourney(f, 810);
+    scopedRequest(selectedPath + '/results').flush(responsePage([result(id(810), id(820))]));
+    scopedRequest(selectedPath + '/obligations').flush(responsePage([labels[0]], scope === 'authorized_obligations' ? null : 'other-label'));
+    if (scope !== 'authorized_obligations') {
+      scopedRequest(selectedPath + '/obligations', 'other-label').flush(responsePage([labels[1]]));
+    }
+    http.expectOne(selectedPath + '/fulfillment').flush(fulfillmentResponse(id(810), scope, 5, status));
+    await stable(f);
+    return f;
+  }
+
+  function submitDecision(f: ComponentFixture<AcademicViewComponent>) {
+    const form = (f.nativeElement as HTMLElement).querySelector('#academic-conclusion-form')!;
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    f.detectChanges();
+  }
+
+  function decisionReceipt(f: ComponentFixture<AcademicViewComponent>, key: string) {
+    action(f, 'Consultar recibo');
+    const receipt = http.expectOne(query => query.url === '/api/v1/operation-receipts');
+    expect(receipt.request.headers.get('Idempotency-Key')).toBe(key);
+    expect(receipt.request.params.get('method')).toBe('POST');
+    expect(receipt.request.params.get('path')).toBe(selectedPath + '/conclusions');
+    return receipt;
+  }
+
+  it('PRD AC-R12-016: associa por ID, preserva o final zero, permite obrigação pendente sem resultado e restringe validade', async () => {
+    for (const [role, scope] of [
+      ['administrator', 'journey'], ['student', 'own_journey'], ['teacher', 'authorized_obligations'],
+    ] as const) {
+      session(role);
+      const f = await selected(scope, role === 'teacher' ? 'unfulfilled' : 'pending');
+      const root = f.nativeElement as HTMLElement;
+      expect(root.textContent).toContain('0.00 / 100.00');
+      expect(root.textContent).toContain('Reprovado');
+      const table = root.querySelector('.fulfillment')!;
+      expect(table.textContent).toContain('História');
+      if (role !== 'teacher') {
+        expect(table.textContent).toContain('Cumprimento do percurso');
+        expect(table.textContent).toContain('Química');
+        expect(table.textContent).toContain('Pendente');
+      } else {
+        expect(table.textContent).not.toContain('Cumprimento do percurso');
+        expect(table.textContent).not.toContain('Química');
+      }
+      expect(table.textContent?.includes('Validade global')).toBe(role === 'administrator');
+      expect(table.textContent?.includes('Conferir validade com motivo')).toBe(role === 'administrator');
+      http.expectNone(selectedPath + '/conclusions');
+      f.destroy();
+    }
+  });
+
+  it('PRD AC-R12-016 e D-073: refaz a conferência após 409 e resolve o envio pelo recibo original', async () => {
+    const f = await selected();
+    const model = f.componentInstance;
+    const root = f.nativeElement as HTMLElement;
+    action(f, 'Conferir validade com motivo');
+    await stable(f);
+    expect(model.decisionForm.controls.state.value).toBe('');
+    expect(root.querySelector<HTMLDialogElement>('dialog[open]')).not.toBeNull();
+    model.decisionForm.setValue({ state: 'valid', reason: '  Conferência de critérios  ' });
+    submitDecision(f);
+    const invalid = http.expectOne(selectedPath + '/conclusions');
+    expect(invalid.request.headers.get('If-Match')).toBe('"5"');
+    const firstKey = invalid.request.headers.get('Idempotency-Key');
+    error(invalid, 422);
+    await stable(f);
+    expect(model.decisionForm.controls.reason.value).toContain('Conferência');
+    model.decisionForm.controls.state.setValue('invalid');
+    submitDecision(f);
+    const stale = http.expectOne(selectedPath + '/conclusions');
+    expect(stale.request.headers.get('Idempotency-Key')).not.toBe(firstKey);
+    expect(stale.request.body).toEqual({ state: 'invalid', reason: 'Conferência de critérios' });
+    error(stale, 409);
+    await stable(f);
+    action(f, 'Consultar apuração atual');
+    http.expectOne(selectedPath + '/fulfillment').flush(fulfillmentResponse(id(810), 'journey', 6));
+    await stable(f);
+    expect(root.textContent).toContain('Confira os dados antes de confirmar novamente');
+    http.expectNone(selectedPath + '/conclusions');
+    submitDecision(f);
+    const changed = http.expectOne(selectedPath + '/conclusions');
+    const key = changed.request.headers.get('Idempotency-Key')!;
+    expect(key).not.toBe(stale.request.headers.get('Idempotency-Key')!);
+    expect(changed.request.headers.get('If-Match')).toBe('"6"');
+    changed.error(new ProgressEvent('error'));
+    await stable(f);
+    root.querySelector('dialog[open]')!.dispatchEvent(new Event('cancel', { cancelable: true }));
+    await stable(f);
+    expect(root.querySelector('dialog[open]')).toBeNull();
+    action(f, 'Retomar conferência');
+    await stable(f);
+
+    const receipt = decisionReceipt(f, key);
+    receipt.flush({ data: {
+      receiptId: id(850), operationId: 'confirmAcademicConclusion', state: 'committed',
+      committedAt: '2026-11-28T12:00:00Z', expiresAt: '2026-11-29T12:00:00Z',
+      resourceIds: [id(810), id(851)],
+      result: {
+        id: id(851), journeyId: id(810), actorId: id(90), version: 2, state: 'invalid',
+        reason: 'Conferência de critérios', recordedAt: '2026-11-28T12:00:00Z',
+      },
+    }, meta: { version: 1 } });
+    await stable(f);
+    http.expectOne(selectedPath + '/fulfillment').flush(fulfillmentResponse(id(810), 'journey', 7));
+    await stable(f);
+    expect(root.querySelector('dialog[open]')?.textContent).toContain('Decisão confirmada pelo recibo');
+    root.querySelector<HTMLButtonElement>('dialog[open] .close-button')!.click();
+    await stable(f);
+    expect(root.querySelector('dialog[open]')).toBeNull();
+    http.expectNone(selectedPath + '/conclusions');
+  });
+
+  it('EDGE CASES: recibo ausente só permite Não aplicado com versão original e mantém o rascunho', async () => {
+    const f = await selected();
+    action(f, 'Conferir validade com motivo');
+    f.componentInstance.decisionForm.setValue({ state: 'invalid', reason: 'Revisão administrativa' });
+    submitDecision(f);
+    const sent = http.expectOne(selectedPath + '/conclusions');
+    const key = sent.request.headers.get('Idempotency-Key')!;
+    sent.error(new ProgressEvent('error'));
+    await stable(f);
+    error(decisionReceipt(f, key), 404);
+    await stable(f);
+    http.expectOne(selectedPath + '/fulfillment').flush(fulfillmentResponse(id(810), 'journey', 5));
+    await stable(f);
+    action(f, 'Não aplicado');
+    await stable(f);
+    http.expectNone(selectedPath + '/fulfillment');
+    expect(f.componentInstance.decisionForm.getRawValue()).toEqual({ state: 'invalid', reason: 'Revisão administrativa' });
+    http.expectNone(selectedPath + '/conclusions');
+
+    submitDecision(f);
+    const second = http.expectOne(selectedPath + '/conclusions');
+    expect(second.request.headers.get('If-Match')).toBe('"5"');
+    const secondKey = second.request.headers.get('Idempotency-Key')!;
+    expect(secondKey).not.toBe(key);
+    second.error(new ProgressEvent('error'));
+    await stable(f);
+    error(decisionReceipt(f, secondKey), 404);
+    await stable(f);
+    http.expectOne(selectedPath + '/fulfillment').flush(fulfillmentResponse(id(810), 'journey', 6));
+    await stable(f);
+    expect(f.componentInstance.decisionUnconfirmed()).toBeFalse();
+    expect(f.nativeElement.textContent).not.toContain('Não aplicado');
+    expect(f.componentInstance.decisionPending()?.command.key).toBe(secondKey);
+  });
+
+  it('EDGE CASES: apuração incompleta mantém as duas decisões sem publicação', async () => {
+    const f = await selected('journey', 'pending');
+    action(f, 'Conferir validade com motivo');
+    for (const state of ['valid', 'invalid'] as const) {
+      f.componentInstance.decisionForm.setValue({ state, reason: 'Conferência administrativa' });
+      submitDecision(f);
+      expect(f.nativeElement.textContent).toContain('Conclua a apuração');
+      http.expectNone(selectedPath + '/conclusions');
+    }
+  });
+
   // PRD — authorized origins, result and attendance per journey; the legacy query stays independent.
   it('reads the chosen journey and paginates academic-only results against authorized subject labels', async () => {
     session('student');
@@ -461,13 +663,15 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     await stable(f);
 
     const root = f.nativeElement as HTMLElement;
-    const table = root.querySelector('#journey-result-title')!.parentElement!;
-    expect(table.textContent).toContain('Matemática');
-    expect(table.textContent).toContain('0.00 / 100.00');
-    expect(table.textContent).toContain('Nota de ingresso parcial');
-    expect(table.textContent).toContain('85.00');
-    expect(table.textContent).toContain('75.00 / 100.00');
-    expect(table.textContent).toContain('Não apurável');
+    http.expectOne(path + '/fulfillment').flush(fulfillmentResponse(journeyId, 'own_journey'));
+    await stable(f);
+    const table = () => root.querySelector('#journey-result-title')!.parentElement!.querySelector('table')!;
+    expect(table().textContent).toContain('Matemática');
+    expect(table().textContent).toContain('0.00 / 100.00');
+    expect(table().textContent).toContain('Nota de ingresso parcial');
+    expect(table().textContent).toContain('85.00');
+    expect(table().textContent).toContain('75.00 / 100.00');
+    expect(table().textContent).toContain('Não apurável');
     expect(f.componentInstance.rows()[0].rowId).toBe(row().rowId);
 
     action(f, 'Mais resultados');
@@ -483,11 +687,11 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
       status: 'pending',
     }]));
     await stable(f);
-    expect(table.textContent).toContain('Reconhecimento integral');
-    expect(table.textContent).toContain('81.00 / 100.00');
-    expect(table.textContent).toContain('Pendente');
-    expect(table.textContent).not.toContain('Não apurável');
-    expect(table.textContent).not.toContain('Matemática');
+    expect(table().textContent).toContain('Reconhecimento integral');
+    expect(table().textContent).toContain('81.00 / 100.00');
+    expect(table().textContent).toContain('Pendente');
+    expect(table().textContent).not.toContain('Não apurável');
+    expect(table().textContent).not.toContain('Matemática');
     http.expectNone((query) => query.url.includes('/recognitions'));
     http.expectNone((query) => query.url === path + '/obligations');
   });
@@ -503,11 +707,14 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     const previous = journeysPath + '/' + id(810);
     const oldResult = scopedRequest(previous + '/results');
     const oldLabels = scopedRequest(previous + '/obligations');
+    const oldFulfillment = http.expectOne(previous + '/fulfillment');
     chooseJourney(f, 811);
     expect(oldResult.cancelled).toBeTrue();
     expect(oldLabels.cancelled).toBeTrue();
+    expect(oldFulfillment.cancelled).toBeTrue();
 
     const current = journeysPath + '/' + id(811);
+    const currentFulfillment = http.expectOne(current + '/fulfillment');
     scopedRequest(current + '/results').flush(responsePage([result(id(810), id(820))]));
     http.expectOne((query) => query.url === current + '/obligations');
     await stable(f);
@@ -521,6 +728,7 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     await stable(f);
     expect(resultRead.cancelled).toBeTrue();
     expect(labelRead.cancelled).toBeTrue();
+    expect(currentFulfillment.cancelled).toBeTrue();
     expect(f.componentInstance.selectedJourney()).toBe('');
     expect(f.componentInstance.journeys()).toEqual([]);
     expect(f.componentInstance.results()).toEqual([]);
@@ -536,10 +744,12 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     const path = journeysPath + '/' + id(810);
     const results = scopedRequest(path + '/results');
     const labels = scopedRequest(path + '/obligations');
+    const fulfillment = http.expectOne(path + '/fulfillment');
     error(results, 403);
     await stable(f);
 
     expect(labels.cancelled).toBeTrue();
+    expect(fulfillment.cancelled).toBeTrue();
     expect(f.componentInstance.journeysNotice().state).toBe('denied');
     expect(f.componentInstance.selectedJourney()).toBe('');
     expect(f.componentInstance.results()).toEqual([]);
