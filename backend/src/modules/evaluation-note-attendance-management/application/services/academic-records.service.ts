@@ -1,3 +1,4 @@
+import type { AdvanceAcademicFulfillment } from '@/modules/subject-curriculum-management/application/public';
 import type { AcademicGradingAttempt } from '@/modules/subject-curriculum-management/application/public';
 import type { AcademicGradeBatchRecords } from './academic-grade-batch.service';
 import {
@@ -144,7 +145,8 @@ export class AcademicRecordsService
     private readonly linkedLesson: (
       context: TokenData,
       lessonId: string
-    ) => boolean = () => false
+    ) => boolean = () => false,
+    private readonly advanceFulfillment?: AdvanceAcademicFulfillment
   ) {}
   private repo(k: RecordKind) {
     return k === 'evaluation'
@@ -490,15 +492,27 @@ export class AcademicRecordsService
     );
   }
   private async save(t: TokenData, e: Entity, create: boolean) {
-    if (e instanceof Evaluation)
-      return create
-        ? this.evaluations.create(t.masterId, e)
-        : this.evaluations.update(t.masterId, e);
-    if (e instanceof Note)
-      return create ? this.notes.create(t.masterId, e) : this.notes.update(t.masterId, e);
-    return create
-      ? this.attendances.create(t.masterId, e)
-      : this.attendances.update(t.masterId, e);
+    const school = t.masterId;
+    if (e instanceof Evaluation) {
+      const previous = create ? undefined : await this.evaluations.find(school, e.id.value);
+      if (create) await this.evaluations.create(school, e);
+      else await this.evaluations.update(school, e);
+      this.advanceFulfillment?.(school, { lessonId: e.lesson },
+        ...(previous && previous.lesson !== e.lesson ? [{ lessonId: previous.lesson }] : []));
+    } else if (e instanceof Note) {
+      if (create) await this.notes.create(school, e);
+      else await this.notes.update(school, e);
+      if (e.attemptId) {
+        this.advanceFulfillment?.(school, { attemptId: e.attemptId });
+      } else if (this.advanceFulfillment) {
+        const evaluation = await this.evaluations.find(school, e.evaluation);
+        if (evaluation) this.advanceFulfillment(school, { lessonId: evaluation.lesson, studentId: e.student });
+      }
+    } else {
+      if (create) await this.attendances.create(school, e);
+      else await this.attendances.update(school, e);
+      if (e.realizedOccurrenceId) this.advanceFulfillment?.(school, { lessonId: e.lesson, studentId: e.student });
+    }
   }
   private async audit(
     k: RecordKind,

@@ -138,7 +138,7 @@ export class ExpressAdapter implements HttpServer {
   }
 
   private isAcademicStructureOperation(req: Request): boolean {
-    return /^\/api\/v1\/(?:academic\/(?:policies|shifts|offerings|curriculum-options|meeting-options)(?:\/|$)|academic\/(?:recoveries|attempts\/[^/]+\/recoveries|journeys\/[^/]+\/results)\/?$|curricula\/[^/]+\/academic-structure\/?$|lessons\/[^/]+\/academic-schedule\/?$)/i.test(
+    return /^\/api\/v1\/(?:academic\/(?:policies|shifts|offerings|curriculum-options|meeting-options)(?:\/|$)|academic\/(?:recoveries|attempts\/[^/]+\/recoveries|recognitions\/[^/]+\/revisions|journeys\/[^/]+\/(?:results|fulfillment|conclusions|obligations))\/?$|curricula\/[^/]+\/academic-structure\/?$|lessons\/[^/]+\/academic-schedule\/?$)/i.test(
       req.path
     );
   }

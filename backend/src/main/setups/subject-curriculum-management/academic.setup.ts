@@ -1,3 +1,4 @@
+import type { AdvanceAcademicFulfillment } from '@/modules/subject-curriculum-management/application/public';
 import type { TokenData } from '@/modules/@shared/type/sharedTypes';
 import type {
   AcademicPolicyFacade,
@@ -62,6 +63,7 @@ export function initializeR12Academic(
     policies: AcademicPolicyFacade;
     lessons: OfferingLessonFacade;
     routine: AcademicRoutineFacade;
+    advanceFulfillment?: AdvanceAcademicFulfillment;
     validateSchedule: (context: TokenData, lessonId: string) => Promise<void>;
   }
 ): Pick<AcademicCurriculumService, 'get' | 'isReadyForEnrollment'> {
@@ -89,7 +91,8 @@ export function initializeR12Academic(
       activation.prepareOffering(context, curriculumId, ordinal),
     dependencies.lessons,
     dependencies.routine,
-    dependencies.validateSchedule
+    dependencies.validateSchedule,
+    dependencies.advanceFulfillment
   );
   new AcademicOfferingsRoute(
     server,

@@ -15,6 +15,7 @@ import type {
 import {
   academicNotFound,
   type AcademicGradingStructureFacade,
+  type AcademicFulfillmentAttempt,
   type AcademicOfferingScheduleFacade,
   type AcademicStructureOperations,
 } from '@/modules/subject-curriculum-management/application/public';
@@ -103,41 +104,7 @@ export class AcademicResultsQueryService {
           latest.set(attempt.obligationId, attempt);
       }
       const localRows = await Promise.all(
-        [...latest.values()].map(async attempt => {
-          if (
-            !this.offerings
-              .offeringIds(context, attempt.lessonId)
-              .includes(attempt.offeringId)
-          )
-            return academicNotFound();
-          const offering = this.offerings.offering(context, attempt.offeringId);
-          const subject = offering.subjects.find(
-            row => row.subjectId === attempt.subjectId
-          );
-          if (!subject) return academicNotFound();
-          const policy = await this.boundPolicy(context, offering.policyId);
-          const [calculated, frequency, recovery] = await Promise.all([
-            this.grading.regularResult(context, attempt, subject.gradeCeiling, policy),
-            this.attendance.attendanceResult(context, attempt),
-            this.recoveries.current(context, attempt, subject.gradeCeiling),
-          ]);
-          const gradePercent = recovery?.gradePercent ?? calculated.gradePercent;
-          return {
-            journeyId: journey,
-            obligationId: attempt.obligationId,
-            attemptId: attempt.id,
-            sourceKind: attempt.hasEntryCoverage
-              ? ('partial_entry' as const)
-              : ('local' as const),
-            ceiling: calculated.ceiling,
-            regularFinal: calculated.regularFinal,
-            currentFinal: recovery?.currentFinal ?? calculated.regularFinal,
-            gradePercent,
-            ...(recovery ? { recoveryScore: recovery.recoveryScore } : {}),
-            ...frequency,
-            status: resultStatus(policy, gradePercent, frequency.attendancePercent),
-          };
-        })
+        [...latest.values()].map(attempt => this.attemptResult(context, journey, attempt))
       );
       const recognizedRows = await Promise.all(
         recognized.map(row => this.recognitionResult(context, journey, row))
@@ -155,7 +122,43 @@ export class AcademicResultsQueryService {
     });
   }
 
-  private async recognitionResult(
+  async attemptResult(context: TokenData, journeyId: string, attempt: AcademicFulfillmentAttempt) {
+    if (
+      !this.offerings
+        .offeringIds(context, attempt.lessonId)
+        .includes(attempt.offeringId)
+    )
+      return academicNotFound();
+    const offering = this.offerings.offering(context, attempt.offeringId);
+    const subject = offering.subjects.find(
+      row => row.subjectId === attempt.subjectId
+    );
+    if (!subject) return academicNotFound();
+    const policy = await this.boundPolicy(context, offering.policyId);
+    const [calculated, frequency, recovery] = await Promise.all([
+      this.grading.regularResult(context, attempt, subject.gradeCeiling, policy),
+      this.attendance.attendanceResult(context, attempt),
+      this.recoveries.current(context, attempt, subject.gradeCeiling),
+    ]);
+    const gradePercent = recovery?.gradePercent ?? calculated.gradePercent;
+    return {
+      journeyId,
+      obligationId: attempt.obligationId,
+      attemptId: attempt.id,
+      sourceKind: attempt.hasEntryCoverage
+        ? ('partial_entry' as const)
+        : ('local' as const),
+      ceiling: calculated.ceiling,
+      regularFinal: calculated.regularFinal,
+      currentFinal: recovery?.currentFinal ?? calculated.regularFinal,
+      gradePercent,
+      ...(recovery ? { recoveryScore: recovery.recoveryScore } : {}),
+      ...frequency,
+      status: resultStatus(policy, gradePercent, frequency.attendancePercent),
+    };
+  }
+
+  async recognitionResult(
     context: TokenData,
     journeyId: string,
     recognition: FullRecognitionResult

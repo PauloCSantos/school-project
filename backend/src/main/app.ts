@@ -1,3 +1,7 @@
+import { AcademicConclusionCoordinator, createFulfillmentVersionAdvancer } from '@/application/coordination/academic-conclusion.coordinator';
+import { AcademicFulfillmentService } from '@/modules/academic-view/application/academic-fulfillment.service';
+import { AcademicFulfillmentRoute } from '@/modules/academic-view/interface/route/academic-fulfillment.route';
+import { MemoryAcademicConclusionsRepository } from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/academic-conclusions.repository';
 import { AcademicEntryScoreService } from '@/modules/evaluation-note-attendance-management/application/services/academic-entry-score.service';
 import { AcademicRecognitionService } from '@/modules/evaluation-note-attendance-management/application/services/academic-recognition.service';
 import { AcademicRecognitionRoute } from '@/modules/evaluation-note-attendance-management/interface/route/academic-recognition.route';
@@ -341,6 +345,11 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     (context, lessonId) => academicState.offerIds(context.masterId, lessonId).length > 0
   );
   const journeyRepository = new MemoryAcademicJourneyRepository(database);
+  const conclusionHistory = new MemoryAcademicConclusionsRepository(database);
+  const advanceFulfillment = createFulfillmentVersionAdvancer(conclusionHistory, {
+    getAttempt: (schoolId, id) => journeyRepository.getAttempt(schoolId, id),
+    listAttempts: schoolId => journeyRepository.listAttempts(schoolId),
+  });
   const enrollment = new StructureLessonEnrollment(lessonRepository, unitOfWork);
   const legacyGradeOccupancy = async (school: string) => {
     const grades = await scheduleRepository.findAll(school, Number.MAX_SAFE_INTEGER, 0);
@@ -395,7 +404,8 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     policiesService,
     peopleReferences,
     recordsState,
-    (context, lessonId) => academicOfferings.offeringIds(context, lessonId).length > 0
+    (context, lessonId) => academicOfferings.offeringIds(context, lessonId).length > 0,
+    advanceFulfillment
   );
   initializeEvaluation(
     expressHttp,
@@ -417,6 +427,7 @@ export function createApplication(options: { clock?: () => Date } = {}) {
       policies: academicPolicies,
       lessons: lessonStructure,
       routine: academicRoutine,
+      advanceFulfillment,
       validateSchedule: (context, lessonId) =>
         academicSchedule.verifyAssociation(context, lessonId),
     }
@@ -457,6 +468,7 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     listLegacyGradeStudents: async school => (await legacyGradeOccupancy(school)).studentsByLesson,
     routine: academicRoutine,
     catalog,
+    advanceFulfillment,
     clock: options.clock,
   });
   new AcademicJourneyRoute(expressHttp, tokenService, academicJourneys).routes();
@@ -490,6 +502,7 @@ export function createApplication(options: { clock?: () => Date } = {}) {
   );
   const academicOccurrences = new AcademicOccurrencesService({
     unitOfWork,
+    advanceFulfillment,
     occurrences: new MemoryAcademicOccurrenceRepository(database),
     lessons: lessonStructure,
     offerings: academicOfferings,
@@ -504,14 +517,17 @@ export function createApplication(options: { clock?: () => Date } = {}) {
   const recognitionHistory = new MemoryAcademicRecognitionRepository(database);
   const academicRecognition = new AcademicRecognitionService({
     unitOfWork,
+    advanceFulfillment,
     structure: academicJourneys,
     history: recognitionHistory,
+    compareFulfillment: (context, id) => conclusions.compareForRevision(context, id),
     receipts: academicOperationReceipts,
     operations,
     clock: options.clock,
   });
   const academicEntryScore = new AcademicEntryScoreService({
     unitOfWork,
+    advanceFulfillment,
     structure: academicJourneys,
     offerings: academicOfferings,
     facts: records,
@@ -528,6 +544,7 @@ export function createApplication(options: { clock?: () => Date } = {}) {
   );
   const academicRecovery = new AcademicRecoveryService({
     unitOfWork,
+    advanceFulfillment,
     structure: academicJourneys,
     offerings: academicOfferings,
     grading: gradingQuery,
@@ -549,6 +566,16 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     academicRecovery,
     academicRecognition
   );
+  const conclusions: AcademicConclusionCoordinator = new AcademicConclusionCoordinator({
+    unitOfWork,
+    fulfillment: new AcademicFulfillmentService(academicJourneys, academicResults, academicRecognition),
+    history: conclusionHistory,
+    operations,
+    receipts: academicOperationReceipts,
+    authorizeJourney: (context, id) => academicJourneys.getJourney(context, id),
+    clock: options.clock,
+  });
+  new AcademicFulfillmentRoute(expressHttp, tokenService, conclusions, database).routes();
   new AcademicResultsRoute(
     expressHttp, tokenService, distributions, academicGrades, academicResults
   ).routes();

@@ -65,7 +65,7 @@ export async function academicRoutineFixture(
       .set('Idempotency-Key', key)
       .set('If-Match', quote(version))
       .set('Content-Type', 'application/merge-patch+json');
-  const person = async (name: string, role: 'teacher' | 'student') => {
+  const person = async (name: string, role: 'teacher' | 'student' | 'worker') => {
     const email = name.toLowerCase() + '@grading.example.test';
     const response = await post(api + '/people/registrations')
       .send({
@@ -91,7 +91,9 @@ export async function academicRoutineFixture(
                 academicTitle: 'Mestrado',
                 salary: { amount: 5000 },
               }
-            : { paymentYear: 1200 },
+            : role === 'student'
+              ? { paymentYear: 1200 }
+              : { salary: { amount: 3200 } },
       })
       .expect(201);
     return {

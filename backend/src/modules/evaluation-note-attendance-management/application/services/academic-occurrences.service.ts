@@ -1,3 +1,4 @@
+import type { AdvanceAcademicFulfillment } from '@/modules/subject-curriculum-management/application/public';
 import { randomUUID } from 'crypto';
 import {
   ErrorKindEnum,
@@ -116,6 +117,7 @@ export class AcademicOccurrencesService {
   constructor(
     private readonly d: {
       unitOfWork: UnitOfWork;
+      advanceFulfillment?: AdvanceAcademicFulfillment;
       occurrences: AcademicOccurrenceGateway;
       lessons: Pick<OfferingLessonFacade, 'getOfferingLesson' | 'listOfferingLessons'>;
       offerings: Pick<
@@ -428,6 +430,7 @@ export class AcademicOccurrencesService {
           ),
         });
         this.d.occurrences.save(context.masterId, occurrence);
+          this.d.advanceFulfillment?.(context.masterId, { lessonId: occurrence.lessonId });
         this.d.offerings.advanceOfferings(
           context,
           affected.map(row => row.id)
@@ -479,6 +482,7 @@ export class AcademicOccurrencesService {
         checkVersion(match, current.version);
         const updated = changeAcademicOccurrenceState(current, payload.state);
         this.d.occurrences.save(context.masterId, updated);
+        this.d.advanceFulfillment?.(context.masterId, { lessonId: updated.lessonId });
         this.d.offerings.advanceOfferings(
           context,
           affected.map(row => row.id)

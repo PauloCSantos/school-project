@@ -1,79 +1,15 @@
+import { academicRecordsTransport } from '@/modules/@shared/infraestructure/http/academic-records-transport';
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
-import { randomUUID } from 'crypto';
-import {
-  HttpServer,
-  HttpRequest,
-  HttpResponseData,
-} from '@/modules/@shared/infraestructure/http/http.interface';
-import { FunctionCalledEnum as Action, ErrorKindEnum } from '@/modules/@shared/enums/enums';
+import type { HttpServer } from '@/modules/@shared/infraestructure/http/http.interface';
+import { ErrorKindEnum, FunctionCalledEnum as Action } from '@/modules/@shared/enums/enums';
 import { AppError } from '@/modules/@shared/errors/errors';
-import { mapErrorToHttp } from '@/modules/@shared/infraestructure/http/error.mapper';
 import TokenService from '@/modules/authentication-authorization-management/infrastructure/services/token.service';
-import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { AcademicRecordsService } from '../../application/services/academic-records.service';
 import type { AcademicGradeCoordinator } from '@/application/coordination/academic-grade.coordinator';
 import type { AcademicEvaluationCoordinator } from '@/application/coordination/academic-evaluation.coordinator';
 import type { AcademicOccurrencesService } from '../../application/services/academic-occurrences.service';
 
-type Request = HttpRequest<
-  Record<string, string>,
-  Record<string, unknown>,
-  unknown,
-  Record<string, string | undefined>
->;
-export function academicRecordsTransport(token: TokenService, database: MemoryDatabase) {
-  const safe =
-    (
-      handler: (r: Request, t: TokenData) => Promise<HttpResponseData>,
-      readOnly = false
-    ) =>
-    async (r: Request): Promise<HttpResponseData> => {
-      const requestId = randomUUID(),
-        headers = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
-      try {
-        const work = async () => {
-          const auth = r.headers.authorization;
-          const t = auth?.startsWith('Bearer ')
-            ? await token.validateToken(auth.slice(7))
-            : null;
-          if (!t)
-            throw new AppError(
-              ErrorKindEnum.UNAUTHORIZED,
-              'UNAUTHORIZED',
-              'Sessão inválida.'
-            );
-          const response = await handler(r, t);
-          return { ...response, headers: { ...headers, ...response.headers } };
-        };
-        return await (readOnly ? database.read(work) : database.write(work));
-      } catch (e) {
-        const mapped =
-          e instanceof AppError
-            ? mapErrorToHttp(e)
-            : {
-                statusCode: 500,
-                body: { code: 'INTERNAL_ERROR', message: 'Erro interno.' },
-              };
-        return {
-          statusCode: mapped.statusCode,
-          body: { error: { ...mapped.body, requestId } },
-          headers,
-        };
-      }
-    };
-  const response = <T extends { meta?: { version: number }; receiptId?: string }>(
-    { receiptId, ...body }: T,
-    statusCode = 200
-  ): HttpResponseData => ({
-    statusCode,
-    body: statusCode === 204 ? undefined : body,
-    headers: {
-      ...(body.meta ? { ETag: '"' + body.meta.version + '"' } : {}),
-      ...(receiptId ? { 'Operation-Receipt': '/api/v1/operation-receipts/' + receiptId } : {}),
-    },
-  });
-  return { safe, response };
-}
+export { academicRecordsTransport };
 
 export class AcademicRecordsRoute {
   constructor(

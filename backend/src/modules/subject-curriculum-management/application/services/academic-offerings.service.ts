@@ -1,3 +1,4 @@
+import type { AdvanceAcademicFulfillment } from '../public';
 import type { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
 import {
   AcademicDecimal,
@@ -289,7 +290,8 @@ export class AcademicOfferingsService {
     private readonly validateSchedule: (
       context: TokenData,
       lessonId: string
-    ) => Promise<void>
+    ) => Promise<void>,
+    private readonly advanceFulfillment?: AdvanceAcademicFulfillment
   ) {
     this.operations.register('createAcademicOffering', async (context, [offeringId]) => {
       this.offering(context, offeringId);
@@ -579,6 +581,7 @@ export class AcademicOfferingsService {
     this.state.addLesson(context.masterId, offering.id, lesson.id);
     await this.validateSchedule(context, lesson.id);
     this.state.saveOffering(context.masterId, next);
+    this.advanceFulfillment?.(context.masterId, { lessonId: lesson.id });
     return next;
   }
 

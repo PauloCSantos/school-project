@@ -29,6 +29,8 @@ import type {
   AcademicCurriculumSubject,
   AcademicGradingAttempt,
   AcademicGradingStructureFacade,
+  AcademicFulfillmentStructureFacade,
+  AdvanceAcademicFulfillment,
   AcademicOffering,
   AcademicRecognitionStructureFacade,
 } from '../public';
@@ -82,6 +84,7 @@ type JourneyDependencies = {
   >;
   catalog: Pick<AcademicCatalogService, 'accepts' | 'project'>;
   clock?: () => Date;
+  advanceFulfillment?: AdvanceAcademicFulfillment;
 };
 
 type ParticipationInput = AcademicParticipation & {
@@ -172,7 +175,7 @@ function projectAttempt({ closure: _closure, ...attempt }: AcademicAttemptRecord
 }
 
 export class AcademicJourneyService
-  implements AcademicGradingStructureFacade, AcademicRecognitionStructureFacade
+  implements AcademicGradingStructureFacade, AcademicRecognitionStructureFacade, AcademicFulfillmentStructureFacade
 {
   private readonly clock: () => Date;
 
@@ -373,16 +376,43 @@ export class AcademicJourneyService
     });
   }
 
+  private async obligationScope(context: TokenData, rawId: string) {
+    const journey = await this.visibleJourney(context, rawId);
+    const attempts = (await this.readableAttempts(context)).filter(
+      attempt => attempt.journeyId === journey.id
+    );
+    const visibleIds = new Set(attempts.map(attempt => attempt.obligationId));
+    const obligations = manager(context) || context.role === 'student'
+      ? journey.obligations
+      : journey.obligations.filter(row => visibleIds.has(row.id));
+    return { journey, attempts, obligations };
+  }
+
+  fulfillmentJourney(context: TokenData, journeyId: string) {
+    return this.d.unitOfWork.read(async () => {
+      const { journey, attempts, obligations } = await this.obligationScope(context, journeyId);
+      const subjects = new Map(obligations.map(row => [row.id, row.subjectId]));
+      return {
+        id: journey.id,
+        obligations,
+        attempts: attempts.map(attempt => ({
+          ...this.gradingAttempt(attempt),
+          subjectId: subjects.get(attempt.obligationId) ?? academicNotFound(),
+        })),
+      };
+    });
+  }
+
   listObligations(context: TokenData, journeyId: string, query: Query) {
     return this.d.unitOfWork.read(async () => {
-      const row = await this.visibleJourney(context, journeyId);
-      const ordered = [...row.obligations].sort(
+      const { journey, obligations } = await this.obligationScope(context, journeyId);
+      const ordered = [...obligations].sort(
         (a, b) => a.ordinal - b.ordinal || a.id.localeCompare(b.id)
       );
       return this.d.operations.page(
         ordered,
         query,
-        this.scoped(context, 'obligations', row.id)
+        this.scoped(context, 'obligations', journey.id)
       );
     });
   }
@@ -567,6 +597,7 @@ export class AcademicJourneyService
           baseOrdinal: placement.baseOrdinal,
         });
         this.d.journeys.appendPlacement(context.masterId, placement);
+        this.d.advanceFulfillment?.(context.masterId, { journeyId: row.id });
         return { resourceIds: [journey, placement.id], result: placement };
       }
     );
@@ -683,6 +714,7 @@ export class AcademicJourneyService
             version: journeyVersion,
             obligations: [...row.obligations, ...obligations],
           });
+          this.d.advanceFulfillment?.(school, { journeyId: row.id });
           affected.push({
             journeyId: row.id,
             journeyVersion,
@@ -1212,6 +1244,7 @@ export class AcademicJourneyService
           state: 'active',
         } satisfies AcademicAttempt;
         this.d.journeys.saveAttempt(school, attempt);
+        this.d.advanceFulfillment?.(school, { journeyId: journey.id });
         this.d.journeys.saveJourney(school, { ...journey, version: journey.version + 1 });
         this.bumpOfferings(context, affected);
         return {
@@ -1320,6 +1353,7 @@ export class AcademicJourneyService
         const { participationTo: _end, ...stored } = row;
         const updated = { ...stored, ...input, version: row.version + 1 };
         this.d.journeys.saveAttempt(context.masterId, updated);
+        this.d.advanceFulfillment?.(context.masterId, { journeyId: row.journeyId });
         this.d.journeys.appendParticipationAdjustment(context.masterId, {
           attemptId: attempt,
           version: updated.version,
@@ -1389,6 +1423,7 @@ export class AcademicJourneyService
           },
         } satisfies AcademicAttemptRecord;
         this.d.journeys.saveAttempt(schoolId, ended);
+        this.d.advanceFulfillment?.(schoolId, { journeyId: row.journeyId });
         if (
           !this.d.journeys
             .listAttempts(schoolId)
