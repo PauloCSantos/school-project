@@ -65,6 +65,7 @@ export class RecordModalComponent implements OnDestroy {
   readonly context = input('');
   readonly variant = input<ModalVariant>('edit');
   readonly opened = input(false);
+  readonly deferInitialFocus = input(false);
   readonly draftChanged = input(false);
   readonly fallbackFocus = input<HTMLElement | null>(null);
   readonly state = input<PresentationState>('ready');
@@ -79,17 +80,25 @@ export class RecordModalComponent implements OnDestroy {
   private pendingClose: ModalCloseOrigin | null = null;
   private opener: HTMLElement | null = null;
   private wasOpen = false;
+  private initialFocusDeferred = false;
 
   constructor() {
     afterRenderEffect(() => {
       const element = this.dialog()?.nativeElement;
       if (!element) return;
+      const deferFocus = this.deferInitialFocus();
       if (this.opened() && !element.open && !this.wasOpen) {
         const activeElement = element.ownerDocument.activeElement;
         this.opener = activeElement instanceof HTMLElement ? activeElement : null;
         this.wasOpen = true;
         element.showModal();
-        this.focusInitialControl(element);
+        this.initialFocusDeferred = deferFocus;
+        if (deferFocus) this.focus(element.querySelector<HTMLElement>('.close-button'));
+        else this.focusInitialControl(element);
+      } else if (this.opened() && element.open && this.initialFocusDeferred && !deferFocus) {
+        this.initialFocusDeferred = false;
+        if (element.ownerDocument.activeElement === element.querySelector('.close-button'))
+          this.focusInitialControl(element);
       } else if (!this.opened() && this.wasOpen) {
         this.dismissConfirmation();
         if (element.open) element.close();
@@ -143,6 +152,7 @@ export class RecordModalComponent implements OnDestroy {
 
   private finishClose(): void {
     this.wasOpen = false;
+    this.initialFocusDeferred = false;
     this.restoreFocus();
     this.closed.emit();
   }

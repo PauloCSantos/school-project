@@ -17,6 +17,10 @@ import type {
 import type { TokenData } from '@/modules/@shared/type/sharedTypes';
 import type {
   AcademicAttemptEvaluationRequirement,
+  AcademicClosedResultsFacade,
+  AcademicClosedResultsPublicationFacade,
+  ClosedOfferingSnapshot,
+  ClosedOfferingResultsGateway,
   AcademicGradingQueryFacade,
   AcademicRoutineFacade,
   AcademicPolicy,
@@ -35,12 +39,33 @@ import type { Weekday } from '@/modules/schedule-lesson-management/application/p
 
 /** Routine exposes complete authorized DTO sets; persistence and entities stay private. */
 export class AcademicRoutineService
-  implements AcademicRoutineFacade, AcademicRoutineQueryFacade
+  implements AcademicRoutineFacade, AcademicRoutineQueryFacade, AcademicClosedResultsFacade, AcademicClosedResultsPublicationFacade
 {
   constructor(
     private readonly records: AcademicRecordsService,
-    private readonly transfers: EvaluationTeacherTransferFacade
+    private readonly transfers: EvaluationTeacherTransferFacade,
+    private readonly closedResults?: ClosedOfferingResultsGateway
   ) {}
+  publishClosedResults(
+    context: TokenData,
+    offeringId: string,
+    snapshots: readonly ClosedOfferingSnapshot[]
+  ): void {
+    if (!this.closedResults) throw new Error('Closed results are not configured');
+    for (const snapshot of snapshots)
+      this.closedResults.save(context.masterId, offeringId, snapshot);
+  }
+
+  closedResult(
+    context: TokenData,
+    attempt: Pick<AcademicGradingAttempt, 'id' | 'offeringId' | 'studentId' | 'lessonId'>
+  ) {
+    const snapshot = this.closedResults?.find(context.masterId, attempt.offeringId, attempt.id);
+    return snapshot?.studentId === attempt.studentId && snapshot.lessonId === attempt.lessonId
+      ? snapshot.result
+      : undefined;
+  }
+
   countAttendanceOccurrences(
     context: TokenData,
     input: AttendanceOccurrenceQuery
@@ -103,14 +128,19 @@ export class AcademicGradingQueryService implements AcademicGradingQueryFacade {
     context: TokenData,
     attempt: AcademicGradingAttempt,
     ceiling: string,
-    policy: AcademicPolicy
+    policy: AcademicPolicy,
+    frozenScores?: Readonly<Record<string, string>>
   ): Promise<AcademicRegularResult> {
-    const { evaluations, localGrades } = await this.gradingSnapshot(context, attempt);
+    const { evaluations, localGrades } = await this.gradingSnapshot(context, attempt, frozenScores);
     const pendingEvaluationIds: string[] = [];
+    const localScores: Record<string, string> = {};
     let total = AcademicRatio.fromFraction(0n, 1n);
     for (const { evaluationId, score } of localGrades) {
       if (!score) pendingEvaluationIds.push(evaluationId);
-      else total = total.add(score.publish().toRatio());
+      else {
+        localScores[evaluationId] = score.toString();
+        total = total.add(score.publish().toRatio());
+      }
     }
     const origin = this.originContributions(context, attempt, evaluations);
     const complete =
@@ -134,12 +164,14 @@ export class AcademicGradingQueryService implements AcademicGradingQueryFacade {
       regularFinal: regularFinal?.toString() ?? null,
       gradePercent: percentage?.publish().toString() ?? null,
       pendingEvaluationIds,
+      entryScoreMissing: origin === null,
+      localScores,
       policy,
     };
   }
 
-  async recoverySnapshot(context: TokenData, attempt: AcademicGradingAttempt) {
-    const { evaluations, localGrades } = await this.gradingSnapshot(context, attempt);
+  async recoverySnapshot(context: TokenData, attempt: AcademicGradingAttempt, frozenScores?: Readonly<Record<string, string>>) {
+    const { evaluations, localGrades } = await this.gradingSnapshot(context, attempt, frozenScores);
     const versions = evaluations.map(row => ({ resourceId: row.id, version: row.version }));
     const origin = this.originContributions(context, attempt, evaluations);
     if (!origin || localGrades.length + origin.length === 0)
@@ -203,18 +235,33 @@ export class AcademicGradingQueryService implements AcademicGradingQueryFacade {
     });
   }
 
-  private async gradingSnapshot(context: TokenData, attempt: AcademicGradingAttempt) {
+  private async gradingSnapshot(context: TokenData, attempt: AcademicGradingAttempt, frozenScores?: Readonly<Record<string, string>>) {
     const facts = await this.facts.readGradingFacts(
       context.masterId,
       attempt.lessonId,
       attempt.studentId
     );
+    if (frozenScores) {
+      return {
+        evaluations: facts.evaluations,
+        localGrades: Object.entries(frozenScores).map(([evaluationId, score]) => ({
+          evaluationId,
+          score: AcademicDecimal.parse(score),
+        })),
+      };
+    }
     const exempt = new Set(
       this.requirements(context, attempt, facts)
         .filter(row => row.status === 'exempt')
         .map(row => row.evaluationId)
     );
-    const localGrades = attempt.localEvaluationIds.filter(id => !exempt.has(id)).map(evaluationId => {
+    const covered = new Set(attempt.coveredEvaluationIds);
+    const selected = new Set(attempt.localEvaluationIds);
+    const candidates = attempt.state === 'active'
+      ? facts.evaluations.filter(row => !attempt.explicitEvaluationSelection || selected.has(row.id))
+          .map(row => row.id)
+      : attempt.localEvaluationIds;
+    const localGrades = candidates.filter(id => !exempt.has(id) && !covered.has(id)).map(evaluationId => {
       const reference = this.results.gradeForObligation({
         organizationId: context.masterId,
         obligationId: attempt.obligationId,

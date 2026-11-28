@@ -1,5 +1,7 @@
+import type { AcademicOfferingsService } from '../services/academic-offerings.service';
 import type { AcademicStructure } from '../../domain/entity/academic-structure.entity';
 import type { AcademicOfferingSubject } from '../../domain/entity/academic-offering.entity';
+import type { AcademicObligation } from "../../domain/entity/academic-journey.entity";
 export type { default as SubjectFacade } from '../facade/interface/subject.interface';
 export type { default as CurriculumFacade } from '../facade/interface/curriculum.interface';
 
@@ -116,6 +118,11 @@ export {
 
 export { AcademicOfferingScheduleFacade } from '../services/academic-offering-schedule.facade';
 
+export type AcademicOfferingClosureFacade = Pick<
+  AcademicOfferingsService,
+  'get' | 'closureScope' | 'conclude'
+>;
+
 export type AcademicGradingAttempt = Readonly<{
   id: string;
   obligationId: string;
@@ -123,6 +130,7 @@ export type AcademicGradingAttempt = Readonly<{
   lessonId: string;
   offeringId: string;
   localEvaluationIds: readonly string[];
+  explicitEvaluationSelection?: boolean;
   hasEntryCoverage: boolean;
   coveredEvaluationIds: readonly string[];
   participationFrom: string;
@@ -173,3 +181,37 @@ export interface AcademicRecognitionStructureFacade {
     expected: number
   ): Promise<void>;
 }
+
+export type AcademicFulfillmentAttempt = AcademicGradingAttempt & Readonly<{ subjectId: string }>;
+
+export interface AcademicFulfillmentStructureFacade {
+  fulfillmentJourney(context: TokenData, journeyId: string): Promise<Readonly<{
+    id: string;
+    obligations: readonly AcademicObligation[];
+    attempts: readonly AcademicFulfillmentAttempt[];
+  }>>;
+}
+
+export type AcademicConclusion = Readonly<{
+  id: string;
+  version: number;
+  journeyId: string;
+  state: 'valid' | 'invalid' | 'pending_verification';
+  reason: string;
+  actorId: string;
+  recordedAt: string;
+  previousConclusionId?: string;
+}>;
+
+export type { AcademicConclusionsGateway } from '../gateway/academic-conclusions.gateway';
+
+export type AcademicFulfillmentTarget =
+  | { journeyId: string }
+  | { attemptId: string }
+  | { offeringId: string }
+  | { lessonId: string; studentId?: string };
+
+export type AdvanceAcademicFulfillment = (
+  schoolId: string,
+  ...targets: AcademicFulfillmentTarget[]
+) => void;

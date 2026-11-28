@@ -1,6 +1,6 @@
 import { inject, Injectable } from '@angular/core';
 import { HttpClient, HttpResponse } from '@angular/common/http';
-import { EMPTY, Observable, expand, reduce } from 'rxjs';
+import { EMPTY, Observable, expand, map, reduce } from 'rxjs';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
 import {
   AcademicCommand,
@@ -21,6 +21,12 @@ import {
   AcademicResult,
   AcademicRosterEntry,
   AttendanceOccurrence,
+  ConcludedCorrection,
+  isConcludedCorrection,
+  ConcludedCorrectionWrite,
+  ConcludedReversalWrite,
+  OfferingPending,
+  OfferingPendingSummary,
   Envelope,
   Kind,
   Patches,
@@ -71,8 +77,55 @@ export class AcademicRecordsApi {
     );
   }
 
-  results(journeyId: string) {
-    return this.list<AcademicResult>('academic/journeys/' + encodeURIComponent(journeyId) + '/results');
+  pendingSummary(offeringId: string) {
+    return this.http.get<Envelope<OfferingPendingSummary>>(
+      this.base + this.offeringPath(offeringId) + '/pending-summary',
+    );
+  }
+
+  pendingItems(offeringId: string) {
+    return this.list<OfferingPending>(this.offeringPath(offeringId) + '/pending');
+  }
+
+  closeOffering(offeringId: string, version: number) {
+    return this.prepare<Offering>(
+      'POST', this.offeringPath(offeringId) + '/close', 'closeAcademicOffering', {}, version,
+    );
+  }
+
+  corrections(offeringId: string) {
+    return this.list<unknown>(this.offeringPath(offeringId) + '/corrections').pipe(
+      map(events => events.map(event => {
+        if (!isConcludedCorrection(event) || event.offeringId !== offeringId)
+          throw new Error('Histórico de ajustes sem confirmação.');
+        return event;
+      })),
+    );
+  }
+
+  correctConcluded(offeringId: string, version: number, body: ConcludedCorrectionWrite) {
+    return this.prepare<ConcludedCorrection>(
+      'POST', this.offeringPath(offeringId) + '/corrections',
+      'correctConcludedAcademicRecord', body, version,
+    );
+  }
+
+  reverseConcluded(offeringId: string, version: number, body: ConcludedReversalWrite) {
+    return this.prepare<ConcludedCorrection>(
+      'POST', this.offeringPath(offeringId) + '/reversals',
+      'reverseConcludedAcademicCorrection', body, version,
+    );
+  }
+
+  private offeringPath(offeringId: string) {
+    return 'academic/offerings/' + encodeURIComponent(offeringId);
+  }
+
+  results(journeyId: string, attemptId: string) {
+    return this.list<AcademicResult>(
+      'academic/journeys/' + encodeURIComponent(journeyId) + '/results',
+      { attemptId },
+    );
   }
 
   recoveries(attemptId: string) {

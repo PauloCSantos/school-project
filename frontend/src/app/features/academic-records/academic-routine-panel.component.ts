@@ -48,9 +48,12 @@ export class AcademicRoutinePanelComponent {
     lessonId: string | null;
     offering: Offering | null;
     attempts: readonly AcademicAttempt[];
+    occurrences: readonly AcademicOccurrence[];
   }>();
   readonly routineWritable = output<boolean>();
   readonly recordsVersion = input(0);
+  readonly administrationPending = input(false);
+  readonly routineBusy = output<boolean>();
   readonly routineCommitted = output<void>();
   readonly evaluationAction = output<{
     evaluation: Evaluation;
@@ -59,6 +62,8 @@ export class AcademicRoutinePanelComponent {
   protected readonly routine = inject(AcademicRoutineCoordinator);
 
   constructor() {
+    effect(() => this.routine.administrationPending.set(this.administrationPending()));
+    effect(() => this.routineBusy.emit(this.routine.state() !== 'ready' || this.routine.recoveryOpen()));
     effect(() => {
       const lesson = this.lesson();
       if (this.routine.canSwitchScope()) {
@@ -78,7 +83,12 @@ export class AcademicRoutinePanelComponent {
     effect(() => {
       const offering = this.routine.offering();
       const attempts = this.routine.attempts();
-      this.routineScope.emit({ lessonId: this.routine.lesson()?.id ?? null, offering, attempts });
+      this.routineScope.emit({
+        lessonId: this.routine.lesson()?.id ?? null,
+        offering,
+        attempts,
+        occurrences: this.routine.occurrences(),
+      });
     });
     effect(() => this.routineWritable.emit(this.routine.canWrite()));
     effect(() => {

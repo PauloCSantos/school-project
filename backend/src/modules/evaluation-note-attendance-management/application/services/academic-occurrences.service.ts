@@ -1,3 +1,4 @@
+import type { AdvanceAcademicFulfillment } from '@/modules/subject-curriculum-management/application/public';
 import { randomUUID } from 'crypto';
 import {
   ErrorKindEnum,
@@ -116,6 +117,7 @@ export class AcademicOccurrencesService {
   constructor(
     private readonly d: {
       unitOfWork: UnitOfWork;
+      advanceFulfillment?: AdvanceAcademicFulfillment;
       occurrences: AcademicOccurrenceGateway;
       lessons: Pick<OfferingLessonFacade, 'getOfferingLesson' | 'listOfferingLessons'>;
       offerings: Pick<
@@ -428,6 +430,7 @@ export class AcademicOccurrencesService {
           ),
         });
         this.d.occurrences.save(context.masterId, occurrence);
+          this.d.advanceFulfillment?.(context.masterId, { lessonId: occurrence.lessonId });
         this.d.offerings.advanceOfferings(
           context,
           affected.map(row => row.id)
@@ -479,6 +482,7 @@ export class AcademicOccurrencesService {
         checkVersion(match, current.version);
         const updated = changeAcademicOccurrenceState(current, payload.state);
         this.d.occurrences.save(context.masterId, updated);
+        this.d.advanceFulfillment?.(context.masterId, { lessonId: updated.lessonId });
         this.d.offerings.advanceOfferings(
           context,
           affected.map(row => row.id)
@@ -682,34 +686,36 @@ export class AcademicOccurrencesService {
     return { data, meta: { version: data.version }, receiptId: receipt.receiptId };
   }
 
+  async attendanceCompleteness(context: TokenData, attempt: AcademicGradingAttempt) {
+    const occurrenceIds = this.d.occurrences
+      .list(context.masterId, attempt.lessonId)
+      .filter(row => row.state === 'realized' && this.coverage(context, attempt, row.occurredOn))
+      .map(row => row.id);
+    const marks = occurrenceIds.length
+      ? (await this.d.records.linkedAttendanceMarks(context, new Set(occurrenceIds)))
+          .filter(mark => mark.studentId === attempt.studentId)
+      : [];
+    const marksByOccurrence = new Map(marks.map(mark => [mark.occurrenceId, mark]));
+    return {
+      occurrenceIds,
+      marks: [...marksByOccurrence.values()],
+      missingOccurrenceIds: occurrenceIds.filter(id => !marksByOccurrence.has(id)),
+      presentCount: [...marksByOccurrence.values()].filter(mark => mark.present).length,
+    };
+  }
+
   async attendanceResult(
     context: TokenData,
     attempt: AcademicGradingAttempt
   ): Promise<AcademicAttendanceResult> {
-    const ids = new Set(
-      this.d.occurrences
-        .list(context.masterId, attempt.lessonId)
-        .filter(
-          row =>
-            row.state === 'realized' && this.coverage(context, attempt, row.occurredOn)
-        )
-        .map(row => row.id)
-    );
-    const realizedCount = ids.size;
-    if (!realizedCount)
-      return {
-        attendanceStatus: attempt.state === 'ended' ? 'not_assessable' : 'pending',
-        attendancePercent: null,
-        presentCount: 0,
-        realizedCount,
-      };
-    const marks = (await this.d.records.linkedAttendanceMarks(context, ids)).filter(
-      mark => mark.studentId === attempt.studentId
-    );
-    const presentCount = marks.filter(mark => mark.present).length;
-    const complete = marks.length === realizedCount;
+    const { occurrenceIds, missingOccurrenceIds, presentCount } =
+      await this.attendanceCompleteness(context, attempt);
+    const realizedCount = occurrenceIds.length;
+    const complete = realizedCount > 0 && missingOccurrenceIds.length === 0;
     return {
-      attendanceStatus: complete ? 'calculated' : 'pending',
+      attendanceStatus: complete
+        ? 'calculated'
+        : !realizedCount && attempt.state === 'ended' ? 'not_assessable' : 'pending',
       attendancePercent: complete
         ? AcademicRatio.fromFraction(BigInt(presentCount) * 100n, BigInt(realizedCount))
             .publish()

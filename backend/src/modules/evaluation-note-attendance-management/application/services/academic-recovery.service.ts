@@ -1,3 +1,4 @@
+import type { AdvanceAcademicFulfillment } from '@/modules/subject-curriculum-management/application/public';
 import { randomUUID } from 'crypto';
 import {
   isAcademicCommandKey,
@@ -43,6 +44,7 @@ const zero = AcademicDecimal.parse('0');
 
 type Dependencies = {
   unitOfWork: UnitOfWork;
+  advanceFulfillment?: AdvanceAcademicFulfillment;
   structure: AcademicRecoveryStructureFacade;
   offerings: Pick<
     AcademicOfferingScheduleFacade,
@@ -288,6 +290,7 @@ export class AcademicRecoveryService implements AcademicRecoveryQueryFacade {
             body.attemptVersion
           );
           this.d.history.append(context.masterId, { ...data, actorId });
+          this.d.advanceFulfillment?.(context.masterId, { attemptId: data.attemptId });
           this.d.offerings.advanceOfferings(context, [offering.id]);
           return { resourceIds: [attempt.id, data.id], result: data, aggregateVersion };
         },
@@ -302,10 +305,10 @@ export class AcademicRecoveryService implements AcademicRecoveryQueryFacade {
     });
   }
 
-  async current(context: TokenData, attempt: AcademicGradingAttempt, ceiling: string) {
+  async current(context: TokenData, attempt: AcademicGradingAttempt, ceiling: string, frozenScores?: Readonly<Record<string, string>>) {
     const history = this.d.history.list(context.masterId, attempt.id);
     if (!history.length) return null;
-    const { contributions } = await this.d.grading.recoverySnapshot(context, attempt);
+    const { contributions } = await this.d.grading.recoverySnapshot(context, attempt, frozenScores);
     if (!contributions) return null;
     const maximum = AcademicDecimal.parse(ceiling);
     const result = bestResult(maximum, contributions, history);

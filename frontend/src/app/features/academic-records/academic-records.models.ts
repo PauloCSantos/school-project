@@ -1,3 +1,5 @@
+import { academicDecimal } from '../../shared/academic-decimal';
+import { isAcademicTimestamp } from '../../shared/academic-date';
 import { DisplayReference } from '../users';
 
 export type Kind = 'evaluations' | 'grades' | 'attendance-occurrences';
@@ -150,3 +152,78 @@ export type AcademicRosterEntry = { studentId: string; attemptId: string } & (
   | { status: 'pending'; attendanceId?: never; attendanceVersion?: never; present?: never }
   | { status: 'recorded'; attendanceId: string; attendanceVersion: number; present: boolean }
 );
+
+export type OfferingPending = {
+  code:
+    | 'STRUCTURE_INCOMPLETE'
+    | 'POLICY_MISSING'
+    | 'DISTRIBUTION_INCOMPLETE'
+    | 'GRADE_MISSING'
+    | 'ENTRY_SCORE_MISSING'
+    | 'ATTENDANCE_MISSING'
+    | 'NO_REALIZED_OCCURRENCES'
+    | 'RECOGNIZED_FREQUENCY_MISSING'
+    | 'OFFERING_SUBJECT_UNOFFERED';
+  resourceId: string;
+  studentId?: string;
+  message: string;
+};
+export type OfferingPendingSummary = {
+  offeringId: string;
+  pendingCount: number;
+  canClose: boolean;
+};
+export type ConcludedCorrection = {
+  id: string;
+  version: number;
+  offeringId: string;
+  targetId: string;
+  previousVersion: number;
+  newVersion: number;
+  reason: string;
+  actorId: string;
+  recordedAt: string;
+  reversesId?: string;
+} & (
+  | { targetKind: 'grade'; before: string; after: string }
+  | { targetKind: 'attendance'; before: boolean; after: boolean }
+);
+const resourceId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const isResourceId = (value: unknown): value is string =>
+  typeof value === 'string' && resourceId.test(value);
+const isVersion = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+
+function isWireDecimal(value: unknown): value is string {
+  return typeof value === 'string' && academicDecimal(value) === value;
+}
+
+export function isConcludedCorrection(value: unknown): value is ConcludedCorrection {
+  if (typeof value !== 'object' || value === null) return false;
+  const event = value as Record<string, unknown>;
+  if (!isResourceId(event['id']) || !isResourceId(event['offeringId']) ||
+      !isResourceId(event['targetId']) || !isResourceId(event['actorId']) ||
+      !isVersion(event['version']) || !isVersion(event['previousVersion']) ||
+      !isVersion(event['newVersion']) || event['newVersion'] < event['previousVersion'] ||
+      event['newVersion'] > event['previousVersion'] + 1 ||
+      typeof event['reason'] !== 'string' || !event['reason'].trim() ||
+      [...event['reason']].length > 500 || !isAcademicTimestamp(event['recordedAt']) ||
+      (event['reversesId'] !== undefined && !isResourceId(event['reversesId']))) return false;
+  return event['targetKind'] === 'grade'
+    ? isWireDecimal(event['before']) && isWireDecimal(event['after'])
+    : event['targetKind'] === 'attendance' &&
+        typeof event['before'] === 'boolean' && typeof event['after'] === 'boolean';
+}
+
+export type ConcludedCorrectionWrite = {
+  reason: string;
+  target:
+    | { kind: 'grade'; gradeId: string; version: number; score: string }
+    | { kind: 'attendance'; attendanceId: string; version: number; present: boolean };
+};
+export type ConcludedReversalWrite = {
+  historicalCorrectionId: string;
+  targetVersion: number;
+  valueSide: 'before' | 'after';
+  reason: string;
+};

@@ -163,14 +163,15 @@ export class AcademicRoutineCoordinator {
   readonly writer = computed(() =>
     ['master', 'administrator', 'teacher'].includes(this.auth.context()?.role ?? ''),
   );
-  readonly locked = computed(() => this.loading() || this.state() !== 'ready');
+  readonly administrationPending = signal(false);
+  readonly locked = computed(() => this.administrationPending() || this.loading() || this.state() !== 'ready');
   readonly canResumeRecovery = computed(
     () =>
       (this.state() === 'unknown' || this.state() === 'conflict') &&
       !!this.pending?.recovery &&
       !this.recoveryOpen(),
   );
-  readonly canSwitchScope = computed(() => this.state() === 'ready');
+  readonly canSwitchScope = computed(() => !this.administrationPending() && this.state() === 'ready');
   readonly canOpenRecovery = computed(
     () => this.writer() && !this.locked() && !!this.selectedAttempt(),
   );
@@ -179,6 +180,7 @@ export class AcademicRoutineCoordinator {
     return (
       this.writer() &&
       this.lesson()?.state === 'active' &&
+      !this.administrationPending() &&
       offering?.state === 'open' &&
       offering.version === this.policy()?.version &&
       (this.distribution()?.evaluations.length ?? 0) > 0 &&
@@ -544,7 +546,7 @@ export class AcademicRoutineCoordinator {
     if (!attempt) return;
     this.resultsLoading.set(true);
     try {
-      const results = await this.request(this.api.results(attempt.journeyId));
+      const results = await this.request(this.api.results(attempt.journeyId, attempt.id));
       if (read === this.resultRead)
         this.results.set(
           results.filter(

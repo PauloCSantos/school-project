@@ -1,3 +1,4 @@
+import type { AdvanceAcademicFulfillment } from '@/modules/subject-curriculum-management/application/public';
 import { randomUUID } from 'crypto';
 import {
   isAcademicCommandKey,
@@ -37,6 +38,11 @@ const centScale = /^(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,2})?$/;
 
 type Dependencies = {
   unitOfWork: UnitOfWork;
+  advanceFulfillment?: AdvanceAcademicFulfillment;
+  compareFulfillment?: (
+    context: TokenData,
+    journeyId: string
+  ) => Promise<((actorId: string, reason: string) => Promise<void>) | undefined>;
   structure: AcademicRecognitionStructureFacade;
   history: AcademicRecognitionGateway;
   receipts: AcademicOperationReceipts;
@@ -415,6 +421,7 @@ export class AcademicRecognitionService implements AcademicRecognitionQueryFacad
             journey.version
           );
           this.d.history.appendRecognition(context.masterId, data);
+          this.d.advanceFulfillment?.(context.masterId, { journeyId: journey.id });
           return recognitionEffect(data);
         },
       });
@@ -471,6 +478,7 @@ export class AcademicRecognitionService implements AcademicRecognitionQueryFacad
               AcademicDecimal.parse(recognition.destinationCeiling)
             );
 
+          const reconcile = await this.d.compareFulfillment?.(context, journey.id);
           const { finalAttendancePercent, ...prior } = recognition;
           const attendance =
             body.finalAttendancePercent === undefined
@@ -492,6 +500,8 @@ export class AcademicRecognitionService implements AcademicRecognitionQueryFacad
             journey.version
           );
           this.d.history.appendRecognition(context.masterId, data);
+          this.d.advanceFulfillment?.(context.masterId, { journeyId: journey.id });
+          await reconcile?.(actorId, body.reason);
           return recognitionEffect(data);
         },
       });

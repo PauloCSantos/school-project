@@ -2,8 +2,10 @@ import { inject, Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { EMPTY, expand, map, reduce } from 'rxjs';
 import { academicDecimal, academicScaleMaximum } from '../../shared/academic-decimal';
+import { isAcademicTimestamp } from '../../shared/academic-date';
 import type { AcademicResult } from '../../shared/academic-result';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
+import { AcademicOperationReceipts } from '../../core/services/academic-operation-receipts.service';
 
 export type AcademicPeriod = { dateFrom: string; dateTo: string };
 export type AcademicRow = {
@@ -31,6 +33,38 @@ export type JourneyChoice = {
   enteredOn: string;
 };
 export type ObligationLabel = { id: string; subjectName: string; ordinal: number };
+export type FulfillmentStatus = 'pending' | 'fulfilled' | 'unfulfilled';
+export type FulfillmentPeriod = {
+  ordinal: number;
+  status: FulfillmentStatus;
+  obligationCount: number;
+  fulfilledCount: number;
+  obligations: { obligationId: string; status: FulfillmentStatus }[];
+};
+type FulfillmentBase = { journeyId: string; periods: FulfillmentPeriod[] };
+export type ConclusionState = 'not_recorded' | 'valid' | 'invalid' | 'pending_verification';
+export type ManagementFulfillment = FulfillmentBase & {
+  scope: 'journey';
+  id: string;
+  version: number;
+  status: FulfillmentStatus;
+  conclusionState: ConclusionState;
+};
+export type AcademicFulfillment =
+  | ManagementFulfillment
+  | (FulfillmentBase & { scope: 'own_journey'; status: FulfillmentStatus })
+  | (FulfillmentBase & { scope: 'authorized_obligations' });
+export type ConclusionWrite = { state: 'valid' | 'invalid'; reason: string };
+export type ConclusionEvent = Omit<ConclusionWrite, 'state'> & {
+  state: 'valid' | 'invalid' | 'pending_verification';
+  id: string;
+  version: number;
+  journeyId: string;
+  actorId: string;
+  recordedAt: string;
+  previousConclusionId?: string;
+};
+
 type Page<T> = { data: T[]; page: { next: string | null } };
 
 export class InvalidAcademicResponse extends Error {}
@@ -193,9 +227,64 @@ function journeyResult(value: unknown, journeyId: string): value is AcademicResu
   );
 }
 
+function fulfillmentStatus(value: unknown): value is FulfillmentStatus {
+  return value === 'pending' || value === 'fulfilled' || value === 'unfulfilled';
+}
+
+function fulfillmentPeriod(value: unknown): value is FulfillmentPeriod {
+  if (!object(value) || !count(value['ordinal']) || !value['ordinal'] ||
+      !fulfillmentStatus(value['status']) || !Array.isArray(value['obligations'])) return false;
+  const rows = value['obligations'];
+  return rows.length > 0 && rows.every(
+    (row: unknown) => object(row) && uuid(row['obligationId']) && fulfillmentStatus(row['status']),
+  ) && new Set(rows.map(row => row.obligationId)).size === rows.length &&
+    value['obligationCount'] === rows.length &&
+    value['fulfilledCount'] === rows.filter(row => row.status === 'fulfilled').length;
+}
+
+function fulfillment(
+  value: unknown, journeyId: string, expectedScope: AcademicFulfillment['scope'], etag: string | null,
+): AcademicFulfillment {
+  const error = () => new InvalidAcademicResponse('Resposta de cumprimento inválida.');
+  if (!object(value) || !object(value['data']) || !object(value['meta'])) throw error();
+  const data = value['data'];
+  const meta = value['meta'];
+  const periods = data['periods'];
+  if (data['scope'] !== expectedScope || data['journeyId'] !== journeyId ||
+      !Array.isArray(periods) || !periods.every(fulfillmentPeriod) ||
+      new Set(periods.map(period => period.ordinal)).size !== periods.length) throw error();
+  const base = { journeyId, periods };
+  if (expectedScope === 'journey') {
+    const { id, version, status, conclusionState } = data;
+    if (id !== journeyId || !count(version) || !version || version !== meta['version'] ||
+        (etag !== null && etag !== '"' + version + '"') || !fulfillmentStatus(status) ||
+        (conclusionState !== 'not_recorded' && conclusionState !== 'valid' &&
+          conclusionState !== 'invalid' && conclusionState !== 'pending_verification')) throw error();
+    return { ...base, id, scope: expectedScope, version, status, conclusionState };
+  }
+  if ('version' in data || 'conclusionState' in data || 'version' in meta ||
+      typeof meta['projectionTag'] !== 'string' || !/^scope-[0-9a-f]{64}$/.test(meta['projectionTag']) ||
+      (etag !== null && etag !== '"' + meta['projectionTag'] + '"')) throw error();
+  if (expectedScope === 'own_journey') {
+    if (!fulfillmentStatus(data['status'])) throw error();
+    return { ...base, scope: expectedScope, status: data['status'] };
+  }
+  if ('status' in data || periods.length === 0) throw error();
+  return { ...base, scope: expectedScope };
+}
+
+export function isConclusionEvent(value: unknown, journeyId: string): value is ConclusionEvent {
+  return object(value) && uuid(value['id']) && value['journeyId'] === journeyId &&
+    count(value['version']) && value['version'] > 0 &&
+    ['valid', 'invalid', 'pending_verification'].some(state => state === value['state']) &&
+    uuid(value['actorId']) && isAcademicTimestamp(value['recordedAt']) && text(value['reason']) &&
+    (value['previousConclusionId'] === undefined || uuid(value['previousConclusionId']));
+}
+
 @Injectable({ providedIn: 'root' })
 export class AcademicViewApi {
   private readonly http = inject(HttpClient);
+  private readonly receipts = inject(AcademicOperationReceipts);
   private readonly base = inject(API_BASE_URL) + '/api/v1/';
   private readonly url = this.base + 'academic-view';
   query(period: AcademicPeriod, cursor?: string) {
@@ -226,6 +315,33 @@ export class AcademicViewApi {
       expand((result) => (result.page.next ? page(result.page.next) : EMPTY)),
       reduce((labels, result) => [...labels, ...result.data], [] as ObligationLabel[]),
     );
+  }
+
+  fulfillment(journeyId: string, scope: AcademicFulfillment['scope']) {
+    return this.http.get<unknown>(this.base + this.journeyPath(journeyId) + '/fulfillment', {
+      observe: 'response',
+    }).pipe(map(response => fulfillment(response.body, journeyId, scope, response.headers.get('ETag'))));
+  }
+
+  conclusions(journeyId: string, cursor?: string) {
+    return this.readPage(
+      this.journeyPath(journeyId) + '/conclusions',
+      (row): row is ConclusionEvent => isConclusionEvent(row, journeyId),
+      row => row.id,
+      cursor,
+    );
+  }
+
+  confirmConclusion(snapshot: ManagementFulfillment, body: ConclusionWrite) {
+    const command = this.receipts.command(
+      'POST', this.journeyPath(snapshot.journeyId) + '/conclusions',
+    );
+    return {
+      command,
+      response: this.receipts.send<{ data: ConclusionEvent; meta: { version: number } }>(
+        command, body, snapshot.version,
+      ),
+    };
   }
 
   private journeyPath(journeyId: string) {

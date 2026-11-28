@@ -168,21 +168,26 @@ export function validCatalogResult(
         Array.isArray(data['subjects']) && data['subjects'].every((row: unknown) =>
           isRecord(row) && matches(row['subjectId'], uuid) && integerIn(row['ordinal'], 1, 40));
     case 'createAcademicOffering':
-    case 'associateAcademicOfferingLesson': {
-      const calendar = data['calendar'];
-      const relatedId = operation === 'createAcademicOffering' ? data['curriculumId'] : data['id'];
-      return relatedId === targetId && matches(data['curriculumId'], uuid) &&
-        matches(data['shiftId'], uuid) && matches(data['policyId'], uuid) &&
-        integerIn(data['ordinal'], 1, 40) && isRecord(calendar) &&
-        integerIn(calendar['year'], 1, 9999) &&
-        (calendar['calendarPeriod'] === 1 || calendar['calendarPeriod'] === 2) &&
-        nonEmpty(data['cohort']) && matches(data['startsOn'], civilDate) &&
-        matches(data['endsOn'], civilDate) &&
-        (data['state'] === 'open' || data['state'] === 'concluded') &&
-        Array.isArray(data['subjects']) && data['subjects'].length > 0 &&
-        data['subjects'].every((row: unknown) => isRecord(row) &&
-          matches(row['subjectId'], uuid) && nonEmpty(row['subjectName']) &&
-          matches(row['gradeCeiling'], gradeCeilingPattern));
-    }
+    case 'associateAcademicOfferingLesson':
+      return isOffering(data) &&
+        (operation === 'createAcademicOffering' ? data.curriculumId : data.id) === targetId;
   }
+}
+
+export function isOffering(value: unknown): value is Offering {
+  if (!isRecord(value) || !matches(value['id'], uuid) ||
+      !integerIn(value['version'], 1, Number.MAX_SAFE_INTEGER)) return false;
+  const calendar = value['calendar'];
+  return matches(value['curriculumId'], uuid) &&
+    matches(value['shiftId'], uuid) && matches(value['policyId'], uuid) &&
+    integerIn(value['ordinal'], 1, 40) && isRecord(calendar) &&
+    integerIn(calendar['year'], 1, 9999) &&
+    (calendar['calendarPeriod'] === 1 || calendar['calendarPeriod'] === 2) &&
+    nonEmpty(value['cohort']) && matches(value['startsOn'], civilDate) &&
+    matches(value['endsOn'], civilDate) &&
+    (value['state'] === 'open' || value['state'] === 'concluded') &&
+    Array.isArray(value['subjects']) && value['subjects'].length > 0 &&
+    value['subjects'].every((row: unknown) => isRecord(row) &&
+      matches(row['subjectId'], uuid) && nonEmpty(row['subjectName']) &&
+      matches(row['gradeCeiling'], gradeCeilingPattern));
 }

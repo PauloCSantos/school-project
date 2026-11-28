@@ -33,7 +33,7 @@
         (recoveryRequested)="model.resume()"
       />
     }
-    <app-list-filter [disabled]="model.loading()" (clearRequested)="model.lessonFilter.reset()">
+    <app-list-filter [disabled]="model.loading() || !!model.closureCommand()" (clearRequested)="model.lessonFilter.reset()">
       <label class="field filter"
         >Aula pertinente<select name="lessonFilter" [formControl]="model.lessonFilter">
           <option value="">Todas as aulas pertinentes</option>
@@ -49,11 +49,43 @@
       [evaluations]="model.evaluations()"
       [grades]="model.grades()"
       [recordsVersion]="model.routineRecordsVersion()"
+      [administrationPending]="!!model.closureCommand()"
+      (routineBusy)="model.routineBusy.set($event)"
       (routineCommitted)="model.load()"
       (evaluationAction)="runAction('evaluations', $event.action, $event.evaluation)"
       (routineScope)="model.setRoutineScope($event)"
       (routineWritable)="model.setRoutineWritable($event)"
     />
+    @if (model.closureNotice()) {
+      <app-state-banner state="ready" [message]="model.closureNotice()" />
+    }
+    @if (!model.closureOpen() && model.closureState() === 'loading' && !model.closureCommand()) {
+      <app-state-banner state="loading" message="Consultando o registro da realização…" />
+    }
+    @if (model.closureCommand() && !model.closureOpen()) {
+      <app-state-banner
+        state="unknown"
+        message="Há uma operação de realização aguardando confirmação."
+        recoveryLabel="Retomar operação"
+        (recoveryRequested)="model.resumeClosure()"
+      />
+    }
+    @if (model.routineOffering(); as offering) {
+      <section class="card closure-toolbar" aria-label="Situação da realização">
+        <p><strong>Realização {{ offering.cohort }} · {{ offering.calendar.year }}/{{ offering.calendar.calendarPeriod }}</strong>
+          · {{ offering.state === 'concluded' ? 'Concluída' : 'Aberta' }}</p>
+        @if (model.writer() && offering.state === 'open') {
+          <button type="button" [disabled]="!!model.closureCommand() || model.routineBusy()" (click)="model.beginClosure('pending')">
+            {{ model.manager() ? 'Conferir e concluir realização' : 'Consultar pendências' }}
+          </button>
+        }
+        @if (model.manager() && offering.state === 'concluded') {
+          <button type="button" [disabled]="!!model.closureCommand() || model.routineBusy()" (click)="model.beginClosure('history')">
+            Histórico de ajustes
+          </button>
+        }
+      </section>
+    }
     @if (model.routineOffering() && auth.context()?.role !== 'teacher') {
       <section class="card" aria-labelledby="history-title">
         <h3 id="history-title">Notas da tentativa encerrada</h3>
@@ -127,12 +159,12 @@
                 kind === 'evaluations' ? 'Avaliações' : kind === 'grades' ? 'Notas' : 'Presenças'
               }}
             </h3>
-            @if (model.writer() && (kind !== 'attendance-occurrences' || !model.linkedLesson(model.lessonFilterId()))) {
+            @if (model.writer() && model.routineOffering()?.state !== 'concluded' && (kind !== 'attendance-occurrences' || !model.linkedLesson(model.lessonFilterId()))) {
               <button
                 type="button"
                 class="primary"
                 (click)="begin(kind, 'create')"
-                [disabled]="model.loading() || !!model.pending()"
+                [disabled]="model.loading() || !!model.pending() || !!model.closureCommand()"
               >
                 {{
                   kind === 'evaluations'
@@ -209,6 +241,125 @@
     </p>
   }
 </section>
+@if (model.closureOpen() && model.closure(); as intent) {
+  <app-record-modal
+    #closureEditor
+    identity="academic-offering-editor"
+    [opened]="true"
+    [title]="model.closureTitle()"
+    [context]="'Realização ' + intent.offering.cohort + ' · ' + intent.offering.calendar.year + '/' + intent.offering.calendar.calendarPeriod"
+    [fallbackFocus]="editorFallback"
+    [draftChanged]="model.closureDraftChanged()"
+    [state]="closurePresentation()"
+    [tone]="model.closureState() === 'success' ? 'success' : undefined"
+    [message]="model.closureMessage()"
+    [recoveryLabel]="model.closureState() === 'unknown' ? 'Consultar recibo' : model.closureState() === 'conflict' ? 'Consultar dados vigentes' : ''"
+    (recoveryRequested)="model.recoverClosure()"
+    (closeRequested)="model.closeClosure()"
+  >
+    @if (model.closureState() === 'loading') {
+      <p role="status">Consultando dados da realização…</p>
+    }
+    @switch (intent.kind) {
+      @case ('pending') {
+        @if (model.closureSummary(); as summary) {
+          <p>{{ summary.pendingCount }} {{ summary.pendingCount === 1 ? 'pendência' : 'pendências' }} para fechar a realização.</p>
+          @if (model.closureItems().length) {
+            <ul class="closure-items" aria-label="Pendências de fechamento">
+              @for (item of model.closureItems(); track $index) {
+                <li>{{ item.message }}<br /><small>{{ item.resourceId }}
+                  @if (item.studentId) { · {{ model.studentName(item.studentId) }} }</small></li>
+              }
+            </ul>
+          } @else {
+            <p>Os registros exigíveis estão completos.</p>
+          }
+        }
+        @if (model.manager() && intent.offering.state === 'open') {
+          <button modalActions type="button" class="primary" (click)="model.submitClosure()"
+            [disabled]="model.closureState() !== 'ready' || !model.closureSummary()?.canClose">
+            Fechar realização
+          </button>
+        }
+      }
+      @case ('history') {
+        <ul class="closure-items" aria-label="Ajustes da realização">
+          @for (event of model.closureHistory(); track event.id) {
+            <li>
+              <strong>{{ event.targetKind === 'grade' ? 'Nota' : 'Presença' }} · {{ event.targetId }}</strong>
+              <p>{{ correctionValue(event.before) }} → {{ correctionValue(event.after) }}</p>
+              <p>{{ event.reason }}</p>
+              <small>{{ event.recordedAt }} · {{ event.actorId }}</small>
+              @if (event.reversesId) { <p>Reverte {{ event.reversesId }}</p> }
+              <button type="button" (click)="model.beginConcludedReversal(event)">Reverter ajuste</button>
+            </li>
+          } @empty {
+            @if (model.closureState() === 'ready') { <li>Nenhum ajuste registrado.</li> }
+          }
+        </ul>
+      }
+      @case ('correction') {
+        @if (model.closureTarget(); as record) {
+          <form id="academic-concluded-form" [formGroup]="model.closureForm" novalidate (ngSubmit)="model.submitClosure()">
+            <fieldset [disabled]="model.closureState() !== 'ready'">
+              <p>{{ model.displayName(record.student) }} · {{ record.id }}</p>
+              @if (isGrade(record)) {
+                <p>Nota atual {{ record.exactScore ?? record.score }}</p>
+                <label class="field">Nova nota
+                  <input data-modal-initial-focus name="concludedScore" inputmode="decimal"
+                    [formControl]="model.closureForm.controls.score" />
+                </label>
+              } @else {
+                <p>Marcação atual {{ record.present ? 'Presente' : 'Ausente' }}</p>
+                <label class="field">Nova marcação
+                  <select data-modal-initial-focus name="concludedPresence" [formControl]="model.closureForm.controls.presence">
+                    <option value="">Selecione</option>
+                    <option value="present">Presente</option>
+                    <option value="absent">Ausente</option>
+                  </select>
+                </label>
+              }
+              <label class="field">Motivo
+                <textarea name="concludedReason" rows="3" maxlength="500" required
+                  [formControl]="model.closureForm.controls.reason"></textarea>
+              </label>
+            </fieldset>
+          </form>
+          <button modalActions type="submit" form="academic-concluded-form" class="primary"
+            [disabled]="model.closureState() !== 'ready'">Registrar ajuste</button>
+        }
+      }
+      @case ('reversal') {
+        @if (model.closureTarget(); as record) {
+          <form id="academic-reversal-form" [formGroup]="model.closureForm" novalidate (ngSubmit)="model.submitClosure()">
+            <fieldset [disabled]="model.closureState() !== 'ready'">
+              <p>{{ model.displayName(record.student) }} · {{ intent.event.targetId }}</p>
+              <label class="field">Valor do histórico
+                <select data-modal-initial-focus name="reversalValueSide" [formControl]="model.closureForm.controls.side">
+                  <option value="">Selecione</option>
+                  <option value="before">Anterior · {{ correctionValue(intent.event.before) }}</option>
+                  <option value="after">Posterior · {{ correctionValue(intent.event.after) }}</option>
+                </select>
+              </label>
+              <label class="field">Motivo
+                <textarea name="reversalReason" rows="3" maxlength="500" required
+                  [formControl]="model.closureForm.controls.reason"></textarea>
+              </label>
+            </fieldset>
+          </form>
+          <button modalActions type="submit" form="academic-reversal-form" class="primary"
+            [disabled]="model.closureState() !== 'ready'">Registrar reversão</button>
+        }
+      }
+    }
+    @if (model.closureState() === 'unknown' && model.closureUnconfirmed()) {
+      <button modalActions type="button" (click)="model.closureNotApplied()">Não aplicado</button>
+    }
+    @if (model.closureState() !== 'success') {
+      <button modalActions type="button" data-modal-cancel (click)="closureEditor.requestClose()">Cancelar</button>
+    }
+  </app-record-modal>
+}
 @if (model.open()) {
   <app-record-modal
     #editor

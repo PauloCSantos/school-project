@@ -1,3 +1,4 @@
+import type { AdvanceAcademicFulfillment } from '../public';
 import type { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
 import {
   AcademicDecimal,
@@ -289,7 +290,8 @@ export class AcademicOfferingsService {
     private readonly validateSchedule: (
       context: TokenData,
       lessonId: string
-    ) => Promise<void>
+    ) => Promise<void>,
+    private readonly advanceFulfillment?: AdvanceAcademicFulfillment
   ) {
     this.operations.register('createAcademicOffering', async (context, [offeringId]) => {
       this.offering(context, offeringId);
@@ -336,6 +338,33 @@ export class AcademicOfferingsService {
       if (visible && !visible.has(offering.id)) return academicNotFound();
       return offering;
     });
+  }
+
+  async closureScope(context: TokenData, id: string) {
+    const person = await this.operations.identity(context);
+    if (!manager(context) && context.role !== 'teacher')
+      throw new AcademicError(ErrorKindEnum.FORBIDDEN, 'FORBIDDEN', 'Ação não permitida.');
+    const offering = this.offering(context, id);
+    const linkedIds = this.state.lessonIds(context.masterId, offering.id);
+    const visible = new Map((await this.visibleLessons(context)).map(lesson => [lesson.id, lesson]));
+    const lessons = linkedIds.flatMap(id => {
+      const lesson = visible.get(id);
+      return lesson ? [lesson] : [];
+    });
+    if (!manager(context) && !lessons.length) return academicNotFound();
+    return { person, offering, lessons, linkedCount: linkedIds.length };
+  }
+
+  conclude(context: TokenData, offering: AcademicOffering, closedAt: string) {
+    const result = {
+      ...offering,
+      version: offering.version + 1,
+      state: 'concluded' as const,
+      closedAt,
+    };
+    this.state.saveOffering(context.masterId, result);
+    this.advanceFulfillment?.(context.masterId, { offeringId: offering.id });
+    return result;
   }
 
   list(context: TokenData, query: Record<string, unknown>) {
@@ -579,6 +608,7 @@ export class AcademicOfferingsService {
     this.state.addLesson(context.masterId, offering.id, lesson.id);
     await this.validateSchedule(context, lesson.id);
     this.state.saveOffering(context.masterId, next);
+    this.advanceFulfillment?.(context.masterId, { lessonId: lesson.id });
     return next;
   }
 

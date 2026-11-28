@@ -1,3 +1,4 @@
+import type { AdvanceAcademicFulfillment } from '@/modules/subject-curriculum-management/application/public';
 import { randomUUID } from 'crypto';
 import {
   isAcademicCommandKey,
@@ -46,6 +47,7 @@ const zero = AcademicDecimal.parse('0');
 
 type Dependencies = {
   unitOfWork: UnitOfWork;
+  advanceFulfillment?: AdvanceAcademicFulfillment;
   structure: AcademicRecoveryStructureFacade;
   offerings: Pick<
     AcademicOfferingScheduleFacade,
@@ -284,6 +286,7 @@ export class AcademicEntryScoreService {
             attempt.version
           );
           this.d.history.appendEntryScore(context.masterId, data);
+          this.d.advanceFulfillment?.(context.masterId, { attemptId: data.attemptId });
           this.d.offerings.advanceOfferings(context, [offering.id]);
           return {
             resourceIds: [attemptId, data.id],

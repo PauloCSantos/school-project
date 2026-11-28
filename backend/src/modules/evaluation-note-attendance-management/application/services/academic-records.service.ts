@@ -1,3 +1,4 @@
+import type { AdvanceAcademicFulfillment } from '@/modules/subject-curriculum-management/application/public';
 import type { AcademicGradingAttempt } from '@/modules/subject-curriculum-management/application/public';
 import type { AcademicGradeBatchRecords } from './academic-grade-batch.service';
 import {
@@ -144,7 +145,9 @@ export class AcademicRecordsService
     private readonly linkedLesson: (
       context: TokenData,
       lessonId: string
-    ) => boolean = () => false
+    ) => boolean = () => false,
+    private readonly advanceFulfillment?: AdvanceAcademicFulfillment,
+    private readonly requireOpenLesson: (context: TokenData, lessonId: string) => void = () => undefined
   ) {}
   private repo(k: RecordKind) {
     return k === 'evaluation'
@@ -231,12 +234,12 @@ export class AcademicRecordsService
     lessonId?: string,
     evaluationId?: string
   ) {
-    if (kind === 'attendance') return;
     const evaluation = evaluationId
       ? await this.evaluations.find(context.masterId, evaluationId)
       : null;
     const lesson = lessonId ?? evaluation?.lesson;
-    if (lesson && this.linkedLesson(context, lesson)) {
+    if (lesson) this.requireOpenLesson(context, lesson);
+    if (kind !== 'attendance' && lesson && this.linkedLesson(context, lesson)) {
       return fail(
         ErrorKindEnum.VALIDATION,
         'ACADEMIC_MAPPING_REQUIRED',
@@ -433,7 +436,9 @@ export class AcademicRecordsService
       if (
         linked.attempt.studentId !== studentId ||
         linked.attempt.lessonId !== evaluation.lesson ||
-        !linked.attempt.localEvaluationIds.includes(evaluationId)
+        ((linked.attempt.state === 'ended' || linked.attempt.explicitEvaluationSelection) &&
+          !linked.attempt.localEvaluationIds.includes(evaluationId)) ||
+        linked.attempt.coveredEvaluationIds.includes(evaluationId)
       )
         domain();
       const maximum = evaluation.exactMaximum;
@@ -490,15 +495,27 @@ export class AcademicRecordsService
     );
   }
   private async save(t: TokenData, e: Entity, create: boolean) {
-    if (e instanceof Evaluation)
-      return create
-        ? this.evaluations.create(t.masterId, e)
-        : this.evaluations.update(t.masterId, e);
-    if (e instanceof Note)
-      return create ? this.notes.create(t.masterId, e) : this.notes.update(t.masterId, e);
-    return create
-      ? this.attendances.create(t.masterId, e)
-      : this.attendances.update(t.masterId, e);
+    const school = t.masterId;
+    if (e instanceof Evaluation) {
+      const previous = create ? undefined : await this.evaluations.find(school, e.id.value);
+      if (create) await this.evaluations.create(school, e);
+      else await this.evaluations.update(school, e);
+      this.advanceFulfillment?.(school, { lessonId: e.lesson },
+        ...(previous && previous.lesson !== e.lesson ? [{ lessonId: previous.lesson }] : []));
+    } else if (e instanceof Note) {
+      if (create) await this.notes.create(school, e);
+      else await this.notes.update(school, e);
+      if (e.attemptId) {
+        this.advanceFulfillment?.(school, { attemptId: e.attemptId });
+      } else if (this.advanceFulfillment) {
+        const evaluation = await this.evaluations.find(school, e.evaluation);
+        if (evaluation) this.advanceFulfillment(school, { lessonId: evaluation.lesson, studentId: e.student });
+      }
+    } else {
+      if (create) await this.attendances.create(school, e);
+      else await this.attendances.update(school, e);
+      if (e.realizedOccurrenceId) this.advanceFulfillment?.(school, { lessonId: e.lesson, studentId: e.student });
+    }
   }
   private async audit(
     k: RecordKind,
@@ -607,6 +624,15 @@ export class AcademicRecordsService
     await this.save(context, attendance, false);
     await this.audit('attendance', context, attendance, before);
     return { ...(await this.envelope('attendance', context, attendance)), changed: true };
+  }
+
+  async advanceClosedAttendanceVersion(context: TokenData, id: string, match: unknown) {
+    const attendance = (await this.attendances.find(context.masterId, id)) ?? missing();
+    if (!attendance.realizedOccurrenceId) return missing();
+    this.match('attendance', context, id, match);
+    // The new value belongs to the frozen offering. Keep the shared roster mark.
+    await this.attendances.update(context.masterId, attendance);
+    return this.attendances.version(context.masterId, id);
   }
 
   async countAttendanceOccurrences(
@@ -1097,13 +1123,6 @@ export class AcademicRecordsService
     return this.unitOfWork.write(async () => {
       const b = this.input(k, raw, false, k === 'evaluation' && !!linked);
       await this.authorize(k, t, Action.CREATE, this.refs(b));
-      if (!linked)
-        await this.requireLegacyWrite(
-          k,
-          t,
-          b.lessonId as string | undefined,
-          b.evaluationId as string | undefined
-        );
       if (typeof key !== 'string' || key.length < 16 || key.length > 128) bad();
       const scope = JSON.stringify([t.masterId, t.email, t.role, k, key]),
         fingerprint = JSON.stringify(stable(linked ? [b, linked.maxScoreLexeme] : b));
@@ -1118,6 +1137,13 @@ export class AcademicRecordsService
         await this.authorize(k, t, Action.FIND, { id: previous.id });
         return this.envelope(k, t, await this.find(k, t, previous.id));
       }
+      if (!linked)
+        await this.requireLegacyWrite(
+          k,
+          t,
+          b.lessonId as string | undefined,
+          b.evaluationId as string | undefined
+        );
       linked?.requireOpen();
       let e: Entity;
       if (k === 'evaluation') {
@@ -1211,6 +1237,8 @@ export class AcademicRecordsService
             await this.requireLegacyWrite(k, t, b.lessonId);
         } else if (e instanceof Note) {
           await this.requireLegacyWrite(k, t, undefined, e.evaluation);
+        } else {
+          this.requireOpenLesson(t, e.lesson);
         }
       }
       this.match(k, t, id, match);
@@ -1323,6 +1351,7 @@ export class AcademicRecordsService
         }
       }
       if (e instanceof Note) await this.requireLegacyWrite(k, t, undefined, e.evaluation);
+      if (e instanceof Attendance) this.requireOpenLesson(t, e.lesson);
       this.match(k, t, id, match);
       if (e.isActive) {
         const before = (await this.envelope(k, t, e, false)).data;
@@ -1345,6 +1374,7 @@ export class AcademicRecordsService
         id,
       });
       const e = (await this.attendances.find(t.masterId, id)) ?? missing();
+      this.requireOpenLesson(t, e.lesson);
       if (e.realizedOccurrenceId) return this.missingAcademicOccurrence();
       this.match('attendance', t, id, match);
       if (e.student !== studentId) missing();

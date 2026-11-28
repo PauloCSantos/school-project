@@ -16,6 +16,7 @@ export interface AcademicJourneyGateway {
   getAttempt(schoolId: string, attemptId: string): AcademicAttemptRecord | undefined;
   listAttempts(schoolId: string): AcademicAttemptRecord[];
   saveAttempt(schoolId: string, attempt: AcademicAttemptRecord): void;
+  hasParticipationAdjustment(schoolId: string, attemptId: string): boolean;
   appendParticipationAdjustment(
     schoolId: string,
     adjustment: AcademicParticipationAdjustment

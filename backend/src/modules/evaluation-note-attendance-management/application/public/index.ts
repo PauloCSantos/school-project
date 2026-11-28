@@ -1,4 +1,6 @@
 import type { FunctionCalledEnum as Action } from '@/modules/@shared/enums/enums';
+import type { ConcludedCorrectionsService } from '../services/concluded-corrections.service';
+import type { AcademicPendingService } from '../services/academic-pending.service';
 import type { AcademicGradingAttempt } from '@/modules/subject-curriculum-management/application/public';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { Weekday } from '@/modules/schedule-lesson-management/application/public';
@@ -88,7 +90,8 @@ export interface AcademicGradingQueryFacade {
     context: TokenData,
     attempt: AcademicGradingAttempt,
     ceiling: string,
-    policy: AcademicPolicy
+    policy: AcademicPolicy,
+    frozenScores?: Readonly<Record<string, string>>
   ): Promise<AcademicRegularResult>;
 }
 
@@ -220,6 +223,8 @@ export type AcademicRegularResult = Readonly<{
   regularFinal: string | null;
   gradePercent: string | null;
   pendingEvaluationIds: readonly string[];
+  entryScoreMissing: boolean;
+  localScores: Readonly<Record<string, string>>;
   policy: AcademicPolicy;
 }>;
 
@@ -258,7 +263,7 @@ export interface AcademicAttendanceQueryFacade {
 }
 
 export interface AcademicRecoveryQueryFacade {
-  current(context: TokenData, attempt: AcademicGradingAttempt, ceiling: string): Promise<Readonly<{
+  current(context: TokenData, attempt: AcademicGradingAttempt, ceiling: string, frozenScores?: Readonly<Record<string, string>>): Promise<Readonly<{
     currentFinal: string;
     recoveryScore: string | null;
     gradePercent: string;
@@ -280,4 +285,32 @@ export interface AcademicRecognitionQueryFacade {
     context: TokenData,
     journeyId: string
   ): Promise<readonly FullRecognitionResult[]>;
+}
+
+export type {
+  ClosedOfferingResult,
+  ClosedOfferingSnapshot,
+  ClosedOfferingResultsGateway,
+} from '../gateway/closed-offering-results.gateway';
+
+export type { ConcludedCorrection } from '../gateway/concluded-corrections.gateway';
+export { correctionInput, reversalInput, reversedTarget } from '../services/concluded-corrections.service';
+
+export type ConcludedCorrectionsFacade = Pick<ConcludedCorrectionsService, 'prepare' | 'list' | 'record'>;
+
+export type AcademicOfferingPendingFacade = Pick<AcademicPendingService, 'scan'>;
+
+export interface AcademicClosedResultsPublicationFacade {
+  publishClosedResults(
+    context: TokenData,
+    offeringId: string,
+    snapshots: readonly import('../gateway/closed-offering-results.gateway').ClosedOfferingSnapshot[]
+  ): void;
+}
+
+export interface AcademicClosedResultsFacade {
+  closedResult(
+    context: TokenData,
+    attempt: Pick<AcademicGradingAttempt, 'id' | 'offeringId' | 'studentId' | 'lessonId'>
+  ): import('../gateway/closed-offering-results.gateway').ClosedOfferingResult | undefined;
 }
