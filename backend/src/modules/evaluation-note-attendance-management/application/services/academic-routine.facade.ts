@@ -4,7 +4,10 @@ import {
   AcademicRatio,
 } from '@/modules/@shared/domain/value-object/academic-decimal.value-object';
 import type { AcademicRecognitionGateway } from '../gateway/academic-recognition.gateway';
-import type { RecoveryContribution } from './academic-recovery-calculation';
+import {
+  publishFinalWithinCeiling,
+  type RecoveryContribution,
+} from './academic-recovery-calculation';
 import { isRequiredAfterWithdrawal } from '../../domain/entity/evaluation-application';
 import type {
   AcademicGradingFactsGateway,
@@ -117,11 +120,13 @@ export class AcademicGradingQueryService implements AcademicGradingQueryFacade {
     if (origin) {
       for (const contribution of origin) total = total.add(contribution.points);
     }
-    const maximum = AcademicDecimal.parse(ceiling).toRatio();
-    const regularFinal = complete && total.compare(maximum) <= 0 ? total.publish() : null;
+    const maximum = AcademicDecimal.parse(ceiling);
+    // Local notes are already published in cents. Rounding their sum with the
+    // exact origin total is equivalent to publishing the origin segment once.
+    const regularFinal = complete ? publishFinalWithinCeiling(total, maximum) : null;
     const percentage = regularFinal
       ?.toRatio()
-      .divide(maximum)
+      .divide(maximum.toRatio())
       .multiply(AcademicRatio.fromFraction(100n, 1n));
     return {
       attemptId: attempt.id,

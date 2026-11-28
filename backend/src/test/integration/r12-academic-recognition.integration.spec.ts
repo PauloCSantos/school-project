@@ -466,6 +466,47 @@ describe('R1.2 academic recognition through the HTTP composition', () => {
     });
   });
 
+  it('keeps the published entry segment and local grade at the full ceiling', async () => {
+    const f = await partialFixture();
+    const entry = await f
+      .put(f.entryPath, f.attempt.version)
+      .send({ ...f.entry, score: '9.9988' })
+      .expect(200);
+    expect(entry.body.data.recognizedPoints).toBe('49.99');
+    const earlier = await f
+      .patch(evaluations + '/' + f.earlier.id, f.earlier.version)
+      .send({ maxScore: 49.99 })
+      .expect(200);
+    const local = await f
+      .patch(evaluations + '/' + f.local.id, f.local.version)
+      .send({ maxScore: 50.01 })
+      .expect(200);
+    await f.recordGrade(f.local.id, 50.01).expect(201);
+
+    const expected = {
+      sourceKind: 'partial_entry',
+      regularFinal: '100.00',
+      currentFinal: '100.00',
+      gradePercent: '100.00',
+    };
+    expect((await f.results()).body.data[0]).toMatchObject(expected);
+
+    const currentAttempt = (await f.get(f.attemptPath).expect(200)).body.data;
+    const recovered = await f
+      .post(recoveries)
+      .send({
+        ...f.recovery(currentAttempt.version, earlier.body.data),
+        evaluationVersions: [versionOf(earlier.body.data), versionOf(local.body.data)],
+      })
+      .expect(201);
+    expect(recovered.body.data).toMatchObject({
+      beforeFinal: '100.00',
+      currentFinal: '100.00',
+      applied: false,
+    });
+    expect((await f.results()).body.data[0]).toMatchObject(expected);
+  });
+
   // PRD — AC-R12-008-05, AC-R12-013-01 through 06, AC-R12-018-01.
   it('rediscovers full recognitions with no offer or attempt and revises only current manual results', async () => {
     const f = await partialFixture();
