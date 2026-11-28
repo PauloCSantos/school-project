@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import request from 'supertest';
+import type { AcademicRecoveryMode } from '@/modules/evaluation-note-attendance-management/application/public';
 
 const api = '/api/v1';
 const policies = api + '/academic/policies';
@@ -14,7 +15,8 @@ export async function academicRoutineFixture(
   createApplication: typeof import('@/main/app').createApplication,
   ceiling: string,
   minimumGradePercent?: string,
-  minimumAttendancePercent?: string
+  minimumAttendancePercent?: string,
+  recoveryMode: AcademicRecoveryMode = 'none'
 ) {
   let now = '2026-07-31T12:00:00Z';
   const app = createApplication({ clock: () => new Date(now) });
@@ -105,7 +107,7 @@ export async function academicRoutineFixture(
         ...(minimumGradePercent === undefined ? {} : { minimumGradePercent }),
         requireAttendance: minimumAttendancePercent !== undefined,
         ...(minimumAttendancePercent === undefined ? {} : { minimumAttendancePercent }),
-        recoveryMode: 'none',
+        recoveryMode,
       })
       .expect(201)
   ).body.data;

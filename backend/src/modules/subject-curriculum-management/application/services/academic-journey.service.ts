@@ -25,7 +25,13 @@ import type { AcademicJourneyGateway } from '../gateway/academic-journey.gateway
 import type { AcademicStateGateway } from '../gateway/academic-state.gateway';
 import type CurriculumGateway from '../gateway/curriculum.gateway';
 import type SubjectGateway from '../gateway/subject.gateway';
-import type { AcademicCurriculumSubject, AcademicGradingAttempt, AcademicGradingStructureFacade, AcademicOffering } from '../public';
+import type {
+  AcademicCurriculumSubject,
+  AcademicGradingAttempt,
+  AcademicGradingStructureFacade,
+  AcademicOffering,
+  AcademicRecognitionStructureFacade,
+} from '../public';
 import type { AcademicCurriculumService } from './academic-curriculum.service';
 import {
   academicBadRequest,
@@ -165,7 +171,9 @@ function projectAttempt({ closure: _closure, ...attempt }: AcademicAttemptRecord
   };
 }
 
-export class AcademicJourneyService implements AcademicGradingStructureFacade {
+export class AcademicJourneyService
+  implements AcademicGradingStructureFacade, AcademicRecognitionStructureFacade
+{
   private readonly clock: () => Date;
 
   constructor(private readonly d: JourneyDependencies) {
@@ -338,6 +346,31 @@ export class AcademicJourneyService implements AcademicGradingStructureFacade {
     return this.d.unitOfWork.read(async () =>
       this.projectJourney(await this.visibleJourney(context, journeyId))
     );
+  }
+
+  getRecognitionJourney(context: TokenData, journeyId: string) {
+    return this.d.unitOfWork.read(async () => {
+      const row = await this.visibleJourney(context, journeyId);
+      const { id, version, status, policyId } = row;
+      const obligations = row.obligations.map(({ id, gradeCeiling }) => ({
+        id,
+        gradeCeiling,
+      }));
+      return { id, version, status, policyId, obligations };
+    });
+  }
+
+  advanceRecognitionJourneyVersion(
+    context: TokenData,
+    journeyId: string,
+    expected: number
+  ) {
+    return this.d.unitOfWork.write(async () => {
+      await this.d.operations.management(context);
+      const row = await this.visibleJourney(context, journeyId);
+      currentVersion(expected, row.version);
+      this.d.journeys.saveJourney(context.masterId, { ...row, version: row.version + 1 });
+    });
   }
 
   listObligations(context: TokenData, journeyId: string, query: Query) {
@@ -930,6 +963,7 @@ export class AcademicJourneyService implements AcademicGradingStructureFacade {
       offeringId: row.offeringId,
       localEvaluationIds: [...row.localEvaluationIds],
       hasEntryCoverage: row.coveredEvaluationIds.length > 0,
+      coveredEvaluationIds: [...row.coveredEvaluationIds],
       participationFrom: row.participationFrom,
       participationTo: row.participationTo,
     };
@@ -944,6 +978,30 @@ export class AcademicJourneyService implements AcademicGradingStructureFacade {
     return this.d.unitOfWork.read(async () =>
       this.gradingAttempt(await this.visibleAttempt(context, attemptId))
     );
+  }
+
+  getRecoveryAttempt(context: TokenData, attemptId: string) {
+    return this.d.unitOfWork.read(async () => {
+      const row = await this.visibleAttempt(context, attemptId);
+      const obligation = this.d.journeys.getJourney(context.masterId, row.journeyId)
+        ?.obligations.find(item => item.id === row.obligationId) ?? academicNotFound();
+      return {
+        ...this.gradingAttempt(row),
+        subjectId: obligation.subjectId,
+        version: row.version,
+      };
+    });
+  }
+
+  advanceAcademicAttemptVersion(context: TokenData, attemptId: string, expected: number) {
+    return this.d.unitOfWork.write(async () => {
+      if (!manager(context) && context.role !== 'teacher') return forbidden();
+      const row = await this.visibleAttempt(context, attemptId);
+      currentVersion(expected, row.version);
+      const version = row.version + 1;
+      this.d.journeys.saveAttempt(context.masterId, { ...row, version });
+      return version;
+    });
   }
 
   listGradingAttempts(context: TokenData, journeyId: string) {

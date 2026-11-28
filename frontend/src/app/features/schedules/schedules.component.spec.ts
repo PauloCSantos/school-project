@@ -21,6 +21,8 @@ import { AcademicApi, Curriculum, Subject, RecordData, Kind } from '../academic-
 import { LessonsApi, Lesson } from '../lessons';
 import { PeopleApi, Profile, Membership } from '../users';
 import { AuthService } from '../../core/services/auth.service';
+import type { AcademicAttempt } from '../../core/services/academic-participation-api.service';
+import type { FullRecognition } from './academic-recognition-api.service';
 const grade: Schedule = {
   id: 'grade',
   studentId: 'student',
@@ -1395,4 +1397,393 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
     expect(f.componentInstance.open()).toBeTrue();
     f.destroy();
   });
+  const recognitionJourney = {
+    id: id(71),
+    studentId: studentRef.id,
+    curriculumId: row.curriculumId,
+    enteredOn: '2026-02-01',
+    baseDate: '2026-02-01',
+    baseOrdinal: 1,
+    currentOrdinal: 1,
+    status: 'ongoing' as const,
+    policyId: id(72),
+    version: 3,
+  };
+  const recognitionObligation = {
+    id: id(73),
+    subjectId: lessonRow.subjectId,
+    subjectName: 'Matemática aplicada',
+    ordinal: 1,
+    gradeCeiling: '10.00',
+  };
+  const source = { institution: 'Escola de origem', reference: 'Histórico A' };
+  const recognized: FullRecognition = {
+    id: id(74),
+    version: 2,
+    journeyId: recognitionJourney.id,
+    obligationId: recognitionObligation.id,
+    source,
+    originResult: 'Créditos da disciplina no histórico',
+    manualFinal: '8.00',
+    destinationCeiling: '10.00',
+    finalAttendancePercent: '85.00',
+    reason: 'Equivalência confirmada',
+    actorId: id(75),
+    policyId: recognitionJourney.policyId,
+    recordedAt: '2026-11-26T12:00:00Z',
+  };
+  const entryEvaluation = {
+    id: id(76),
+    version: 7,
+    lessonId: lessonRow.id,
+    type: 'Prova anterior',
+    maxScore: 5,
+    exactMaxScore: '5.00',
+    state: 'active',
+    applicationStatus: 'applied',
+    assessedOn: '2026-02-20',
+  };
+  const entryOffering = {
+    id: id(77),
+    cohort: 'Turma A',
+    state: 'open',
+    startsOn: '2026-02-01',
+    endsOn: '2026-07-31',
+    version: 8,
+  };
+  const entryAttempt: AcademicAttempt = {
+    id: id(78),
+    journeyId: recognitionJourney.id,
+    studentId: studentRef.id,
+    obligationId: recognitionObligation.id,
+    offeringId: entryOffering.id,
+    lessonId: lessonRow.id,
+    state: 'active',
+    version: 9,
+    originCurriculumId: recognitionJourney.curriculumId,
+    destinationCurriculumId: recognitionJourney.curriculumId,
+    coveredEvaluationIds: [entryEvaluation.id],
+    localEvaluationIds: [id(79)],
+    participationFrom: '2026-03-01',
+  };
+  const recognitionUrl = api('academic/recognitions');
+  const journeyUrl = api('academic/journeys/' + recognitionJourney.id);
+  const entryUrl = api('academic/attempts/' + entryAttempt.id);
+
+  function paged<T>(data: T[], next: string | null = null) {
+    return { data, page: { next } };
+  }
+
+  function flushJourneys(version = recognitionJourney.version) {
+    http.expectOne((r) => r.url === api('academic/journeys') && r.method === 'GET')
+      .flush(paged([{ ...recognitionJourney, version }]));
+    if (auth.context()?.role !== 'student')
+      http.expectOne((r) => r.url === api('academic/curriculum-options')).flush(paged([]));
+  }
+
+  function flushRecognitionJourney(attempts: AcademicAttempt[] = [], version = recognitionJourney.version) {
+    http.expectOne(journeyUrl).flush({ data: { ...recognitionJourney, version }, meta: { version } });
+    http.expectOne((r) => r.url === journeyUrl + '/obligations').flush(paged([recognitionObligation]));
+    http.expectOne((r) => r.url === api('academic/attempts')).flush(paged(attempts));
+    if (auth.context()?.role !== 'student')
+      http.expectOne((r) => r.url === journeyUrl + '/adjustments').flush(paged([]));
+  }
+
+  async function selectRecognitionJourney(
+    f: ComponentFixture<SchedulesComponent>,
+    attempts: AcademicAttempt[] = [],
+  ) {
+    const model = f.componentInstance.model;
+    const loading = model.loadJourneys();
+    flushJourneys();
+    await loading;
+    const selecting = model.selectJourney(recognitionJourney.id);
+    flushRecognitionJourney(attempts);
+    await selecting;
+    await stable(f);
+  }
+
+  function flushEntryReferences(attempt = entryAttempt, evaluation = entryEvaluation) {
+    http.expectOne(entryUrl).flush({ data: attempt, meta: { version: attempt.version } });
+    http.expectOne(api('academic/offerings/' + entryOffering.id))
+      .flush({ data: entryOffering, meta: { version: entryOffering.version } });
+    const evaluations = http.expectOne((r) => r.url === api('evaluations'));
+    expect(evaluations.request.params.get('lessonId')).toBe(entryAttempt.lessonId);
+    evaluations.flush(paged([evaluation, {
+      ...evaluation, id: entryAttempt.localEvaluationIds[0], type: 'Prova local', version: 3,
+      assessedOn: '2026-03-20',
+    }]));
+  }
+
+  it('AC-R12-013-05 discovers integral records after opening Grades and pages authorized detail/history', async () => {
+    const f = await load();
+    await selectRecognitionJourney(f);
+    button(f.nativeElement, 'Consultar reconhecimentos').click();
+    const first = http.expectOne((r) => r.url === recognitionUrl && r.method === 'GET');
+    expect(first.request.params.get('journeyId')).toBe(recognitionJourney.id);
+    expect(first.request.params.has('page[after]')).toBeFalse();
+    first.flush(paged([recognized], 'next-recognitions'));
+    await stable(f);
+    expect(f.nativeElement.textContent).toContain('Matemática aplicada · Final 8.00 / 10.00');
+
+    button(f.nativeElement, 'Mais reconhecimentos').click();
+    const next = http.expectOne((r) => r.url === recognitionUrl);
+    expect(next.request.params.get('page[after]')).toBe('next-recognitions');
+    expect(next.request.params.get('journeyId')).toBe(recognitionJourney.id);
+    next.flush(paged([]));
+    await stable(f);
+    expect(f.componentInstance.model.recognitionPage()?.data).toEqual([recognized]);
+
+    button(f.nativeElement, 'Ver reconhecimento').click();
+    http.expectOne(recognitionUrl + '/' + recognized.id)
+      .flush({ data: recognized, meta: { version: 2 } });
+    await stable(f);
+    expect(f.nativeElement.textContent).toContain('Créditos da disciplina no histórico');
+
+    button(f.nativeElement, 'Ver histórico').click();
+    const historyUrl = recognitionUrl + '/' + recognized.id + '/revisions';
+    http.expectOne((r) => r.url === historyUrl && r.method === 'GET')
+      .flush(paged([{ ...recognized, version: 1, manualFinal: '7.00' }], 'next-history'));
+    await stable(f);
+    button(f.nativeElement, 'Mais revisões').click();
+    const moreHistory = http.expectOne((r) => r.url === historyUrl);
+    expect(moreHistory.request.params.get('page[after]')).toBe('next-history');
+    moreHistory.flush(paged([recognized]));
+    await stable(f);
+    expect(f.componentInstance.model.recognitionRevisions()?.data.map((value) => value.version))
+      .toEqual([1, 2]);
+    http.expectNone((r) => r.url.includes('/entry-score-history'));
+  });
+
+  it('AC-R12-013-01/02/03 records three origin assessments and an independent rounded manual final', async () => {
+    const f = await load();
+    const model = f.componentInstance.model;
+    await selectRecognitionJourney(f);
+    button(f.nativeElement, 'Registrar reconhecimento integral').click();
+    await stable(f);
+    const editor = f.nativeElement.querySelector('#academic-journey-editor') as HTMLDialogElement;
+    expect(editor.open).toBeTrue();
+    expect(document.activeElement?.getAttribute('formcontrolname')).toBe('obligationId');
+    for (let index = 0; index < 3; index++)
+      button(editor, 'Adicionar avaliação de origem').click();
+    const assessments = [
+      { label: 'Prova 1', score: '1.5', maximum: '5' },
+      { label: 'Prova 2', score: '6', maximum: '' },
+      { label: 'Prova 3', score: '0', maximum: '4' },
+    ];
+    model.recognitionForm.setValue({
+      obligationId: recognitionObligation.id,
+      source: { ...source, evidence: '' },
+      assessments,
+      originResult: '',
+      manualFinal: '9,995',
+      finalAttendancePercent: '',
+      reason: 'Equivalência do plano de ensino',
+    });
+    const submitting = model.submitAcademicEditor();
+    const request = http.expectOne({ url: recognitionUrl, method: 'POST' });
+    expect(request.request.headers.has('Idempotency-Key')).toBeTrue();
+    expect(request.request.headers.has('If-Match')).toBeFalse();
+    const expected = {
+      journeyId: recognitionJourney.id,
+      journeyVersion: recognitionJourney.version,
+      obligationId: recognitionObligation.id,
+      source,
+      assessments: [assessments[0], { label: 'Prova 2', score: '6' }, assessments[2]],
+      manualFinal: '9.995',
+      destinationCeiling: '10.00',
+      reason: 'Equivalência do plano de ensino',
+    };
+    expect(request.request.body).toEqual(expected);
+    const result: FullRecognition = {
+      id: recognized.id,
+      version: 1,
+      journeyId: expected.journeyId,
+      obligationId: expected.obligationId,
+      source,
+      assessments: expected.assessments,
+      destinationCeiling: expected.destinationCeiling,
+      manualFinal: '10.00',
+      reason: expected.reason,
+      policyId: recognized.policyId,
+      actorId: recognized.actorId,
+      recordedAt: recognized.recordedAt,
+    };
+    request.flush({ data: result, meta: { version: 1 } }, {
+      status: 201,
+      statusText: 'Created',
+      headers: { ETag: '"1"', 'Operation-Receipt': '/api/v1/operation-receipts/' + id(80) },
+    });
+    await stable(f);
+    flushJourneys(4);
+    await stable(f);
+    flushRecognitionJourney([], 4);
+    await submitting;
+    await stable(f);
+    expect(model.academicSucceeded()).toBeTrue();
+    expect(editor.textContent).toContain('Operação confirmada.');
+  });
+
+  it('AC-R12-013-05 REGRESSION preserves only the intended frequency change after a concurrent revision', async () => {
+    const f = await load();
+    const model = f.componentInstance.model;
+    await selectRecognitionJourney(f);
+    const loading = model.loadRecognitions();
+    http.expectOne((r) => r.url === recognitionUrl).flush(paged([recognized]));
+    await loading;
+    const detail = model.loadRecognitionDetail(recognized);
+    const detailUrl = recognitionUrl + '/' + recognized.id;
+    http.expectOne(detailUrl).flush({ data: recognized, meta: { version: 2 } });
+    await detail;
+
+    await model.openJourneyEditor('revisao-reconhecimento');
+    model.recognitionRevisionForm.setValue({
+      manualFinal: '8,0', finalAttendancePercent: ' 85 ', reason: '   ',
+    });
+    expect(model.academicDraftChanged()).toBeFalse();
+    expect(model.recognitionRevisionForm.controls.manualFinal.value).toBe('8,0');
+    model.recognitionRevisionForm.controls.finalAttendancePercent.setValue('');
+    model.recognitionRevisionForm.controls.reason.setValue('Frequência ainda não documentada');
+    const writing = model.submitAcademicEditor();
+    const revisionsUrl = detailUrl + '/revisions';
+    const stale = http.expectOne({ url: revisionsUrl, method: 'POST' });
+    expect(stale.request.headers.get('If-Match')).toBe('"2"');
+    expect(stale.request.body).toEqual({ finalAttendancePercent: null, reason: 'Frequência ainda não documentada' });
+    const staleKey = stale.request.headers.get('Idempotency-Key');
+    stale.flush({ error: { code: 'VERSION_CONFLICT', message: 'Atualize' } }, {
+      status: 409, statusText: 'Conflict',
+    });
+    await writing;
+    await stable(f);
+    expect(model.academicReview()).toBeTrue();
+    const refreshing = model.refreshAcademicEditor();
+    http.expectOne(journeyUrl).flush({ data: { ...recognitionJourney, version: 4 }, meta: { version: 4 } });
+    await stable(f);
+    const concurrent = { ...recognized, manualFinal: '8.50', version: 3 };
+    http.expectOne(detailUrl).flush({ data: concurrent, meta: { version: 3 } });
+    await refreshing;
+    expect(model.recognitionRevisionForm.getRawValue()).toEqual({
+      manualFinal: '8.50', finalAttendancePercent: '', reason: 'Frequência ainda não documentada',
+    });
+    expect(model.academicReview()).toBeFalse();
+    const saving = model.submitAcademicEditor();
+    const request = http.expectOne({ url: revisionsUrl, method: 'POST' });
+    expect(request.request.headers.get('If-Match')).toBe('"3"');
+    expect(request.request.headers.get('Idempotency-Key')).not.toBe(staleKey);
+    expect(request.request.body).toEqual(stale.request.body);
+    const updated = { ...concurrent, finalAttendancePercent: undefined };
+    request.flush({
+      data: { ...updated, version: 4, reason: 'Frequência ainda não documentada' }, meta: { version: 4 },
+    }, {
+      status: 201,
+      statusText: 'Created',
+      headers: { ETag: '"4"', 'Operation-Receipt': '/api/v1/operation-receipts/' + id(81) },
+    });
+    await stable(f);
+    flushJourneys(5);
+    await stable(f);
+    flushRecognitionJourney([], 5);
+    await stable(f);
+    http.expectOne((r) => r.url === recognitionUrl).flush(paged([{ ...updated, version: 4 }]));
+    await saving;
+    expect(model.academicSucceeded()).toBeTrue();
+  });
+
+  it('AC-R12-006-05/002-02 validates covered versions and keeps an unknown entry write recoverable after close', async () => {
+    const f = await load();
+    const model = f.componentInstance.model;
+    await selectRecognitionJourney(f, [entryAttempt]);
+    button(f.nativeElement, 'Nota de entrada parcial').click();
+    flushEntryReferences();
+    await stable(f);
+    const editor = f.nativeElement.querySelector('#academic-journey-editor') as HTMLDialogElement;
+    const draft = { source: { ...source, evidence: '' }, score: '8,0', maximum: '10', reason: 'Nota do trecho anterior' };
+    model.entryScoreForm.setValue(draft);
+    await stable(f);
+    expect(editor.textContent).toContain('4.00 pontos');
+    expect(editor.textContent).not.toContain('Prova local');
+    button(editor, 'Ver histórico de nota de entrada').click();
+    http.expectOne((r) => r.url === entryUrl + '/entry-score-history').flush(paged([]));
+    await stable(f);
+    expect(editor.textContent).toContain('Nenhuma nota de entrada confirmada.');
+
+    const writing = model.submitAcademicEditor();
+    const put = http.expectOne({ url: entryUrl + '/entry-score', method: 'PUT' });
+    expect(put.request.headers.get('If-Match')).toBe('"9"');
+    expect(put.request.body).toEqual({
+      source, score: '8.0', maximum: '10', reason: draft.reason,
+      coveredEvaluationIds: [entryEvaluation.id],
+      evaluationVersions: [{ resourceId: entryEvaluation.id, version: 7 }],
+    });
+    const key = put.request.headers.get('Idempotency-Key');
+    const recorded = {
+      id: id(82), version: 1, attemptId: entryAttempt.id, source, score: '8.0',
+      maximum: '10', coveredEvaluationIds: [entryEvaluation.id], recognizedPoints: '4.00',
+      reason: draft.reason, actorId: recognized.actorId, recordedAt: recognized.recordedAt,
+    };
+    put.flush({ data: recorded, meta: { version: entryAttempt.version + 1 } }, {
+      headers: { ETag: '"10"' },
+    });
+    await writing;
+    await stable(f);
+    expect(model.academicMessage()).toContain('Resultado desconhecido');
+    editor.querySelector<HTMLButtonElement>('.close-button')?.click();
+    await stable(f);
+    button(editor, 'Descartar edição').click();
+    await stable(f);
+    expect(f.nativeElement.querySelector('#academic-journey-editor')).toBeNull();
+    expect(button(f.nativeElement, 'Consultar recibo')).toBeTruthy();
+    button(f.nativeElement, 'Consultar recibo').click();
+    const lookup = http.expectOne((r) => r.url === api('operation-receipts'));
+    expect(lookup.request.headers.get('Idempotency-Key')).toBe(key);
+    expect(lookup.request.params.get('method')).toBe('PUT');
+    expect(lookup.request.params.get('path')).toBe('/api/v1/academic/attempts/' + entryAttempt.id + '/entry-score');
+    lookup.flush({ error: { code: 'RECEIPT_UNAVAILABLE', message: 'Indisponível' } }, {
+      status: 404, statusText: 'Not Found',
+    });
+    await stable(f);
+    expect(model.academicPending()?.command.key).toBe(key ?? undefined);
+    expect(model.academicMessage()).toContain('ainda não confirmou');
+    http.expectNone((r) => r.method === 'PUT');
+
+    const checking = model.checkAcademicReceipt();
+    const committed = http.expectOne((r) => r.url === api('operation-receipts'));
+    expect(committed.request.headers.get('Idempotency-Key')).toBe(key);
+    committed.flush({
+      data: {
+        receiptId: id(83), operationId: 'confirmPartialEntryScore', state: 'committed',
+        committedAt: '2026-11-26T12:00:00Z', expiresAt: '2026-11-27T12:00:00Z',
+        resourceIds: [entryAttempt.id, recorded.id], result: recorded,
+      },
+      meta: { version: 1 },
+    });
+    await stable(f);
+    flushJourneys();
+    await stable(f);
+    flushRecognitionJourney([{ ...entryAttempt, version: entryAttempt.version + 1 }]);
+    await checking;
+    expect(model.academicPending()).toBeNull();
+    expect(model.academicMessage()).toBe('Operação confirmada.');
+    expect(model.attempts()[0].version).toBe(10);
+    http.expectNone((r) => r.method === 'PUT');
+  });
+
+  it('AC-R12-001/013 cancels administrative reads when the context changes to student', async () => {
+    const f = await load();
+    const model = f.componentInstance.model;
+    await selectRecognitionJourney(f);
+    const loading = model.loadRecognitions();
+    const delayed = http.expectOne((r) => r.url === recognitionUrl);
+    session('student');
+    expect(delayed.cancelled).toBeTrue();
+    await loading;
+    expect(model.recognitionPage()).toBeNull();
+    expect(model.recognitionDetail()).toBeNull();
+    await selectRecognitionJourney(f, [entryAttempt]);
+    expect(f.nativeElement.textContent).not.toContain('Reconhecimentos integrais');
+    expect(f.nativeElement.textContent).not.toContain('Nota de entrada parcial');
+    await model.loadRecognitions();
+    http.expectNone((r) => r.url === recognitionUrl);
+  });
+
 });

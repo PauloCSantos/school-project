@@ -1227,4 +1227,50 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     expect(root.querySelector('#history-title')?.parentElement?.textContent).toContain('Consulta indisponível');
     f.destroy();
   });
+
+  // REGRESSION — the parent context change removes the panel and its authorized draft.
+  it('clears recovery in the actual records page when the role changes during its reads', async () => {
+    const f = await openRoutine({ ...planned, ...declaredApplication }, [g]);
+    const root = f.nativeElement as HTMLElement;
+    const select = root.querySelector<HTMLSelectElement>('select[name="routineResultAttempt"]')!;
+    select.value = endedAttempt.id;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await stable(f);
+    http.expectOne((req) => req.url === url('academic/journeys/' + endedAttempt.journeyId + '/results'))
+      .flush(page([{
+        journeyId: endedAttempt.journeyId,
+        obligationId: endedAttempt.obligationId,
+        attemptId: endedAttempt.id,
+        sourceKind: 'local',
+        ceiling: '5.00',
+        regularFinal: '2.00',
+        currentFinal: '2.00',
+        gradePercent: '40.00',
+        attendancePercent: null,
+        attendanceStatus: 'not_assessable',
+        realizedCount: 0,
+        status: 'pending',
+      }]));
+    await stable(f);
+
+    const action = [...root.querySelectorAll('button')].find(
+      (button) => button.textContent?.trim() === 'Recuperação',
+    )!;
+    action.click();
+    await stable(f);
+    const history = http.expectOne(
+      (req) => req.url === url('academic/attempts/' + endedAttempt.id + '/recoveries'),
+    );
+    const policy = http.expectOne(url('academic/policies/' + offering.policyId));
+    expect(root.querySelector('dialog#routine-recovery[open]')).not.toBeNull();
+
+    session('student');
+    await stable(f);
+    expect(history.cancelled).toBeTrue();
+    expect(policy.cancelled).toBeTrue();
+    expect(root.querySelector('dialog#routine-recovery[open]')).toBeNull();
+    expect(root.textContent).not.toContain('Consultar recibo');
+    expect(root.querySelector('select[name="routineResultAttempt"]')).toBeNull();
+    http.expectNone((req) => req.method !== 'GET');
+  });
 });

@@ -253,6 +253,90 @@
               </ul>
             </details>
           }
+          @if (manager()) {
+            <section aria-labelledby="recognitions-title">
+              <div class="list-head">
+                <h4 id="recognitions-title">Reconhecimentos integrais</h4>
+                <div class="row">
+                  <button type="button" (click)="model.loadRecognitions()"
+                    [disabled]="model.academicBusy() || !!model.academicPending()">
+                    {{ model.recognitionPage() ? 'Atualizar reconhecimentos' : 'Consultar reconhecimentos' }}
+                  </button>
+                  @if (journey.status === 'ongoing' && model.obligations().length) {
+                    <button type="button" class="primary" (click)="model.openJourneyEditor('reconhecimento')"
+                      [disabled]="model.academicBusy() || !!model.academicPending()">
+                      Registrar reconhecimento integral
+                    </button>
+                  }
+                </div>
+              </div>
+              @if (model.recognitionPage(); as page) {
+                <ul class="composition">
+                  @for (row of page.data; track row.id) {
+                    <li>
+                      <span>
+                        {{ model.obligationName(row.obligationId) }} · Final {{ row.manualFinal }} / {{ row.destinationCeiling }}
+                        <small>{{ row.source.institution }} · {{ row.source.reference }}</small>
+                      </span>
+                      <button type="button" (click)="model.loadRecognitionDetail(row)"
+                        [disabled]="model.academicBusy() || !!model.academicPending()">
+                        Ver reconhecimento
+                      </button>
+                    </li>
+                  } @empty {
+                    <li>Nenhum reconhecimento integral neste percurso.</li>
+                  }
+                </ul>
+                @if (page.page.next) {
+                  <button type="button" (click)="model.loadRecognitions(true)"
+                    [disabled]="model.academicBusy() || !!model.academicPending()">
+                    Mais reconhecimentos
+                  </button>
+                }
+              }
+              @if (model.recognitionDetail(); as detail) {
+                <div class="item" aria-labelledby="recognition-detail-title">
+                  <h5 id="recognition-detail-title">{{ model.obligationName(detail.obligationId) }}</h5>
+                  <p>Final manual {{ detail.manualFinal }} / {{ detail.destinationCeiling }} · Frequência
+                    {{ detail.finalAttendancePercent === undefined ? 'sem valor informado' : detail.finalAttendancePercent + '%' }}
+                  </p>
+                  <p>{{ detail.source.institution }} · {{ detail.source.reference }}</p>
+                  @if (detail.source.evidence) { <p>{{ detail.source.evidence }}</p> }
+                  @if (detail.originResult) { <p>{{ detail.originResult }}</p> }
+                  @if (detail.assessments?.length) {
+                    <ul aria-label="Avaliações de origem">
+                      @for (assessment of detail.assessments; track $index) {
+                        <li>{{ assessment.label }} · {{ assessment.score }}{{ assessment.maximum === undefined ? '' : ' / ' + assessment.maximum }}</li>
+                      }
+                    </ul>
+                  }
+                  <p>Motivo: {{ detail.reason }}</p>
+                  <div class="row">
+                    <button type="button" (click)="model.openJourneyEditor('revisao-reconhecimento')"
+                      [disabled]="model.academicBusy() || !!model.academicPending()">Revisar reconhecimento</button>
+                    <button type="button" (click)="model.loadRecognitionHistory()"
+                      [disabled]="model.academicBusy() || !!model.academicPending()">Ver histórico</button>
+                  </div>
+                  @if (model.recognitionRevisions(); as history) {
+                    <ul aria-label="Histórico de reconhecimento">
+                      @for (revision of history.data; track revision.version) {
+                        <li>Versão {{ revision.version }} · {{ revision.recordedAt | date: 'short' }} · Final {{ revision.manualFinal }}
+                          · Frequência {{ revision.finalAttendancePercent === undefined ? 'sem valor informado' : revision.finalAttendancePercent + '%' }} · {{ revision.reason }}</li>
+                      } @empty {
+                        <li>Nenhuma revisão registrada.</li>
+                      }
+                    </ul>
+                    @if (history.page.next) {
+                      <button type="button" (click)="model.loadRecognitionHistory(true)"
+                        [disabled]="model.academicBusy() || !!model.academicPending()">
+                        Mais revisões
+                      </button>
+                    }
+                  }
+                </div>
+              }
+            </section>
+          }
           <h4>Tentativas e participações</h4>
           <ul class="composition">
             @for (row of model.attempts(); track row.id) {
@@ -273,6 +357,15 @@
                     }}{{ row.participationTo ? ' até ' + row.participationTo : '' }}</small
                   >
                 </span>
+                @if (manager() && row.coveredEvaluationIds.length) {
+                  <button
+                    type="button"
+                    (click)="model.openJourneyEditor('nota-entrada', row)"
+                    [disabled]="model.academicBusy() || !!model.academicPending()"
+                  >
+                    Nota de entrada parcial
+                  </button>
+                }
                 @if (manager() && row.state === 'active' && journey.status === 'ongoing') {
                   <button
                     type="button"
@@ -337,6 +430,13 @@
     }
   }
 </section>
+<ng-template #originFields let-source="source">
+  <div [formGroup]="source" class="grid">
+    <label class="field">Instituição de origem<input formControlName="institution" maxlength="200" required /></label>
+    <label class="field">Referência de origem<input formControlName="reference" maxlength="500" required /></label>
+    <label class="field">Evidência de origem<textarea formControlName="evidence" maxlength="2000"></textarea></label>
+  </div>
+</ng-template>
 @if (model.academicEditor(); as mode) {
   <app-record-modal
     #academicEditor
@@ -453,6 +553,87 @@
               </label>
             </div>
           }
+          @case ('reconhecimento') {
+            <div [formGroup]="model.recognitionForm" class="grid">
+              <label class="field">Obrigação
+                <select formControlName="obligationId" data-modal-initial-focus required>
+                  <option value="">Selecione a obrigação</option>
+                  @for (row of model.obligations(); track row.id) {
+                    <option [value]="row.id">{{ row.subjectName }} · ordinal {{ row.ordinal }}</option>
+                  }
+                </select>
+              </label>
+              @if (model.recognitionCeiling(); as ceiling) { <p>Teto de destino {{ ceiling }}</p> }
+              <ng-container *ngTemplateOutlet="originFields; context: { source: model.recognitionForm.controls.source }" />
+              <label class="field">Resultado de origem
+                <textarea formControlName="originResult" maxlength="1000"></textarea>
+              </label>
+              <div formArrayName="assessments">
+                @for (assessment of model.recognitionForm.controls.assessments.controls; track assessment; let i = $index) {
+                  <fieldset [formGroupName]="i">
+                    <legend>Avaliação de origem</legend>
+                    <label class="field">Avaliação<input formControlName="label" maxlength="160" required /></label>
+                    <label class="field">Nota<input formControlName="score" inputmode="decimal" required /></label>
+                    <label class="field">Máximo, se conhecido<input formControlName="maximum" inputmode="decimal" /></label>
+                    <button type="button" (click)="model.recognitionForm.controls.assessments.removeAt(i)">Remover avaliação</button>
+                  </fieldset>
+                }
+                <button type="button" (click)="model.addExternalAssessment()">Adicionar avaliação de origem</button>
+              </div>
+              <label class="field">Nota final manual<input formControlName="manualFinal" inputmode="decimal" required /></label>
+              <label class="field">Frequência final (%)<input formControlName="finalAttendancePercent" inputmode="decimal" /></label>
+              <label class="field">Motivo<textarea formControlName="reason" maxlength="500" required></textarea></label>
+            </div>
+          }
+          @case ('revisao-reconhecimento') {
+            @if (model.recognitionDetail(); as detail) {
+              <p>{{ model.obligationName(detail.obligationId) }} · Teto {{ detail.destinationCeiling }}</p>
+              <div [formGroup]="model.recognitionRevisionForm" class="grid">
+                <label class="field">Nota final manual<input formControlName="manualFinal" inputmode="decimal" data-modal-initial-focus required /></label>
+                <label class="field">Frequência final (%)<input formControlName="finalAttendancePercent" inputmode="decimal" /></label>
+                <p>Deixe a frequência em branco para registrar a pendência.</p>
+                <label class="field">Motivo<textarea formControlName="reason" maxlength="500" required></textarea></label>
+              </div>
+            }
+          }
+          @case ('nota-entrada') {
+            @if (model.currentAttempt(); as attempt) {
+              <p>{{ lesson(attempt.lessonId)?.name || 'Aula no histórico' }} · Participação a partir de {{ attempt.participationFrom }}</p>
+              <p>Avaliações cobertas antes do ingresso</p>
+              <ul>
+                @for (row of model.entryCoveredEvaluations(); track row.id) {
+                  <li>{{ row.type }} · máximo {{ row.exactMaxScore ?? row.maxScore }}</li>
+                }
+              </ul>
+              @if (model.currentOffering()?.state === 'open') {
+                <div [formGroup]="model.entryScoreForm" class="grid">
+                  <ng-container *ngTemplateOutlet="originFields; context: { source: model.entryScoreForm.controls.source }" />
+                  <label class="field">Nota de origem<input formControlName="score" inputmode="decimal" required /></label>
+                  <label class="field">Máximo de origem<input formControlName="maximum" inputmode="decimal" required /></label>
+                  @if (model.entryScorePreview(); as preview) {
+                    <p>Estimativa com a escala disponível: {{ preview }} pontos. A confirmação utiliza os máximos históricos.</p>
+                  }
+                  <label class="field">Motivo<textarea formControlName="reason" maxlength="500" required></textarea></label>
+                </div>
+              } @else {
+                <p>Realização concluída. A nota de entrada permanece disponível no histórico.</p>
+              }
+              <button type="button" (click)="model.loadEntryScoreHistory()">Ver histórico de nota de entrada</button>
+              @if (model.entryScoreHistory(); as history) {
+                <ul aria-label="Histórico de nota de entrada">
+                  @for (record of history.data; track record.id) {
+                    <li>Versão {{ record.version }} · {{ record.source.institution }} · {{ record.source.reference }}
+                      · Origem {{ record.score }} / {{ record.maximum }} · {{ record.recognizedPoints }} pontos · {{ record.reason }}</li>
+                  } @empty {
+                    <li>Nenhuma nota de entrada confirmada.</li>
+                  }
+                </ul>
+                @if (history.page.next) {
+                  <button type="button" (click)="model.loadEntryScoreHistory(true)">Mais registros de entrada</button>
+                }
+              }
+            }
+          }
           @default {
             @if (model.currentOffering(); as offering) {
               <p>
@@ -523,7 +704,7 @@
             >
               Consultar dados vigentes
             </button>
-          } @else {
+          } @else if (mode !== 'nota-entrada' || model.currentOffering()?.state === 'open') {
             <button class="primary" type="submit" [disabled]="model.academicBusy()">Salvar</button>
           }
         </div>

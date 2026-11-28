@@ -13,7 +13,7 @@ export interface AcademicResultsGateway {
   saveGradeReference(reference: ResultObligationReference): void;
 }
 
-export type GradingEvaluation = Readonly<{ id: string }> &
+export type GradingEvaluation = Readonly<{ id: string; version: number; exactMaximum?: string }> &
   (
     | Readonly<{ applicationStatus: 'applied'; assessedOn: string; appliedAt: string }>
     | Readonly<{ applicationStatus: 'planned' | 'legacy' }>

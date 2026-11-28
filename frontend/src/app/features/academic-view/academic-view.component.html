@@ -100,6 +100,89 @@
   <button type="button" (click)="nextPage()" [disabled]="!next() || state() === 'loading'">
     Próxima página
   </button>
+  <section class="card journey-query" aria-labelledby="journey-result-title">
+    <h3 id="journey-result-title">Resultado vigente por percurso</h3>
+    <button
+      type="button"
+      (click)="loadJourneys()"
+      [disabled]="journeysNotice().state === 'loading'"
+    >
+      {{ journeys().length ? 'Atualizar percursos' : 'Consultar percursos' }}
+    </button>
+    <app-state-banner [state]="journeysNotice().state" [message]="journeysNotice().message" />
+    @if (journeys().length) {
+      <label>
+        Percurso acadêmico
+        <select
+          #journeySelect
+          name="academicResultJourney"
+          [value]="selectedJourney()"
+          (change)="selectJourney(journeySelect.value)"
+        >
+          <option value="">Selecione o percurso</option>
+          @for (journey of journeys(); track journey.id) {
+            <option [value]="journey.id">
+              {{ journey.enteredOn }} · Ordinal {{ journey.currentOrdinal }} · {{ journey.id }}
+            </option>
+          }
+        </select>
+      </label>
+      @if (journeysNext()) {
+        <button type="button" (click)="nextJourneys()">Mais percursos</button>
+      }
+    }
+    @if (selectedJourney()) {
+      <app-state-banner
+        [state]="resultsNotice().state"
+        [message]="resultsNotice().message"
+        [recoveryLabel]="
+          ['error', 'unknown', 'conflict'].includes(resultsNotice().state)
+            ? 'Consultar resultados novamente'
+            : ''
+        "
+        (recoveryRequested)="loadResults()"
+      />
+      @if (results().length) {
+        <app-record-list label="Resultados vigentes do percurso">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Disciplina</th>
+                <th scope="col">Origem</th>
+                <th scope="col">Nota regular</th>
+                <th scope="col">Recuperação</th>
+                <th scope="col">Final vigente</th>
+                <th scope="col">Frequência</th>
+                <th scope="col">Situação</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (row of results(); track row.obligationId) {
+                <tr>
+                  <th scope="row">{{ subjectLabel(row.obligationId) }}</th>
+                  <td>{{ sourceLabel[row.sourceKind] }}</td>
+                  <td>{{
+                    row.regularFinal !== null && row.regularFinal !== undefined
+                      ? row.regularFinal + ' / ' + row.ceiling
+                      : row.sourceKind === 'full_recognition'
+                        ? 'Final manual'
+                        : 'Pendente'
+                  }}</td>
+                  <td>{{ row.recoveryScore ?? '—' }}</td>
+                  <td>{{ row.currentFinal !== null ? row.currentFinal + ' / ' + row.ceiling : 'Pendente' }}</td>
+                  <td>{{ attendanceLabel(row) }}</td>
+                  <td>{{ resultLabel[row.status] }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </app-record-list>
+        @if (resultsNext()) {
+          <button type="button" (click)="nextResults()">Mais resultados</button>
+        }
+      }
+    }
+  </section>
 } @else {
   <app-state-banner
     [state]="auth.context() ? 'denied' : 'expired'"

@@ -256,3 +256,28 @@ export interface AcademicAttendanceQueryFacade {
     attempt: AcademicGradingAttempt
   ): Promise<AcademicAttendanceResult>;
 }
+
+export interface AcademicRecoveryQueryFacade {
+  current(context: TokenData, attempt: AcademicGradingAttempt, ceiling: string): Promise<Readonly<{
+    currentFinal: string;
+    recoveryScore: string | null;
+    gradePercent: string;
+  }> | null>;
+}
+
+export type FullRecognitionResult = Readonly<{
+  obligationId: string;
+  version: number;
+  destinationCeiling: string;
+  manualFinal: string;
+  finalAttendancePercent?: string;
+  policyId: string;
+}>;
+
+/** The caller resolves and authorizes the journey in the same read snapshot. */
+export interface AcademicRecognitionQueryFacade {
+  listFullRecognitionResults(
+    context: TokenData,
+    journeyId: string
+  ): Promise<readonly FullRecognitionResult[]>;
+}

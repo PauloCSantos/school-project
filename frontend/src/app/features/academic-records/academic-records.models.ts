@@ -105,22 +105,29 @@ export type AcademicAttemptEvaluationRequirement = {
   evaluationId: string;
   status: 'required_pending' | 'required_recorded' | 'exempt';
 };
-export type AcademicResult = {
-  journeyId: string;
-  obligationId: string;
-  attemptId?: string;
-  sourceKind: 'local' | 'full_recognition' | 'partial_entry';
-  ceiling: string;
-  regularFinal?: string | null;
-  currentFinal: string | null;
-  recoveryScore?: string | null;
-  gradePercent: string | null;
-  attendancePercent: string | null;
-  presentCount?: number;
-  realizedCount?: number;
-  status: 'pending' | 'approved' | 'failed';
-  attendanceStatus?: 'calculated' | 'pending' | 'not_assessable';
+export type AcademicRecoveryWrite = {
+  attemptId: string;
+  attemptVersion: number;
+  maximum: string;
+  score: string;
+  evaluationVersions: AcademicVersion[];
 };
+export type AcademicRecovery = {
+  id: string;
+  version: number;
+  attemptId: string;
+  mode: 'replace_final' | 'replace_lowest';
+  maximum: string;
+  score: string;
+  targetEvaluationId?: string;
+  convertedScore: string;
+  beforeFinal: string;
+  currentFinal: string;
+  applied: boolean;
+  createdAt: string;
+};
+
+export type { AcademicResult } from '../../shared/academic-result';
 
 export type AcademicOccurrenceState = 'realized' | 'cancelled';
 export type AcademicOccurrenceWrite = {

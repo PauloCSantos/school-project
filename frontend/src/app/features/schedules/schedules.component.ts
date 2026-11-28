@@ -143,6 +143,9 @@ export class SchedulesComponent implements OnInit {
       inclusao: 'Incluir disciplina futura',
       matricula: 'Criar tentativa',
       participacao: 'Revisar participação',
+      reconhecimento: 'Registrar reconhecimento integral',
+      'revisao-reconhecimento': 'Revisar reconhecimento',
+      'nota-entrada': 'Nota de entrada parcial',
     }[mode];
   }
   curriculum(id: string) {
