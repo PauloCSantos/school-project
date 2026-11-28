@@ -654,6 +654,31 @@ describe('Angular routine component and academic HTTP integration', () => {
     attendancePercent: null,
     status: 'failed',
   };
+  it('requests the selected attempt when two attempts share an obligation', async () => {
+    const historical: AcademicAttempt = { ...attempt, id: id(35), state: 'ended', endedOn: '2026-05-31' };
+    await openPanel(historical, [attempt]);
+
+    select('routineResultAttempt', historical.id);
+    const first = http.expectOne((request) => request.url === resultsUrl);
+    expect(first.request.params.get('attemptId')).toBe(historical.id);
+    first.flush(page([{
+      ...regularResult,
+      attemptId: historical.id,
+      regularFinal: '4.00',
+      currentFinal: '4.00',
+    }]));
+    await settle();
+    expect(root.textContent).toContain('4.00 / 10.00');
+
+    select('routineResultAttempt', attempt.id);
+    const second = http.expectOne((request) => request.url === resultsUrl);
+    expect(second.request.params.get('attemptId')).toBe(attempt.id);
+    second.flush(page([regularResult]));
+    await settle();
+    expect(root.textContent).toContain('6.00 / 10.00');
+    expect(root.textContent).not.toContain('4.00 / 10.00');
+  });
+
   const recoveryResult: AcademicRecovery = {
     id: id(36),
     version: 1,

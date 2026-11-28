@@ -196,7 +196,8 @@
           }
           @if (apuration.scope === 'journey' && manager()) {
             <p><strong>Validade global</strong> · {{ conclusionLabels[apuration.conclusionState] }}</p>
-            <button type="button" class="primary" (click)="beginDecision()">
+            <button type="button" class="primary" (click)="beginDecision()"
+              [disabled]="!decisionPending() && fulfillmentNotice().state !== 'ready'">
               {{ decisionPending() ? 'Retomar conferência' : 'Conferir validade com motivo' }}
             </button>
             @if (decisionFeedback()) {

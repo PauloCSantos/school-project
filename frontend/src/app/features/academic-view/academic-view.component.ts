@@ -17,7 +17,7 @@ import { DraftCloseState } from '../../shared/ui/record-modal/draft-close.state'
 import { AcademicCommand, AcademicOperationReceipts } from '../../core/services/academic-operation-receipts.service';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Observable, Subscription, firstValueFrom, forkJoin, of, takeUntil } from 'rxjs';
+import { Observable, Subscription, firstValueFrom, forkJoin, of, shareReplay, takeUntil } from 'rxjs';
 import type { AcademicResult } from '../../shared/academic-result';
 import { AuthService } from '../../core/services/auth.service';
 import { ApiError } from '../../core/interceptors/api-error.interceptor';
@@ -261,8 +261,9 @@ export class AcademicViewComponent {
     this.resetResults();
     if (!id || !this.allowed() || !this.journeys().some((row) => row.id === id)) return;
     this.selectedJourney.set(id);
-    this.loadResults();
-    this.loadFulfillment();
+    const labels = this.api.obligationLabels(id).pipe(shareReplay({ bufferSize: 1, refCount: true }));
+    this.loadResults(undefined, labels);
+    this.loadFulfillment(false, labels);
   }
 
   nextResults() {
@@ -270,7 +271,7 @@ export class AcademicViewComponent {
     if (cursor) this.loadResults(cursor);
   }
 
-  loadResults(cursor?: string) {
+  loadResults(cursor?: string, initialLabels?: Observable<ObligationLabel[]>) {
     const journeyId = this.selectedJourney();
     if (!journeyId || !this.allowed()) return;
     const revision = ++this.resultRevision;
@@ -286,7 +287,7 @@ export class AcademicViewComponent {
 
     this.resultRead = forkJoin({
       results: this.api.results(journeyId, cursor),
-      labels: cursor ? of([...this.obligations().values()]) : this.api.obligationLabels(journeyId),
+      labels: cursor ? of([...this.obligations().values()]) : initialLabels ?? this.api.obligationLabels(journeyId),
     }).subscribe({
       next: ({ results, labels }) => {
         if (!current()) return;
@@ -321,7 +322,7 @@ export class AcademicViewComponent {
     return this.manager() ? 'journey' : this.auth.context()?.role === 'student' ? 'own_journey' : 'authorized_obligations';
   }
 
-  loadFulfillment(forDecision = false) {
+  loadFulfillment(forDecision = false, initialLabels?: Observable<ObligationLabel[]>) {
     const id = this.selectedJourney();
     if (!id || !this.allowed() || (forDecision && !this.manager())) return;
     this.fulfillmentRead?.unsubscribe();
@@ -330,25 +331,33 @@ export class AcademicViewComponent {
     const current = () => revision === this.fulfillmentRevision && generation === this.auth.generation &&
       id === this.selectedJourney() && (!forDecision || (this.decisionOpen() && this.manager()));
     const loading: ReadNotice = { state: 'loading', message: 'Consultando apuração do percurso…' };
-    if (forDecision) this.decisionNotice.set(loading);
-    else this.fulfillmentNotice.set(loading);
+    if (forDecision) {
+      this.decisionNotice.set(loading);
+    } else {
+      this.fulfillmentNotice.set(loading);
+    }
     this.fulfillmentRead = forkJoin({
       result: this.api.fulfillment(id, this.fulfillmentScope()),
-      labels: forDecision ? this.api.obligationLabels(id) : of(null),
+      labels: initialLabels ?? this.api.obligationLabels(id),
     }).subscribe({
       next: ({ result, labels }) => {
         if (!current()) return;
-        if (forDecision) {
-          const byId = new Map(labels?.map(label => [label.id, label]));
-          const complete = labels && byId.size === labels.length &&
-            result.periods.every(period => period.obligations.every(row => byId.has(row.obligationId)));
-          if (result.scope !== 'journey' || !complete) {
-            this.decisionNotice.set({ ...queryNotice(new InvalidAcademicResponse()), state: 'conflict' });
-            return;
-          }
-          this.fulfillmentObligations.set(byId);
-          this.decisionSnapshot.set(result);
+        const byId = new Map(labels.map(label => [label.id, label]));
+        const seen = new Set<string>();
+        const complete = result.periods.every(period => period.obligations.every(row => {
+          if (seen.has(row.obligationId) || byId.get(row.obligationId)?.ordinal !== period.ordinal)
+            return false;
+          seen.add(row.obligationId);
+          return true;
+        }));
+        if (!complete || byId.size !== labels.length || seen.size !== byId.size) {
+          const notice = queryNotice(new InvalidAcademicResponse());
+          if (forDecision) this.decisionNotice.set({ ...notice, state: 'conflict' });
+          else this.fulfillmentNotice.set(notice);
+          return;
         }
+        this.fulfillmentObligations.set(byId);
+        if (forDecision && result.scope === 'journey') this.decisionSnapshot.set(result);
         this.fulfillment.set(result);
         this.fulfillmentNotice.set(noNotice);
         if (forDecision) {
@@ -405,6 +414,7 @@ export class AcademicViewComponent {
       this.decisionOpen.set(true);
       return;
     }
+    if (this.fulfillmentNotice().state !== 'ready') return;
     this.resetDecision();
     this.decisionSnapshot.set(snapshot);
     this.decisionDraft.captureBaseline(this.decisionValue());
@@ -468,7 +478,9 @@ export class AcademicViewComponent {
     }
   }
 
-  private confirmedDecision(value: unknown, snapshot: ManagementFulfillment, body: ConclusionWrite) {
+  private confirmedDecision(
+    value: unknown, snapshot: ManagementFulfillment, body: ConclusionWrite,
+  ): value is ConclusionEvent {
     return isConclusionEvent(value, snapshot.journeyId) && value.state === body.state && value.reason === body.reason;
   }
 
@@ -486,7 +498,8 @@ export class AcademicViewComponent {
       if (this.decisionPending() !== pending) return;
       if (receipt.operationId !== 'confirmAcademicConclusion' ||
           !receipt.resourceIds.includes(snapshot.journeyId) ||
-          !this.confirmedDecision(receipt.result, snapshot, pending.body)) throw new Error('Recibo incompatível.');
+          !this.confirmedDecision(receipt.result, snapshot, pending.body) ||
+          !receipt.resourceIds.includes(receipt.result.id)) throw new Error('Recibo incompatível.');
       this.finishDecision('Decisão confirmada pelo recibo.');
     } catch (error) {
       if (this.decisionPending() !== pending || this.rejectDecisionAuthority(error, true)) return;
@@ -557,8 +570,7 @@ export class AcademicViewComponent {
   }
 
   subjectLabel(id: string, fulfillment = false): string {
-    const obligation = (fulfillment ? this.fulfillmentObligations()?.get(id) : undefined)
-      ?? this.obligations().get(id);
+    const obligation = fulfillment ? this.fulfillmentObligations()?.get(id) : this.obligations().get(id);
     return obligation ? obligation.subjectName + ' · Ordinal ' + obligation.ordinal : '';
   }
 

@@ -524,6 +524,29 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     }
   });
 
+  it('refreshes the fulfillment projection and labels together on retry', async () => {
+    const f = await selected();
+    const model = f.componentInstance;
+    model.loadFulfillment();
+    const cancelledLabels = scopedRequest(selectedPath + '/obligations');
+    error(http.expectOne(selectedPath + '/fulfillment'), 500);
+    await stable(f);
+    expect(cancelledLabels.cancelled).toBeTrue();
+    expect(model.fulfillmentNotice().state).toBe('error');
+
+    action(f, 'Consultar cumprimento novamente');
+    const refreshed = fulfillmentResponse(id(810), 'journey', 6);
+    http.expectOne(selectedPath + '/fulfillment').flush(refreshed);
+    await stable(f);
+    expect(model.fulfillmentNotice().state).toBe('loading');
+    scopedRequest(selectedPath + '/obligations').flush(responsePage([
+      labels[0], { ...labels[1], subjectName: 'Química atualizada' },
+    ]));
+    await stable(f);
+    expect(model.fulfillmentNotice().state).toBe('ready');
+    expect(f.nativeElement.querySelector('.fulfillment').textContent).toContain('Química atualizada');
+  });
+
   it('PRD AC-R12-016 e D-073: refaz a conferência após 409 e resolve o envio pelo recibo original', async () => {
     const f = await selected();
     const model = f.componentInstance;
@@ -572,6 +595,15 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
 
     action(f, 'Consultar apuração atual');
     http.expectOne(selectedPath + '/fulfillment').flush(refreshed);
+    scopedRequest(selectedPath + '/obligations').flush(responsePage([labels[0], { ...newLabel, ordinal: 2 }]));
+    await stable(f);
+    expect(model.decisionNotice().state).toBe('conflict');
+    expect(model.decisionForm.controls.reason.value).toContain('Conferência');
+    submitDecision(f);
+    http.expectNone(selectedPath + '/conclusions');
+
+    action(f, 'Consultar apuração atual');
+    http.expectOne(selectedPath + '/fulfillment').flush(refreshed);
     scopedRequest(selectedPath + '/obligations').flush(responsePage([labels[0], newLabel]));
     await stable(f);
     expect(root.querySelector('dialog[open]')?.textContent).toContain('Física');
@@ -582,16 +614,22 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     const key = changed.request.headers.get('Idempotency-Key')!;
     expect(key).not.toBe(stale.request.headers.get('Idempotency-Key')!);
     expect(changed.request.headers.get('If-Match')).toBe('"6"');
-    changed.error(new ProgressEvent('error'));
+    changed.flush({
+      data: {
+        id: id(851), journeyId: id(810), actorId: id(90), version: 2, state: 'invalid',
+        reason: 'Conferência de critérios', recordedAt: 'data inválida',
+      },
+      meta: { version: 7 },
+    }, { status: 201, statusText: 'Created', headers: { ETag: '"7"' } });
     await stable(f);
+    expect(model.decisionNotice().state).toBe('unknown');
     root.querySelector('dialog[open]')!.dispatchEvent(new Event('cancel', { cancelable: true }));
     await stable(f);
     expect(root.querySelector('dialog[open]')).toBeNull();
     action(f, 'Retomar conferência');
     await stable(f);
 
-    const receipt = decisionReceipt(f, key);
-    receipt.flush({ data: {
+    const committed = {
       receiptId: id(850), operationId: 'confirmAcademicConclusion', state: 'committed',
       committedAt: '2026-11-28T12:00:00Z', expiresAt: '2026-11-29T12:00:00Z',
       resourceIds: [id(810), id(851)],
@@ -599,9 +637,18 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
         id: id(851), journeyId: id(810), actorId: id(90), version: 2, state: 'invalid',
         reason: 'Conferência de critérios', recordedAt: '2026-11-28T12:00:00Z',
       },
-    }, meta: { version: 1 } });
+    };
+    decisionReceipt(f, key).flush({
+      data: { ...committed, resourceIds: [id(810), id(852)] },
+      meta: { version: 1 },
+    });
+    await stable(f);
+    expect(model.decisionNotice().state).toBe('unknown');
+    expect(model.decisionPending()?.command.key).toBe(key);
+    decisionReceipt(f, key).flush({ data: committed, meta: { version: 1 } });
     await stable(f);
     http.expectOne(selectedPath + '/fulfillment').flush(fulfillmentResponse(id(810), 'journey', 7));
+    scopedRequest(selectedPath + '/obligations').flush(responsePage(labels));
     await stable(f);
     expect(root.querySelector('dialog[open]')?.textContent).toContain('Decisão confirmada pelo recibo');
     root.querySelector<HTMLButtonElement>('dialog[open] .close-button')!.click();
@@ -676,7 +723,9 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     const journeyId = id(811);
     const path = journeysPath + '/' + journeyId;
     chooseJourney(f, 811);
-    scopedRequest(path + '/results').flush(
+    const initialResults = scopedRequest(path + '/results');
+    expect(initialResults.request.params.has('attemptId')).toBeFalse();
+    initialResults.flush(
       responsePage([
         result(journeyId, id(820)),
         {
@@ -700,7 +749,21 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     await stable(f);
 
     const root = f.nativeElement as HTMLElement;
-    http.expectOne(path + '/fulfillment').flush(fulfillmentResponse(journeyId, 'own_journey'));
+    const projection = fulfillmentResponse(journeyId, 'own_journey');
+    projection.data.periods = [
+      {
+        ordinal: 1, status: 'fulfilled', obligationCount: 1, fulfilledCount: 1,
+        obligations: [{ obligationId: id(820), status: 'fulfilled' }],
+      },
+      {
+        ordinal: 2, status: 'unfulfilled', obligationCount: 2, fulfilledCount: 0,
+        obligations: [
+          { obligationId: id(821), status: 'unfulfilled' },
+          { obligationId: id(822), status: 'pending' },
+        ],
+      },
+    ];
+    http.expectOne(path + '/fulfillment').flush(projection);
     await stable(f);
     const table = () => root.querySelector('#journey-result-title')!.parentElement!.querySelector('table')!;
     expect(table().textContent).toContain('Matemática');
@@ -712,7 +775,9 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     expect(f.componentInstance.rows()[0].rowId).toBe(row().rowId);
 
     action(f, 'Mais resultados');
-    scopedRequest(path + '/results', 'next-results +/=').flush(responsePage([{
+    const nextResults = scopedRequest(path + '/results', 'next-results +/=');
+    expect(nextResults.request.params.has('attemptId')).toBeFalse();
+    nextResults.flush(responsePage([{
       ...result(journeyId, id(822)),
       attemptId: undefined,
       sourceKind: 'full_recognition',

@@ -1,3 +1,4 @@
+import { isAcademicTimestamp } from '../../shared/academic-date';
 import { Injectable, DestroyRef, computed, inject, signal } from '@angular/core';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
@@ -32,7 +33,6 @@ import {
   isEvaluation,
   isGrade,
   isAttendance,
-  isAcademicTimestamp,
   isConcludedCorrection,
 } from './academic-records.models';
 import { correctionForm, correctionWrite } from './concluded-corrections.forms';

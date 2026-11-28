@@ -1,4 +1,5 @@
 import { academicDecimal } from '../../shared/academic-decimal';
+import { isAcademicTimestamp } from '../../shared/academic-date';
 import { DisplayReference } from '../users';
 
 export type Kind = 'evaluations' | 'grades' | 'attendance-occurrences';
@@ -192,12 +193,6 @@ const isResourceId = (value: unknown): value is string =>
   typeof value === 'string' && resourceId.test(value);
 const isVersion = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
-
-export function isAcademicTimestamp(value: unknown): value is string {
-  return typeof value === 'string' &&
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i.test(value) &&
-    Number.isFinite(Date.parse(value));
-}
 
 function isWireDecimal(value: unknown): value is string {
   return typeof value === 'string' && academicDecimal(value) === value;

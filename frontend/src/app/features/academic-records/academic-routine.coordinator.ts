@@ -546,7 +546,7 @@ export class AcademicRoutineCoordinator {
     if (!attempt) return;
     this.resultsLoading.set(true);
     try {
-      const results = await this.request(this.api.results(attempt.journeyId));
+      const results = await this.request(this.api.results(attempt.journeyId, attempt.id));
       if (read === this.resultRead)
         this.results.set(
           results.filter(

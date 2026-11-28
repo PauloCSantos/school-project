@@ -2,6 +2,7 @@ import { inject, Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { EMPTY, expand, map, reduce } from 'rxjs';
 import { academicDecimal, academicScaleMaximum } from '../../shared/academic-decimal';
+import { isAcademicTimestamp } from '../../shared/academic-date';
 import type { AcademicResult } from '../../shared/academic-result';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
 import { AcademicOperationReceipts } from '../../core/services/academic-operation-receipts.service';
@@ -276,7 +277,7 @@ export function isConclusionEvent(value: unknown, journeyId: string): value is C
   return object(value) && uuid(value['id']) && value['journeyId'] === journeyId &&
     count(value['version']) && value['version'] > 0 &&
     ['valid', 'invalid', 'pending_verification'].some(state => state === value['state']) &&
-    uuid(value['actorId']) && text(value['recordedAt']) && text(value['reason']) &&
+    uuid(value['actorId']) && isAcademicTimestamp(value['recordedAt']) && text(value['reason']) &&
     (value['previousConclusionId'] === undefined || uuid(value['previousConclusionId']));
 }
 

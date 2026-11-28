@@ -121,8 +121,11 @@ export class AcademicRecordsApi {
     return 'academic/offerings/' + encodeURIComponent(offeringId);
   }
 
-  results(journeyId: string) {
-    return this.list<AcademicResult>('academic/journeys/' + encodeURIComponent(journeyId) + '/results');
+  results(journeyId: string, attemptId: string) {
+    return this.list<AcademicResult>(
+      'academic/journeys/' + encodeURIComponent(journeyId) + '/results',
+      { attemptId },
+    );
   }
 
   recoveries(attemptId: string) {
