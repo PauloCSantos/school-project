@@ -32,6 +32,7 @@ import type { AcademicRecoveryGateway } from '../gateway/academic-recovery.gatew
 import type { AcademicPolicy, AcademicRecoveryQueryFacade } from '../public';
 import {
   calculateRecovery,
+  publishFinalWithinCeiling,
   type RecoveryContribution,
 } from './academic-recovery-calculation';
 import type { AcademicGradingQueryService } from './academic-routine.facade';
@@ -123,8 +124,8 @@ function bestResult(
     (total, item) => total.add(item.points),
     zero.toRatio()
   );
-  if (base.compare(ceiling.toRatio()) > 0) return null;
-  let final = base.publish();
+  let final = publishFinalWithinCeiling(base, ceiling);
+  if (!final) return null;
   const latest = history.at(-1);
   let score = latest?.score ?? null;
   for (const row of history) {

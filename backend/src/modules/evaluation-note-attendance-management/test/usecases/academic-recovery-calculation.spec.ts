@@ -111,6 +111,24 @@ describe('exact proportional recovery', () => {
     ).toBeUndefined();
   });
 
+  it.each([
+    [99988n, '100.00'],
+    [99990n, undefined],
+  ])('checks the published ceiling for origin score %s / 100000', (origin, expected) => {
+    const base = {
+      ceiling: decimal('100'),
+      contributions: [
+        contribution('origin', '50', AcademicRatio.fromFraction(origin, 100000n), 'origin'),
+        contribution('local', '50.01', AcademicRatio.fromFraction(1n, 1n)),
+      ],
+    };
+
+    expect(
+      calculateRecovery(base, { ...input, mode: 'replace_final' })?.final.toString()
+    ).toBe(expected);
+    expect(calculateRecovery(base, input)?.final.toString()).toBe(expected);
+  });
+
   it('rejects an origin substitution above the full ceiling before decimal publication', () => {
     const base = {
       ceiling: decimal('999999999999.99'),

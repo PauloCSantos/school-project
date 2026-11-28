@@ -30,6 +30,16 @@ type RecoveryCandidate = Readonly<{
   final: AcademicDecimal;
 }>;
 
+export function publishFinalWithinCeiling(
+  total: AcademicRatio,
+  ceiling: AcademicDecimal
+): AcademicDecimal | null {
+  // The ceiling is an exact number of cents. At half a cent above it, HALF_UP
+  // publishes the next cent. Guard before publishing to bound the decimal value.
+  const nextCentThreshold = ceiling.toRatio().add(AcademicRatio.fromFraction(1n, 200n));
+  return total.compare(nextCentThreshold) < 0 ? total.publish() : null;
+}
+
 function sum(contributions: readonly RecoveryContribution[]): AcademicRatio {
   return contributions.reduce(
     (total, contribution) => total.add(contribution.points),
@@ -51,12 +61,9 @@ function replaceLowest(
     improvesExactOrigin && replacement.compare(target.points) > 0
       ? sum(base.contributions.filter(row => row !== target)).add(replacement)
       : sum(base.contributions);
-  if (final.compare(base.ceiling.toRatio()) > 0) return undefined;
-  return {
-    targetEvaluationId: target.evaluationId,
-    convertedScore,
-    final: final.publish(),
-  };
+  const publishedFinal = publishFinalWithinCeiling(final, base.ceiling);
+  if (!publishedFinal) return undefined;
+  return { targetEvaluationId: target.evaluationId, convertedScore, final: publishedFinal };
 }
 
 export function calculateRecovery(
@@ -65,10 +72,9 @@ export function calculateRecovery(
 ): RecoveryCandidate | undefined {
   const proportion = input.score.toRatio().divide(input.maximum.toRatio());
   if (input.mode === 'replace_final') {
-    const regular = sum(base.contributions);
-    if (regular.compare(base.ceiling.toRatio()) > 0) return undefined;
+    const regularFinal = publishFinalWithinCeiling(sum(base.contributions), base.ceiling);
+    if (!regularFinal) return undefined;
     const convertedScore = proportion.multiply(base.ceiling.toRatio()).publish();
-    const regularFinal = regular.publish();
     return {
       convertedScore,
       final: convertedScore.compare(regularFinal) > 0 ? convertedScore : regularFinal,
