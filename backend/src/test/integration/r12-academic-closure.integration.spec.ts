@@ -167,6 +167,43 @@ describe('R1.2 closure through the composed HTTP API', () => {
     });
   });
 
+  it('REGRESSION: requires a new evaluation only after an explicit selection update', async () => {
+    const f = await academicClosureFixture(createApplication);
+    const exam = (await f.evaluation('Prova', '9', '2026-06-01').expect(201)).body.data;
+    const enrollment = await f.enroll('Seleção');
+    const participation = '/api/v1/academic/attempts/' + enrollment.attempt.id + '/participation';
+    const selection = {
+      participationFrom: f.offer.startsOn,
+      participationTo: f.offer.endsOn,
+      coveredEvaluationIds: [],
+      reason: 'Conferência administrativa da seleção',
+    };
+    const selected = await f.put(participation, enrollment.attempt.version)
+      .send({ ...selection, localEvaluationIds: [exam.id] })
+      .expect(200);
+    const extra = (await f.evaluation('Extra', '1', '2026-06-08').expect(201)).body.data;
+    const occurrence = await f.declare('2026-06-01');
+    await f.mark(occurrence, enrollment.student.id, true).expect(201);
+    await f.grade(exam.id, enrollment, 8).expect(201);
+    const read = () => f.get(f.path + '/pending').expect(200);
+    expect((await read()).body.data).toEqual([]);
+    expect((await f.summary()).body.data.canClose).toBe(true);
+    expect((await f.results(enrollment.journey.id)).body.data[0].currentFinal).toBe('8.00');
+    await f.grade(extra.id, enrollment, 1).expect(422);
+
+    await f.put(participation, selected.body.data.version)
+      .send({ ...selection, localEvaluationIds: [exam.id, extra.id] })
+      .expect(200);
+    expect((await read()).body.data).toEqual([
+      expect.objectContaining({ code: 'GRADE_MISSING', resourceId: extra.id }),
+    ]);
+    const summary = await f.summary();
+    expect(summary.body.data.canClose).toBe(false);
+    await f.close(summary.headers.etag).expect(422);
+    await f.grade(extra.id, enrollment, 1).expect(201);
+    await f.close((await f.summary()).headers.etag).expect(200);
+  });
+
   it('PRD AC-R12-008-02 and AC-R12-009-04: refuses incomplete data and serializes grade changes against close', async () => {
     const f = await academicClosureFixture(createApplication);
     const { data: exam } = (await f.evaluation('Prova', '9', '2026-06-01').expect(201))

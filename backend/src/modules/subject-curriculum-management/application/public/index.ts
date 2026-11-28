@@ -124,6 +124,7 @@ export type AcademicGradingAttempt = Readonly<{
   lessonId: string;
   offeringId: string;
   localEvaluationIds: readonly string[];
+  explicitEvaluationSelection?: boolean;
   hasEntryCoverage: boolean;
   coveredEvaluationIds: readonly string[];
   participationFrom: string;

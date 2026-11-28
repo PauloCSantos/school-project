@@ -12,7 +12,6 @@ import type { AcademicRoutineFacade } from '@/modules/evaluation-note-attendance
 import type { AcademicEnrollmentLessons } from '@/modules/schedule-lesson-management/application/public';
 import type { PeopleReferencesFacade } from '@/modules/user-management/application/public';
 import type {
-  AcademicAttempt,
   AcademicAttemptRecord,
   AcademicJourney,
   AcademicJourneyRecord,
@@ -166,7 +165,11 @@ function currentVersion(expected: number, current: number): void {
     academicConflict('VERSION_CONFLICT', 'Versão desatualizada. Consulte novamente.');
 }
 
-function projectAttempt({ closure: _closure, ...attempt }: AcademicAttemptRecord) {
+function projectAttempt({
+  closure: _closure,
+  explicitEvaluationSelection: _selection,
+  ...attempt
+}: AcademicAttemptRecord) {
   return {
     ...attempt,
     localEvaluationIds: [...attempt.localEvaluationIds],
@@ -396,7 +399,7 @@ export class AcademicJourneyService
         id: journey.id,
         obligations,
         attempts: attempts.map(attempt => ({
-          ...this.gradingAttempt(attempt),
+          ...this.gradingAttempt(context, attempt),
           subjectId: subjects.get(attempt.obligationId) ?? academicNotFound(),
         })),
       };
@@ -986,7 +989,17 @@ export class AcademicJourneyService
     );
   }
 
-  private gradingAttempt(row: AcademicAttemptRecord): AcademicGradingAttempt {
+  private hasExplicitEvaluationSelection(context: TokenData, row: AcademicAttemptRecord): boolean {
+    if (row.explicitEvaluationSelection !== undefined) return row.explicitEvaluationSelection;
+    const schoolId = context.masterId;
+    const offering = this.d.state.findOffering(schoolId, row.offeringId);
+    return row.coveredEvaluationIds.length > 0 ||
+      this.d.journeys.hasParticipationAdjustment(schoolId, row.id) ||
+      !!offering && (row.participationFrom !== offering.startsOn ||
+        (row.participationTo !== undefined && row.participationTo !== offering.endsOn));
+  }
+
+  private gradingAttempt(context: TokenData, row: AcademicAttemptRecord): AcademicGradingAttempt {
     const scope = {
       id: row.id,
       obligationId: row.obligationId,
@@ -994,6 +1007,7 @@ export class AcademicJourneyService
       lessonId: row.lessonId,
       offeringId: row.offeringId,
       localEvaluationIds: [...row.localEvaluationIds],
+      explicitEvaluationSelection: this.hasExplicitEvaluationSelection(context, row),
       hasEntryCoverage: row.coveredEvaluationIds.length > 0,
       coveredEvaluationIds: [...row.coveredEvaluationIds],
       participationFrom: row.participationFrom,
@@ -1008,7 +1022,7 @@ export class AcademicJourneyService
 
   getGradingAttempt(context: TokenData, attemptId: string) {
     return this.d.unitOfWork.read(async () =>
-      this.gradingAttempt(await this.visibleAttempt(context, attemptId))
+      this.gradingAttempt(context, await this.visibleAttempt(context, attemptId))
     );
   }
 
@@ -1018,7 +1032,7 @@ export class AcademicJourneyService
       const obligation = this.d.journeys.getJourney(context.masterId, row.journeyId)
         ?.obligations.find(item => item.id === row.obligationId) ?? academicNotFound();
       return {
-        ...this.gradingAttempt(row),
+        ...this.gradingAttempt(context, row),
         subjectId: obligation.subjectId,
         version: row.version,
       };
@@ -1044,7 +1058,7 @@ export class AcademicJourneyService
         .map(attempt => {
           const obligation = journey.obligations.find(row => row.id === attempt.obligationId)
             ?? academicNotFound();
-          return { ...this.gradingAttempt(attempt), subjectId: obligation.subjectId };
+          return { ...this.gradingAttempt(context, attempt), subjectId: obligation.subjectId };
         });
     });
   }
@@ -1056,7 +1070,7 @@ export class AcademicJourneyService
       ? new Set((await this.readableAttempts(context)).map(row => row.id))
       : null;
     const attempts = rows.filter(attempt => attempt.offeringId === offeringId && (!visible || visible.has(attempt.id))).map(attempt => ({
-      ...this.gradingAttempt(attempt),
+      ...this.gradingAttempt(context, attempt),
       subjectId: lesson.subjectId,
       journeyId: attempt.journeyId,
     }));
@@ -1072,7 +1086,7 @@ export class AcademicJourneyService
     const rows = this.d.journeys.listAttempts(context.masterId)
       .filter(attempt => attempt.lessonId === lessonId);
     return {
-      attempts: rows.map(row => this.gradingAttempt(row)),
+      attempts: rows.map(row => this.gradingAttempt(context, row)),
       coveredEvaluationIds: [...new Set(rows.flatMap(row => row.coveredEvaluationIds))],
     };
   }
@@ -1256,14 +1270,15 @@ export class AcademicJourneyService
           localEvaluationIds,
           coveredEvaluationIds: input.coveredEvaluationIds,
           state: 'active',
-        } satisfies AcademicAttempt;
+          explicitEvaluationSelection: !!explicit && manager(context),
+        } satisfies AcademicAttemptRecord;
         this.d.journeys.saveAttempt(school, attempt);
         this.d.advanceFulfillment?.(school, { journeyId: journey.id });
         this.d.journeys.saveJourney(school, { ...journey, version: journey.version + 1 });
         this.bumpOfferings(context, affected);
         return {
           resourceIds: [attempt.id, journey.id, offering.id, lesson.id],
-          result: attempt,
+          result: projectAttempt(attempt),
         };
       }
     );
@@ -1365,7 +1380,12 @@ export class AcademicJourneyService
             'A aula não está disponível neste intervalo.'
           );
         const { participationTo: _end, ...stored } = row;
-        const updated = { ...stored, ...input, version: row.version + 1 };
+        const updated = {
+          ...stored,
+          ...input,
+          explicitEvaluationSelection: true,
+          version: row.version + 1,
+        };
         this.d.journeys.saveAttempt(context.masterId, updated);
         this.d.advanceFulfillment?.(context.masterId, { journeyId: row.journeyId });
         this.d.journeys.appendParticipationAdjustment(context.masterId, {
@@ -1387,7 +1407,7 @@ export class AcademicJourneyService
         this.bumpOfferings(context, affected);
         return {
           resourceIds: [attempt, row.journeyId, row.offeringId, row.lessonId],
-          result: updated,
+          result: projectAttempt(updated),
         };
       }
     );
@@ -1426,7 +1446,9 @@ export class AcademicJourneyService
         const endedOn = recordedAt.slice(0, 10);
         const previousLimit = row.participationTo ?? offering.endsOn;
         const covered = new Set(row.coveredEvaluationIds);
-        const local = (await this.localEvaluationIds(context, row.lessonId)).filter(id => !covered.has(id));
+        const local = this.hasExplicitEvaluationSelection(context, row)
+          ? row.localEvaluationIds
+          : (await this.localEvaluationIds(context, row.lessonId)).filter(id => !covered.has(id));
         const ended = {
           ...row,
           localEvaluationIds: local,

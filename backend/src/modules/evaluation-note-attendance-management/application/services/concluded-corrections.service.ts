@@ -115,7 +115,7 @@ export class ConcludedCorrectionsService {
   constructor(
     private readonly records: Pick<
       AcademicRecordsService,
-      'get' | 'correctIndividualGrade' | 'updateLinkedAttendance'
+      'get' | 'correctIndividualGrade' | 'advanceClosedAttendanceVersion'
     >,
     private readonly snapshots: ClosedOfferingResultsGateway,
     private readonly resolveAttempt: (
@@ -197,18 +197,15 @@ export class ConcludedCorrectionsService {
       snapshots: affected,
       evaluationId: undefined,
       apply: async () => {
-        const result = await this.records.updateLinkedAttendance(
-          context,
-          target.id,
-          match,
-          { present: target.present }
-        );
+        const newVersion = before === target.present
+          ? target.version
+          : await this.records.advanceClosedAttendanceVersion(context, target.id, match);
         return {
           ...common,
           targetKind: 'attendance' as const,
           before,
           after: target.present,
-          newVersion: result.meta.version,
+          newVersion,
         };
       },
     };

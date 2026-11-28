@@ -144,7 +144,7 @@ describe('R1.2 corrections through the composed HTTP API', () => {
     const changed = await write(equal.headers.etag, attendance, key).expect(201);
     const updatedOther = await readOther();
     expect(updatedOther.body.data.state).toBe('open');
-    expect(updatedOther.headers.etag).not.toBe(latestOther.headers.etag);
+    expect(updatedOther.headers.etag).toBe(latestOther.headers.etag);
     const after = await read();
     expect(after.body.data).toMatchObject({
       status: 'unfulfilled',
@@ -194,90 +194,104 @@ describe('R1.2 corrections through the composed HTTP API', () => {
     expect(conflict.map(response => response.status).sort()).toEqual([201, 409]);
     expect((await history()).body.data).toHaveLength(5);
   });
-  it('REGRESSION AC-R12-015-04: reverses the selected offering to its own frozen mark', async () => {
-    const f = await academicClosureFixture(createApplication);
-    const { data: exam } = (
-      await f.evaluation('Avaliação futura', '10', '2026-06-08').expect(201)
-    ).body;
-    const alice = await f.enroll('Alice');
-    const api = '/api/v1/academic';
-    const curriculumId = await f.curriculumFor('Outro currículo');
-    const { data: other } = (
-      await f
-        .post(api + '/offerings')
-        .send({ ...f.offerBody, curriculumId, cohort: 'Outra turma' })
-        .expect(201)
-    ).body;
-    await f.associate(other.id);
-    const { data: journey } = (
-      await f
-        .post(api + '/journeys')
-        .send({
-          studentId: alice.student.id,
-          curriculumId,
-          enteredOn: '2026-01-01',
-        })
-        .expect(201)
-    ).body;
-    const { data: lesson } = (await f.get(f.lessonPath).expect(200)).body;
-    const { data: secondAttempt } = (
-      await f
-        .post(api + '/attempts', alice.student.token)
-        .send({
-          journeyId: journey.id,
-          journeyVersion: journey.version,
-          lessonId: lesson.id,
-          lessonVersion: lesson.version,
-          offeringId: other.id,
-        })
-        .expect(201)
-    ).body;
+  it.each(['active', 'ended'] as const)(
+    'REGRESSION AC-R12-015-04: isolates the mark from a shared offering with an %s attempt',
+    async state => {
+      const f = await academicClosureFixture(createApplication);
+      const { data: exam } = (
+        await f.evaluation('Avaliação futura', '10', '2026-06-08').expect(201)
+      ).body;
+      const alice = await f.enroll('Alice');
+      const api = '/api/v1/academic';
+      const curriculumId = await f.curriculumFor('Outro currículo');
+      const { data: other } = (
+        await f
+          .post(api + '/offerings')
+          .send({ ...f.offerBody, curriculumId, cohort: 'Outra turma' })
+          .expect(201)
+      ).body;
+      await f.associate(other.id);
+      const { data: journey } = (
+        await f
+          .post(api + '/journeys')
+          .send({
+            studentId: alice.student.id,
+            curriculumId,
+            enteredOn: '2026-01-01',
+          })
+          .expect(201)
+      ).body;
+      const { data: lesson } = (await f.get(f.lessonPath).expect(200)).body;
+      const { data: secondAttempt } = (
+        await f
+          .post(api + '/attempts', alice.student.token)
+          .send({
+            journeyId: journey.id,
+            journeyVersion: journey.version,
+            lessonId: lesson.id,
+            lessonVersion: lesson.version,
+            offeringId: other.id,
+          })
+          .expect(201)
+      ).body;
 
-    const occurrence = await f.declare('2026-06-01');
-    const { data: mark } = (await f.mark(occurrence, alice.student.id, true).expect(201))
-      .body;
-    await f.grade(exam.id, alice, 8).expect(201);
-    f.advance('2026-06-01T17:00:00Z');
-    await f.withdraw(secondAttempt.id).expect(200);
+      const occurrence = await f.declare('2026-06-01');
+      const { data: mark } = (await f.mark(occurrence, alice.student.id, true).expect(201))
+        .body;
+      await f.grade(exam.id, alice, 8).expect(201);
+      if (state === 'ended') {
+        f.advance('2026-06-01T17:00:00Z');
+        await f.withdraw(secondAttempt.id).expect(200);
+      }
 
-    const otherPath = api + '/offerings/' + other.id;
-    const secondSummary = await f.get(otherPath + '/pending-summary').expect(200);
-    const secondClose = await f
-      .post(otherPath + '/close')
-      .set('If-Match', secondSummary.headers.etag)
-      .send({})
-      .expect(200);
-    const firstClose = await f.close((await f.summary()).headers.etag).expect(200);
-    const correction = (path: string, tag: string, version: number) =>
-      f
-        .post(path + '/corrections')
-        .set('If-Match', tag)
+      const otherPath = api + '/offerings/' + other.id;
+      const correction = (path: string, tag: string, version: number) =>
+        f
+          .post(path + '/corrections')
+          .set('If-Match', tag)
+          .send({
+            reason,
+            target: { kind: 'attendance', attendanceId: mark.id, version, present: false },
+          })
+          .expect(201);
+      const firstClose = await f.close((await f.summary()).headers.etag).expect(200);
+      const beforeOther = await f.get(otherPath + '/pending-summary').expect(200);
+      const first = await correction(f.path, firstClose.headers.etag, mark.version);
+      const openOther = await f.get(otherPath + '/pending-summary').expect(200);
+      expect(openOther.headers.etag).toBe(beforeOther.headers.etag);
+      expect(openOther.body).toEqual(beforeOther.body);
+      const sharedMark = await f.get(f.attendance + '/' + mark.id).expect(200);
+      expect(sharedMark.body.data.present).toBe(true);
+      expect((await f.results(journey.id)).body.data[0].attendancePercent).toBe('100.00');
+      expect((await f.results(alice.journey.id)).body.data[0].attendancePercent).toBe('0.00');
+      if (state === 'active') return;
+
+      const secondSummary = await f.get(otherPath + '/pending-summary').expect(200);
+      const secondClose = await f
+        .post(otherPath + '/close')
+        .set('If-Match', secondSummary.headers.etag)
+        .send({})
+        .expect(200);
+      const second = await correction(
+        otherPath,
+        secondClose.headers.etag,
+        first.body.data.newVersion
+      );
+      expect(second.body.data).toMatchObject({ before: true, after: false });
+      await f
+        .post(otherPath + '/reversals')
+        .set('If-Match', second.headers.etag)
         .send({
           reason,
-          target: { kind: 'attendance', attendanceId: mark.id, version, present: false },
+          historicalCorrectionId: second.body.data.id,
+          targetVersion: second.body.data.newVersion,
+          valueSide: 'before',
         })
         .expect(201);
-    const first = await correction(f.path, firstClose.headers.etag, mark.version);
-    expect((await f.results(journey.id)).body.data[0].attendancePercent).toBe('100.00');
-    const second = await correction(
-      otherPath,
-      secondClose.headers.etag,
-      first.body.data.newVersion
-    );
-    expect(second.body.data).toMatchObject({ before: true, after: false });
-    await f
-      .post(otherPath + '/reversals')
-      .set('If-Match', second.headers.etag)
-      .send({
-        reason,
-        historicalCorrectionId: second.body.data.id,
-        targetVersion: second.body.data.newVersion,
-        valueSide: 'before',
-      })
-      .expect(201);
-    expect((await f.results(journey.id)).body.data[0].attendancePercent).toBe('100.00');
-    expect((await f.results(alice.journey.id)).body.data[0].attendancePercent).toBe(
-      '0.00'
-    );
-  });
+      expect((await f.results(journey.id)).body.data[0].attendancePercent).toBe('100.00');
+      expect((await f.results(alice.journey.id)).body.data[0].attendancePercent).toBe(
+        '0.00'
+      );
+    }
+  );
 });

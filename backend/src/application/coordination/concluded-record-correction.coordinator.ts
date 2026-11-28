@@ -43,7 +43,7 @@ type Dependencies = {
   offerings: Pick<AcademicOfferingsService, 'get'>;
   versions: Pick<
     AcademicOfferingScheduleFacade,
-    'advanceOfferings' | 'offering' | 'offeringIds'
+    'advanceOfferings'
   >;
   corrections: ConcludedCorrectionsService;
   history: ConcludedCorrectionsGateway;
@@ -54,10 +54,6 @@ type Dependencies = {
     change: Pick<ConcludedCorrection, 'targetKind' | 'targetId' | 'after'>,
     evaluationId?: string
   ): Promise<ClosedOfferingSnapshot>;
-  relatedAttendanceJourneys(
-    context: TokenData,
-    snapshot: ClosedOfferingSnapshot
-  ): string[];
   compareFulfillment(
     context: TokenData,
     journeyId: string
@@ -146,16 +142,7 @@ export class ConcludedRecordCorrectionCoordinator {
             target,
             reason
           );
-          const journeys = [
-            ...new Set(
-              prepared.snapshots.flatMap(row => [
-                row.result.journeyId,
-                ...(target.kind === 'attendance'
-                  ? this.d.relatedAttendanceJourneys(context, row)
-                  : []),
-              ])
-            ),
-          ];
+          const journeys = [...new Set(prepared.snapshots.map(row => row.result.journeyId))];
           const comparisons = await Promise.all(
             journeys.map(journeyId => this.d.compareFulfillment(context, journeyId))
           );
@@ -171,7 +158,7 @@ export class ConcludedRecordCorrectionCoordinator {
             this.d.snapshots.save(school, offering.id, result);
           }
           for (const compare of comparisons) await compare?.(actorId, reason);
-          if (updated.newVersion === updated.previousVersion) {
+          if (target.kind === 'attendance' || updated.newVersion === updated.previousVersion) {
             this.d.advanceFulfillment(
               school,
               ...journeys.map(journeyId => ({ journeyId }))
@@ -189,16 +176,7 @@ export class ConcludedRecordCorrectionCoordinator {
             ...(prior ? { reversesId: prior.id } : {}),
           };
           this.d.history.append(school, event);
-          const related = new Set([offering.id]);
-          if (updated.newVersion !== updated.previousVersion) {
-            for (const snapshot of prepared.snapshots) {
-              for (const id of this.d.versions.offeringIds(context, snapshot.lessonId)) {
-                if (this.d.versions.offering(context, id).state === 'open')
-                  related.add(id);
-              }
-            }
-          }
-          this.d.versions.advanceOfferings(context, [...related]);
+          this.d.versions.advanceOfferings(context, [offering.id]);
           return {
             resourceIds: [offering.id, event.id],
             result: event,

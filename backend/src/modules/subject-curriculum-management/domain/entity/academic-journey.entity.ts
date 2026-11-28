@@ -60,6 +60,7 @@ export type AcademicAttempt = AcademicParticipation &
 
 export type AcademicAttemptRecord = AcademicAttempt &
   Readonly<{
+    explicitEvaluationSelection?: boolean;
     closure?: Readonly<{
       actorId: string;
       recordedAt: string;

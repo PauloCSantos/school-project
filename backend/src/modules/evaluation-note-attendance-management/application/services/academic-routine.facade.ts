@@ -244,8 +244,10 @@ export class AcademicGradingQueryService implements AcademicGradingQueryFacade {
         .map(row => row.evaluationId)
     );
     const covered = new Set(attempt.coveredEvaluationIds);
+    const selected = new Set(attempt.localEvaluationIds);
     const candidates = attempt.state === 'active'
-      ? facts.evaluations.map(row => row.id)
+      ? facts.evaluations.filter(row => !attempt.explicitEvaluationSelection || selected.has(row.id))
+          .map(row => row.id)
       : attempt.localEvaluationIds;
     const localGrades = candidates.filter(id => !exempt.has(id) && !covered.has(id)).map(evaluationId => {
       const reference = this.results.gradeForObligation({

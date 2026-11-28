@@ -436,9 +436,9 @@ export class AcademicRecordsService
       if (
         linked.attempt.studentId !== studentId ||
         linked.attempt.lessonId !== evaluation.lesson ||
-        (linked.attempt.state === 'ended'
-          ? !linked.attempt.localEvaluationIds.includes(evaluationId)
-          : linked.attempt.coveredEvaluationIds.includes(evaluationId))
+        ((linked.attempt.state === 'ended' || linked.attempt.explicitEvaluationSelection) &&
+          !linked.attempt.localEvaluationIds.includes(evaluationId)) ||
+        linked.attempt.coveredEvaluationIds.includes(evaluationId)
       )
         domain();
       const maximum = evaluation.exactMaximum;
@@ -624,6 +624,15 @@ export class AcademicRecordsService
     await this.save(context, attendance, false);
     await this.audit('attendance', context, attendance, before);
     return { ...(await this.envelope('attendance', context, attendance)), changed: true };
+  }
+
+  async advanceClosedAttendanceVersion(context: TokenData, id: string, match: unknown) {
+    const attendance = (await this.attendances.find(context.masterId, id)) ?? missing();
+    if (!attendance.realizedOccurrenceId) return missing();
+    this.match('attendance', context, id, match);
+    // The new value belongs to the frozen offering. Keep the shared roster mark.
+    await this.attendances.update(context.masterId, attendance);
+    return this.attendances.version(context.masterId, id);
   }
 
   async countAttendanceOccurrences(

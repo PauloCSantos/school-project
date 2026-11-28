@@ -87,6 +87,10 @@ export class MemoryAcademicJourneyRepository implements AcademicJourneyGateway {
     this.schoolForWrite(schoolId).attempts.set(attempt.id, structuredClone(attempt));
   }
 
+  hasParticipationAdjustment(schoolId: string, attemptId: string): boolean {
+    return this.schools().get(schoolId)?.participationAdjustments.has(attemptId) ?? false;
+  }
+
   appendParticipationAdjustment(
     schoolId: string,
     adjustment: AcademicParticipationAdjustment

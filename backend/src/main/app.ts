@@ -628,11 +628,6 @@ export function createApplication(options: { clock?: () => Date } = {}) {
       });
       return { ...snapshot, localScores, result };
     },
-    relatedAttendanceJourneys: (context, snapshot) =>
-      journeyRepository.listAttempts(context.masterId)
-        .filter(attempt => attempt.lessonId === snapshot.lessonId && attempt.studentId === snapshot.studentId &&
-          academicOfferings.offering(context, attempt.offeringId).state === 'open')
-        .map(attempt => attempt.journeyId),
     compareFulfillment: (context, id) => conclusions.compareForRevision(context, id),
     advanceFulfillment,
     clock: options.clock,

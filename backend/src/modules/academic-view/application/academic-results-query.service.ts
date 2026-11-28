@@ -176,7 +176,9 @@ export class AcademicResultsQueryService {
       gradePercent,
       ...(recovery ? { recoveryScore: recovery.recoveryScore } : {}),
       ...frequency,
-      status: resultStatus(policy, gradePercent, frequency.attendancePercent),
+      status: calculated.entryScoreMissing
+        ? 'pending'
+        : resultStatus(policy, gradePercent, frequency.attendancePercent),
     };
   }
 
