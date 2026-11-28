@@ -1,7 +1,7 @@
 import { Injectable, DestroyRef, computed, inject, signal } from '@angular/core';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
-import { Observable, Subject, firstValueFrom, forkJoin, takeUntil } from 'rxjs';
+import { Observable, Subject, firstValueFrom, forkJoin, of, takeUntil } from 'rxjs';
 import { AuthService } from '../../core/services/auth.service';
 import { ApiError } from '../../core/interceptors/api-error.interceptor';
 import { DraftCloseState, DraftValue } from '../../shared/ui/record-modal/draft-close.state';
@@ -10,13 +10,14 @@ import { DisplayReference } from '../users';
 import { AcademicRecordsApi, PreparedAcademicWrite } from './academic-records-api.service';
 import { AcademicCommand, AcademicOperationReceipts } from '../../core/services/academic-operation-receipts.service';
 import type { AcademicAttempt } from '../../core/services/academic-participation-api.service';
-import type { Offering } from '../academic-structure';
+import { isOffering, type Offering } from '../academic-structure';
 import {
   academicDecimal, academicScaleMaximum, compareAcademicDecimals, evaluationForm, gradeForm,
   validApplicationInstant, validCivilDate,
 } from './academic-routine.forms';
 import {
   AcademicRecord,
+  AcademicOccurrence,
   AcademicAttemptEvaluationRequirement,
   EvaluationApplication,
   AttendanceOccurrence,
@@ -31,6 +32,8 @@ import {
   isEvaluation,
   isGrade,
   isAttendance,
+  isAcademicTimestamp,
+  isConcludedCorrection,
 } from './academic-records.models';
 import { correctionForm, correctionWrite } from './concluded-corrections.forms';
 
@@ -41,7 +44,7 @@ type ClosureIntent =
 type ClosureCommand = {
   command: AcademicCommand;
   operationId: string;
-  matches: (value: unknown) => boolean;
+  matches: (value: unknown, resourceIds?: readonly string[]) => boolean;
 };
 export type Mode = 'create' | 'edit' | 'deactivate' | 'entries';
 type State = 'ready' | 'saving' | 'checking' | 'unknown' | 'conflict' | 'verified' | 'success';
@@ -244,7 +247,14 @@ export class AcademicRecordsCoordinator {
   evaluation(id?: string) {
     return this.evaluations().find((x) => x.id === id);
   }
-  setRoutineScope(scope: { lessonId?: string | null; offering: Offering | null; attempts: readonly AcademicAttempt[] }) {
+  private readonly routineOccurrences = signal<ReadonlyMap<string, AcademicOccurrence>>(new Map());
+
+  setRoutineScope(scope: {
+    lessonId: string | null;
+    offering: Offering | null;
+    attempts: readonly AcademicAttempt[];
+    occurrences: readonly AcademicOccurrence[];
+  }) {
     const lessonId = this.lessonFilter.value;
     if (scope.lessonId && scope.lessonId !== lessonId) return;
     if (!scope.offering || !lessonId || !this.allowed()) {
@@ -258,6 +268,7 @@ export class AcademicRecordsCoordinator {
       row.lessonId === lessonId && row.offeringId === scope.offering?.id &&
       (this.auth.context()?.role !== 'teacher' || row.state === 'active')
     ));
+    this.routineOccurrences.set(new Map(scope.occurrences.map(occurrence => [occurrence.id, occurrence])));
     const selected = this.historicalAttempt();
     if (!sameOffering || (selected && !this.endedAttempts().some((row) => row.id === selected.id))) {
       void this.selectHistoricalAttempt('');
@@ -272,6 +283,7 @@ export class AcademicRecordsCoordinator {
     this.routineLessonId = '';
     this.routineOffering.set(null);
     this.routineWritable.set(false);
+    this.routineOccurrences.set(new Map());
     this.attempts.set([]);
     void this.selectHistoricalAttempt('');
   }
@@ -286,11 +298,26 @@ export class AcademicRecordsCoordinator {
   }
 
   canCorrectConcluded(record: AcademicRecord): record is Grade | AttendanceOccurrence {
-    if (!this.manager() || this.routineOffering()?.state !== 'concluded' || record.state !== 'active')
-      return false;
-    if (isGrade(record)) return !!record.attemptId && this.attempts().some(attempt => attempt.id === record.attemptId);
-    return isAttendance(record) && !!record.realizedOccurrenceId &&
-      this.attempts().some(attempt => attempt.studentId === record.studentId && attempt.lessonId === record.lessonId);
+    const offering = this.routineOffering();
+    return !!offering && this.canCorrectInOffering(record, offering);
+  }
+
+  private canCorrectInOffering(record: AcademicRecord, offering: Offering): record is Grade | AttendanceOccurrence {
+    if (!this.manager() || offering.state !== 'concluded' || record.state !== 'active' ||
+        !('studentId' in record)) return false;
+    const attempts = this.attempts().filter(attempt => attempt.offeringId === offering.id &&
+      attempt.studentId === record.studentId);
+    if (isGrade(record)) return !!record.attemptId && attempts.some(attempt => attempt.id === record.attemptId);
+    if (!isAttendance(record) || !record.realizedOccurrenceId ||
+        typeof record.present !== 'boolean' || !validCivilDate(record.occurredOn)) return false;
+    const day = record.occurredOn;
+    const occurrence = this.routineOccurrences().get(record.realizedOccurrenceId);
+    if (occurrence?.state !== 'realized' || occurrence.lessonId !== record.lessonId ||
+        occurrence.occurredOn !== day) return false;
+    return day >= offering.startsOn && day <= offering.endsOn && attempts.some(attempt =>
+      attempt.lessonId === record.lessonId && day >= attempt.participationFrom &&
+      (!attempt.participationTo || day <= attempt.participationTo) &&
+      (attempt.state === 'active' || day <= attempt.endedOn));
   }
 
   beginClosure(kind: 'pending' | 'history') {
@@ -347,7 +374,8 @@ export class AcademicRecordsCoordinator {
     try {
       const offering = (await this.request(this.api.offering(intent.offering.id))).data;
       if (sequence !== this.closureLoad) return;
-      if (offering.id !== intent.offering.id) throw new Error('Realização sem confirmação.');
+      if (!isOffering(offering) || offering.id !== intent.offering.id)
+        throw new Error('Realização sem confirmação.');
       if (intent.kind === 'pending') {
         const { summary, items } = await this.request(forkJoin({
           summary: this.api.pendingSummary(offering.id), items: this.api.pendingItems(offering.id),
@@ -361,16 +389,24 @@ export class AcademicRecordsCoordinator {
       } else if (intent.kind === 'history') {
         const events = await this.request(this.api.corrections(offering.id));
         if (sequence !== this.closureLoad) return;
-        this.closureHistory.set(events.filter(event => event.offeringId === offering.id));
+        this.closureHistory.set(events);
       } else if ('record' in intent || 'event' in intent) {
         const kind = 'record' in intent
           ? isGrade(intent.record) ? 'grades' : 'attendance-occurrences'
           : intent.event.targetKind === 'grade' ? 'grades' : 'attendance-occurrences';
         const id = 'record' in intent ? intent.record.id : intent.event.targetId;
-        const { data } = await this.request(this.api.get(kind, id));
+        const { record: { data }, history } = await this.request(forkJoin({
+          record: this.api.get(kind, id),
+          history: kind === 'attendance-occurrences' ? this.api.corrections(offering.id) : of([]),
+        }));
         if (sequence !== this.closureLoad) return;
-        if (data.id !== id || data.state !== 'active') throw new Error('O registro exige uma nova seleção.');
-        this.closureTarget.set(data);
+        if (data.id !== id || !Number.isSafeInteger(data.version) || data.version < 1 ||
+            (kind === 'grades' ? !isGrade(data) : !isAttendance(data)) ||
+            !this.canCorrectInOffering(data, offering))
+          throw new Error('O registro exige uma nova seleção.');
+        const latest = history.filter(event => event.targetKind === 'attendance' && event.targetId === id).at(-1);
+        this.closureTarget.set(isAttendance(data) && latest?.targetKind === 'attendance'
+          ? { ...data, present: latest.after } : data);
       }
       this.closure.set({ ...intent, offering });
       if (this.routineOffering()?.id === offering.id) this.routineOffering.set(offering);
@@ -398,51 +434,41 @@ export class AcademicRecordsCoordinator {
     if (!this.manager() || !intent || !this.closureOpen() || this.closureState() !== 'ready') return;
     const { id, version, state } = intent.offering;
     if (intent.kind === 'pending' && state === 'open' && this.closureSummary()?.canClose) {
-      await this.writeClosure(this.api.closeOffering(id, version), result => {
-        const value = result as Partial<Offering> | undefined;
-        return value?.id === id && value.state === 'concluded' && value.version === version + 1;
-      });
+      await this.writeClosure(this.api.closeOffering(id, version), value =>
+        isOffering(value) && value.id === id && value.state === 'concluded' &&
+        value.version === version + 1 && isAcademicTimestamp(value.closedAt));
       return;
     }
     if (state !== 'concluded' || (intent.kind !== 'correction' && intent.kind !== 'reversal')) return;
     const target = this.closureTarget();
-    if (!target) return;
+    if (!target || !this.canCorrectInOffering(target, intent.offering)) return;
     const changes = this.closeFields();
-    const matches = (result: unknown) => {
-      const value = result as Partial<ConcludedCorrection> | undefined;
-      return typeof value?.id === 'string' && /^[0-9a-f-]{36}$/i.test(value.id) &&
-        typeof value.version === 'number' && Number.isSafeInteger(value.version) && value.version > 0 &&
-        typeof value.actorId === 'string' && /^[0-9a-f-]{36}$/i.test(value.actorId) &&
-        typeof value.recordedAt === 'string' && Number.isFinite(Date.parse(value.recordedAt)) &&
-        value.offeringId === id && value.targetId === target.id &&
-        value.targetKind === (isGrade(target) ? 'grade' : 'attendance') &&
-        value.previousVersion === target.version &&
-        typeof value.newVersion === 'number' && Number.isSafeInteger(value.newVersion) &&
-        value.newVersion >= target.version && value.reason === changes.reason &&
-        (intent.kind !== 'reversal' || value.reversesId === intent.event.id);
-    };
+    const previous = isGrade(target) ? target.exactScore ?? String(target.score) : target.present;
+    const sameValue = (left: string | boolean, right: string | boolean) =>
+      typeof left === 'string' && typeof right === 'string'
+        ? compareAcademicDecimals(left, right) === 0
+        : left === right;
+    const matches = (expected: string | boolean): ClosureCommand['matches'] => (value, resourceIds) =>
+      isConcludedCorrection(value) && value.offeringId === id && value.targetId === target.id &&
+      value.targetKind === (isGrade(target) ? 'grade' : 'attendance') &&
+      value.previousVersion === target.version && value.reason === changes.reason &&
+      value.reversesId === (intent.kind === 'reversal' ? intent.event.id : undefined) &&
+      sameValue(value.before, previous) && sameValue(value.after, expected) &&
+      (sameValue(value.before, value.after) || value.newVersion === target.version + 1) &&
+      (!resourceIds || resourceIds.includes(value.id));
     if (intent.kind === 'correction') {
       const evaluation = isGrade(target) ? this.evaluation(target.evaluationId) : undefined;
       const body = correctionWrite(this.closureForm, target, evaluation?.exactMaxScore ?? String(evaluation?.maxScore ?? ''));
       if (body) {
-        await this.writeClosure(this.api.correctConcluded(id, version, body), value =>
-          matches(value) && (body.target.kind === 'grade'
-            ? compareAcademicDecimals(String((value as ConcludedCorrection).after), body.target.score) === 0
-            : (value as ConcludedCorrection).after === body.target.present)
-        );
+        await this.writeClosure(this.api.correctConcluded(id, version, body),
+          matches(body.target.kind === 'grade' ? body.target.score : body.target.present));
         return;
       }
     } else if (changes.side && this.closureForm.valid) {
       await this.writeClosure(this.api.reverseConcluded(id, version, {
         historicalCorrectionId: intent.event.id, targetVersion: target.version,
         reason: changes.reason, valueSide: changes.side,
-      }), value => {
-        const current = (value as ConcludedCorrection | undefined)?.after;
-        const expected = intent.event[changes.side || 'before'];
-        return matches(value) && (typeof current === 'string' && typeof expected === 'string'
-          ? compareAcademicDecimals(current, expected) === 0
-          : current === expected);
-      });
+      }), matches(intent.event[changes.side]));
       return;
     }
     this.closureForm.markAllAsTouched();
@@ -491,7 +517,7 @@ export class AcademicRecordsCoordinator {
       const receipt = await this.request(this.receipts.lookup(pending.command));
       if (this.closureCommand() !== pending) return;
       if (receipt.operationId !== pending.operationId || !receipt.resourceIds.includes(intent.offering.id) ||
-          !pending.matches(receipt.result)) throw new Error('Recibo incompatível com esta operação.');
+          !pending.matches(receipt.result, receipt.resourceIds)) throw new Error('Recibo incompatível com esta operação.');
       this.finishClosure('Operação confirmada pelo recibo.');
     } catch (error) {
       if (this.closureCommand() !== pending || this.rejectClosureAuthority(error, true)) return;

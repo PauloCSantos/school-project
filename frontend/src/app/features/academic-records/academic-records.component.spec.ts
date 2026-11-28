@@ -7,7 +7,7 @@ import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
 import { apiErrorInterceptor } from '../../core/interceptors/api-error.interceptor';
 import { authInterceptor } from '../../core/interceptors/auth.interceptor';
 import { AcademicRecordsComponent } from './academic-records.component';
-import { AcademicRecord, Evaluation, Grade, AttendanceOccurrence } from './academic-records.models';
+import { AcademicOccurrence, AcademicRecord, Evaluation, Grade, AttendanceOccurrence } from './academic-records.models';
 import { Lesson } from '../lessons';
 import { AuthService } from '../../core/services/auth.service';
 import type { AcademicAttempt } from '../../core/services/academic-participation-api.service';
@@ -963,7 +963,10 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     };
   }
 
-  async function openRoutine(current: Evaluation, grades: Grade[], offers: Offering[] = [offering]) {
+  async function openRoutine(
+    current: Evaluation, grades: Grade[], offers: Offering[] = [offering],
+    occurrences: AcademicOccurrence[] = [],
+  ) {
     const f = TestBed.createComponent(AcademicRecordsComponent);
     f.detectChanges();
     lists([current], grades, [o], [retiredLesson]);
@@ -971,7 +974,7 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     f.componentInstance.model.lessonFilter.setValue(l.id);
     await stable(f);
     http.expectOne(distributionUrl).flush(distribution(current, offers));
-    http.expectOne((r) => r.url === url('academic/occurrences')).flush(page([]));
+    http.expectOne((r) => r.url === url('academic/occurrences')).flush(page(occurrences));
     await stable(f);
     for (const offer of offers) {
       http.expectOne(url('academic/offerings/' + offer.id)).flush({
@@ -1353,6 +1356,40 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     http.expectNone(url('academic/offerings/' + secondOffering.id + '/close'));
   });
 
+  it('REGRESSION: fechamento parcial exige o recibo original com a realização completa', async () => {
+    const f = await openRoutine(planned, []);
+    const model = f.componentInstance.model;
+    await selectClosure(f, offering, []);
+    const submission = model.submitClosure();
+    const write = http.expectOne(closurePath + '/close');
+    const key = write.request.headers.get('Idempotency-Key');
+    const closed: Offering = {
+      ...offering, state: 'concluded', version: 5, closedAt: '2026-12-01T12:00:00Z',
+    };
+    const incomplete = { id: closed.id, state: closed.state, version: closed.version };
+    write.flush({ data: incomplete, meta: { version: 5 } }, { headers: { ETag: '"5"' } });
+    await submission;
+    expect(model.closureState()).toBe('unknown');
+
+    const recover = (result: unknown) => {
+      const recovery = model.recoverClosure();
+      const receipt = http.expectOne(req => req.url === url('operation-receipts'));
+      expect(receipt.request.headers.get('Idempotency-Key')).toBe(key);
+      receipt.flush({ data: {
+        receiptId: id(96), state: 'committed', operationId: 'closeAcademicOffering',
+        committedAt: '2026-11-28T12:00:00Z', expiresAt: '2026-11-29T12:00:00Z',
+        resourceIds: [offering.id], result,
+      }, meta: { version: 1 } });
+      return recovery;
+    };
+    await recover(incomplete);
+    expect(model.closureState()).toBe('unknown');
+    await recover(closed);
+    await refreshedClosure(f, closed, planned, []);
+    expect(model.closureState()).toBe('success');
+    http.expectNone(closurePath + '/close');
+  });
+
   it('PRD AC-R12-014/015: professor consulta pendência sem abrir escrita ou histórico', async () => {
     session('teacher');
     const f = await openRoutine(planned, []);
@@ -1411,31 +1448,108 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     expect(retryKey).not.toBe(key);
     expect(retry.request.headers.get('If-Match')).toBe('"5"');
     expect(retry.request.body.target.version).toBe(2);
-    retry.error(new ProgressEvent('error'));
+    const confirmed = {
+      id: id(97), offeringId: offering.id, targetKind: 'grade', targetId: linked.id,
+      version: 1, previousVersion: 2, newVersion: 3, before: '0', after: '4',
+      reason: 'Ajuste administrativo', actorId: id(99), recordedAt: '2026-11-28T12:00:00Z',
+    };
+    retry.flush({ data: { ...confirmed, before: undefined, after: 4 }, meta: { version: 6 } },
+      { status: 201, statusText: 'Created', headers: { ETag: '"6"' } });
     await stable(f);
+    expect(model.closureState()).toBe('unknown');
     dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
     await stable(f);
     expect(root.querySelector('dialog[open]')).toBeNull();
     button(root, 'Retomar operação').click();
     await stable(f);
-    button(root, 'Consultar recibo').click();
-    const receipt = http.expectOne(req => req.url === url('operation-receipts'));
-    expect(receipt.request.headers.get('Idempotency-Key')).toBe(retryKey);
-    expect(receipt.request.params.get('path')).toBe('/api/v1/academic/offerings/' + offering.id + '/corrections');
-    receipt.flush({ data: {
-      receiptId: id(96), state: 'committed', operationId: 'correctConcludedAcademicRecord',
-      committedAt: '2026-11-28T12:00:00Z', expiresAt: '2026-11-29T12:00:00Z',
-      resourceIds: [offering.id, id(97)],
-      result: {
-        id: id(97), offeringId: offering.id, targetKind: 'grade', targetId: linked.id,
-        version: 1, previousVersion: 2, newVersion: 3, before: '0', after: '4',
-        reason: 'Ajuste administrativo', actorId: id(99), recordedAt: '2026-11-28T12:00:00Z',
-      },
-    }, meta: { version: 1 } });
+    const receiptOf = (ids: string[]) => {
+      button(root, 'Consultar recibo').click();
+      const receipt = http.expectOne(req => req.url === url('operation-receipts'));
+      expect(receipt.request.headers.get('Idempotency-Key')).toBe(retryKey);
+      expect(receipt.request.params.get('path')).toBe('/api/v1/academic/offerings/' + offering.id + '/corrections');
+      receipt.flush({ data: {
+        receiptId: id(96), state: 'committed', operationId: 'correctConcludedAcademicRecord',
+        committedAt: '2026-11-28T12:00:00Z', expiresAt: '2026-11-29T12:00:00Z',
+        resourceIds: ids, result: confirmed,
+      }, meta: { version: 1 } });
+    };
+    receiptOf([offering.id]);
+    await stable(f);
+    expect(model.closureState()).toBe('unknown');
+    receiptOf([offering.id, confirmed.id]);
     await refreshedClosure(f, { ...revised, version: 6 }, current, [{ ...linked, score: 4, version: 3 }]);
     expect(root.querySelector('dialog[open]')?.textContent).toContain('Operação confirmada pelo recibo');
     expect(model.closureDraftChanged()).toBeFalse();
     http.expectNone(closurePath + '/corrections');
+  });
+
+  it('REGRESSION: presença corrige somente ocorrência realizada no intervalo e usa o histórico da realização', async () => {
+    const closed: Offering = { ...offering, state: 'concluded' };
+    const occurrence: AcademicOccurrence = {
+      id: id(90), version: 1, coverageVersion: 1, state: 'realized',
+      lessonId: l.id, occurredOn: o.occurredOn, meetingId: l.meetings[0].id,
+      weekday: o.weekday, startMinute: 480, endMinute: 530,
+    };
+    const cancelled: AcademicOccurrence = { ...occurrence, id: id(91), state: 'cancelled' };
+    const later: AcademicOccurrence = { ...occurrence, id: id(92), occurredOn: '2026-10-26' };
+    const earlier: AcademicOccurrence = { ...occurrence, id: id(93), occurredOn: '2026-07-27' };
+    const f = await openRoutine(planned, [], [closed], [occurrence, cancelled, later, earlier]);
+    const model = f.componentInstance.model;
+    const mark: AttendanceOccurrence = { ...o, realizedOccurrenceId: occurrence.id, version: 3 };
+    const outside = (item: AcademicOccurrence) =>
+      ({ ...mark, realizedOccurrenceId: item.id, occurredOn: item.occurredOn });
+    expect(model.canCorrectConcluded(outside(cancelled))).toBeFalse();
+    expect(model.canCorrectConcluded(outside(earlier))).toBeFalse();
+    expect(model.canCorrectConcluded(outside(later))).toBeFalse();
+    expect(model.canCorrectConcluded(mark)).toBeTrue();
+
+    const first = model.beginConcludedCorrection(mark);
+    http.expectOne(closurePath).flush(closureDetail(closed));
+    await stable(f);
+    http.expectOne(url('attendance-occurrences/' + mark.id)).flush(env(outside(cancelled)));
+    http.expectOne(r => r.url === closurePath + '/corrections').flush(page([]));
+    await first;
+    await stable(f);
+    expect(model.closureState()).toBe('conflict');
+    expect(model.closureTarget()).toBeNull();
+    await model.submitClosure();
+    http.expectNone(closurePath + '/corrections');
+
+    const retry = model.recoverClosure();
+    http.expectOne(closurePath).flush(closureDetail(closed));
+    await stable(f);
+    http.expectOne(url('attendance-occurrences/' + mark.id)).flush(env(mark));
+    const prior = {
+      id: id(97), offeringId: closed.id, targetKind: 'attendance', targetId: mark.id,
+      version: 1, previousVersion: 1, newVersion: 2, before: true, after: false,
+      reason: '🌿'.repeat(251), actorId: id(99), recordedAt: '2026-11-28T12:00:00Z',
+    };
+    http.expectOne(r => r.url === closurePath + '/corrections').flush({
+      data: [{ ...prior, id: id(98), after: true, newVersion: 1 }], page: { next: 'more-adjustments' },
+    });
+    const last = http.expectOne(r => r.url === closurePath + '/corrections');
+    expect(last.request.params.get('page[after]')).toBe('more-adjustments');
+    last.flush(page([prior]));
+    await retry;
+    await stable(f);
+    expect(model.closureTarget()).toEqual({ ...mark, present: false });
+    expect(f.nativeElement.textContent).toContain('Marcação atual Ausente');
+
+    model.closureForm.patchValue({ presence: 'present', reason: 'Conferência individual' });
+    const submission = model.submitClosure();
+    const write = http.expectOne(closurePath + '/corrections');
+    expect(write.request.headers.get('If-Match')).toBe('"4"');
+    expect(write.request.body.target).toEqual({
+      kind: 'attendance', attendanceId: mark.id, version: 3, present: true,
+    });
+    write.flush({
+      data: { ...prior, id: id(100), previousVersion: 3, newVersion: 4, before: false, after: true,
+        reason: 'Conferência individual' },
+      meta: { version: 5 },
+    }, { status: 201, statusText: 'Created', headers: { ETag: '"5"' } });
+    await submission;
+    await refreshedClosure(f, { ...closed, version: 5 }, planned, []);
+    expect(model.closureState()).toBe('success');
   });
 
   it('REGRESSION AC-R12-015-04: reverte evento com valor escolhido, motivo e versão vigente do alvo', async () => {

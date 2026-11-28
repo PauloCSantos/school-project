@@ -1,3 +1,4 @@
+import { academicDecimal } from '../../shared/academic-decimal';
 import { DisplayReference } from '../users';
 
 export type Kind = 'evaluations' | 'grades' | 'attendance-occurrences';
@@ -186,6 +187,39 @@ export type ConcludedCorrection = {
   | { targetKind: 'grade'; before: string; after: string }
   | { targetKind: 'attendance'; before: boolean; after: boolean }
 );
+const resourceId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const isResourceId = (value: unknown): value is string =>
+  typeof value === 'string' && resourceId.test(value);
+const isVersion = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+
+export function isAcademicTimestamp(value: unknown): value is string {
+  return typeof value === 'string' &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i.test(value) &&
+    Number.isFinite(Date.parse(value));
+}
+
+function isWireDecimal(value: unknown): value is string {
+  return typeof value === 'string' && academicDecimal(value) === value;
+}
+
+export function isConcludedCorrection(value: unknown): value is ConcludedCorrection {
+  if (typeof value !== 'object' || value === null) return false;
+  const event = value as Record<string, unknown>;
+  if (!isResourceId(event['id']) || !isResourceId(event['offeringId']) ||
+      !isResourceId(event['targetId']) || !isResourceId(event['actorId']) ||
+      !isVersion(event['version']) || !isVersion(event['previousVersion']) ||
+      !isVersion(event['newVersion']) || event['newVersion'] < event['previousVersion'] ||
+      event['newVersion'] > event['previousVersion'] + 1 ||
+      typeof event['reason'] !== 'string' || !event['reason'].trim() ||
+      [...event['reason']].length > 500 || !isAcademicTimestamp(event['recordedAt']) ||
+      (event['reversesId'] !== undefined && !isResourceId(event['reversesId']))) return false;
+  return event['targetKind'] === 'grade'
+    ? isWireDecimal(event['before']) && isWireDecimal(event['after'])
+    : event['targetKind'] === 'attendance' &&
+        typeof event['before'] === 'boolean' && typeof event['after'] === 'boolean';
+}
+
 export type ConcludedCorrectionWrite = {
   reason: string;
   target:

@@ -215,7 +215,7 @@
                     @for (obligation of period.obligations; track obligation.obligationId) {
                       <tr>
                         <td>{{ period.ordinal }}</td>
-                        <th scope="row">{{ subjectLabel(obligation.obligationId) || 'Rótulo indisponível' }}</th>
+                        <th scope="row">{{ subjectLabel(obligation.obligationId, true) || 'Rótulo indisponível' }}</th>
                         <td>{{ fulfillmentLabels[obligation.status] }}</td>
                       </tr>
                     }
@@ -249,6 +249,7 @@
           #decisionEditor
           identity="academic-conclusion-editor"
           [opened]="true"
+          [deferInitialFocus]="decisionNotice().state === 'loading' || decisionNotice().state === 'conflict'"
           title="Conferir validade com motivo"
           [context]="'Percurso ' + snapshot.journeyId"
           [fallbackFocus]="decisionFallback"
@@ -260,12 +261,21 @@
           (recoveryRequested)="recoverDecision()"
           (closeRequested)="closeDecision()"
         >
-          <p><strong>Apuração atual</strong> · {{ fulfillmentLabels[snapshot.status] }}</p>
-          <ul class="decision-periods">
-            @for (period of snapshot.periods; track period.ordinal) {
-              <li>Período {{ period.ordinal }} · {{ period.fulfilledCount }} de {{ period.obligationCount }} cumpridas</li>
-            }
-          </ul>
+          @if (decisionNotice().state !== 'loading' && decisionNotice().state !== 'conflict') {
+            <p><strong>Apuração atual</strong> · {{ fulfillmentLabels[snapshot.status] }}</p>
+            <ul class="decision-periods">
+              @for (period of snapshot.periods; track period.ordinal) {
+                <li>
+                  Período {{ period.ordinal }} · {{ period.fulfilledCount }} de {{ period.obligationCount }} cumpridas
+                  <ul>
+                    @for (obligation of period.obligations; track obligation.obligationId) {
+                      <li>{{ subjectLabel(obligation.obligationId, true) }} · {{ fulfillmentLabels[obligation.status] }}</li>
+                    }
+                  </ul>
+                </li>
+              }
+            </ul>
+          }
           <form id="academic-conclusion-form" [formGroup]="decisionForm" (ngSubmit)="submitDecision()" novalidate>
             <fieldset [disabled]="decisionConfirmed() || decisionNotice().state !== 'ready'">
               <label for="academic-conclusion-state">Decisão</label>

@@ -48,6 +48,7 @@ export class AcademicRoutinePanelComponent {
     lessonId: string | null;
     offering: Offering | null;
     attempts: readonly AcademicAttempt[];
+    occurrences: readonly AcademicOccurrence[];
   }>();
   readonly routineWritable = output<boolean>();
   readonly recordsVersion = input(0);
@@ -82,7 +83,12 @@ export class AcademicRoutinePanelComponent {
     effect(() => {
       const offering = this.routine.offering();
       const attempts = this.routine.attempts();
-      this.routineScope.emit({ lessonId: this.routine.lesson()?.id ?? null, offering, attempts });
+      this.routineScope.emit({
+        lessonId: this.routine.lesson()?.id ?? null,
+        offering,
+        attempts,
+        occurrences: this.routine.occurrences(),
+      });
     });
     effect(() => this.routineWritable.emit(this.routine.canWrite()));
     effect(() => {

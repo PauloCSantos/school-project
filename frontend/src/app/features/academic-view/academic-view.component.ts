@@ -142,6 +142,7 @@ export class AcademicViewComponent {
   });
   readonly fulfillment = signal<AcademicFulfillment | null>(null);
   readonly fulfillmentNotice = signal(noNotice);
+  private readonly fulfillmentObligations = signal<ReadonlyMap<string, ObligationLabel> | null>(null);
   readonly fulfillmentLabels: Record<FulfillmentStatus, string> = {
     pending: 'Pendente', fulfilled: 'Cumprida', unfulfilled: 'Não cumprida',
   };
@@ -326,20 +327,34 @@ export class AcademicViewComponent {
     this.fulfillmentRead?.unsubscribe();
     const revision = ++this.fulfillmentRevision;
     const generation = this.auth.generation;
-    const current = () => revision === this.fulfillmentRevision && generation === this.auth.generation;
+    const current = () => revision === this.fulfillmentRevision && generation === this.auth.generation &&
+      id === this.selectedJourney() && (!forDecision || (this.decisionOpen() && this.manager()));
     const loading: ReadNotice = { state: 'loading', message: 'Consultando apuração do percurso…' };
     if (forDecision) this.decisionNotice.set(loading);
     else this.fulfillmentNotice.set(loading);
-    this.fulfillmentRead = this.api.fulfillment(id, this.fulfillmentScope()).subscribe({
-      next: (result) => {
+    this.fulfillmentRead = forkJoin({
+      result: this.api.fulfillment(id, this.fulfillmentScope()),
+      labels: forDecision ? this.api.obligationLabels(id) : of(null),
+    }).subscribe({
+      next: ({ result, labels }) => {
         if (!current()) return;
+        if (forDecision) {
+          const byId = new Map(labels?.map(label => [label.id, label]));
+          const complete = labels && byId.size === labels.length &&
+            result.periods.every(period => period.obligations.every(row => byId.has(row.obligationId)));
+          if (result.scope !== 'journey' || !complete) {
+            this.decisionNotice.set({ ...queryNotice(new InvalidAcademicResponse()), state: 'conflict' });
+            return;
+          }
+          this.fulfillmentObligations.set(byId);
+          this.decisionSnapshot.set(result);
+        }
         this.fulfillment.set(result);
         this.fulfillmentNotice.set(noNotice);
-        if (forDecision && result.scope === 'journey') {
-          this.decisionSnapshot.set(result);
+        if (forDecision) {
           this.decisionNotice.set({
             state: 'ready',
-            message: 'Apuração atualizada. Confira os dados antes de confirmar novamente.',
+            message: 'Apuração atualizada. Confira os dados antes de confirmar.',
           });
         }
       },
@@ -394,6 +409,7 @@ export class AcademicViewComponent {
     this.decisionSnapshot.set(snapshot);
     this.decisionDraft.captureBaseline(this.decisionValue());
     this.decisionOpen.set(true);
+    this.loadFulfillment(true);
   }
 
   private decisionValue() {
@@ -540,8 +556,9 @@ export class AcademicViewComponent {
     this.decisionDraft.clear();
   }
 
-  subjectLabel(id: string): string {
-    const obligation = this.obligations().get(id);
+  subjectLabel(id: string, fulfillment = false): string {
+    const obligation = (fulfillment ? this.fulfillmentObligations()?.get(id) : undefined)
+      ?? this.obligations().get(id);
     return obligation ? obligation.subjectName + ' · Ordinal ' + obligation.ordinal : '';
   }
 
@@ -573,6 +590,7 @@ export class AcademicViewComponent {
     this.fulfillmentRevision++;
     this.fulfillmentRead?.unsubscribe();
     this.fulfillment.set(null);
+    this.fulfillmentObligations.set(null);
     this.fulfillmentNotice.set(noNotice);
     this.historyRead?.unsubscribe();
     this.conclusionHistory.set([]);

@@ -1,6 +1,6 @@
 import { inject, Injectable } from '@angular/core';
 import { HttpClient, HttpResponse } from '@angular/common/http';
-import { EMPTY, Observable, expand, reduce } from 'rxjs';
+import { EMPTY, Observable, expand, map, reduce } from 'rxjs';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
 import {
   AcademicCommand,
@@ -22,6 +22,7 @@ import {
   AcademicRosterEntry,
   AttendanceOccurrence,
   ConcludedCorrection,
+  isConcludedCorrection,
   ConcludedCorrectionWrite,
   ConcludedReversalWrite,
   OfferingPending,
@@ -93,7 +94,13 @@ export class AcademicRecordsApi {
   }
 
   corrections(offeringId: string) {
-    return this.list<ConcludedCorrection>(this.offeringPath(offeringId) + '/corrections');
+    return this.list<unknown>(this.offeringPath(offeringId) + '/corrections').pipe(
+      map(events => events.map(event => {
+        if (!isConcludedCorrection(event) || event.offeringId !== offeringId)
+          throw new Error('Histórico de ajustes sem confirmação.');
+        return event;
+      })),
+    );
   }
 
   correctConcluded(offeringId: string, version: number, body: ConcludedCorrectionWrite) {

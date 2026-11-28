@@ -473,6 +473,16 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     return f;
   }
 
+  async function confirmDecisionReads(
+    f: ComponentFixture<AcademicViewComponent>,
+    version = 5,
+    status: 'pending' | 'unfulfilled' = 'unfulfilled',
+  ) {
+    http.expectOne(selectedPath + '/fulfillment').flush(fulfillmentResponse(id(810), 'journey', version, status));
+    scopedRequest(selectedPath + '/obligations').flush(responsePage(labels));
+    await stable(f);
+  }
+
   function submitDecision(f: ComponentFixture<AcademicViewComponent>) {
     const form = (f.nativeElement as HTMLElement).querySelector('#academic-conclusion-form')!;
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
@@ -521,6 +531,17 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     action(f, 'Conferir validade com motivo');
     await stable(f);
     expect(model.decisionForm.controls.state.value).toBe('');
+    expect(model.decisionNotice().state).toBe('loading');
+    http.expectOne(selectedPath + '/fulfillment').flush(fulfillmentResponse(id(810), 'journey'));
+    scopedRequest(selectedPath + '/obligations').flush(responsePage([labels[0]], 'refresh-label'));
+    await stable(f);
+    expect(root.querySelector<HTMLFieldSetElement>('#academic-conclusion-form fieldset')?.disabled).toBeTrue();
+    submitDecision(f);
+    http.expectNone(selectedPath + '/conclusions');
+    scopedRequest(selectedPath + '/obligations', 'refresh-label').flush(responsePage([labels[1]]));
+    await stable(f);
+    expect(root.querySelector('dialog[open]')?.textContent).toContain('Química');
+    expect(document.activeElement).toBe(root.querySelector('#academic-conclusion-state'));
     expect(root.querySelector<HTMLDialogElement>('dialog[open]')).not.toBeNull();
     model.decisionForm.setValue({ state: 'valid', reason: '  Conferência de critérios  ' });
     submitDecision(f);
@@ -538,9 +559,23 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     error(stale, 409);
     await stable(f);
     action(f, 'Consultar apuração atual');
-    http.expectOne(selectedPath + '/fulfillment').flush(fulfillmentResponse(id(810), 'journey', 6));
+    const newLabel = { ...labels[1], id: id(822), subjectName: 'Física' };
+    const refreshed = fulfillmentResponse(id(810), 'journey', 6);
+    refreshed.data.periods[0].obligations[1].obligationId = newLabel.id;
+    http.expectOne(selectedPath + '/fulfillment').flush(refreshed);
+    scopedRequest(selectedPath + '/obligations').flush(responsePage(labels));
     await stable(f);
-    expect(root.textContent).toContain('Confira os dados antes de confirmar novamente');
+    expect(model.decisionNotice().state).toBe('conflict');
+    expect(model.decisionForm.controls.reason.value).toContain('Conferência');
+    submitDecision(f);
+    http.expectNone(selectedPath + '/conclusions');
+
+    action(f, 'Consultar apuração atual');
+    http.expectOne(selectedPath + '/fulfillment').flush(refreshed);
+    scopedRequest(selectedPath + '/obligations').flush(responsePage([labels[0], newLabel]));
+    await stable(f);
+    expect(root.querySelector('dialog[open]')?.textContent).toContain('Física');
+    expect(root.textContent).toContain('Confira os dados antes de confirmar');
     http.expectNone(selectedPath + '/conclusions');
     submitDecision(f);
     const changed = http.expectOne(selectedPath + '/conclusions');
@@ -578,6 +613,7 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
   it('EDGE CASES: recibo ausente só permite Não aplicado com versão original e mantém o rascunho', async () => {
     const f = await selected();
     action(f, 'Conferir validade com motivo');
+    await confirmDecisionReads(f);
     f.componentInstance.decisionForm.setValue({ state: 'invalid', reason: 'Revisão administrativa' });
     submitDecision(f);
     const sent = http.expectOne(selectedPath + '/conclusions');
@@ -613,6 +649,7 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
   it('EDGE CASES: apuração incompleta mantém as duas decisões sem publicação', async () => {
     const f = await selected('journey', 'pending');
     action(f, 'Conferir validade com motivo');
+    await confirmDecisionReads(f, 5, 'pending');
     for (const state of ['valid', 'invalid'] as const) {
       f.componentInstance.decisionForm.setValue({ state, reason: 'Conferência administrativa' });
       submitDecision(f);
