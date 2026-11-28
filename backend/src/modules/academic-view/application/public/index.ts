@@ -1,3 +1,4 @@
+import type { AcademicFulfillmentService } from '../academic-fulfillment.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { LessonMeeting } from '@/modules/schedule-lesson-management/application/public';
 
@@ -23,3 +24,5 @@ export class ExistingAcademicQueryFacade implements AcademicQueryFacade {
     return this.query.list(context, query);
   }
 }
+
+export type AcademicFulfillmentQueryFacade = Pick<AcademicFulfillmentService, 'calculate'>;

@@ -5,7 +5,7 @@ import {
 } from '@/modules/@shared/application/operation-receipts';
 import type { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
 import type { TokenData } from '@/modules/@shared/type/sharedTypes';
-import type { AcademicFulfillmentService } from '@/modules/academic-view/application/academic-fulfillment.service';
+import type { AcademicFulfillmentQueryFacade } from '@/modules/academic-view/application/public';
 import {
   academicBadRequest,
   academicId,
@@ -62,7 +62,7 @@ export class AcademicConclusionCoordinator {
   constructor(
     private readonly d: {
       unitOfWork: UnitOfWork;
-      fulfillment: AcademicFulfillmentService;
+      fulfillment: AcademicFulfillmentQueryFacade;
       history: AcademicConclusionsGateway;
       operations: AcademicStructureOperations;
       receipts: AcademicOperationReceipts;
