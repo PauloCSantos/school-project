@@ -32,11 +32,15 @@ function resultStatus(
   grade: string | null,
   attendance: string | null
 ): ResultStatus {
-  if (grade === null || (policy.requireAttendance && attendance === null))
+  if (
+    (policy.requireGrade && grade === null) ||
+    (policy.requireAttendance && attendance === null) ||
+    (!policy.requireGrade && !policy.requireAttendance && grade === null && attendance === null)
+  )
     return 'pending';
   const meetsGrade =
     !policy.requireGrade ||
-    AcademicDecimal.parse(grade).compare(
+    AcademicDecimal.parse(grade!).compare(
       AcademicDecimal.parse(policy.minimumGradePercent!)
     ) >= 0;
   const meetsAttendance =

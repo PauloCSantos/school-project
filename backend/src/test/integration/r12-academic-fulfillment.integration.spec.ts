@@ -356,6 +356,46 @@ describe('R1.2 academic fulfillment through the HTTP composition', () => {
     ]);
   });
 
+  it('applies an attendance-only historical policy without requiring a grade', async () => {
+    const f = await academicRoutineFixture(createApplication, '10', undefined, '75');
+    const { student, journey } = await f.enroll('Irene');
+    const path = journeys + '/' + journey.id;
+    const [obligation] = await obligations(f, path);
+    const lesson = (await f.get(f.lessonPath).expect(200)).body.data;
+    const occurrence = await f
+      .post(api + '/academic/occurrences', f.teacher.token)
+      .send({
+        lessonId: lesson.id,
+        lessonVersion: lesson.version,
+        meetingId: lesson.meetings[0].id,
+        occurredOn: '2026-06-01',
+        state: 'realized',
+      })
+      .expect(201);
+    await f
+      .post(api + '/attendance-occurrences', f.teacher.token)
+      .send({
+        lessonId: lesson.id,
+        studentId: student.id,
+        realizedOccurrenceId: occurrence.body.data.id,
+        occurredOn: '2026-06-01',
+        weekday: 'monday',
+        startTime: '08:00',
+        present: true,
+      })
+      .expect(201);
+    const result = await f.get(path + '/results', student.token).expect(200);
+    expect(result.body.data[0]).toMatchObject({
+      gradePercent: null,
+      attendancePercent: '100.00',
+      status: 'approved',
+    });
+    const fulfillment = await f.get(path + '/fulfillment', student.token).expect(200);
+    expect(fulfillment.body.data.periods[0].obligations).toEqual([
+      { obligationId: obligation.id, status: 'fulfilled' },
+    ]);
+  });
+
   it('EDGE AC-R12-007-06: does not count an ended attempt without assessable required attendance', async () => {
     const f = await academicRoutineFixture(createApplication, '10', '70', '75');
     const evaluation = (
