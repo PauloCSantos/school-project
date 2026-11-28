@@ -779,6 +779,17 @@ describe('Angular routine component and academic HTTP integration', () => {
     expect(retryLookup.closest('dialog')).toBeNull();
     expect(retryLookup.disabled).toBeFalse();
     expect(root.ownerDocument.activeElement).toBe(retryLookup);
+    for (const name of ['routineOffering', 'routineResultAttempt']) {
+      const picker = root.querySelector<HTMLSelectElement>('select[name="' + name + '"]')!;
+      expect(picker.disabled).toBeTrue();
+    }
+    f.componentRef.setInput('lesson', null);
+    f.componentRef.setInput('recordsVersion', 1);
+    await settle();
+    http.expectNone(distributionUrl);
+    expect(button('Consultar recibo')).toBe(retryLookup);
+    f.componentRef.setInput('lesson', lesson);
+    await settle();
     const lookup = () => {
       button('Consultar recibo').click();
       const receipt = http.expectOne((request) => request.url === receiptsUrl);
@@ -828,6 +839,7 @@ describe('Angular routine component and academic HTTP integration', () => {
     );
     expect(root.textContent).toContain('Operação confirmada.');
     expect(root.textContent).toContain('8.00 / 10.00');
+    expect(recoveryDialog().open).toBeFalse();
     expect(button('Consultar recibo')).toBeUndefined();
     http.expectNone(recoveriesUrl);
   });
@@ -888,6 +900,41 @@ describe('Angular routine component and academic HTTP integration', () => {
     await settle();
     expect(recoveryDialog().textContent).toContain('Resultado desconhecido');
     expect(button('Consultar recibo')).toBeDefined();
+    http.expectNone(recoveriesUrl);
+  });
+
+  it('mantém a recuperação aberta após a confirmação direta com feedback e sem rascunho', async () => {
+    await openPanel();
+    await showRecovery();
+    fillRecovery('100', '80');
+    button('Salvar recuperação').click();
+    http.expectOne(recoveriesUrl).flush(
+      { data: recoveryResult, meta: { version: 2 } },
+      {
+        status: 201,
+        statusText: 'Created',
+        headers: { ETag: '"2"', 'Operation-Receipt': '/api/v1/operation-receipts/' + id(37) },
+      },
+    );
+    await settle();
+    await reloadRecoveryScope(
+      { ...regularResult, currentFinal: '8.00', recoveryScore: '80' },
+      { ...attempt, version: 2 },
+      { ...offering, version: 8 },
+      evaluation.version,
+    );
+    expect(recoveryDialog().open).toBeTrue();
+    await settle();
+    flushRecoveryReads('replace_lowest', [recoveryResult]);
+    await settle();
+
+    expect(recoveryDialog().textContent).toContain('Operação confirmada.');
+    expect(recoveryDialog().textContent).toContain('Melhoria aplicada');
+    expect(recoveryField('score').value).toBe('');
+    expect(button('Salvar recuperação').disabled).toBeTrue();
+    recoveryDialog().querySelector<HTMLButtonElement>('.close-button')!.click();
+    await settle();
+    expect(recoveryDialog().open).toBeFalse();
     http.expectNone(recoveriesUrl);
   });
 

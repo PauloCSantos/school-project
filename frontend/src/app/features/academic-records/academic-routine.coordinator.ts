@@ -170,9 +170,7 @@ export class AcademicRoutineCoordinator {
       !!this.pending?.recovery &&
       !this.recoveryOpen(),
   );
-  readonly canSwitchScope = computed(
-    () => this.state() === 'ready' || (this.state() === 'unknown' && this.canResumeRecovery()),
-  );
+  readonly canSwitchScope = computed(() => this.state() === 'ready');
   readonly canOpenRecovery = computed(
     () => this.writer() && !this.locked() && !!this.selectedAttempt(),
   );
@@ -323,10 +321,18 @@ export class AcademicRoutineCoordinator {
     if (!this.canSwitchScope()) return;
     this.clearSelection();
     this.lesson.set(lesson);
-    if (lesson) await this.refresh(false);
+    if (lesson) await this.reloadScope(false);
   }
 
-  async refresh(preserveDraft = true, preserveDraftOnError = false): Promise<void> {
+  async refresh(): Promise<void> {
+    if (this.pending?.recovery) return;
+    await this.reloadScope(true);
+  }
+
+  private async reloadScope(
+    preserveDraft: boolean,
+    preserveDraftOnError = false,
+  ): Promise<void> {
     const id = this.lesson()?.id;
     if (!id) return;
     const read = ++this.lessonRead;
@@ -621,11 +627,6 @@ export class AcademicRoutineCoordinator {
     this.recoveryMode.set(null);
     this.recoveryLoading.set(false);
     this.recoveryError.set('');
-    if (this.pending?.recovery) {
-      this.pending = null;
-      this.state.set('ready');
-      this.message.set('');
-    }
   }
 
   recoveryPreview() {
@@ -684,11 +685,7 @@ export class AcademicRoutineCoordinator {
         typeof data['currentFinal'] === 'string' &&
         academicDecimal(data['currentFinal']) !== null &&
         typeof data['applied'] === 'boolean',
-      afterCommit: () => {
-        this.recoveryOpen.set(false);
-        this.recoveryForm.reset();
-        this.recoveryHistory.set([]);
-      },
+      afterCommit: () => this.recoveryForm.reset(),
     });
   }
 
@@ -966,7 +963,7 @@ export class AcademicRoutineCoordinator {
       this.message.set('Consultando a situação vigente…');
       try {
         const evaluationId = pending.batchEvaluationId;
-        await this.refresh(true, evaluationId !== undefined);
+        await this.reloadScope(true, evaluationId !== undefined);
         if (context !== this.contextVersion || this.pending !== pending) return;
         if (!this.error() && evaluationId) {
           const grades = await this.request(this.api.gradesForEvaluation(evaluationId));
@@ -989,7 +986,7 @@ export class AcademicRoutineCoordinator {
       this.pending = null;
       this.state.set('ready');
       this.message.set('Alteração não aplicada. Revise o rascunho antes de salvar.');
-      if (pending.recovery) {
+      if (pending.recovery && pending.resourceIds.includes(this.selectedAttemptId())) {
         this.recoveryOpen.set(true);
         await this.loadRecoveryHistory();
       }
@@ -1017,11 +1014,12 @@ export class AcademicRoutineCoordinator {
     pending.afterCommit?.(value);
     this.batchErrors.set(new Map());
     this.message.set('Operação confirmada.');
-    await this.refresh(true);
+    await this.reloadScope(true);
     if (context !== this.contextVersion || this.pending !== pending) return;
     this.pending = null;
     this.state.set('ready');
     this.committed.update((count) => count + 1);
+    if (pending.recovery && this.recoveryOpen()) await this.loadRecoveryHistory();
   }
 
   private rejectAuthority(error: unknown, treatNotFound = true): boolean {
