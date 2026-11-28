@@ -1,3 +1,4 @@
+import type { AcademicOfferingsService } from '../services/academic-offerings.service';
 import type { AcademicStructure } from '../../domain/entity/academic-structure.entity';
 import type { AcademicOfferingSubject } from '../../domain/entity/academic-offering.entity';
 import type { AcademicObligation } from "../../domain/entity/academic-journey.entity";
@@ -116,6 +117,11 @@ export {
 } from '../services/academic-structure-operations';
 
 export { AcademicOfferingScheduleFacade } from '../services/academic-offering-schedule.facade';
+
+export type AcademicOfferingClosureFacade = Pick<
+  AcademicOfferingsService,
+  'get' | 'closureScope' | 'conclude'
+>;
 
 export type AcademicGradingAttempt = Readonly<{
   id: string;

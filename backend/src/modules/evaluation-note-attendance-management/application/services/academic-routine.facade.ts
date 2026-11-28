@@ -18,6 +18,8 @@ import type { TokenData } from '@/modules/@shared/type/sharedTypes';
 import type {
   AcademicAttemptEvaluationRequirement,
   AcademicClosedResultsFacade,
+  AcademicClosedResultsPublicationFacade,
+  ClosedOfferingSnapshot,
   ClosedOfferingResultsGateway,
   AcademicGradingQueryFacade,
   AcademicRoutineFacade,
@@ -37,13 +39,23 @@ import type { Weekday } from '@/modules/schedule-lesson-management/application/p
 
 /** Routine exposes complete authorized DTO sets; persistence and entities stay private. */
 export class AcademicRoutineService
-  implements AcademicRoutineFacade, AcademicRoutineQueryFacade, AcademicClosedResultsFacade
+  implements AcademicRoutineFacade, AcademicRoutineQueryFacade, AcademicClosedResultsFacade, AcademicClosedResultsPublicationFacade
 {
   constructor(
     private readonly records: AcademicRecordsService,
     private readonly transfers: EvaluationTeacherTransferFacade,
     private readonly closedResults?: ClosedOfferingResultsGateway
   ) {}
+  publishClosedResults(
+    context: TokenData,
+    offeringId: string,
+    snapshots: readonly ClosedOfferingSnapshot[]
+  ): void {
+    if (!this.closedResults) throw new Error('Closed results are not configured');
+    for (const snapshot of snapshots)
+      this.closedResults.save(context.masterId, offeringId, snapshot);
+  }
+
   closedResult(
     context: TokenData,
     attempt: Pick<AcademicGradingAttempt, 'id' | 'offeringId' | 'studentId' | 'lessonId'>

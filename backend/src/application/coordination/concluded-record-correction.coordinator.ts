@@ -5,30 +5,25 @@ import {
 } from '@/modules/@shared/application/operation-receipts';
 import type { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
 import type { TokenData } from '@/modules/@shared/type/sharedTypes';
-import type {
-  ClosedOfferingSnapshot,
-  ClosedOfferingResultsGateway,
-} from '@/modules/evaluation-note-attendance-management/application/public';
-import type {
-  ConcludedCorrection,
-  ConcludedCorrectionsGateway,
-} from '@/modules/evaluation-note-attendance-management/application/gateway/concluded-corrections.gateway';
 import {
   correctionInput,
   reversalInput,
   reversedTarget,
-  type ConcludedCorrectionsService,
-} from '@/modules/evaluation-note-attendance-management/application/services/concluded-corrections.service';
+  type AcademicClosedResultsPublicationFacade,
+  type ClosedOfferingSnapshot,
+  type ConcludedCorrection,
+  type ConcludedCorrectionsFacade,
+} from '@/modules/evaluation-note-attendance-management/application/public';
 import {
   academicBadRequest,
   academicConflict,
   academicNotFound,
   checkVersion,
   type AcademicOfferingScheduleFacade,
+  type AcademicOfferingClosureFacade,
   type AcademicStructureOperations,
   type AdvanceAcademicFulfillment,
 } from '@/modules/subject-curriculum-management/application/public';
-import type { AcademicOfferingsService } from '@/modules/subject-curriculum-management/application/services/academic-offerings.service';
 
 const correction = 'correctConcludedAcademicRecord';
 const reversal = 'reverseConcludedAcademicCorrection';
@@ -40,14 +35,13 @@ type Dependencies = {
   unitOfWork: UnitOfWork;
   operations: AcademicStructureOperations;
   receipts: AcademicOperationReceipts;
-  offerings: Pick<AcademicOfferingsService, 'get'>;
+  offerings: Pick<AcademicOfferingClosureFacade, 'get'>;
   versions: Pick<
     AcademicOfferingScheduleFacade,
     'advanceOfferings'
   >;
-  corrections: ConcludedCorrectionsService;
-  history: ConcludedCorrectionsGateway;
-  snapshots: ClosedOfferingResultsGateway;
+  corrections: ConcludedCorrectionsFacade;
+  snapshots: AcademicClosedResultsPublicationFacade;
   recalculate(
     context: TokenData,
     snapshot: ClosedOfferingSnapshot,
@@ -76,7 +70,7 @@ export class ConcludedRecordCorrectionCoordinator {
       const person = await this.d.operations.management(context);
       const offering = await this.d.offerings.get(context, id);
       return this.d.operations.page(
-        this.d.history.list(context.masterId, offering.id),
+        this.d.corrections.list(context, offering.id),
         query,
         [person, context.masterId, context.role, 'concluded-corrections', offering.id]
       );
@@ -125,7 +119,7 @@ export class ConcludedRecordCorrectionCoordinator {
               'Selecione uma realização concluída.'
             );
 
-          const history = this.d.history.list(school, offering.id);
+          const history = this.d.corrections.list(context, offering.id);
           const prior =
             command.kind === 'reversal'
               ? history.find(
@@ -155,7 +149,7 @@ export class ConcludedRecordCorrectionCoordinator {
               updated,
               prepared.evaluationId
             );
-            this.d.snapshots.save(school, offering.id, result);
+            this.d.snapshots.publishClosedResults(context, offering.id, [result]);
           }
           for (const compare of comparisons) await compare?.(actorId, reason);
           if (target.kind === 'attendance' || updated.newVersion === updated.previousVersion) {
@@ -175,7 +169,7 @@ export class ConcludedRecordCorrectionCoordinator {
             recordedAt: (this.d.clock?.() ?? new Date()).toISOString(),
             ...(prior ? { reversesId: prior.id } : {}),
           };
-          this.d.history.append(school, event);
+          this.d.corrections.record(context, event);
           this.d.versions.advanceOfferings(context, [offering.id]);
           return {
             resourceIds: [offering.id, event.id],

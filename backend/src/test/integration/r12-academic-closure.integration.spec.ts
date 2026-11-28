@@ -80,6 +80,111 @@ describe('R1.2 closure through the composed HTTP API', () => {
     });
   });
 
+  it('REGRESSION: resolves the selected historical attempt and isolates result cursors', async () => {
+    const f = await academicClosureFixture(createApplication);
+    const api = '/api/v1/academic';
+    const exam = (await f.evaluation('Prova', '10', '2026-06-01', '2026-06-01T12:00:00Z').expect(201)).body.data;
+    const enrollment = await f.enroll('Ana');
+    const { attempt, journey, student } = enrollment;
+    const path = api + '/journeys/' + journey.id;
+    const resultPath = path + '/results';
+    const repeatOffering = (await f.post(api + '/offerings')
+      .send({ ...f.offerBody, cohort: 'Repetição' }).expect(201)).body.data;
+    const repeatLesson = (await f.post('/api/v1/lessons').send({
+      ...f.lessonBody,
+      name: 'Álgebra em outra turma',
+      meetings: [{ weekday: 'tuesday', startTime: '08:00' }],
+    }).expect(201)).body.data;
+    await f.put(api + '/offerings/' + repeatOffering.id + '/lessons/' + repeatLesson.id, repeatOffering.version)
+      .send({
+        lessonVersion: repeatLesson.version,
+        initialSchedule: {
+          teacherId: f.teacher.id,
+          durationMinutes: 60,
+          meetings: [{ weekday: 'tuesday', startMinute: 480, endMinute: 540, meetingId: repeatLesson.meetings[0].id }],
+        },
+      }).expect(200);
+    const repeatExam = (await f.post('/api/v1/evaluations', f.teacher.token).send({
+      lessonId: repeatLesson.id,
+      teacherId: f.teacher.id,
+      type: 'Prova da repetição',
+      assessedOn: '2026-06-09',
+      applicationStatus: 'planned',
+      maxScore: 10,
+    }).expect(201)).body.data;
+
+    await f.grade(exam.id, enrollment, 4).expect(201);
+    f.advance('2026-06-01T17:00:00Z');
+    await f.withdraw(attempt.id).expect(200);
+    await f.close((await f.summary()).headers.etag).expect(200);
+
+    const current = (await f.get(path).expect(200)).body.data;
+    const enrollInRepeat = async (journeyId: string, journeyVersion: number, token: string) => {
+      const lesson = (await f.get('/api/v1/lessons/' + repeatLesson.id).expect(200)).body.data;
+      return (await f.post(api + '/attempts', token).send({
+        journeyId,
+        journeyVersion,
+        lessonId: lesson.id,
+        lessonVersion: lesson.version,
+        offeringId: repeatOffering.id,
+      }).expect(201)).body.data;
+    };
+    const repeat = await enrollInRepeat(journey.id, current.version, student.token);
+    await f.grade(repeatExam.id, { ...enrollment, attempt: repeat }, 8).expect(201);
+
+    const { data: obligations } = (await f.get(path + '/obligations').expect(200)).body;
+    const second = obligations.find((row: { ordinal: number }) => row.ordinal === 2);
+    const updated = (await f.get(path).expect(200)).body.data;
+    await f.post(api + '/recognitions').send({
+      journeyId: journey.id,
+      journeyVersion: updated.version,
+      obligationId: second.id,
+      source: { institution: 'Escola de Origem', reference: 'Histórico 42' },
+      assessments: [{ label: 'Prova', score: '7', maximum: '10' }],
+      manualFinal: '7',
+      destinationCeiling: second.gradeCeiling,
+      reason: 'Equivalência integral aprovada',
+    }).expect(201);
+
+    const { data: latest } = (await f.get(resultPath).expect(200)).body;
+    expect(latest).toEqual(expect.arrayContaining([
+      expect.objectContaining({ attemptId: repeat.id, currentFinal: '8.00' }),
+      expect.objectContaining({ obligationId: second.id, sourceKind: 'full_recognition' }),
+    ]));
+    expect(latest).toHaveLength(2);
+    for (const token of [f.master, student.token]) {
+      const selected = await f.get(resultPath, token).query({ attemptId: attempt.id }).expect(200);
+      expect(selected.body.data).toEqual([expect.objectContaining({
+        attemptId: attempt.id,
+        currentFinal: '4.00',
+        attendanceStatus: 'not_assessable',
+      })]);
+      for (const field of ['reason', 'actorId', 'recordedAt', 'reversesId'])
+        expect(selected.body.data[0]).not.toHaveProperty(field);
+    }
+    await f.get(resultPath, f.teacher.token).query({ attemptId: attempt.id }).expect(404);
+    await f.get(resultPath, f.teacher.token).query({ attemptId: repeat.id }).expect(200);
+    const unrelated = await f.person('Bruna', 'student');
+    const otherJourney = (await f.post(api + '/journeys').send({
+      studentId: unrelated.id,
+      curriculumId: f.offer.curriculumId,
+      enteredOn: '2026-01-01',
+    }).expect(201)).body.data;
+    const other = await enrollInRepeat(otherJourney.id, otherJourney.version, unrelated.token);
+    await f.get(resultPath, unrelated.token).query({ attemptId: attempt.id }).expect(404);
+    await f.get(resultPath).query({ attemptId: other.id }).expect(404);
+    await f.get(resultPath).query({ attemptId: 'invalid' }).expect(400);
+    await f.get(resultPath).query({ attemptId: [attempt.id, repeat.id] }).expect(400);
+
+    const first = await f.get(resultPath).query({ 'page[size]': 1 }).expect(200);
+    expect(first.body.page.next).toBeTruthy();
+    await f.get(resultPath).query({
+      attemptId: attempt.id,
+      'page[size]': 1,
+      'page[after]': first.body.page.next,
+    }).expect(400);
+  });
+
   it('PRD AC-R12-014-02: requires a real lesson for every subject of the offering', async () => {
     const f = await academicClosureFixture(createApplication);
     const separate = (

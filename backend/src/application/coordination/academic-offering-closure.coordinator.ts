@@ -2,16 +2,18 @@ import type { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
 import { ErrorKindEnum } from '@/modules/@shared/enums/enums';
 import { AppError } from '@/modules/@shared/errors/errors';
 import type { TokenData } from '@/modules/@shared/type/sharedTypes';
-import type { ClosedOfferingResultsGateway } from '@/modules/evaluation-note-attendance-management/application/public';
-import type { AcademicPendingService } from '@/modules/evaluation-note-attendance-management/application/services/academic-pending.service';
+import type {
+  AcademicClosedResultsPublicationFacade,
+  AcademicOfferingPendingFacade,
+} from '@/modules/evaluation-note-attendance-management/application/public';
 import {
   academicBadRequest,
   academicConflict,
   checkVersion,
   recordWithFields,
+  type AcademicOfferingClosureFacade,
   type AcademicStructureOperations,
 } from '@/modules/subject-curriculum-management/application/public';
-import type { AcademicOfferingsService } from '@/modules/subject-curriculum-management/application/services/academic-offerings.service';
 
 const operation = 'closeAcademicOffering';
 
@@ -19,12 +21,9 @@ export class AcademicOfferingClosureCoordinator {
   constructor(
     private readonly unitOfWork: UnitOfWork,
     private readonly operations: AcademicStructureOperations,
-    private readonly offerings: Pick<
-      AcademicOfferingsService,
-      'get' | 'closureScope' | 'conclude'
-    >,
-    private readonly pending: AcademicPendingService,
-    private readonly results: ClosedOfferingResultsGateway,
+    private readonly offerings: AcademicOfferingClosureFacade,
+    private readonly pending: AcademicOfferingPendingFacade,
+    private readonly results: AcademicClosedResultsPublicationFacade,
     private readonly clock: () => Date = () => new Date()
   ) {
     this.operations.register(operation, async (context, [id]) => {
@@ -116,8 +115,7 @@ export class AcademicOfferingClosureCoordinator {
               'Resolva as pendências antes de fechar a realização.',
               items.map(item => ({ field: item.resourceId, reason: item.code }))
             );
-          for (const snapshot of snapshots)
-            this.results.save(context.masterId, offering.id, snapshot);
+          this.results.publishClosedResults(context, offering.id, snapshots);
           return {
             resourceIds: [offering.id],
             result: this.offerings.conclude(

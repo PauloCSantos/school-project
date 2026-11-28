@@ -8,7 +8,7 @@ import {
   recordWithFields,
   type AcademicGradingAttempt,
 } from '@/modules/subject-curriculum-management/application/public';
-import type { ConcludedCorrection } from '../gateway/concluded-corrections.gateway';
+import type { ConcludedCorrection, ConcludedCorrectionsGateway } from '../gateway/concluded-corrections.gateway';
 import type { ClosedOfferingResultsGateway, ClosedOfferingSnapshot } from '../public';
 import { academicDecimal } from './academic-distribution.service';
 import type { AcademicRecordsService } from './academic-records.service';
@@ -118,11 +118,20 @@ export class ConcludedCorrectionsService {
       'get' | 'correctIndividualGrade' | 'advanceClosedAttendanceVersion'
     >,
     private readonly snapshots: ClosedOfferingResultsGateway,
+    private readonly history: ConcludedCorrectionsGateway,
     private readonly resolveAttempt: (
       context: TokenData,
       id: string
     ) => Promise<AcademicGradingAttempt>
   ) {}
+
+  list(context: TokenData, offeringId: string) {
+    return this.history.list(context.masterId, offeringId);
+  }
+
+  record(context: TokenData, event: ConcludedCorrection): void {
+    this.history.append(context.masterId, event);
+  }
 
   async prepare(
     context: TokenData,

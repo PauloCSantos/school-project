@@ -602,7 +602,7 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     result: (context, attempt) => academicResults.calculateAttemptResult(context, attempt.journeyId, attempt),
   });
   offeringRoutes.closureRoutes(
-    new AcademicOfferingClosureCoordinator(unitOfWork, operations, offerings, pending, closedResults, options.clock)
+    new AcademicOfferingClosureCoordinator(unitOfWork, operations, offerings, pending, academicRoutine, options.clock)
   );
   const corrections = new ConcludedRecordCorrectionCoordinator({
     unitOfWork,
@@ -611,23 +611,13 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     offerings,
     versions: academicOfferings,
     corrections: new ConcludedCorrectionsService(
-      records, closedResults, (context, id) => academicJourneys.getGradingAttempt(context, id)
+      records,
+      closedResults,
+      new MemoryConcludedCorrectionsRepository(database),
+      (context, id) => academicJourneys.getGradingAttempt(context, id)
     ),
-    history: new MemoryConcludedCorrectionsRepository(database),
-    snapshots: closedResults,
-    recalculate: async (context, snapshot, change, evaluationId) => {
-      if (change.targetKind === 'attendance' && typeof change.after === 'boolean')
-        return academicResults.correctFrozenAttendance(context, snapshot, change.targetId, change.after);
-      if (!evaluationId || typeof change.after !== 'string') throw new Error('Missing frozen grade reference');
-      const { journeyId, attemptId, attendanceStatus, attendancePercent, presentCount, realizedCount } = snapshot.result;
-      const localScores = { ...snapshot.localScores, [evaluationId]: change.after };
-      const attempt = await academicJourneys.getRecoveryAttempt(context, attemptId);
-      const result = await academicResults.calculateAttemptResult(context, journeyId, attempt, {
-        frequency: { attendanceStatus, attendancePercent, presentCount, realizedCount },
-        localScores,
-      });
-      return { ...snapshot, localScores, result };
-    },
+    snapshots: academicRoutine,
+    recalculate: academicResults.recalculateFrozenResult.bind(academicResults),
     compareFulfillment: (context, id) => conclusions.compareForRevision(context, id),
     advanceFulfillment,
     clock: options.clock,

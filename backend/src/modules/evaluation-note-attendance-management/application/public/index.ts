@@ -1,4 +1,6 @@
 import type { FunctionCalledEnum as Action } from '@/modules/@shared/enums/enums';
+import type { ConcludedCorrectionsService } from '../services/concluded-corrections.service';
+import type { AcademicPendingService } from '../services/academic-pending.service';
 import type { AcademicGradingAttempt } from '@/modules/subject-curriculum-management/application/public';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { Weekday } from '@/modules/schedule-lesson-management/application/public';
@@ -290,6 +292,21 @@ export type {
   ClosedOfferingSnapshot,
   ClosedOfferingResultsGateway,
 } from '../gateway/closed-offering-results.gateway';
+
+export type { ConcludedCorrection } from '../gateway/concluded-corrections.gateway';
+export { correctionInput, reversalInput, reversedTarget } from '../services/concluded-corrections.service';
+
+export type ConcludedCorrectionsFacade = Pick<ConcludedCorrectionsService, 'prepare' | 'list' | 'record'>;
+
+export type AcademicOfferingPendingFacade = Pick<AcademicPendingService, 'scan'>;
+
+export interface AcademicClosedResultsPublicationFacade {
+  publishClosedResults(
+    context: TokenData,
+    offeringId: string,
+    snapshots: readonly import('../gateway/closed-offering-results.gateway').ClosedOfferingSnapshot[]
+  ): void;
+}
 
 export interface AcademicClosedResultsFacade {
   closedResult(

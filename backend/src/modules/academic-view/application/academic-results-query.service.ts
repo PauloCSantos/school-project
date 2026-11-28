@@ -10,6 +10,7 @@ import type {
   AcademicClosedResultsFacade,
   ClosedOfferingResult,
   ClosedOfferingSnapshot,
+  ConcludedCorrection,
   AcademicGradingQueryFacade,
   AcademicPolicy,
   AcademicRecoveryQueryFacade,
@@ -17,8 +18,11 @@ import type {
   FullRecognitionResult,
 } from '@/modules/evaluation-note-attendance-management/application/public';
 import {
+  academicBadRequest,
+  academicId,
   academicNotFound,
   type AcademicGradingStructureFacade,
+  type AcademicRecoveryStructureFacade,
   type AcademicFulfillmentAttempt,
   type AcademicOfferingScheduleFacade,
   type AcademicStructureOperations,
@@ -54,7 +58,8 @@ function resultStatus(
 export class AcademicResultsQueryService {
   constructor(
     private readonly unitOfWork: UnitOfWork,
-    private readonly structure: AcademicGradingStructureFacade,
+    private readonly structure: AcademicGradingStructureFacade &
+      Pick<AcademicRecoveryStructureFacade, 'getRecoveryAttempt'>,
     private readonly grading: AcademicGradingQueryFacade,
     private readonly attendance: AcademicAttendanceQueryFacade,
     private readonly offerings: Pick<
@@ -93,8 +98,17 @@ export class AcademicResultsQueryService {
 
   currentResults(context: TokenData, journeyId: string, query: Query) {
     return this.unitOfWork.read(async () => {
+      const { attemptId } = query;
+      if (attemptId !== undefined && !academicId(attemptId)) return academicBadRequest();
       const attempts = await this.structure.listGradingAttempts(context, journeyId);
       const journey = journeyId.toLowerCase();
+      const scope = [context.masterId, context.role, context.email, 'current-results', journey];
+      if (attemptId !== undefined) {
+        const selected = attempts.find(attempt => attempt.id === attemptId.toLowerCase());
+        if (!selected) return academicNotFound();
+        const result = await this.attemptResult(context, journey, selected);
+        return this.page([result], query, [...scope, selected.id], ['attemptId']);
+      }
       const recognized = await this.recognition.listFullRecognitionResults(
         context,
         journey
@@ -121,13 +135,7 @@ export class AcademicResultsQueryService {
       const rows = [...localRows, ...recognizedRows].sort((a, b) =>
         a.obligationId.localeCompare(b.obligationId)
       );
-      return this.page(rows, query, [
-        context.masterId,
-        context.role,
-        context.email,
-        'current-results',
-        journey,
-      ]);
+      return this.page(rows, query, scope);
     });
   }
 
@@ -182,7 +190,28 @@ export class AcademicResultsQueryService {
     };
   }
 
-  async correctFrozenAttendance(
+  async recalculateFrozenResult(
+    context: TokenData,
+    snapshot: ClosedOfferingSnapshot,
+    change: Pick<ConcludedCorrection, 'targetKind' | 'targetId' | 'after'>,
+    evaluationId?: string
+  ): Promise<ClosedOfferingSnapshot> {
+    if (change.targetKind === 'attendance' && typeof change.after === 'boolean')
+      return this.correctFrozenAttendance(context, snapshot, change.targetId, change.after);
+    if (!evaluationId || typeof change.after !== 'string')
+      throw new Error('Missing frozen grade reference');
+    const { journeyId, attemptId, attendanceStatus, attendancePercent, presentCount, realizedCount } =
+      snapshot.result;
+    const localScores = { ...snapshot.localScores, [evaluationId]: change.after };
+    const attempt = await this.structure.getRecoveryAttempt(context, attemptId);
+    const result = await this.calculateAttemptResult(context, journeyId, attempt, {
+      frequency: { attendanceStatus, attendancePercent, presentCount, realizedCount },
+      localScores,
+    });
+    return { ...snapshot, localScores, result };
+  }
+
+  private async correctFrozenAttendance(
     context: TokenData, snapshot: ClosedOfferingSnapshot, attendanceId: string, present: boolean
   ): Promise<ClosedOfferingSnapshot> {
     const attendanceMarks = snapshot.attendanceMarks.map(mark =>
