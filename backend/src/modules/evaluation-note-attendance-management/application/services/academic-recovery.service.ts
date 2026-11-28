@@ -305,10 +305,10 @@ export class AcademicRecoveryService implements AcademicRecoveryQueryFacade {
     });
   }
 
-  async current(context: TokenData, attempt: AcademicGradingAttempt, ceiling: string) {
+  async current(context: TokenData, attempt: AcademicGradingAttempt, ceiling: string, frozenScores?: Readonly<Record<string, string>>) {
     const history = this.d.history.list(context.masterId, attempt.id);
     if (!history.length) return null;
-    const { contributions } = await this.d.grading.recoverySnapshot(context, attempt);
+    const { contributions } = await this.d.grading.recoverySnapshot(context, attempt, frozenScores);
     if (!contributions) return null;
     const maximum = AcademicDecimal.parse(ceiling);
     const result = bestResult(maximum, contributions, history);

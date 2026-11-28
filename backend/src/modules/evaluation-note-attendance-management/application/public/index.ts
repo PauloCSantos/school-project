@@ -88,7 +88,8 @@ export interface AcademicGradingQueryFacade {
     context: TokenData,
     attempt: AcademicGradingAttempt,
     ceiling: string,
-    policy: AcademicPolicy
+    policy: AcademicPolicy,
+    frozenScores?: Readonly<Record<string, string>>
   ): Promise<AcademicRegularResult>;
 }
 
@@ -220,6 +221,8 @@ export type AcademicRegularResult = Readonly<{
   regularFinal: string | null;
   gradePercent: string | null;
   pendingEvaluationIds: readonly string[];
+  entryScoreMissing: boolean;
+  localScores: Readonly<Record<string, string>>;
   policy: AcademicPolicy;
 }>;
 
@@ -258,7 +261,7 @@ export interface AcademicAttendanceQueryFacade {
 }
 
 export interface AcademicRecoveryQueryFacade {
-  current(context: TokenData, attempt: AcademicGradingAttempt, ceiling: string): Promise<Readonly<{
+  current(context: TokenData, attempt: AcademicGradingAttempt, ceiling: string, frozenScores?: Readonly<Record<string, string>>): Promise<Readonly<{
     currentFinal: string;
     recoveryScore: string | null;
     gradePercent: string;
@@ -280,4 +283,17 @@ export interface AcademicRecognitionQueryFacade {
     context: TokenData,
     journeyId: string
   ): Promise<readonly FullRecognitionResult[]>;
+}
+
+export type {
+  ClosedOfferingResult,
+  ClosedOfferingSnapshot,
+  ClosedOfferingResultsGateway,
+} from '../gateway/closed-offering-results.gateway';
+
+export interface AcademicClosedResultsFacade {
+  closedResult(
+    context: TokenData,
+    attempt: Pick<AcademicGradingAttempt, 'id' | 'offeringId' | 'studentId' | 'lessonId'>
+  ): import('../gateway/closed-offering-results.gateway').ClosedOfferingResult | undefined;
 }

@@ -1,3 +1,4 @@
+import type { AcademicOfferingClosureCoordinator } from '@/application/coordination/academic-offering-closure.coordinator';
 import { randomUUID } from 'crypto';
 import { ErrorKindEnum } from '@/modules/@shared/enums/enums';
 import { AppError } from '@/modules/@shared/errors/errors';
@@ -149,6 +150,31 @@ export class AcademicOfferingsRoute {
           r.headers['idempotency-key']
         );
         return resource(attached.data, attached.receiptId);
+      }),
+      []
+    );
+  }
+
+  closureRoutes(closure: AcademicOfferingClosureCoordinator): void {
+    const offering = offeringPath + '/:offeringId';
+    this.get(offering + '/pending-summary', async (r, t) => {
+      const body = await closure.summary(t, r.params.offeringId);
+      return {
+        statusCode: 200,
+        headers: { ETag: '"' + body.meta.version + '"' },
+        body,
+      };
+    });
+    this.get(offering + '/pending', async (r, t) =>
+      listResponse(await closure.list(t, r.params.offeringId, r.query))
+    );
+    this.http.post(
+      offering + '/close',
+      this.contextual(async (r, t) => {
+        const { data, receiptId } = await closure.close(
+          t, r.params.offeringId, r.body, r.headers['if-match'], r.headers['idempotency-key']
+        );
+        return resource(data, receiptId);
       }),
       []
     );

@@ -1,3 +1,11 @@
+import { academicConflict } from '@/modules/subject-curriculum-management/application/public';
+import { AcademicOfferingClosureCoordinator } from '@/application/coordination/academic-offering-closure.coordinator';
+import { ConcludedRecordCorrectionCoordinator } from '@/application/coordination/concluded-record-correction.coordinator';
+import { AcademicPendingService } from '@/modules/evaluation-note-attendance-management/application/services/academic-pending.service';
+import { ConcludedCorrectionsService } from '@/modules/evaluation-note-attendance-management/application/services/concluded-corrections.service';
+import { ConcludedCorrectionsRoute } from '@/modules/evaluation-note-attendance-management/interface/route/concluded-corrections.route';
+import { MemoryClosedOfferingResultsRepository } from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/closed-offering-results.repository';
+import { MemoryConcludedCorrectionsRepository } from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/concluded-corrections.repository';
 import { AcademicConclusionCoordinator, createFulfillmentVersionAdvancer } from '@/application/coordination/academic-conclusion.coordinator';
 import { AcademicFulfillmentService } from '@/modules/academic-view/application/academic-fulfillment.service';
 import { AcademicFulfillmentRoute } from '@/modules/academic-view/interface/route/academic-fulfillment.route';
@@ -309,12 +317,19 @@ export function createApplication(options: { clock?: () => Date } = {}) {
   );
   const lessonRepository = new MemoryLessonRepository(undefined, database);
   const evaluationRepository = new MemoryEvaluationRepository(undefined, database);
+  const requireOpenLesson = (context: TokenData, lessonId: string) => {
+    const school = context.masterId;
+    if (academicState.offerIds(school, lessonId).some(id =>
+      academicState.findOffering(school, id)?.state === 'concluded'
+    )) academicConflict('OFFERING_CONCLUDED', 'A realização concluída permanece preservada.');
+  };
   const lessonService = new CanonicalLessonService(
     unitOfWork,
     lessonRepository,
     policiesService,
     lessonRepository,
-    peopleReferences
+    peopleReferences,
+    requireOpenLesson
   );
   const lessonStructure = new LessonStructureFacade(
     lessonService,
@@ -405,7 +420,8 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     peopleReferences,
     recordsState,
     (context, lessonId) => academicOfferings.offeringIds(context, lessonId).length > 0,
-    advanceFulfillment
+    advanceFulfillment,
+    requireOpenLesson
   );
   initializeEvaluation(
     expressHttp,
@@ -416,8 +432,9 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     evaluationRepository,
     new LegacyEvaluationCommands(records, evaluationRepository, unitOfWork)
   );
-  const academicRoutine = new AcademicRoutineService(records, evaluationTransfer);
-  const curriculumStructure = initializeR12Academic(
+  const closedResults = new MemoryClosedOfferingResultsRepository(database);
+  const academicRoutine = new AcademicRoutineService(records, evaluationTransfer, closedResults);
+  const { curriculumStructure, offerings, routes: offeringRoutes } = initializeR12Academic(
     expressHttp,
     tokenService,
     database,
@@ -564,7 +581,8 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     boundPolicy,
     operations.page.bind(operations),
     academicRecovery,
-    academicRecognition
+    academicRecognition,
+    academicRoutine
   );
   const conclusions: AcademicConclusionCoordinator = new AcademicConclusionCoordinator({
     unitOfWork,
@@ -575,6 +593,51 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     authorizeJourney: (context, id) => academicJourneys.getJourney(context, id),
     clock: options.clock,
   });
+  const pending = new AcademicPendingService({
+    records,
+    grading: gradingQuery,
+    policy: (context, id) => academicPolicyRepository.find(context.masterId, id),
+    attempts: (context, lesson, id) => academicJourneys.offeringAttemptsForLesson(context, lesson, id),
+    attendance: (context, attempt) => academicOccurrences.attendanceCompleteness(context, attempt),
+    result: (context, attempt) => academicResults.calculateAttemptResult(context, attempt.journeyId, attempt),
+  });
+  offeringRoutes.closureRoutes(
+    new AcademicOfferingClosureCoordinator(unitOfWork, operations, offerings, pending, closedResults, options.clock)
+  );
+  const corrections = new ConcludedRecordCorrectionCoordinator({
+    unitOfWork,
+    operations,
+    receipts: academicOperationReceipts,
+    offerings,
+    versions: academicOfferings,
+    corrections: new ConcludedCorrectionsService(
+      records, closedResults, (context, id) => academicJourneys.getGradingAttempt(context, id)
+    ),
+    history: new MemoryConcludedCorrectionsRepository(database),
+    snapshots: closedResults,
+    recalculate: async (context, snapshot, change, evaluationId) => {
+      if (change.targetKind === 'attendance' && typeof change.after === 'boolean')
+        return academicResults.correctFrozenAttendance(context, snapshot, change.targetId, change.after);
+      if (!evaluationId || typeof change.after !== 'string') throw new Error('Missing frozen grade reference');
+      const { journeyId, attemptId, attendanceStatus, attendancePercent, presentCount, realizedCount } = snapshot.result;
+      const localScores = { ...snapshot.localScores, [evaluationId]: change.after };
+      const attempt = await academicJourneys.getRecoveryAttempt(context, attemptId);
+      const result = await academicResults.calculateAttemptResult(context, journeyId, attempt, {
+        frequency: { attendanceStatus, attendancePercent, presentCount, realizedCount },
+        localScores,
+      });
+      return { ...snapshot, localScores, result };
+    },
+    relatedAttendanceJourneys: (context, snapshot) =>
+      journeyRepository.listAttempts(context.masterId)
+        .filter(attempt => attempt.lessonId === snapshot.lessonId && attempt.studentId === snapshot.studentId &&
+          academicOfferings.offering(context, attempt.offeringId).state === 'open')
+        .map(attempt => attempt.journeyId),
+    compareFulfillment: (context, id) => conclusions.compareForRevision(context, id),
+    advanceFulfillment,
+    clock: options.clock,
+  });
+  new ConcludedCorrectionsRoute(expressHttp, tokenService, corrections, database).routes();
   new AcademicFulfillmentRoute(expressHttp, tokenService, conclusions, database).routes();
   new AcademicResultsRoute(
     expressHttp, tokenService, distributions, academicGrades, academicResults

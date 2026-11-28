@@ -77,7 +77,8 @@ export class CanonicalLessonService {
     private readonly lessons: LessonGateway & Required<Pick<LessonGateway, 'version'>>,
     private readonly policies: PoliciesService,
     private readonly replays: LessonReplayStore,
-    private readonly people: Pick<PeopleReferencesFacade, 'authorizedProfileDisplays'>
+    private readonly people: Pick<PeopleReferencesFacade, 'authorizedProfileDisplays'>,
+    private readonly requireOpen: (context: TokenData, id: string) => void = () => undefined
   ) {
     this.commands = new LessonCommands(lessons, policies, () => missing());
   }
@@ -371,7 +372,7 @@ export class CanonicalLessonService {
           subject: b.subjectId,
           semester: b.semester,
         },
-        { beforeChange: () => this.match(t, id, match), renewMeetings }
+        { beforeChange: () => this.matchOpen(t, id, match), renewMeetings }
       );
       if (b.durationMinutes !== undefined) this.validateIntervals(next);
       return this.envelope(t, next);
@@ -380,7 +381,7 @@ export class CanonicalLessonService {
   async deactivate(t: TokenData, id: string, match: unknown): Promise<void> {
     return this.unitOfWork.write(async () => {
       if (!validId(id)) bad();
-      await this.commands.deactivate(t, id, () => this.match(t, id, match));
+      await this.commands.deactivate(t, id, () => this.matchOpen(t, id, match));
     });
   }
   async student(
@@ -395,10 +396,15 @@ export class CanonicalLessonService {
       if (!validId(id)) bad();
       await this.commands.participants(t, id, [studentId], remove, {
         idempotent: true,
-        beforeChange: () => this.match(t, id, match),
+        beforeChange: () => this.matchOpen(t, id, match),
       });
     });
   }
+  private matchOpen(context: TokenData, id: string, match: unknown) {
+    this.requireOpen(context, id);
+    this.match(context, id, match);
+  }
+
   async initializeOfferingMeetings(
     context: TokenData,
     id: string,
@@ -408,7 +414,7 @@ export class CanonicalLessonService {
     return this.unitOfWork.write(async () => {
       await this.authorize(context, Action.UPDATE, { id });
       const lesson = await this.find(context, id);
-      this.match(context, id, '"' + version + '"');
+      this.matchOpen(context, id, '"' + version + '"');
       for (const meeting of meetings) lesson.addMeeting({ ...meeting, id: randomUUID() });
       await this.lessons.update(context.masterId, id, lesson);
       return this.envelope(context, lesson);
@@ -460,7 +466,7 @@ export class CanonicalLessonService {
     return this.unitOfWork.write(async () => {
       await this.authorize(context, Action.UPDATE, { id, teacher: teacherId });
       const lesson = await this.find(context, id);
-      this.match(context, id, match);
+      this.matchOpen(context, id, match);
       lesson.teacher = teacherId;
       lesson.duration = duration;
       for (const meeting of lesson.meetings) lesson.removeMeeting(meeting.id);
@@ -498,7 +504,7 @@ export class CanonicalLessonService {
     return this.unitOfWork.write(async () => {
       await this.authorize(t, Action.ADD, { id });
       const lesson = await this.find(t, id);
-      this.match(t, id, match);
+      this.matchOpen(t, id, match);
       const meeting = { ...slot, id: randomUUID() };
       lesson.addMeeting(meeting);
       this.validateIntervals(lesson);
@@ -517,7 +523,7 @@ export class CanonicalLessonService {
       if (!validId(meetingId)) bad();
       await this.authorize(t, Action.REMOVE, { id });
       const e = await this.find(t, id);
-      this.match(t, id, match);
+      this.matchOpen(t, id, match);
       if (e.removeMeeting(meetingId)) await this.lessons.update(t.masterId, id, e);
     });
   }

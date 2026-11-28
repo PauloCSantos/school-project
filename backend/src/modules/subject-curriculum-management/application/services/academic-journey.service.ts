@@ -1049,6 +1049,20 @@ export class AcademicJourneyService
     });
   }
 
+  async offeringAttemptsForLesson(context: TokenData, lesson: { id: string; subjectId: string }, offeringId: string) {
+    const rows = this.d.journeys.listAttempts(context.masterId)
+      .filter(attempt => attempt.lessonId === lesson.id);
+    const visible = context.role === 'teacher'
+      ? new Set((await this.readableAttempts(context)).map(row => row.id))
+      : null;
+    const attempts = rows.filter(attempt => attempt.offeringId === offeringId && (!visible || visible.has(attempt.id))).map(attempt => ({
+      ...this.gradingAttempt(attempt),
+      subjectId: lesson.subjectId,
+      journeyId: attempt.journeyId,
+    }));
+    return { attempts, mappedStudents: new Set(rows.map(row => row.studentId)) };
+  }
+
   async visibleGradingOfferings(context: TokenData, lessonId: string) {
     const attempts = await this.readableAttempts(context);
     return new Set(attempts.filter(row => row.lessonId === lessonId).map(row => row.offeringId));
@@ -1411,8 +1425,11 @@ export class AcademicJourneyService
         const recordedAt = this.clock().toISOString();
         const endedOn = recordedAt.slice(0, 10);
         const previousLimit = row.participationTo ?? offering.endsOn;
+        const covered = new Set(row.coveredEvaluationIds);
+        const local = (await this.localEvaluationIds(context, row.lessonId)).filter(id => !covered.has(id));
         const ended = {
           ...row,
+          localEvaluationIds: local,
           version: row.version + 1,
           state: 'ended',
           endedOn,
