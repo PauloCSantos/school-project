@@ -2,7 +2,7 @@ import LoginAuthUser from '@/modules/authentication-authorization-management/app
 import AuthUserGateway from '@/modules/authentication-authorization-management/application/gateway/user.gateway';
 import TokenServiceInterface from '@/modules/authentication-authorization-management/infrastructure/services/token.service';
 import { AuthUserServiceInterface } from '@/modules/authentication-authorization-management/domain/service/interface/user-entity-service.interface';
-import { TenantServiceInterface } from '@/modules/authentication-authorization-management/domain/service/tenant.service';
+import type { PeopleReferencesFacade } from '@/modules/user-management/application/public';
 import { LoginAuthUserInputDto } from '@/modules/authentication-authorization-management/application/dto/user-usecase.dto';
 import AuthUser, {
   AuthUserProps,
@@ -13,7 +13,7 @@ describe('LoginAuthUser Use Case', () => {
   let repository: jest.Mocked<AuthUserGateway>;
   let authUserService: jest.Mocked<AuthUserServiceInterface>;
   let tokenService: jest.Mocked<TokenServiceInterface>;
-  let tenantService: jest.Mocked<TenantServiceInterface>;
+  let tenantService: jest.Mocked<PeopleReferencesFacade>;
   let usecase: LoginAuthUser;
   let input: LoginAuthUserInputDto;
   let existingUserProps: AuthUserProps;
@@ -21,27 +21,21 @@ describe('LoginAuthUser Use Case', () => {
   beforeEach(() => {
     repository = {
       find: jest.fn(),
-    } as any;
+    } as unknown as jest.Mocked<AuthUserGateway>;
 
     authUserService = {
       comparePassword: jest.fn(),
-    } as any;
+    } as unknown as jest.Mocked<AuthUserServiceInterface>;
 
     tokenService = {
       generateToken: jest.fn(),
-    } as any;
+    } as unknown as jest.Mocked<TokenServiceInterface>;
 
     tenantService = {
-      verifyTenantRole: jest.fn(),
-      getAvailableTenantsAndRoles: jest.fn(),
-    } as any;
+      membershipOptions: jest.fn(),
+    } as unknown as jest.Mocked<PeopleReferencesFacade>;
 
-    usecase = new LoginAuthUser(
-      repository,
-      authUserService,
-      tokenService,
-      tenantService
-    );
+    usecase = new LoginAuthUser(repository, authUserService, tokenService, tenantService);
 
     input = {
       email: 'user@example.com',
@@ -65,12 +59,11 @@ describe('LoginAuthUser Use Case', () => {
     expect(repository.find).toHaveBeenCalledWith(input.email);
     expect(authUserService.comparePassword).not.toHaveBeenCalled();
     expect(tokenService.generateToken).not.toHaveBeenCalled();
-    expect(tenantService.getAvailableTenantsAndRoles).not.toHaveBeenCalled();
-    expect(tenantService.verifyTenantRole).not.toHaveBeenCalled();
+    expect(tenantService.membershipOptions).not.toHaveBeenCalled();
   });
 
   it('should return available tenants and roles when no tenantId and role provided', async () => {
-    repository.find.mockResolvedValue(existingUserProps as any);
+    repository.find.mockResolvedValue(existingUserProps as unknown as AuthUser);
     authUserService.comparePassword.mockResolvedValue(true);
 
     const stubData = [
@@ -80,7 +73,17 @@ describe('LoginAuthUser Use Case', () => {
       },
       { id: 'tenant2', roles: [RoleUsersEnum.MASTER] },
     ];
-    tenantService.getAvailableTenantsAndRoles.mockResolvedValue(stubData);
+    tenantService.membershipOptions.mockResolvedValue(
+      stubData.flatMap(context =>
+        context.roles.map(role => ({
+          organizationId: context.id,
+          personId: 'person',
+          role,
+          state: 'active' as const,
+          eligible: true,
+        }))
+      )
+    );
 
     const output = await usecase.execute(input);
 
@@ -91,10 +94,7 @@ describe('LoginAuthUser Use Case', () => {
       existingUserProps.password
     );
     expect(tokenService.generateToken).not.toHaveBeenCalled();
-    expect(tenantService.getAvailableTenantsAndRoles).toHaveBeenCalledWith(
-      input.email
-    );
-    expect(tenantService.verifyTenantRole).not.toHaveBeenCalled();
+    expect(tenantService.membershipOptions).toHaveBeenCalledWith({ email: input.email });
   });
 
   it('should generate token when tenantId and role provided', async () => {
@@ -102,9 +102,17 @@ describe('LoginAuthUser Use Case', () => {
     const role = RoleUsersEnum.ADMINISTRATOR;
     const tokenValue = 'fake-jwt-token';
 
-    repository.find.mockResolvedValue(existingUserProps as any);
+    repository.find.mockResolvedValue(existingUserProps as unknown as AuthUser);
     authUserService.comparePassword.mockResolvedValue(true);
-    tenantService.verifyTenantRole.mockResolvedValue(undefined);
+    tenantService.membershipOptions.mockResolvedValue([
+      {
+        organizationId: masterId,
+        personId: 'person',
+        role,
+        state: 'active',
+        eligible: true,
+      },
+    ]);
     tokenService.generateToken.mockResolvedValue(tokenValue);
 
     const output = await usecase.execute({
@@ -120,21 +128,16 @@ describe('LoginAuthUser Use Case', () => {
       input.password,
       existingUserProps.password
     );
-    expect(tenantService.verifyTenantRole).toHaveBeenCalledWith(
-      masterId,
-      input.email,
-      role
-    );
+    expect(tenantService.membershipOptions).toHaveBeenCalledWith({ email: input.email });
     expect(tokenService.generateToken).toHaveBeenCalledWith(
       expect.any(AuthUser),
       masterId,
       role
     );
-    expect(tenantService.getAvailableTenantsAndRoles).not.toHaveBeenCalled();
   });
 
   it('should throw error when password is invalid', async () => {
-    repository.find.mockResolvedValue(existingUserProps as any);
+    repository.find.mockResolvedValue(existingUserProps as unknown as AuthUser);
     authUserService.comparePassword.mockResolvedValue(false);
 
     await expect(usecase.execute(input)).rejects.toThrow(
@@ -147,7 +150,6 @@ describe('LoginAuthUser Use Case', () => {
       existingUserProps.password
     );
     expect(tokenService.generateToken).not.toHaveBeenCalled();
-    expect(tenantService.getAvailableTenantsAndRoles).not.toHaveBeenCalled();
-    expect(tenantService.verifyTenantRole).not.toHaveBeenCalled();
+    expect(tenantService.membershipOptions).not.toHaveBeenCalled();
   });
 });

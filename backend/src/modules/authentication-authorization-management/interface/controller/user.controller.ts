@@ -1,4 +1,5 @@
 import {
+  AddRoleInputDto,
   CreateAuthUserInputDto,
   CreateAuthUserOutputDto,
   DeleteAuthUserInputDto,
@@ -10,6 +11,8 @@ import {
   UpdateAuthUserInputDto,
   UpdateAuthUserOutputDto,
 } from '../../application/dto/user-usecase.dto';
+import AddRole from '../../application/usecases/authUser/add-role.usecase';
+import CheckRegistration from '../../application/usecases/authUser/check-registration.usecase';
 import CreateAuthUser from '../../application/usecases/authUser/create-user.usecase';
 import DeleteAuthUser from '../../application/usecases/authUser/delete-user.usecase';
 import FindAuthUser from '../../application/usecases/authUser/find-user.usecase';
@@ -29,13 +32,17 @@ export default class AuthUserController {
    * @param updateAuthUser - Use case for updating an authentication user
    * @param deleteAuthUser - Use case for deleting an authentication user
    * @param loginAuthUser - Use case for logging in an authentication user
+   * @param checkRegistration - Use case for check user registration
+   * @param addRole - Use case for adding a role
    */
   constructor(
     private readonly createAuthUser: CreateAuthUser,
     private readonly findAuthUser: FindAuthUser,
     private readonly updateAuthUser: UpdateAuthUser,
     private readonly deleteAuthUser: DeleteAuthUser,
-    private readonly loginAuthUser: LoginAuthUser
+    private readonly loginAuthUser: LoginAuthUser,
+    private readonly checkRegistration: CheckRegistration,
+    private readonly addRole: AddRole
   ) {}
 
   /**
@@ -98,5 +105,16 @@ export default class AuthUserController {
   async login(input: LoginAuthUserInputDto): Promise<LoginAuthUserOutputDto> {
     const response = await this.loginAuthUser.execute(input);
     return response;
+  }
+
+  async checkUserRegistration(
+    token: TokenData
+  ): ReturnType<CheckRegistration['execute']> {
+    const response = await this.checkRegistration.execute(token);
+    return response;
+  }
+
+  async addNewRole(input: AddRoleInputDto, token: TokenData): Promise<void> {
+    await this.addRole.execute(input, token);
   }
 }

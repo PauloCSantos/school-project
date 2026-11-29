@@ -1,0 +1,190 @@
+import { randomUUID } from 'crypto';
+import {
+  isAcademicCommandKey,
+  type AcademicOperationReceipts,
+} from '@/modules/@shared/application/operation-receipts';
+import type { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
+import type { TokenData } from '@/modules/@shared/type/sharedTypes';
+import {
+  correctionInput,
+  reversalInput,
+  reversedTarget,
+  type AcademicClosedResultsPublicationFacade,
+  type ClosedOfferingSnapshot,
+  type ConcludedCorrection,
+  type ConcludedCorrectionsFacade,
+} from '@/modules/evaluation-note-attendance-management/application/public';
+import {
+  academicBadRequest,
+  academicConflict,
+  academicNotFound,
+  checkVersion,
+  type AcademicOfferingScheduleFacade,
+  type AcademicOfferingClosureFacade,
+  type AcademicStructureOperations,
+  type AdvanceAcademicFulfillment,
+} from '@/modules/subject-curriculum-management/application/public';
+
+const correction = 'correctConcludedAcademicRecord';
+const reversal = 'reverseConcludedAcademicCorrection';
+type Command =
+  | { kind: 'correction'; input: ReturnType<typeof correctionInput> }
+  | { kind: 'reversal'; input: ReturnType<typeof reversalInput> };
+
+type Dependencies = {
+  unitOfWork: UnitOfWork;
+  operations: AcademicStructureOperations;
+  receipts: AcademicOperationReceipts;
+  offerings: Pick<AcademicOfferingClosureFacade, 'get'>;
+  versions: Pick<
+    AcademicOfferingScheduleFacade,
+    'advanceOfferings'
+  >;
+  corrections: ConcludedCorrectionsFacade;
+  snapshots: AcademicClosedResultsPublicationFacade;
+  recalculate(
+    context: TokenData,
+    snapshot: ClosedOfferingSnapshot,
+    change: Pick<ConcludedCorrection, 'targetKind' | 'targetId' | 'after'>,
+    evaluationId?: string
+  ): Promise<ClosedOfferingSnapshot>;
+  compareFulfillment(
+    context: TokenData,
+    journeyId: string
+  ): Promise<((actorId: string, reason: string) => Promise<void>) | undefined>;
+  advanceFulfillment: AdvanceAcademicFulfillment;
+  clock?: () => Date;
+};
+
+export class ConcludedRecordCorrectionCoordinator {
+  constructor(private readonly d: Dependencies) {
+    for (const operation of [correction, reversal]) {
+      d.operations.register(operation, async (context, [offeringId]) => {
+        await d.offerings.get(context, offeringId);
+      });
+    }
+  }
+
+  list(context: TokenData, id: string, query: Record<string, unknown>) {
+    return this.d.unitOfWork.read(async () => {
+      const person = await this.d.operations.management(context);
+      const offering = await this.d.offerings.get(context, id);
+      return this.d.operations.page(
+        this.d.corrections.list(context, offering.id),
+        query,
+        [person, context.masterId, context.role, 'concluded-corrections', offering.id]
+      );
+    });
+  }
+
+  write(
+    context: TokenData,
+    id: string,
+    mode: Command['kind'],
+    raw: unknown,
+    match: unknown,
+    key: unknown
+  ) {
+    return this.d.unitOfWork.write(async () => {
+      const actorId = await this.d.operations.management(context);
+      const offering = await this.d.offerings.get(context, id);
+      if (!isAcademicCommandKey(key)) return academicBadRequest();
+      const command: Command =
+        mode === 'correction'
+          ? { kind: mode, input: correctionInput(raw) }
+          : { kind: mode, input: reversalInput(raw) };
+      const reason = command.input.reason;
+      const school = context.masterId;
+      const receipt = await this.d.receipts.execute(context, {
+        operationId: mode === 'correction' ? correction : reversal,
+        address: {
+          key,
+          method: 'POST',
+          path:
+            '/api/v1/academic/offerings/' +
+            offering.id +
+            (mode === 'correction' ? '/corrections' : '/reversals'),
+        },
+        payload: command.input,
+        preconditions: typeof match === 'string' ? match : null,
+        authorize: async active => {
+          await this.d.operations.management(active);
+          await this.d.offerings.get(active, offering.id);
+        },
+        apply: async () => {
+          checkVersion(match, offering.version);
+          if (offering.state !== 'concluded')
+            return academicConflict(
+              'OFFERING_NOT_CONCLUDED',
+              'Selecione uma realização concluída.'
+            );
+
+          const history = this.d.corrections.list(context, offering.id);
+          const prior =
+            command.kind === 'reversal'
+              ? history.find(
+                  event => event.id === command.input.historicalCorrectionId
+                ) ?? academicNotFound()
+              : undefined;
+          const target =
+            command.kind === 'correction'
+              ? command.input.target
+              : reversedTarget(prior!, command.input);
+          const prepared = await this.d.corrections.prepare(
+            context,
+            offering.id,
+            target,
+            reason
+          );
+          const journeys = [...new Set(prepared.snapshots.map(row => row.result.journeyId))];
+          const comparisons = await Promise.all(
+            journeys.map(journeyId => this.d.compareFulfillment(context, journeyId))
+          );
+
+          const updated = await prepared.apply();
+          for (const snapshot of prepared.snapshots) {
+            const result = await this.d.recalculate(
+              context,
+              snapshot,
+              updated,
+              prepared.evaluationId
+            );
+            this.d.snapshots.publishClosedResults(context, offering.id, [result]);
+          }
+          for (const compare of comparisons) await compare?.(actorId, reason);
+          if (target.kind === 'attendance' || updated.newVersion === updated.previousVersion) {
+            this.d.advanceFulfillment(
+              school,
+              ...journeys.map(journeyId => ({ journeyId }))
+            );
+          }
+
+          const event: ConcludedCorrection = {
+            ...updated,
+            id: randomUUID(),
+            version: 1,
+            offeringId: offering.id,
+            reason,
+            actorId,
+            recordedAt: (this.d.clock?.() ?? new Date()).toISOString(),
+            ...(prior ? { reversesId: prior.id } : {}),
+          };
+          this.d.corrections.record(context, event);
+          this.d.versions.advanceOfferings(context, [offering.id]);
+          return {
+            resourceIds: [offering.id, event.id],
+            result: event,
+            aggregateVersion: offering.version + 1,
+          };
+        },
+      });
+      if (receipt.aggregateVersion === undefined)
+        throw new Error('Missing offering version');
+      return {
+        data: receipt.result as ConcludedCorrection,
+        meta: { version: receipt.aggregateVersion },
+        receiptId: receipt.receiptId,
+      };
+    });
+  }
+}

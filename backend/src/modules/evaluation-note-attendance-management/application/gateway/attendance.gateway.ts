@@ -5,6 +5,8 @@ import Attendance from '../../domain/entity/attendance.entity';
  * Provides methods to interact with attendance data persistence layer.
  */
 export default interface AttendanceGateway {
+  read?<T>(work: () => Promise<T>): Promise<T>;
+  write?<T>(work: () => Promise<T>): Promise<T>;
   /**
    * Finds an attendance record by its unique identifier.
    * @param id - The unique identifier of the attendance record to search for

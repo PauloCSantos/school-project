@@ -1,3 +1,4 @@
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import UserStudentGateway from '../../../application/gateway/student.gateway';
 import UserStudent from '@/modules/user-management/domain/entity/student.entity';
 import { StudentMapper, StudentMapperProps } from '../../mapper/student.mapper';
@@ -9,7 +10,9 @@ import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
  * Stores and manipulates student records in memory.
  */
 export default class MemoryUserStudentRepository implements UserStudentGateway {
-  private _studentUsers: Map<string, Map<string, StudentMapperProps>> = new Map();
+  private get _studentUsers(): Map<string, Map<string, StudentMapperProps>> {
+    return this.database.collection('studentProfiles', () => new Map());
+  }
 
   /**
    * Creates a new in-memory repository.
@@ -20,7 +23,8 @@ export default class MemoryUserStudentRepository implements UserStudentGateway {
     studentRecords?: Array<{
       masterId: string;
       records: UserStudent[];
-    }>
+    }>,
+    private readonly database = new MemoryDatabase()
   ) {
     if (studentRecords) {
       for (const { masterId, records } of studentRecords) {

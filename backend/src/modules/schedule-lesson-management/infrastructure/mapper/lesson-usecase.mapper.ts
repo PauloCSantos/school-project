@@ -2,7 +2,7 @@ import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import Lesson from '@/modules/schedule-lesson-management/domain/entity/lesson.entity';
 import type { IFindLessonOutput as LessonMapperProps } from '../dto/base-lesson.dto';
 import { toStateType } from '@/modules/@shared/utils/formatting';
-import { MapperError } from '@/modules/authentication-authorization-management/application/errors/mapper.error';
+import { ValidationError } from '@/modules/@shared/application/errors/validation.error';
 import { IFindLessonOutput } from '../../application/dto/base-lesson.dto';
 import { FindLessonOutputDto } from '../../application/dto/lesson-usecase.dto';
 
@@ -22,19 +22,20 @@ export class LessonMapper {
    */
   static toObjRepository(input: Lesson): LessonMapperProps {
     if (!input || !(input instanceof Lesson)) {
-      throw new MapperError('Invalid Lesson entity provided to mapper');
+      throw new ValidationError('Invalid Lesson entity provided to mapper');
     }
 
     return {
       id: input.id.value,
-      days: input.days,
+      meetings: input.meetings,
+      days: [...input.days],
       duration: input.duration,
       name: input.name,
       semester: input.semester,
-      studentsList: input.studentsList,
+      studentsList: [...input.studentsList],
       subject: input.subject,
       teacher: input.teacher,
-      times: input.times,
+      times: [...input.times],
       state: input.state,
     };
   }
@@ -45,19 +46,19 @@ export class LessonMapper {
    */
   static toObj(input: Lesson): FindLessonOutputDto {
     if (!input || !(input instanceof Lesson)) {
-      throw new MapperError('Invalid Lesson entity provided to mapper');
+      throw new ValidationError('Invalid Lesson entity provided to mapper');
     }
 
     return {
       id: input.id.value,
-      days: input.days,
+      days: [...input.days],
       duration: input.duration,
       name: input.name,
       semester: input.semester,
-      studentsList: input.studentsList,
+      studentsList: [...input.studentsList],
       subject: input.subject,
       teacher: input.teacher,
-      times: input.times,
+      times: [...input.times],
     };
   }
 
@@ -69,19 +70,20 @@ export class LessonMapper {
    */
   static toInstance(input: LessonMapperProps): Lesson {
     if (!input || !input.id) {
-      throw new MapperError('Invalid lesson data provided to mapper');
+      throw new ValidationError('Invalid lesson data provided to mapper');
     }
 
     return new Lesson({
       id: new Id(input.id),
-      days: input.days as DayOfWeek[],
+      meetings: input.meetings,
+      days: [...input.days] as DayOfWeek[],
       duration: input.duration,
       name: input.name,
       semester: input.semester as 1 | 2,
-      studentsList: input.studentsList || [], // Prevent null/undefined
+      studentsList: [...(input.studentsList || [])], // Prevent null/undefined
       subject: input.subject,
       teacher: input.teacher,
-      times: input.times as Hour[],
+      times: [...input.times] as Hour[],
       state: toStateType(input.state),
     });
   }
@@ -106,19 +108,19 @@ export class LessonMapper {
 
   static toObjUsecase(input: Lesson): IFindLessonOutput {
     if (!input || !(input instanceof Lesson)) {
-      throw new MapperError('Invalid Lesson entity provided to mapper');
+      throw new ValidationError('Invalid Lesson entity provided to mapper');
     }
 
     return {
       id: input.id.value,
-      days: input.days,
+      days: [...input.days],
       duration: input.duration,
       name: input.name,
       semester: input.semester,
-      studentsList: input.studentsList,
+      studentsList: [...input.studentsList],
       subject: input.subject,
       teacher: input.teacher,
-      times: input.times,
+      times: [...input.times],
     };
   }
 }

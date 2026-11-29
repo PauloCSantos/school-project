@@ -1,10 +1,16 @@
+import type { AcademicScheduleCoordinator } from '@/application/coordination/academic-schedule.coordinator';
+import { AppError } from '@/modules/@shared/errors/errors';
+import { randomUUID } from 'crypto';
+import TokenService from '@/modules/authentication-authorization-management/infrastructure/services/token.service';
+import { TokenData } from '@/modules/@shared/type/sharedTypes';
+import { CanonicalLessonService } from '../../application/usecases/lesson/canonical.service';
 import {
   HttpServer,
   HttpResponseData,
   HttpRequest,
 } from '@/modules/@shared/infraestructure/http/http.interface';
 import { LessonController } from '../controller/lesson.controller';
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import {
   CreateLessonInputDto,
   FindAllLessonInputDto,
@@ -18,9 +24,14 @@ import {
   AddTimeInputDto,
   RemoveTimeInputDto,
 } from '../../application/dto/lesson-usecase.dto';
-import { createRequestMiddleware } from '@/modules/@shared/application/middleware/request.middleware';
-import { FunctionCalledEnum, HttpStatus } from '@/modules/@shared/enums/enums';
+import { createRequestMiddleware } from '@/modules/@shared/interface/middleware/request.middleware';
+import {
+  ErrorKindEnum,
+  FunctionCalledEnum,
+  HttpStatus,
+} from '@/modules/@shared/enums/enums';
 import { mapErrorToHttp } from '@/modules/@shared/infraestructure/http/error.mapper';
+import { receiptHeader } from './academic-schedule.route';
 import { ScheduleNotFoundError } from '../../application/errors/schedule-not-found.error';
 
 /**
@@ -31,10 +42,15 @@ export default class LessonRoute {
   constructor(
     private readonly lessonController: LessonController,
     private readonly httpGateway: HttpServer,
-    private readonly authMiddleware: AuthUserMiddleware
+    private readonly authMiddleware: AuthUserMiddleware,
+    private readonly token?: TokenService,
+    private readonly canonical?: CanonicalLessonService,
+    private readonly transfers?: { patch: CanonicalLessonService['patch'] },
+    private readonly academic?: AcademicScheduleCoordinator
   ) {}
 
   public routes(): void {
+    if (this.canonical && this.token) this.canonicalRoutes();
     const REQUIRED_FIELDS_ALL = ['quantity', 'offset'];
     const REQUIRED_FIELDS = [
       'name',
@@ -100,8 +116,191 @@ export default class LessonRoute {
     ]);
   }
 
+  private canonicalRoutes(): void {
+    const service = this.canonical!;
+    const server = this.httpGateway;
+    const root = '/api/v1/lessons';
+    type Request = HttpRequest<
+      Record<string, string>,
+      Record<string, unknown>,
+      unknown,
+      Record<string, string | undefined>
+    >;
+    const safe =
+      (handler: (r: Request, t: TokenData) => Promise<HttpResponseData>) =>
+      async (r: Request): Promise<HttpResponseData> => {
+        const requestId = randomUUID();
+        const headers = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+        try {
+          const auth = r.headers.authorization;
+          const t = auth?.startsWith('Bearer ')
+            ? await this.token!.validateToken(auth.slice(7))
+            : null;
+          if (!t)
+            throw new AppError(
+              ErrorKindEnum.UNAUTHORIZED,
+              'UNAUTHORIZED',
+              'Sessão inválida.'
+            );
+          const response = await handler(r, t);
+          return { ...response, headers: { ...headers, ...response.headers } };
+        } catch (error) {
+          const mapped = mapErrorToHttp(error);
+          return {
+            statusCode: mapped.statusCode,
+            body: { error: { ...mapped.body, requestId } },
+            headers,
+          };
+        }
+      };
+    const response = (
+      body: { data: unknown; meta: { version: number }; receiptId?: string },
+      statusCode = 200
+    ): HttpResponseData => ({
+      statusCode,
+      body: { data: body.data, meta: body.meta },
+      headers: {
+        ETag: '"' + body.meta.version + '"',
+        ...receiptHeader(body.receiptId),
+      },
+    });
+    server.get(
+      root,
+      safe(async (r, t) => ({ statusCode: 200, body: await service.list(t, r.query) })),
+      []
+    );
+    server.post(
+      root,
+      safe(async (r, t) =>
+        response(await service.create(t, r.body, r.headers['idempotency-key']), 201)
+      ),
+      []
+    );
+    server.get(
+      root + '/:id',
+      safe(async (r, t) => response(await service.get(t, r.params.id))),
+      []
+    );
+    server.patch(
+      root + '/:id',
+      safe(async (r, t) => {
+        if (
+          r.headers['content-type']?.split(';')[0].trim() !==
+          'application/merge-patch+json'
+        )
+          throw new AppError(
+            ErrorKindEnum.BAD_REQUEST,
+            'BAD_REQUEST',
+            'Use application/merge-patch+json.'
+          );
+        if (this.academic)
+          return response(
+            await this.academic.patch(
+              t,
+              r.params.id,
+              r.body,
+              r.headers['if-match'],
+              r.headers['idempotency-key']
+            )
+          );
+        return response(
+          await (this.transfers ?? service).patch(
+            t,
+            r.params.id,
+            r.body,
+            r.headers['if-match']
+          )
+        );
+      }),
+      []
+    );
+    server.delete(
+      root + '/:id',
+      safe(async (r, t) => {
+        const apply = () => service.deactivate(t, r.params.id, r.headers['if-match']);
+        if (this.academic)
+          await this.academic.legacyMutation(
+            t,
+            r.params.id,
+            FunctionCalledEnum.DELETE,
+            apply
+          );
+        else await apply();
+        return { statusCode: 204, body: undefined };
+      }),
+      []
+    );
+    for (const method of ['put', 'delete'] as const)
+      server[method](
+        root + '/:id/students/:studentId',
+        safe(async (r, t) => {
+          await (this.academic ?? service).student(
+            t,
+            r.params.id,
+            r.params.studentId,
+            r.headers['if-match'],
+            method === 'delete'
+          );
+          return { statusCode: 204, body: undefined };
+        }),
+        []
+      );
+    server.post(
+      root + '/:id/meetings',
+      safe(async (r, t) => {
+        const result = await (this.academic ?? service).addMeeting(
+          t,
+          r.params.id,
+          r.body,
+          r.headers['if-match'],
+          r.headers['idempotency-key']
+        );
+        const receiptId =
+          'receiptId' in result && typeof result.receiptId === 'string'
+            ? result.receiptId
+            : undefined;
+        return {
+          statusCode: 201,
+          body: { data: result.data },
+          headers: receiptHeader(receiptId),
+        };
+      }),
+      []
+    );
+    server.delete(
+      root + '/:id/meetings/:meetingId',
+      safe(async (r, t) => {
+        const receiptId = this.academic
+          ? await this.academic.removeMeeting(
+              t,
+              r.params.id,
+              r.params.meetingId,
+              r.headers['if-match'],
+              r.headers['idempotency-key']
+            )
+          : await service.removeMeeting(
+              t,
+              r.params.id,
+              r.params.meetingId,
+              r.headers['if-match']
+            );
+        return {
+          statusCode: 204,
+          body: undefined,
+          headers: receiptHeader(receiptId ?? undefined),
+        };
+      }),
+      []
+    );
+  }
+
   private async findAllLessons(
-    req: HttpRequest<{}, FindAllLessonInputDto, {}, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      FindAllLessonInputDto,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { quantity, offset } = req.query;
@@ -116,7 +315,12 @@ export default class LessonRoute {
   }
 
   private async findLesson(
-    req: HttpRequest<FindLessonInputDto, {}, {}, {}>
+    req: HttpRequest<
+      FindLessonInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -131,7 +335,12 @@ export default class LessonRoute {
   }
 
   private async createLesson(
-    req: HttpRequest<{}, {}, CreateLessonInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      CreateLessonInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -143,11 +352,26 @@ export default class LessonRoute {
   }
 
   private async updateLesson(
-    req: HttpRequest<{}, {}, UpdateLessonInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      UpdateLessonInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
-      const response = await this.lessonController.update(input, req.tokenData!);
+      const context = req.tokenData!;
+      const apply = () => this.lessonController.update(input, context);
+      const response = await this.legacyMutation(
+        context,
+        input.id,
+        FunctionCalledEnum.UPDATE,
+        apply,
+        input.duration !== undefined ||
+          input.teacher !== undefined ||
+          input.semester !== undefined
+      );
       return { statusCode: HttpStatus.OK, body: response };
     } catch (error) {
       return this.handleError(error);
@@ -155,11 +379,23 @@ export default class LessonRoute {
   }
 
   private async deleteLesson(
-    req: HttpRequest<DeleteLessonInputDto, {}, {}, {}>
+    req: HttpRequest<
+      DeleteLessonInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
-      const response = await this.lessonController.delete({ id }, req.tokenData!);
+      const context = req.tokenData!;
+      const apply = () => this.lessonController.delete({ id }, context);
+      const response = await this.legacyMutation(
+        context,
+        id,
+        FunctionCalledEnum.DELETE,
+        apply
+      );
       return { statusCode: HttpStatus.OK, body: response };
     } catch (error) {
       return this.handleError(error);
@@ -167,11 +403,25 @@ export default class LessonRoute {
   }
 
   private async addStudents(
-    req: HttpRequest<{}, {}, AddStudentsInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      AddStudentsInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
-      const response = await this.lessonController.addStudents(input, req.tokenData!);
+      const context = req.tokenData!;
+      const apply = () => this.lessonController.addStudents(input, context);
+      const response = await this.legacyMutation(
+        context,
+        input.id,
+        FunctionCalledEnum.ADD,
+        apply,
+        true,
+        input.newStudentsList
+      );
       return { statusCode: HttpStatus.OK, body: response };
     } catch (error) {
       return this.handleError(error);
@@ -179,11 +429,25 @@ export default class LessonRoute {
   }
 
   private async removeStudents(
-    req: HttpRequest<{}, {}, RemoveStudentsInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      RemoveStudentsInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
-      const response = await this.lessonController.removeStudents(input, req.tokenData!);
+      const context = req.tokenData!;
+      const apply = () => this.lessonController.removeStudents(input, context);
+      const response = await this.legacyMutation(
+        context,
+        input.id,
+        FunctionCalledEnum.REMOVE,
+        apply,
+        false,
+        input.studentsListToRemove
+      );
       return { statusCode: HttpStatus.OK, body: response };
     } catch (error) {
       return this.handleError(error);
@@ -191,11 +455,23 @@ export default class LessonRoute {
   }
 
   private async addDay(
-    req: HttpRequest<{}, {}, AddDayInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      AddDayInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
-      const response = await this.lessonController.addDay(input, req.tokenData!);
+      const context = req.tokenData!;
+      const apply = () => this.lessonController.addDay(input, context);
+      const response = await this.legacyMutation(
+        context,
+        input.id,
+        FunctionCalledEnum.ADD,
+        apply
+      );
       return { statusCode: HttpStatus.OK, body: response };
     } catch (error) {
       return this.handleError(error);
@@ -203,11 +479,23 @@ export default class LessonRoute {
   }
 
   private async removeDay(
-    req: HttpRequest<{}, {}, RemoveDayInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      RemoveDayInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
-      const response = await this.lessonController.removeDay(input, req.tokenData!);
+      const context = req.tokenData!;
+      const apply = () => this.lessonController.removeDay(input, context);
+      const response = await this.legacyMutation(
+        context,
+        input.id,
+        FunctionCalledEnum.REMOVE,
+        apply
+      );
       return { statusCode: HttpStatus.OK, body: response };
     } catch (error) {
       return this.handleError(error);
@@ -215,11 +503,23 @@ export default class LessonRoute {
   }
 
   private async addTime(
-    req: HttpRequest<{}, {}, AddTimeInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      AddTimeInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
-      const response = await this.lessonController.addTime(input, req.tokenData!);
+      const context = req.tokenData!;
+      const apply = () => this.lessonController.addTime(input, context);
+      const response = await this.legacyMutation(
+        context,
+        input.id,
+        FunctionCalledEnum.ADD,
+        apply
+      );
       return { statusCode: HttpStatus.OK, body: response };
     } catch (error) {
       return this.handleError(error);
@@ -227,15 +527,40 @@ export default class LessonRoute {
   }
 
   private async removeTime(
-    req: HttpRequest<{}, {}, RemoveTimeInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      RemoveTimeInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
-      const response = await this.lessonController.removeTime(input, req.tokenData!);
+      const context = req.tokenData!;
+      const apply = () => this.lessonController.removeTime(input, context);
+      const response = await this.legacyMutation(
+        context,
+        input.id,
+        FunctionCalledEnum.REMOVE,
+        apply
+      );
       return { statusCode: HttpStatus.OK, body: response };
     } catch (error) {
       return this.handleError(error);
     }
+  }
+
+  private legacyMutation<T>(
+    context: TokenData,
+    id: string,
+    action: FunctionCalledEnum,
+    apply: () => Promise<T>,
+    verify = false,
+    studentsList?: string[]
+  ) {
+    return this.academic
+      ? this.academic.legacyMutation(context, id, action, apply, verify, studentsList)
+      : apply();
   }
 
   private handleError(error: unknown): HttpResponseData {

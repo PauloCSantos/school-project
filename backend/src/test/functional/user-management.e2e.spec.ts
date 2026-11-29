@@ -1,4 +1,5 @@
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import type { Application } from 'express';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import CreateUserAdministrator from '@/modules/user-management/application/usecases/administrator/createUserAdministrator.usecase';
 import DeleteUserAdministrator from '@/modules/user-management/application/usecases/administrator/deleteUserAdministrator.usecase';
 import FindAllUserAdministrator from '@/modules/user-management/application/usecases/administrator/findAllUserAdministrator.usecase';
@@ -49,9 +50,13 @@ import TokenService from '@/modules/authentication-authorization-management/infr
 import AuthUser from '@/modules/authentication-authorization-management/domain/entity/user.entity';
 import { AuthUserService } from '@/modules/authentication-authorization-management/infrastructure/services/user-entity.service';
 import MemoryUserRepository from '@/modules/user-management/infrastructure/repositories/memory-repository/user.repository';
-import { UserService } from '@/modules/user-management/domain/services/user.service';
+import { UserService } from '@/modules/user-management/application/services/user.service';
+import { TenantService } from '@/modules/authentication-authorization-management/domain/service/tenant.service';
+import MemoryTenantRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/tenant.repository';
+import Tenant from '@/modules/authentication-authorization-management/domain/entity/tenant.entity';
 
 let tokenService: TokenService;
+const masterId = new Id().value;
 
 async function makeToken(): Promise<string> {
   const authService = new AuthUserService();
@@ -63,13 +68,7 @@ async function makeToken(): Promise<string> {
     },
     authService
   );
-  const masterId = new Id().value;
-  return tokenService.generateToken(
-    authUser as any,
-    masterId,
-    RoleUsersEnum.MASTER,
-    '30m'
-  );
+  return tokenService.generateToken(authUser, masterId, RoleUsersEnum.MASTER, '30m');
 }
 
 async function authHeader() {
@@ -77,7 +76,10 @@ async function authHeader() {
   return { authorization: token };
 }
 
-async function createAuthUserInMemory(email: string, repository: any) {
+async function createAuthUserInMemory(
+  email: string,
+  repository: MemoryAuthUserRepository
+) {
   await repository.create(
     new AuthUser(
       {
@@ -90,6 +92,10 @@ async function createAuthUserInMemory(email: string, repository: any) {
   );
 }
 
+async function createTenantInMemory(cnpj: string, repository: MemoryTenantRepository) {
+  await repository.create(new Tenant({ id: masterId, cnpj }));
+}
+
 describe('User management module end to end test', () => {
   let userAdministratorRepository = new MemoryUserAdministratorRepository();
   let userMasterRepository = new MemoryUserMasterRepository();
@@ -97,11 +103,13 @@ describe('User management module end to end test', () => {
   let userTeacherRepository = new MemoryUserTeacherRepository();
   let userWorkerRepository = new MemoryUserWorkerRepository();
   let userRepository = new MemoryUserRepository();
-  let authUserService = new AuthUserService();
+  const authUserService = new AuthUserService();
   let authUserRepository = new MemoryAuthUserRepository(authUserService);
   let emailValidatorService = new EmailAuthValidatorService(authUserRepository);
   let userService = new UserService(userRepository);
-  let app: any;
+  let tenantRepository = new MemoryTenantRepository();
+  let tenantService = new TenantService(tenantRepository);
+  let app: Application;
   beforeEach(() => {
     userAdministratorRepository = new MemoryUserAdministratorRepository();
     userMasterRepository = new MemoryUserMasterRepository();
@@ -112,6 +120,8 @@ describe('User management module end to end test', () => {
     authUserRepository = new MemoryAuthUserRepository(authUserService);
     emailValidatorService = new EmailAuthValidatorService(authUserRepository);
     userService = new UserService(userRepository);
+    tenantRepository = new MemoryTenantRepository();
+    tenantService = new TenantService(tenantRepository);
 
     const policiesService = new PoliciesService();
     const createUserAdministratorUsecase = new CreateUserAdministrator(
@@ -143,7 +153,8 @@ describe('User management module end to end test', () => {
       userMasterRepository,
       emailValidatorService,
       policiesService,
-      userService
+      userService,
+      tenantService
     );
     const findUserMasterUsecase = new FindUserMaster(
       userMasterRepository,
@@ -355,6 +366,7 @@ describe('User management module end to end test', () => {
               birthday: '11-12-1995',
               email: 'teste1@test.com',
               graduation: 'Math',
+              creationMode: 'full',
             });
 
           expect(response.status).toBe(422);
@@ -417,6 +429,7 @@ describe('User management module end to end test', () => {
               birthday: '11-12-1995',
               email: 'teste1@test.com',
               graduation: 'Math',
+              creationMode: 'full',
             });
 
           const response = await supertest(app)
@@ -484,6 +497,7 @@ describe('User management module end to end test', () => {
               },
               birthday: '11-12-1995',
               graduation: 'Math',
+              creationMode: 'full',
             });
 
           const response = await supertest(app)
@@ -539,6 +553,7 @@ describe('User management module end to end test', () => {
               birthday: '11-12-1995',
               email: 'teste1@test.com',
               graduation: 'Math',
+              creationMode: 'full',
             });
           const id = created.body.id;
 
@@ -595,6 +610,7 @@ describe('User management module end to end test', () => {
               birthday: '11-12-1995',
               email: 'teste1@test.com',
               graduation: 'Math',
+              creationMode: 'full',
             });
 
           const response = await supertest(app)
@@ -633,6 +649,7 @@ describe('User management module end to end test', () => {
               birthday: '11-12-1995',
               email: 'teste1@test.com',
               graduation: 'Math',
+              creationMode: 'full',
             });
 
           expect(response.status).toBe(201);
@@ -665,6 +682,7 @@ describe('User management module end to end test', () => {
               birthday: '11-12-1995',
               email: 'teste2@test.com',
               graduation: 'Math',
+              creationMode: 'full',
             });
           const id = created.body.id;
 
@@ -712,6 +730,7 @@ describe('User management module end to end test', () => {
               birthday: '11-12-1995',
               email: 'teste1@test.com',
               graduation: 'Math',
+              creationMode: 'full',
             });
           await supertest(app)
             .post('/user-administrator')
@@ -735,6 +754,7 @@ describe('User management module end to end test', () => {
               birthday: '11-12-1995',
               email: 'teste2@test.com',
               graduation: 'Spanish',
+              creationMode: 'full',
             });
 
           const response = await supertest(app).get('/users-administrator').set(headers);
@@ -770,6 +790,7 @@ describe('User management module end to end test', () => {
               birthday: '11-12-1995',
               email: 'teste1@test.com',
               graduation: 'Math',
+              creationMode: 'full',
             });
           const id = created.body.id;
 
@@ -818,6 +839,7 @@ describe('User management module end to end test', () => {
               birthday: '11-12-1995',
               email: 'teste1@test.com',
               graduation: 'Math',
+              creationMode: 'full',
             });
           const id = created.body.id;
 
@@ -855,6 +877,7 @@ describe('User management module end to end test', () => {
               birthday: '11-12-1995',
               email: 'teste1@test.com',
               cnpj: '35.741.901/0001-58',
+              creationMode: 'full',
             });
 
           expect(response.status).toBe(422);
@@ -913,6 +936,7 @@ describe('User management module end to end test', () => {
               birthday: '11-12-1995',
               email: 'teste1@test.com',
               cnpj: '35.741.901/0001-58',
+              creationMode: 'full',
             });
 
           const response = await supertest(app).get(`/user-master/123`).set(headers);
@@ -970,6 +994,7 @@ describe('User management module end to end test', () => {
         it('should return 422 when PATCH /user-master has invalid payload', async () => {
           const headers = await authHeader();
           await createAuthUserInMemory('valid_master@example.com', authUserRepository);
+          await createTenantInMemory('35.741.901/0001-58', tenantRepository);
           const created = await supertest(app)
             .post('/user-master')
             .set(headers)
@@ -986,8 +1011,9 @@ describe('User management module end to end test', () => {
                 state: 'State A',
               },
               birthday: '11-12-1995',
-              cnpj: '35.741.901/0001-58',
+              creationMode: 'full',
             });
+
           const response = await supertest(app)
             .patch('/user-master')
             .set(headers)
@@ -1004,6 +1030,7 @@ describe('User management module end to end test', () => {
         it('should throw an error when the data to update a user is wrong', async () => {
           const headers = await authHeader();
           await createAuthUserInMemory('teste1@test.com', authUserRepository);
+          await createTenantInMemory('35.741.901/0001-58', tenantRepository);
           const created = await supertest(app)
             .post('/user-master')
             .set(headers)
@@ -1022,7 +1049,7 @@ describe('User management module end to end test', () => {
               },
               birthday: '11-12-1995',
               email: 'teste1@test.com',
-              cnpj: '35.741.901/0001-58',
+              creationMode: 'full',
             });
           const id = created.body.id;
 
@@ -1041,6 +1068,7 @@ describe('User management module end to end test', () => {
       describe('POST /user-master', () => {
         it('should create a user', async () => {
           await createAuthUserInMemory('teste1@test.com', authUserRepository);
+          await createTenantInMemory('35.741.901/0001-58', tenantRepository);
           const response = await supertest(app)
             .post('/user-master')
             .set(await authHeader())
@@ -1060,7 +1088,7 @@ describe('User management module end to end test', () => {
               },
               birthday: '11-12-1995',
               email: 'teste1@test.com',
-              cnpj: '35.741.901/0001-58',
+              creationMode: 'full',
             });
 
           expect(response.status).toBe(201);
@@ -1071,6 +1099,7 @@ describe('User management module end to end test', () => {
         it('should find a user by ID', async () => {
           const headers = await authHeader();
           await createAuthUserInMemory('teste1@test.com', authUserRepository);
+          await createTenantInMemory('35.741.901/0001-58', tenantRepository);
           const created = await supertest(app)
             .post('/user-master')
             .set(headers)
@@ -1090,7 +1119,7 @@ describe('User management module end to end test', () => {
               },
               birthday: '11-12-1995',
               email: 'teste1@test.com',
-              cnpj: '35.741.901/0001-58',
+              creationMode: 'full',
             });
           const id = created.body.id;
 
@@ -1104,6 +1133,7 @@ describe('User management module end to end test', () => {
         it('should update a user by ID', async () => {
           const headers = await authHeader();
           await createAuthUserInMemory('teste2@test.com', authUserRepository);
+          await createTenantInMemory('35.741.901/0001-58', tenantRepository);
           const created = await supertest(app)
             .post('/user-master')
             .set(headers)
@@ -1123,13 +1153,13 @@ describe('User management module end to end test', () => {
               },
               birthday: '11-12-1995',
               email: 'teste2@test.com',
-              cnpj: '35.741.901/0001-58',
+              creationMode: 'full',
             });
           const id = created.body.id;
 
           const response = await supertest(app).patch(`/user-master`).set(headers).send({
             id,
-            cnpj: '35.845.901/0001-58',
+            cnpj: '30.845.901/0001-58',
             email: 'teste123@test.com',
           });
 
@@ -1163,6 +1193,7 @@ describe('User management module end to end test', () => {
               birthday: new Date('11-12-1995'),
               email: 'teste1@test.com',
               paymentYear: '0',
+              creationMode: 'full',
             });
 
           expect(response.status).toBe(422);
@@ -1211,6 +1242,7 @@ describe('User management module end to end test', () => {
               birthday: new Date('11-12-1995'),
               email: 'teste1@test.com',
               paymentYear: 20000,
+              creationMode: 'full',
             });
 
           const response = await supertest(app).get(`/user-student/123`).set(headers);
@@ -1307,6 +1339,7 @@ describe('User management module end to end test', () => {
               },
               birthday: new Date('11-12-1995'),
               paymentYear: 20000,
+              creationMode: 'full',
             });
 
           const response = await supertest(app)
@@ -1344,6 +1377,7 @@ describe('User management module end to end test', () => {
               birthday: new Date('11-12-1995'),
               email: 'teste1@test.com',
               paymentYear: 20000,
+              creationMode: 'full',
             });
           const id = created.body.id;
 
@@ -1380,6 +1414,7 @@ describe('User management module end to end test', () => {
               birthday: new Date('11-12-1995'),
               email: 'teste1@test.com',
               paymentYear: 20000,
+              creationMode: 'full',
             });
 
           const response = await supertest(app).delete(`/user-student/123`).set(headers);
@@ -1413,6 +1448,7 @@ describe('User management module end to end test', () => {
               birthday: new Date('11-12-1995'),
               email: 'teste1@test.com',
               paymentYear: 20000,
+              creationMode: 'full',
             });
 
           expect(response.status).toBe(201);
@@ -1442,6 +1478,7 @@ describe('User management module end to end test', () => {
               birthday: new Date('11-12-1995'),
               email: 'teste1@test.com',
               paymentYear: 20000,
+              creationMode: 'full',
             });
           const id = created.body.id;
 
@@ -1483,6 +1520,7 @@ describe('User management module end to end test', () => {
               birthday: new Date('11-12-1995'),
               email: 'teste1@test.com',
               paymentYear: 20000,
+              creationMode: 'full',
             });
           await supertest(app)
             .post('/user-student')
@@ -1503,6 +1541,7 @@ describe('User management module end to end test', () => {
               birthday: new Date('11-12-1995'),
               email: 'teste2@test.com',
               paymentYear: 20000,
+              creationMode: 'full',
             });
 
           const response = await supertest(app).get('/users-student').set(headers);
@@ -1535,6 +1574,7 @@ describe('User management module end to end test', () => {
               birthday: new Date('11-12-1995'),
               email: 'teste1@test.com',
               paymentYear: 20000,
+              creationMode: 'full',
             });
           const id = created.body.id;
 
@@ -1557,6 +1597,7 @@ describe('User management module end to end test', () => {
               },
               email: 'teste1@test.com',
               paymentYear: 20000,
+              creationMode: 'full',
             });
 
           expect(response.status).toBe(200);
@@ -1586,6 +1627,7 @@ describe('User management module end to end test', () => {
               birthday: new Date('11-12-1995'),
               email: 'teste1@test.com',
               paymentYear: 20000,
+              creationMode: 'full',
             });
           const id = created.body.id;
 
@@ -1627,6 +1669,7 @@ describe('User management module end to end test', () => {
               email: 'teste1@test.com',
               graduation: 'Mh',
               academicDegrees: 'Mc',
+              creationMode: 'full',
             });
 
           expect(response.status).toBe(422);
@@ -1690,6 +1733,7 @@ describe('User management module end to end test', () => {
               email: 'teste1@test.com',
               graduation: 'Math',
               academicDegrees: 'Msc',
+              creationMode: 'full',
             });
 
           const response = await supertest(app).get(`/user-teacher/123`).set(headers);
@@ -1779,6 +1823,7 @@ describe('User management module end to end test', () => {
               birthday: new Date('11-12-1995'),
               graduation: 'Math',
               academicDegrees: 'Msc',
+              creationMode: 'full',
             });
 
           const response = await supertest(app)
@@ -1820,6 +1865,7 @@ describe('User management module end to end test', () => {
               email: 'teste1@test.com',
               graduation: 'Math',
               academicDegrees: 'Msc',
+              creationMode: 'full',
             });
           const id = created.body.id;
 
@@ -1861,6 +1907,7 @@ describe('User management module end to end test', () => {
               email: 'teste1@test.com',
               graduation: 'Math',
               academicDegrees: 'Msc',
+              creationMode: 'full',
             });
           const response = await supertest(app).delete(`/user-teacher/123`).set(headers);
 
@@ -1897,6 +1944,7 @@ describe('User management module end to end test', () => {
               email: 'teste1@test.com',
               graduation: 'Math',
               academicDegrees: 'Msc',
+              creationMode: 'full',
             });
 
           expect(response.status).toBe(201);
@@ -1930,6 +1978,7 @@ describe('User management module end to end test', () => {
               email: 'teste1@test.com',
               graduation: 'Math',
               academicDegrees: 'Msc',
+              creationMode: 'full',
             });
           const id = created.body.id;
 
@@ -1976,6 +2025,7 @@ describe('User management module end to end test', () => {
               email: 'teste1@test.com',
               graduation: 'Math',
               academicDegrees: 'Msc',
+              creationMode: 'full',
             });
           await supertest(app)
             .post('/user-teacher')
@@ -2000,6 +2050,7 @@ describe('User management module end to end test', () => {
               email: 'teste2@test.com',
               graduation: 'Math',
               academicDegrees: 'Msc',
+              creationMode: 'full',
             });
 
           const response = await supertest(app).get('/users-teacher').set(headers);
@@ -2036,6 +2087,7 @@ describe('User management module end to end test', () => {
               email: 'teste1@test.com',
               graduation: 'Math',
               academicDegrees: 'Msc',
+              creationMode: 'full',
             });
           const id = created.body.id;
 
@@ -2063,6 +2115,7 @@ describe('User management module end to end test', () => {
               email: 'teste1@test.com',
               graduation: 'Math',
               academicDegrees: 'Msc',
+              creationMode: 'full',
             });
 
           expect(response.status).toBe(200);
@@ -2096,6 +2149,7 @@ describe('User management module end to end test', () => {
               email: 'teste1@test.com',
               graduation: 'Math',
               academicDegrees: 'Msc',
+              creationMode: 'full',
             });
           const id = created.body.id;
 
@@ -2135,6 +2189,7 @@ describe('User management module end to end test', () => {
               },
               birthday: new Date('11-12-1995'),
               email: 'teste1@test.com',
+              creationMode: 'full',
             });
 
           expect(response.status).toBe(422);
@@ -2185,6 +2240,7 @@ describe('User management module end to end test', () => {
               },
               birthday: new Date('11-12-1995'),
               email: 'teste1@test.com',
+              creationMode: 'full',
             });
 
           const response = await supertest(app).get(`/user-worker/123`).set(headers);
@@ -2283,6 +2339,7 @@ describe('User management module end to end test', () => {
                 salary: 5000,
               },
               birthday: new Date('11-12-1995'),
+              creationMode: 'full',
             });
 
           const response = await supertest(app)
@@ -2322,6 +2379,7 @@ describe('User management module end to end test', () => {
               },
               birthday: new Date('11-12-1995'),
               email: 'teste1@test.com',
+              creationMode: 'full',
             });
           const id = created.body.id;
 
@@ -2363,6 +2421,7 @@ describe('User management module end to end test', () => {
               },
               birthday: new Date('11-12-1995'),
               email: 'teste1@test.com',
+              creationMode: 'full',
             });
 
           const response = await supertest(app).delete(`/user-worker/123`).set(headers);
@@ -2398,6 +2457,7 @@ describe('User management module end to end test', () => {
               },
               birthday: new Date('11-12-1995'),
               email: 'teste1@test.com',
+              creationMode: 'full',
             });
 
           expect(response.status).toBe(201);
@@ -2429,6 +2489,7 @@ describe('User management module end to end test', () => {
               },
               birthday: new Date('11-12-1995'),
               email: 'teste1@test.com',
+              creationMode: 'full',
             });
           const id = created.body.id;
 
@@ -2473,6 +2534,7 @@ describe('User management module end to end test', () => {
               },
               birthday: new Date('11-12-1995'),
               email: 'teste1@test.com',
+              creationMode: 'full',
             });
           await supertest(app)
             .post('/user-worker')
@@ -2495,6 +2557,7 @@ describe('User management module end to end test', () => {
               },
               birthday: new Date('11-12-1995'),
               email: 'teste2@test.com',
+              creationMode: 'full',
             });
 
           const response = await supertest(app).get('/users-worker').set(headers);
@@ -2529,6 +2592,7 @@ describe('User management module end to end test', () => {
               },
               birthday: new Date('11-12-1995'),
               email: 'teste1@test.com',
+              creationMode: 'full',
             });
           const id = created.body.id;
 
@@ -2554,6 +2618,7 @@ describe('User management module end to end test', () => {
               },
               birthday: new Date('11-12-1995'),
               email: 'teste1@test.com',
+              creationMode: 'full',
             });
 
           expect(response.status).toBe(200);
@@ -2585,6 +2650,7 @@ describe('User management module end to end test', () => {
               },
               birthday: new Date('11-12-1995'),
               email: 'teste1@test.com',
+              creationMode: 'full',
             });
           const id = created.body.id;
 

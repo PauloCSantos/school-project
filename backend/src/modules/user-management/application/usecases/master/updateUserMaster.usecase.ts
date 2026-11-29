@@ -11,7 +11,7 @@ import {
   ModulesNameEnum,
   RoleUsersEnum,
 } from '@/modules/@shared/enums/enums';
-import { UserServiceInterface } from '@/modules/user-management/domain/services/user.service';
+import { UserServiceInterface } from '@/modules/user-management/application/services/user.service';
 import { MasterAssembler } from '../../assemblers/master.assembler';
 import { UserNotFoundError } from '../../errors/user-not-found.error';
 
@@ -34,6 +34,12 @@ export default class UpdateUserMaster
     await this.policiesService.verifyPolicies(
       ModulesNameEnum.MASTER,
       FunctionCalledEnum.UPDATE,
+      token
+    );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.MASTER,
+      FunctionCalledEnum.UPDATE,
+      { id, name, address, email, birthday, cnpj },
       token
     );
 

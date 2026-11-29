@@ -1,16 +1,10 @@
 import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
 import Note from '@/modules/evaluation-note-attendance-management/domain/entity/note.entity';
-import {
-  CreateNoteInputDto,
-  CreateNoteOutputDto,
-} from '../../dto/note-usecase.dto';
+import { CreateNoteInputDto, CreateNoteOutputDto } from '../../dto/note-usecase.dto';
 import NoteGateway from '@/modules/evaluation-note-attendance-management/application/gateway/note.gateway';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import {
-  FunctionCalledEnum,
-  ModulesNameEnum,
-} from '@/modules/@shared/enums/enums';
+import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
 
 /**
  * Use case responsible for creating a new note.
@@ -43,12 +37,25 @@ export default class CreateNote
    * @throws Error if a note with the same id already exists
    */
   async execute(
+    input: CreateNoteInputDto,
+    token: TokenData
+  ): ReturnType<CreateNote['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._noteRepository.write ? this._noteRepository.write!(work) : work();
+  }
+  async executeInUnit(
     { evaluation, note, student }: CreateNoteInputDto,
     token: TokenData
   ): Promise<CreateNoteOutputDto> {
     await this.policiesService.verifyPolicies(
       ModulesNameEnum.NOTE,
       FunctionCalledEnum.CREATE,
+      token
+    );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.NOTE,
+      FunctionCalledEnum.CREATE,
+      { evaluation, note, student },
       token
     );
 

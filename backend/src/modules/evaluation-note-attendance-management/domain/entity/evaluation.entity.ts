@@ -1,16 +1,16 @@
-import { ValidationError } from '@/modules/@shared/application/errors/validation.error';
+import { AcademicDecimal } from '@/modules/@shared/domain/value-object/academic-decimal.value-object';
+import type { EvaluationApplication } from './evaluation-application';
+import { ValidationError } from '@/modules/@shared/domain/errors/validation.error';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import Lifecycle from '@/modules/@shared/domain/value-object/state.value-object';
 import { StatesEnum } from '@/modules/@shared/enums/enums';
 import { States } from '@/modules/@shared/type/sharedTypes';
 import {
   isNotEmpty,
-  isNumeric,
   isString,
   maxLengthInclusive,
   minLength,
   validId,
-  validNote,
 } from '@/modules/@shared/utils/validations';
 
 /**
@@ -23,6 +23,8 @@ export type EvaluationProps = {
   type: string;
   value: number;
   state?: States;
+  exactMaximum?: string;
+  application?: EvaluationApplication;
 };
 
 /**
@@ -36,6 +38,8 @@ export default class Evaluation {
   private _lesson: string;
   private _type: string;
   private _value: number;
+  private _exactMaximum?: string;
+  private _application?: EvaluationApplication;
   private _lifecycle: Lifecycle;
 
   /**
@@ -52,6 +56,10 @@ export default class Evaluation {
     this._lesson = input.lesson;
     this._type = input.type;
     this._value = input.value;
+    if (input.exactMaximum !== undefined) {
+      this.setExactMaximum(AcademicDecimal.parse(input.exactMaximum));
+    }
+    if (input.application) this.setApplication(input.application);
     this._lifecycle = Lifecycle.from(input.state ?? StatesEnum.ACTIVE);
   }
 
@@ -85,7 +93,7 @@ export default class Evaluation {
     }
 
     if (!this.validateValue(input.value)) {
-      throw new ValidationError('The value field must be numeric and between 0 and 10');
+      throw new ValidationError('The value field must be finite and positive');
     }
   }
 
@@ -159,9 +167,36 @@ export default class Evaluation {
    */
   set value(value: number) {
     if (!this.validateValue(value)) {
-      throw new ValidationError('The value field must be numeric and between 0 and 10');
+      throw new ValidationError('The value field must be finite and positive');
+    }
+    if (this._exactMaximum !== undefined) {
+      throw new ValidationError('Exact maximum is required for linked evaluations');
     }
     this._value = value;
+  }
+
+  get exactMaximum(): string | undefined {
+    return this._exactMaximum;
+  }
+
+  get application(): EvaluationApplication | undefined {
+    return this._application;
+  }
+
+  setExactMaximum(maximum: AcademicDecimal): void {
+    const published = maximum.publish();
+    if (maximum.compare(published) !== 0 || published.toString() === '0.00') {
+      throw new ValidationError('The maximum must be positive and have cent precision');
+    }
+    this._value = Number(published.toString());
+    this._exactMaximum = published.toString();
+  }
+
+  setApplication(application: EvaluationApplication): void {
+    if (this._application?.status === 'applied' && application.status === 'planned') {
+      throw new ValidationError('An applied evaluation cannot return to planned');
+    }
+    this._application = { ...application };
   }
 
   /**
@@ -175,7 +210,7 @@ export default class Evaluation {
       isString(value) &&
       isNotEmpty(value) &&
       maxLengthInclusive(value, 100) &&
-      minLength(value, 3)
+      minLength(value, 1)
     );
   }
 
@@ -186,7 +221,7 @@ export default class Evaluation {
    * @returns True if the value is valid, false otherwise
    */
   private validateValue(input: number): boolean {
-    return isNumeric(input) && validNote(input);
+    return typeof input === 'number' && Number.isFinite(input) && input > 0;
   }
 
   get state(): States {

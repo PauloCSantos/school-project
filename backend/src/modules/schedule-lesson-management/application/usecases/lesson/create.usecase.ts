@@ -1,67 +1,28 @@
-import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
-import Lesson from '@/modules/schedule-lesson-management/domain/entity/lesson.entity';
-import {
+import type UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
+import type { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
+import type { TokenData } from '@/modules/@shared/type/sharedTypes';
+import type LessonGateway from '../../gateway/lesson.gateway';
+import type {
   CreateLessonInputDto,
   CreateLessonOutputDto,
 } from '../../dto/lesson-usecase.dto';
-import LessonGateway from '@/modules/schedule-lesson-management/application/gateway/lesson.gateway';
-import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
-import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import {
-  FunctionCalledEnum,
-  ModulesNameEnum,
-} from '@/modules/@shared/enums/enums';
+import { LessonCommands } from './lesson.commands';
 
-/**
- * Use case responsible for creating a new lesson.
- *
- * Validates duplication and persists the lesson entity.
- */
+/** Legacy transport adapter; mutation rules are shared with the canonical API. */
 export default class CreateLesson
   implements UseCaseInterface<CreateLessonInputDto, CreateLessonOutputDto>
 {
-  /** Repository for lesson persistence and retrieval */
-  private readonly _lessonRepository: LessonGateway;
-
-  /**
-   * Constructs a new instance of the CreateLesson use case.
-   *
-   * @param lessonRepository - Gateway used for lesson operations
-   */
-  constructor(
-    lessonRepository: LessonGateway,
-    private readonly policiesService: PoliciesServiceInterface
-  ) {
-    this._lessonRepository = lessonRepository;
+  private readonly commands: LessonCommands;
+  constructor(repository: LessonGateway, policies: PoliciesServiceInterface) {
+    this.commands = new LessonCommands(repository, policies);
   }
-
-  /**
-   * Executes the creation of a lesson.
-   *
-   * @param input - Lesson data to be created
-   * @returns Output DTO containing the lesson ID
-   * @throws Error if a lesson with the same ID already exists
-   */
   async execute(
-    {
-      days,
-      duration,
-      name,
-      semester,
-      studentsList,
-      subject,
-      teacher,
-      times,
-    }: CreateLessonInputDto,
+    input: CreateLessonInputDto,
     token: TokenData
   ): Promise<CreateLessonOutputDto> {
-    await this.policiesService.verifyPolicies(
-      ModulesNameEnum.LESSON,
-      FunctionCalledEnum.CREATE,
-      token
-    );
-
-    const lesson = new Lesson({
+    const { days, duration, name, semester, studentsList, subject, teacher, times } =
+      input;
+    const result = await this.commands.create(token, {
       days,
       duration,
       name,
@@ -71,9 +32,6 @@ export default class CreateLesson
       teacher,
       times,
     });
-
-    const result = await this._lessonRepository.create(token.masterId, lesson);
-
-    return { id: result };
+    return { id: result.id };
   }
 }

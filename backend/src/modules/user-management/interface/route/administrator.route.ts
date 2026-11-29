@@ -3,7 +3,7 @@ import {
   HttpResponseData,
   HttpRequest,
 } from '@/modules/@shared/infraestructure/http/http.interface';
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import { UserAdministratorController } from '../controller/administrator.controller';
 import {
   CreateUserAdministratorInputDto,
@@ -12,7 +12,7 @@ import {
   UpdateUserAdministratorInputDto,
   DeleteUserAdministratorInputDto,
 } from '../../application/dto/administrator-usecase.dto';
-import { createRequestMiddleware } from '@/modules/@shared/application/middleware/request.middleware';
+import { createRequestMiddleware } from '@/modules/@shared/interface/middleware/request.middleware';
 import {
   FunctionCalledEnum,
   HttpStatus,
@@ -28,7 +28,7 @@ export class UserAdministratorRoute {
     private readonly authMiddleware: AuthUserMiddleware
   ) {}
 
-  public routes(): void {
+  public routes(includeLegacyWrites = true): void {
     const REQUIRED_FIELDS_ALL = ['quantity', 'offset'];
     const REQUIRED_FIELDS = [
       'name',
@@ -37,8 +37,10 @@ export class UserAdministratorRoute {
       'birthday',
       'salary',
       'graduation',
+      'creationMode',
     ];
     const REQUIRED_FIELD = ['id'];
+    const REQUIRED_FIELDS_PARTIAL = ['email', 'salary', 'graduation'];
 
     this.httpGateway.get(
       '/users-administrator',
@@ -49,21 +51,27 @@ export class UserAdministratorRoute {
       ]
     );
 
-    this.httpGateway.post(
-      '/user-administrator',
-      this.createUserAdministrator.bind(this),
-      [
-        this.authMiddleware,
-        createRequestMiddleware(FunctionCalledEnum.CREATE, REQUIRED_FIELDS),
-      ]
-    );
-
     this.httpGateway.get(
       '/user-administrator/:id',
       this.findUserAdministrator.bind(this),
       [
         this.authMiddleware,
         createRequestMiddleware(FunctionCalledEnum.FIND, REQUIRED_FIELD),
+      ]
+    );
+
+    if (!includeLegacyWrites) return;
+
+    this.httpGateway.post(
+      '/user-administrator',
+      this.createUserAdministrator.bind(this),
+      [
+        this.authMiddleware,
+        createRequestMiddleware(
+          FunctionCalledEnum.CREATE,
+          REQUIRED_FIELDS,
+          REQUIRED_FIELDS_PARTIAL
+        ),
       ]
     );
 
@@ -87,7 +95,12 @@ export class UserAdministratorRoute {
   }
 
   private async findAllUserAdministrators(
-    req: HttpRequest<{}, FindAllUserAdministratorInputDto, {}, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      FindAllUserAdministratorInputDto,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { quantity, offset } = req.query;
@@ -105,7 +118,12 @@ export class UserAdministratorRoute {
   }
 
   private async findUserAdministrator(
-    req: HttpRequest<FindUserAdministratorInputDto, {}, {}, {}>
+    req: HttpRequest<
+      FindUserAdministratorInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -123,7 +141,12 @@ export class UserAdministratorRoute {
   }
 
   private async createUserAdministrator(
-    req: HttpRequest<{}, {}, CreateUserAdministratorInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      CreateUserAdministratorInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -138,7 +161,12 @@ export class UserAdministratorRoute {
   }
 
   private async updateUserAdministrator(
-    req: HttpRequest<{}, {}, UpdateUserAdministratorInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      UpdateUserAdministratorInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -153,7 +181,12 @@ export class UserAdministratorRoute {
   }
 
   private async deleteUserAdministrator(
-    req: HttpRequest<DeleteUserAdministratorInputDto, {}, {}, {}>
+    req: HttpRequest<
+      DeleteUserAdministratorInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;

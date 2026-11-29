@@ -1,9 +1,10 @@
-import { ValidationError } from '@/modules/@shared/application/errors/validation.error';
+import { ValidationError } from '@/modules/@shared/domain/errors/validation.error';
+import { AcademicDecimal } from '@/modules/@shared/domain/value-object/academic-decimal.value-object';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import Lifecycle from '@/modules/@shared/domain/value-object/state.value-object';
 import { StatesEnum } from '@/modules/@shared/enums/enums';
 import { States } from '@/modules/@shared/type/sharedTypes';
-import { isNumeric, validId, validNote } from '@/modules/@shared/utils/validations';
+import { validId } from '@/modules/@shared/utils/validations';
 
 /**
  * Properties required to create a note
@@ -13,6 +14,8 @@ export type NoteProps = {
   evaluation: string;
   student: string;
   note: number;
+  exactScore?: string;
+  attemptId?: string;
   state?: States;
 };
 
@@ -26,6 +29,8 @@ export default class Note {
   private _evaluation: string;
   private _student: string;
   private _note: number;
+  private _exactScore?: string;
+  private readonly _attemptId?: string;
   private _lifecycle: Lifecycle;
 
   /**
@@ -41,6 +46,9 @@ export default class Note {
     this._evaluation = input.evaluation;
     this._student = input.student;
     this._note = input.note;
+    this._attemptId = input.attemptId;
+    if (input.exactScore !== undefined)
+      this.setExactScore(AcademicDecimal.parse(input.exactScore));
     this._lifecycle = Lifecycle.from(input.state ?? StatesEnum.ACTIVE);
   }
 
@@ -68,8 +76,12 @@ export default class Note {
       throw new ValidationError('Student id is not valid');
     }
 
+    if (input.attemptId !== undefined && !validId(input.attemptId)) {
+      throw new ValidationError('Attempt id is not valid');
+    }
+
     if (!this.validateNote(input.note)) {
-      throw new ValidationError('The note field must be numeric and between 0 and 10');
+      throw new ValidationError('The note field must be finite and nonnegative');
     }
   }
 
@@ -126,9 +138,25 @@ export default class Note {
    */
   set note(value: number) {
     if (!this.validateNote(value)) {
-      throw new ValidationError('The note field must be numeric and between 0 and 10');
+      throw new ValidationError('The note field must be finite and nonnegative');
+    }
+    if (this._exactScore !== undefined) {
+      throw new ValidationError('Exact score is required for linked grades');
     }
     this._note = value;
+  }
+
+  get attemptId(): string | undefined {
+    return this._attemptId;
+  }
+
+  get exactScore(): string | undefined {
+    return this._exactScore;
+  }
+
+  setExactScore(score: AcademicDecimal): void {
+    this._note = Number(score.publish().toString());
+    this._exactScore = score.toString();
   }
 
   /**
@@ -138,7 +166,7 @@ export default class Note {
    * @returns True if the note is valid, false otherwise
    */
   private validateNote(input: number): boolean {
-    return isNumeric(input) && validNote(input);
+    return typeof input === 'number' && Number.isFinite(input) && input >= 0;
   }
 
   get state(): States {

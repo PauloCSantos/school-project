@@ -1,3 +1,4 @@
+import { AcademicMutations } from '../../services/academic-mutations';
 import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
 import {
   DeleteSubjectInputDto,
@@ -29,11 +30,18 @@ export default class DeleteSubject
       FunctionCalledEnum.DELETE,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.SUBJECT,
+      FunctionCalledEnum.DELETE,
+      { id },
+      token
+    );
     const subject = await this._subjectRepository.find(token.masterId, id);
     if (!subject) throw new SubjectNotFoundError(id);
-    subject.deactivate();
-
-    const result = await this._subjectRepository.delete(token.masterId, subject);
+    const result = await new AcademicMutations(this._subjectRepository).deactivateSubject(
+      token,
+      subject
+    );
 
     return { message: result };
   }

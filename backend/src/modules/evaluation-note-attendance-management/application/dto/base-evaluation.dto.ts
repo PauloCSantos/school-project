@@ -3,6 +3,7 @@ export interface IFindEvaluationInput {
 }
 
 export interface IFindEvaluationOutput {
+  version?: number;
   id: string;
   teacher: string;
   lesson: string;
@@ -16,6 +17,7 @@ export interface IFindAllEvaluationInput {
 }
 
 export interface IFindAllEvaluationItemOutput {
+  version?: number;
   id: string;
   teacher: string;
   lesson: string;

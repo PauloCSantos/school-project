@@ -1,10 +1,17 @@
+import { randomUUID } from 'crypto';
+import { TokenData } from '@/modules/@shared/type/sharedTypes';
+import type { ScheduleSessions } from '../../application/gateway/schedule.gateway';
+import {
+  CanonicalScheduleService,
+  ScheduleError,
+} from '../../application/usecases/schedule/canonical.service';
 import {
   HttpServer,
   HttpResponseData,
   HttpRequest,
 } from '@/modules/@shared/infraestructure/http/http.interface';
 import { ScheduleController } from '../controller/schedule.controller';
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import {
   CreateScheduleInputDto,
   FindAllScheduleInputDto,
@@ -14,8 +21,12 @@ import {
   FindScheduleInputDto,
   DeleteScheduleInputDto,
 } from '../../application/dto/schedule-usecase.dto';
-import { createRequestMiddleware } from '@/modules/@shared/application/middleware/request.middleware';
-import { FunctionCalledEnum, HttpStatus } from '@/modules/@shared/enums/enums';
+import { createRequestMiddleware } from '@/modules/@shared/interface/middleware/request.middleware';
+import {
+  FunctionCalledEnum,
+  HttpStatus,
+  ErrorKindEnum,
+} from '@/modules/@shared/enums/enums';
 import { mapErrorToHttp } from '@/modules/@shared/infraestructure/http/error.mapper';
 import { ScheduleNotFoundError } from '../../application/errors/schedule-not-found.error';
 
@@ -26,10 +37,13 @@ export default class ScheduleRoute {
   constructor(
     private readonly scheduleController: ScheduleController,
     private readonly httpGateway: HttpServer,
-    private readonly authMiddleware: AuthUserMiddleware
+    private readonly authMiddleware: AuthUserMiddleware,
+    private readonly token?: ScheduleSessions,
+    private readonly canonical?: CanonicalScheduleService
   ) {}
 
   public routes(): void {
+    if (this.canonical && this.token) this.canonicalRoutes();
     const REQUIRED_FIELDS_ALL = ['quantity', 'offset'];
     const REQUIRED_FIELDS_ADD = ['id', 'newLessonsList'];
     const REQUIRED_FIELDS_REMOVE = ['id', 'lessonsListToRemove'];
@@ -66,8 +80,138 @@ export default class ScheduleRoute {
     ]);
   }
 
+  private canonicalRoutes(): void {
+    const service = this.canonical!,
+      server = this.httpGateway,
+      root = '/api/v1/schedules';
+    type Request = HttpRequest<
+      Record<string, string>,
+      Record<string, unknown>,
+      unknown,
+      Record<string, string | undefined>
+    >;
+    const safe =
+      (handler: (r: Request, t: TokenData) => Promise<HttpResponseData>) =>
+      async (r: Request): Promise<HttpResponseData> => {
+        const requestId = randomUUID(),
+          headers = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
+        try {
+          const auth = r.headers.authorization;
+          const t = auth?.startsWith('Bearer ')
+            ? await this.token!.validateToken(auth.slice(7))
+            : null;
+          if (!t)
+            throw new ScheduleError(
+              ErrorKindEnum.UNAUTHORIZED,
+              'UNAUTHORIZED',
+              'Sessão inválida.'
+            );
+          const response = await handler(r, t);
+          return { ...response, headers: { ...headers, ...response.headers } };
+        } catch (error) {
+          const mapped = mapErrorToHttp(error);
+          return {
+            statusCode: mapped.statusCode,
+            body: { error: { ...mapped.body, requestId } },
+            headers,
+          };
+        }
+      };
+    const response = (
+      body: { meta: { version: number } },
+      statusCode = 200
+    ): HttpResponseData => ({
+      statusCode,
+      body,
+      headers: { ETag: '"' + body.meta.version + '"' },
+    });
+    server.get(
+      root,
+      safe(async (r, t) => ({ statusCode: 200, body: await service.list(t, r.query) })),
+      []
+    );
+    server.post(
+      root,
+      safe(async (r, t) =>
+        response(await service.create(t, r.body, r.headers['idempotency-key']), 201)
+      ),
+      []
+    );
+    server.get(
+      root + '/:id',
+      safe(async (r, t) => response(await service.get(t, r.params.id))),
+      []
+    );
+    server.get(
+      root + '/:id/eligible-lessons',
+      safe(async (r, t) => ({
+        statusCode: 200,
+        body: await service.listEligible(t, r.params.id, r.query),
+      })),
+      []
+    );
+    server.patch(
+      root + '/:id',
+      safe(async (r, t) => {
+        if (
+          r.headers['content-type']?.split(';')[0].trim() !==
+          'application/merge-patch+json'
+        )
+          throw new ScheduleError(
+            ErrorKindEnum.BAD_REQUEST,
+            'BAD_REQUEST',
+            'Use application/merge-patch+json.'
+          );
+        return response(
+          await service.patch(t, r.params.id, r.body, r.headers['if-match'])
+        );
+      }),
+      []
+    );
+    server.delete(
+      root + '/:id',
+      safe(async (r, t) => {
+        await service.deactivate(t, r.params.id, r.headers['if-match']);
+        return { statusCode: 204, body: undefined };
+      }),
+      []
+    );
+    for (const method of ['put', 'delete'] as const)
+      server[method](
+        root + '/:id/lessons/:lessonId',
+        safe(async (r, t) => {
+          if (
+            r.body !== undefined &&
+            (r.body === null ||
+              typeof r.body !== 'object' ||
+              Array.isArray(r.body) ||
+              Object.keys(r.body).length)
+          )
+            throw new ScheduleError(
+              ErrorKindEnum.BAD_REQUEST,
+              'BAD_REQUEST',
+              'Pedido inválido.'
+            );
+          await service.lesson(
+            t,
+            r.params.id,
+            r.params.lessonId,
+            r.headers['if-match'],
+            method === 'delete'
+          );
+          return { statusCode: 204, body: undefined };
+        }),
+        []
+      );
+  }
+
   private async findAllSchedules(
-    req: HttpRequest<{}, FindAllScheduleInputDto, {}, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      FindAllScheduleInputDto,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { quantity, offset } = req.query;
@@ -85,7 +229,12 @@ export default class ScheduleRoute {
   }
 
   private async createSchedule(
-    req: HttpRequest<{}, {}, CreateScheduleInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      CreateScheduleInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -97,7 +246,12 @@ export default class ScheduleRoute {
   }
 
   private async findSchedule(
-    req: HttpRequest<FindScheduleInputDto, {}, {}, {}>
+    req: HttpRequest<
+      FindScheduleInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -112,7 +266,12 @@ export default class ScheduleRoute {
   }
 
   private async updateSchedule(
-    req: HttpRequest<{}, {}, UpdateScheduleInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      UpdateScheduleInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -124,7 +283,12 @@ export default class ScheduleRoute {
   }
 
   private async deleteSchedule(
-    req: HttpRequest<DeleteScheduleInputDto, {}, {}, {}>
+    req: HttpRequest<
+      DeleteScheduleInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -136,7 +300,12 @@ export default class ScheduleRoute {
   }
 
   private async addLessons(
-    req: HttpRequest<{}, {}, AddLessonsInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      AddLessonsInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -148,7 +317,12 @@ export default class ScheduleRoute {
   }
 
   private async removeLessons(
-    req: HttpRequest<{}, {}, RemoveLessonsInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      RemoveLessonsInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;

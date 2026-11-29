@@ -7,7 +7,7 @@ describe('Attendance unit test', () => {
     date: new Date(),
     hour: '14:30' as Hour,
     day: 'mon' as DayOfWeek,
-    studentsPresent: [new Id().value, new Id().value],
+    studentsPresent: [new Id().value],
   };
 
   let attendance: Attendance;
@@ -18,15 +18,13 @@ describe('Attendance unit test', () => {
 
   describe('Failure cases', () => {
     it('should throw an error when input is missing required fields', () => {
-      //@ts-expect-error
-      expect(() => new Attendance({})).toThrow(
-        'All attendance fields are mandatory'
-      );
+      // @ts-expect-error Deliberately incomplete constructor input
+      expect(() => new Attendance({})).toThrow('All attendance fields are mandatory');
     });
 
     it('should throw an error when id is invalid', () => {
       expect(() => {
-        new Attendance({ ...baseAttendanceData, id: 'invalid-id' as any });
+        new Attendance({ ...baseAttendanceData, id: 'invalid-id' as unknown as Id });
       }).toThrow('Invalid id');
     });
 
@@ -38,7 +36,7 @@ describe('Attendance unit test', () => {
 
     it('should throw an error when date is invalid', () => {
       expect(() => {
-        new Attendance({ ...baseAttendanceData, date: 'not-a-date' as any });
+        new Attendance({ ...baseAttendanceData, date: 'not-a-date' as unknown as Date });
       }).toThrow('Date is not up to standard');
     });
 
@@ -84,7 +82,7 @@ describe('Attendance unit test', () => {
 
     it('should throw an error when setting an invalid date after creation', () => {
       expect(() => {
-        attendance.date = 'invalid-date' as any;
+        attendance.date = 'invalid-date' as unknown as Date;
       }).toThrow('Date is not up to standard');
     });
 
@@ -106,11 +104,11 @@ describe('Attendance unit test', () => {
       }).toThrow('Student id is not valid');
     });
 
-    it('should throw an error when adding a duplicate student', () => {
+    it('should retain the existing owner on repeated present marking', () => {
       const studentId = baseAttendanceData.studentsPresent[0];
-      expect(() => {
-        attendance.addStudent(studentId);
-      }).toThrow('This student is already on the attendance');
+      attendance.addStudent(studentId);
+      expect(attendance.present).toBe(true);
+      expect(attendance.student).toBe(studentId);
     });
 
     it('should throw an error when removing an invalid student id', () => {
@@ -123,7 +121,7 @@ describe('Attendance unit test', () => {
       const newStudentId = new Id().value;
       expect(() => {
         attendance.removeStudent(newStudentId);
-      }).toThrow('This student is not included in the attendance');
+      }).toThrow('Attendance owner is immutable');
     });
   });
 
@@ -134,9 +132,7 @@ describe('Attendance unit test', () => {
       expect(attendance.date).toBe(baseAttendanceData.date);
       expect(attendance.hour).toBe(baseAttendanceData.hour);
       expect(attendance.day).toBe(baseAttendanceData.day);
-      expect(attendance.studentsPresent).toEqual(
-        baseAttendanceData.studentsPresent
-      );
+      expect(attendance.studentsPresent).toEqual(baseAttendanceData.studentsPresent);
     });
 
     it('should create an Attendance with a provided id', () => {
@@ -168,14 +164,13 @@ describe('Attendance unit test', () => {
       expect(attendance.day).toBe('fri');
     });
 
-    it('should add a new student successfully', () => {
-      const newStudentId = new Id().value;
-      const initialLength = attendance.studentsPresent.length;
-
-      attendance.addStudent(newStudentId);
-
-      expect(attendance.studentsPresent.length).toBe(initialLength + 1);
-      expect(attendance.studentsPresent).toContain(newStudentId);
+    it('should mark the same owner present after absence', () => {
+      const owner = attendance.student;
+      attendance.present = false;
+      attendance.addStudent(owner);
+      expect(attendance.student).toBe(owner);
+      expect(attendance.present).toBe(true);
+      expect(attendance.studentsPresent).toEqual([owner]);
     });
 
     it('should remove a student successfully', () => {

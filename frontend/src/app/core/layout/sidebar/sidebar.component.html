@@ -1,0 +1,111 @@
+<aside class="side" [class.is-pinned]="expanded()" aria-label="Menu principal">
+  <div class="side-head">
+    <button
+      type="button"
+      class="side-brand"
+      (click)="expanded.set(!expanded())"
+      [attr.aria-expanded]="expanded()"
+      aria-label="Expandir ou recolher menu"
+    >
+      <span class="nav-icon" aria-hidden="true"
+        ><svg viewBox="0 0 24 24"><path d="M3 10l9-6 9 6v10H3zM9 20v-6h6v6M2 10h20" /></svg></span
+      ><strong class="side-label">SchoolProject</strong>
+    </button>
+  </div>
+  <nav>
+    @if (academicReader()) {
+      <a
+        routerLink="/consulta-academica"
+        routerLinkActive="active"
+        (click)="expanded.set(false)"
+        aria-label="Consulta acadêmica"
+        title="Consulta acadêmica"
+        ><span class="nav-icon" aria-hidden="true"
+          ><svg viewBox="0 0 24 24">
+            <path d="M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14M15 15l6 6" /></svg></span
+        ><span class="side-label">Consulta acadêmica</span></a
+      >
+      <a
+        routerLink="/academic-records"
+        routerLinkActive="active"
+        (click)="expanded.set(false)"
+        aria-label="Avaliações, notas e presenças"
+        title="Avaliações, notas e presenças"
+        ><span class="nav-icon" aria-hidden="true"
+          ><svg viewBox="0 0 24 24"><path d="M5 3h14v18H5zM9 7h6M9 11h6M9 15h4" /></svg></span
+        ><span class="side-label">Avaliações, notas e presenças</span></a
+      >
+      <a
+        routerLink="/schedules"
+        routerLinkActive="active"
+        (click)="expanded.set(false)"
+        aria-label="Grades e horários"
+        title="Grades e horários"
+        ><span class="nav-icon" aria-hidden="true"
+          ><svg viewBox="0 0 24 24">
+            <path d="M4 4h16v16H4zM4 9h16M4 14h16M9 4v16M14 4v16" /></svg></span
+        ><span class="side-label">Grades e horários</span></a
+      >
+      <a
+        routerLink="/lessons"
+        routerLinkActive="active"
+        (click)="expanded.set(false)"
+        aria-label="Aulas e participantes"
+        title="Aulas e participantes"
+        ><span class="nav-icon" aria-hidden="true"
+          ><svg viewBox="0 0 24 24">
+            <path d="M4 5h16v14H4zM8 3v4M16 3v4M4 10h16M8 14h3M14 14h2" /></svg></span
+        ><span class="side-label">Aulas e participantes</span></a
+      >
+      <a
+        routerLink="/academic-structure"
+        routerLinkActive="active"
+        (click)="expanded.set(false)"
+        aria-label="Disciplinas e currículos"
+        title="Disciplinas e currículos"
+        ><span class="nav-icon" aria-hidden="true"
+          ><svg viewBox="0 0 24 24">
+            <path d="M3 4h7l2 2 2-2h7v16h-7l-2 2-2-2H3zM12 6v16" /></svg></span
+        ><span class="side-label">Disciplinas e currículos</span></a
+      >
+    }
+
+    @if (manager()) {
+      <a
+        routerLink="/users"
+        routerLinkActive="active"
+        (click)="expanded.set(false)"
+        aria-label="Pessoas e vínculos"
+        title="Pessoas e vínculos"
+        ><span class="nav-icon" aria-hidden="true"
+          ><svg viewBox="0 0 24 24">
+            <circle cx="9" cy="8" r="3" />
+            <path d="M3 21v-3a6 6 0 0112 0v3M16 5a3 3 0 010 6M21 21v-3a6 6 0 00-4-5" /></svg></span
+        ><span class="side-label">Pessoas e vínculos</span></a
+      >
+    }
+    <a
+      routerLink="/eventos"
+      routerLinkActive="active"
+      (click)="expanded.set(false)"
+      aria-label="Eventos"
+      title="Eventos"
+      ><span class="nav-icon" aria-hidden="true"
+        ><svg viewBox="0 0 24 24">
+          <path d="M4 5h16v16H4zM8 3v4M16 3v4M4 10h16M8 14h3M14 14h2" /></svg></span
+      ><span class="side-label">Eventos</span></a
+    >
+    <a
+      routerLink="/profile"
+      routerLinkActive="active"
+      (click)="expanded.set(false)"
+      aria-label="Meu perfil"
+      title="Meu perfil"
+      ><span class="nav-icon" aria-hidden="true"
+        ><svg viewBox="0 0 24 24">
+          <circle cx="12" cy="8" r="4" />
+          <path d="M4 21v-2a8 8 0 0116 0v2" /></svg></span
+      ><span class="side-label">Meu perfil</span></a
+    >
+  </nav>
+</aside>

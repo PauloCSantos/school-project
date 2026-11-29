@@ -1,6 +1,6 @@
 import Worker from '../../domain/entity/worker.entity';
 import { UserBase } from '../../domain/entity/user.entity';
-import { IFindUserWorkerOutput as WorkerAssemblerProps } from '../dto/base-worker.dto';
+import { FindUserWorkerOutputDto as WorkerAssemblerProps } from '../dto/worker-usecase.dto';
 
 /**
  * Interface that defines the data structure for mapping Worker entities

@@ -4,7 +4,7 @@ import {
   HttpRequest,
 } from '@/modules/@shared/infraestructure/http/http.interface';
 import { SubjectController } from '../controller/subject.controller';
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import {
   CreateSubjectInputDto,
   FindAllSubjectInputDto,
@@ -12,7 +12,7 @@ import {
   UpdateSubjectInputDto,
   DeleteSubjectInputDto,
 } from '../../application/dto/subject-usecase.dto';
-import { createRequestMiddleware } from '@/modules/@shared/application/middleware/request.middleware';
+import { createRequestMiddleware } from '@/modules/@shared/interface/middleware/request.middleware';
 import { FunctionCalledEnum, HttpStatus } from '@/modules/@shared/enums/enums';
 import { mapErrorToHttp } from '@/modules/@shared/infraestructure/http/error.mapper';
 import { SubjectNotFoundError } from '../../application/errors/subject-not-found.error';
@@ -56,7 +56,12 @@ export class SubjectRoute {
   }
 
   private async findAllSubjects(
-    req: HttpRequest<{}, FindAllSubjectInputDto, {}, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      FindAllSubjectInputDto,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { quantity, offset } = req.query;
@@ -74,7 +79,12 @@ export class SubjectRoute {
   }
 
   private async findSubject(
-    req: HttpRequest<FindSubjectInputDto, {}, {}, {}>
+    req: HttpRequest<
+      FindSubjectInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -89,7 +99,12 @@ export class SubjectRoute {
   }
 
   private async createSubject(
-    req: HttpRequest<{}, {}, CreateSubjectInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      CreateSubjectInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -101,7 +116,12 @@ export class SubjectRoute {
   }
 
   private async updateSubject(
-    req: HttpRequest<{}, {}, UpdateSubjectInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      UpdateSubjectInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -113,7 +133,12 @@ export class SubjectRoute {
   }
 
   private async deleteSubject(
-    req: HttpRequest<DeleteSubjectInputDto, {}, {}, {}>
+    req: HttpRequest<
+      DeleteSubjectInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;

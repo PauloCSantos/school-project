@@ -80,10 +80,7 @@ export class CurriculumController {
     input: RemoveSubjectsInputDto,
     token: TokenData
   ): Promise<RemoveSubjectsOutputDto> {
-    const response = await this.removeSubjectstoCurriculum.execute(
-      input,
-      token
-    );
+    const response = await this.removeSubjectstoCurriculum.execute(input, token);
     return response;
   }
 }

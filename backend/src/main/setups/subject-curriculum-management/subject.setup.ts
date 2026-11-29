@@ -1,4 +1,5 @@
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import MemorySubjectRepository from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/subject.repository';
 import CreateSubject from '@/modules/subject-curriculum-management/application/usecases/subject/create.usecase';
 import FindSubject from '@/modules/subject-curriculum-management/application/usecases/subject/find.usecase';
@@ -17,9 +18,11 @@ export default function initializeSubject(
   express: HttpServer,
   tokenService: TokenService,
   policiesService: PoliciesService,
-  isProd: boolean
-): void {
-  const subjectRepository = new MemorySubjectRepository();
+  _isProd: boolean,
+  database?: MemoryDatabase
+): MemorySubjectRepository {
+  const subjectRepository = new MemorySubjectRepository(undefined, database);
+  policiesService.registerResource('subject', subjectRepository);
 
   const createSubjectUsecase = new CreateSubject(subjectRepository, policiesService);
   const findSubjectUsecase = new FindSubject(subjectRepository, policiesService);
@@ -44,4 +47,5 @@ export default function initializeSubject(
   const authUserMiddleware = new AuthUserMiddleware(tokenService, allowedRoles);
   const subjectRoute = new SubjectRoute(subjectController, express, authUserMiddleware);
   subjectRoute.routes();
+  return subjectRepository;
 }

@@ -1,0 +1,224 @@
+<section class="top">
+  <app-context-badge
+    [organization]="auth.context()?.organizationId ?? ''"
+    [role]="auth.context()?.role ?? ''"
+  />
+  <h2 #editorFallback tabindex="-1">Eventos institucionais</h2>
+  <p>Consulte os eventos da sua organização. O criador é registrado automaticamente.</p>
+</section>
+<form class="card filters" [formGroup]="filterForm" (ngSubmit)="consult()">
+  <label>De<input name="dateFrom" type="date" formControlName="dateFrom" /></label
+  ><label>Até<input name="dateTo" type="date" formControlName="dateTo" /></label
+  ><button id="consult-events" type="submit" [disabled]="busy() || state() === 'loading'">
+    Consultar eventos
+  </button>
+</form>
+<app-state-banner [state]="presentation()" [message]="message()" />
+<div class="actions">
+  @if (canCreate()) {
+    <button
+      class="primary"
+      id="create-event"
+      type="button"
+      (click)="openEditor()"
+      [disabled]="busy() || blocked() || !identity()"
+    >
+      Criar evento
+    </button>
+  }
+  @if (blocked()) {
+    <button type="button" (click)="recover()" [disabled]="busy()">
+      Consultar situação vigente
+    </button>
+  }
+</div>
+@if (rows().length) {
+  <app-record-list label="Eventos da organização">
+    <table>
+      <thead>
+        <tr>
+          <th>Evento e tipo</th>
+          <th>Criador</th>
+          <th>Data e dia</th>
+          <th>Horário</th>
+          <th>Local</th>
+          <th>Ações</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (event of rows(); track event.id) {
+          <tr>
+            <td>
+              <button
+                type="button"
+                class="event-name"
+                [attr.aria-label]="'Ver detalhes de ' + event.name + ' · ' + event.id"
+                [disabled]="busy()"
+                (click)="showDetail(event)"
+              >
+                {{ event.name }}
+              </button>
+              <small>{{ event.type }}</small>
+            </td>
+            <td>
+              {{ creator(event) }}<small>{{ event.creatorId }}</small>
+            </td>
+            <td>
+              {{ event.occurredOn }}<small>{{ labels[event.weekday] }}</small>
+            </td>
+            <td>{{ event.startTime }}</td>
+            <td>{{ event.place }}</td>
+            <td>
+              <app-record-actions
+                [identity]="'event-actions-' + event.id"
+                [recordLabel]="event.name + ' · ' + event.id"
+                [actions]="availableActions(event)"
+                (actionSelected)="runAction($event, event)"
+              />
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </app-record-list>
+  <div class="actions">
+    <button
+      type="button"
+      (click)="previousPage()"
+      [disabled]="!page || state() === 'loading' || busy()"
+    >
+      Anterior</button
+    ><span>Página {{ page + 1 }}</span
+    ><button
+      type="button"
+      (click)="nextPage()"
+      [disabled]="!next() || state() === 'loading' || busy()"
+    >
+      Próxima
+    </button>
+  </div>
+}
+@if (detail(); as event) {
+  <section class="card" aria-label="Detalhes do evento">
+    <h3>{{ event.name }}</h3>
+    <dl>
+      <dt>Criador</dt>
+      <dd>
+        {{ creator(event) }}<small>{{ event.creatorId }}</small>
+      </dd>
+      <dt>Data e dia</dt>
+      <dd>{{ event.occurredOn }} · {{ labels[event.weekday] }}</dd>
+      <dt>Horário</dt>
+      <dd>{{ event.startTime }}</dd>
+      <dt>Tipo</dt>
+      <dd>{{ event.type }}</dd>
+      <dt>Local</dt>
+      <dd>{{ event.place }}</dd>
+    </dl>
+    <button type="button" (click)="closeDetail()">Fechar detalhes</button>
+  </section>
+}
+<app-record-modal
+  #editor
+  identity="event-modal"
+  [fallbackFocus]="editorFallback"
+  [title]="selected() ? 'Editar evento' : 'Criar evento'"
+  context="Confira os dados. O criador é definido automaticamente."
+  [variant]="selected() ? 'edit' : 'create'"
+  [opened]="editing()"
+  [state]="modalPresentation()"
+  [tone]="saved() ? 'success' : undefined"
+  (closeRequested)="requestEditorClose()"
+>
+  <div id="event-modal-feedback" tabindex="-1">
+    <app-state-banner
+      [state]="modalPresentation()"
+      [tone]="saved() ? 'success' : undefined"
+      [message]="modalMessage()"
+    />
+  </div>
+  @if (editing()) {
+    <form id="event-form" aria-describedby="event-form-help" [formGroup]="form" (ngSubmit)="save()">
+      <div class="form-grid">
+        <label
+          >Nome<input
+            id="event-name"
+            data-modal-initial-focus
+            name="name"
+            formControlName="name"
+            required
+            maxlength="160" /></label
+        ><label
+          >Criador — definido automaticamente<input
+            name="creator"
+            [value]="creator(selected())"
+            readonly /></label
+        ><label
+          >Data<input
+            name="occurredOn"
+            type="date"
+            formControlName="occurredOn"
+            (input)="changeDate()"
+            [min]="past() ? '' : today()"
+            required /></label
+        ><label>Dia — calculado pela data<input name="weekday" [value]="day()" readonly /></label
+        ><label
+          >Horário<input name="startTime" type="time" formControlName="startTime" required /></label
+        ><label>Tipo<input name="type" formControlName="type" maxlength="100" required /></label
+        ><label>Local<input name="place" formControlName="place" maxlength="300" required /></label>
+      </div>
+      <p class="hint" id="event-form-help">
+        {{
+          past()
+            ? 'Evento passado: você pode corrigir nome, tipo e local. Data, dia e horário são preservados.'
+            : 'Novos eventos somente de hoje em diante · America/Sao_Paulo. Criador não pode ser alterado.'
+        }}
+      </p>
+    </form>
+  }
+  <div modalActions>
+    <button
+      id="save-event"
+      type="submit"
+      form="event-form"
+      class="primary"
+      [disabled]="busy() || blocked() || saved() || modalState() === 'denied'"
+    >
+      Salvar evento</button
+    ><button type="button" (click)="editor.requestClose()">
+      {{ saved() ? 'Fechar' : 'Cancelar' }}
+    </button>
+  </div>
+  @if (blocked()) {
+    <button id="modal-consult" type="button" (click)="recover()" [disabled]="busy()">
+      Consultar situação vigente
+    </button>
+  }
+</app-record-modal>
+<app-record-modal
+  identity="confirm-inactivate"
+  title="Inativar evento?"
+  variant="confirmation"
+  [opened]="!!removing()"
+  (closeRequested)="closeConfirmation()"
+>
+  <p>{{ removing()?.name }}. O registro será preservado no histórico.</p>
+  <app-state-banner [state]="modalPresentation()" [message]="blocked() ? message() : ''" />
+  <div modalActions>
+    <button
+      id="confirm-delete"
+      type="button"
+      (click)="deactivate()"
+      [disabled]="busy() || blocked()"
+    >
+      Inativar</button
+    ><button id="cancel-inactivate" type="button" data-modal-cancel (click)="closeConfirmation()">
+      Cancelar
+    </button>
+    @if (blocked()) {
+      <button type="button" (click)="recover()" [disabled]="busy()">
+        Consultar situação vigente
+      </button>
+    }
+  </div>
+</app-record-modal>

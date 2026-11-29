@@ -6,11 +6,8 @@ import {
 import SubjectGateway from '@/modules/subject-curriculum-management/application/gateway/subject.gateway';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import {
-  FunctionCalledEnum,
-  ModulesNameEnum,
-} from '@/modules/@shared/enums/enums';
-import { SubjectMapper } from '@/modules/subject-curriculum-management/infrastructure/mapper/subject.mapper';
+import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
+import { SubjectMapper } from '@/modules/subject-curriculum-management/application/mapper/subject.mapper';
 
 export default class FindAllSubject
   implements UseCaseInterface<FindAllSubjectInputDto, FindAllSubjectOutputDto>
@@ -30,6 +27,12 @@ export default class FindAllSubject
     await this.policiesService.verifyPolicies(
       ModulesNameEnum.SUBJECT,
       FunctionCalledEnum.FIND_ALL,
+      token
+    );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.SUBJECT,
+      FunctionCalledEnum.FIND_ALL,
+      { offset, quantity },
       token
     );
 

@@ -4,7 +4,7 @@ import NoteGateway from '@/modules/evaluation-note-attendance-management/applica
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { NoteMapper } from '@/modules/evaluation-note-attendance-management/infrastructure/mapper/note.mapper';
+import { NoteMapper } from '@/modules/evaluation-note-attendance-management/application/mappers/note.mapper';
 import { NoteNotFoundError } from '../../errors/note-not-found.error';
 
 /**
@@ -38,12 +38,25 @@ export default class UpdateNote
    * @throws Error if the note with the specified id does not exist
    */
   async execute(
+    input: UpdateNoteInputDto,
+    token: TokenData
+  ): ReturnType<UpdateNote['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._noteRepository.write ? this._noteRepository.write!(work) : work();
+  }
+  async executeInUnit(
     { id, evaluation, note, student }: UpdateNoteInputDto,
     token: TokenData
   ): Promise<UpdateNoteOutputDto> {
     await this.policiesService.verifyPolicies(
       ModulesNameEnum.NOTE,
-      FunctionCalledEnum.DELETE,
+      FunctionCalledEnum.UPDATE,
+      token
+    );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.NOTE,
+      FunctionCalledEnum.UPDATE,
+      { id, evaluation, note, student },
       token
     );
 

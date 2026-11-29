@@ -2,7 +2,7 @@ import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import Subject from '@/modules/subject-curriculum-management/domain/entity/subject.entity';
 import type { IFindSubjectOutput as SubjectMapperProps } from '../dto/base-subject.dto';
 import { toStateType } from '@/modules/@shared/utils/formatting';
-import { MapperError } from '@/modules/authentication-authorization-management/application/errors/mapper.error';
+import { InternalError } from '@/modules/@shared/application/errors/internal.error';
 import { FindSubjectOutputDto } from '../../application/dto/subject-usecase.dto';
 
 /**
@@ -21,7 +21,7 @@ export class SubjectMapper {
    */
   static toObjRepository(input: Subject): SubjectMapperProps {
     if (!input || !(input instanceof Subject)) {
-      throw new MapperError('Invalid Subject entity provided to mapper');
+      throw new InternalError('Invalid Subject entity provided to mapper');
     }
 
     return {
@@ -29,6 +29,7 @@ export class SubjectMapper {
       name: input.name,
       description: input.description,
       state: input.state,
+      ...(input.gradeCeiling === undefined ? {} : { gradeCeiling: input.gradeCeiling }),
     };
   }
 
@@ -39,7 +40,7 @@ export class SubjectMapper {
    */
   static toObj(input: Subject): FindSubjectOutputDto {
     if (!input || !(input instanceof Subject)) {
-      throw new MapperError('Invalid Subject entity provided to mapper');
+      throw new InternalError('Invalid Subject entity provided to mapper');
     }
 
     return {
@@ -56,7 +57,7 @@ export class SubjectMapper {
    */
   static toInstance(input: SubjectMapperProps): Subject {
     if (!input || !input.id) {
-      throw new MapperError('Invalid subject data provided to mapper');
+      throw new InternalError('Invalid subject data provided to mapper');
     }
 
     return new Subject({
@@ -64,6 +65,7 @@ export class SubjectMapper {
       name: input.name,
       description: input.description,
       state: toStateType(input.state),
+      gradeCeiling: input.gradeCeiling,
     });
   }
 

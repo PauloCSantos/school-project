@@ -1,16 +1,10 @@
 import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
-import {
-  FindAllNoteInputDto,
-  FindAllNoteOutputDto,
-} from '../../dto/note-usecase.dto';
+import { FindAllNoteInputDto, FindAllNoteOutputDto } from '../../dto/note-usecase.dto';
 import NoteGateway from '@/modules/evaluation-note-attendance-management/application/gateway/note.gateway';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import {
-  FunctionCalledEnum,
-  ModulesNameEnum,
-} from '@/modules/@shared/enums/enums';
-import { NoteMapper } from '@/modules/evaluation-note-attendance-management/infrastructure/mapper/note.mapper';
+import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
+import { NoteMapper } from '@/modules/evaluation-note-attendance-management/application/mappers/note.mapper';
 
 /**
  * Use case responsible for retrieving all notes with pagination.
@@ -42,6 +36,13 @@ export default class FindAllNote
    * @returns Array of note data
    */
   async execute(
+    input: FindAllNoteInputDto,
+    token: TokenData
+  ): ReturnType<FindAllNote['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._noteRepository.read ? this._noteRepository.read!(work) : work();
+  }
+  async executeInUnit(
     { offset, quantity }: FindAllNoteInputDto,
     token: TokenData
   ): Promise<FindAllNoteOutputDto> {
@@ -50,8 +51,35 @@ export default class FindAllNote
       FunctionCalledEnum.FIND_ALL,
       token
     );
-    const results = await this._noteRepository.findAll(token.masterId, quantity, offset);
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.NOTE,
+      FunctionCalledEnum.FIND_ALL,
+      { offset, quantity },
+      token
+    );
+    const needsScope =
+      !!this.policiesService.hasResourceAuthorization &&
+      ['teacher', 'student'].includes(token.role);
+    let results = await this._noteRepository.findAll(
+      token.masterId,
+      needsScope ? Number.MAX_SAFE_INTEGER : quantity,
+      needsScope ? 0 : offset
+    );
 
-    return NoteMapper.toObjList(results)
+    if (needsScope) {
+      results = await this.policiesService.scopeResources!(
+        ModulesNameEnum.NOTE,
+        results,
+        token
+      );
+      results = results.slice(offset ?? 0, (offset ?? 0) + (quantity ?? 10));
+    }
+    return this.policiesService.scopeOutput
+      ? this.policiesService.scopeOutput(
+          ModulesNameEnum.NOTE,
+          NoteMapper.toObjList(results),
+          token
+        )
+      : NoteMapper.toObjList(results);
   }
 }

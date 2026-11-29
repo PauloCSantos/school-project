@@ -1,3 +1,4 @@
+import { attendanceDate } from '../../services/attendance-date';
 import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
 import {
   UpdateAttendanceInputDto,
@@ -7,7 +8,7 @@ import AttendanceGateway from '@/modules/evaluation-note-attendance-management/a
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { AttendanceMapper } from '@/modules/evaluation-note-attendance-management/infrastructure/mapper/attendance.mapper';
+import { AttendanceMapper } from '@/modules/evaluation-note-attendance-management/application/mappers/attendance.mapper';
 import { AttendanceNotFoundError } from '../../errors/attendance-not-found.error';
 
 /**
@@ -42,12 +43,28 @@ export default class UpdateAttendance
    * @throws ValidationError if any of the updated data fails validation
    */
   async execute(
+    input: UpdateAttendanceInputDto,
+    token: TokenData
+  ): ReturnType<UpdateAttendance['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._attendanceRepository.write
+      ? this._attendanceRepository.write!(work)
+      : work();
+  }
+  async executeInUnit(
     { id, date, day, hour, lesson }: UpdateAttendanceInputDto,
     token: TokenData
   ): Promise<UpdateAttendanceOutputDto> {
     await this.policiesService.verifyPolicies(
       ModulesNameEnum.ATTENDANCE,
       FunctionCalledEnum.UPDATE,
+      token
+    );
+    const occurredOn = date !== undefined ? attendanceDate(date) : undefined;
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.ATTENDANCE,
+      FunctionCalledEnum.UPDATE,
+      { id, date: occurredOn, day, hour, lesson },
       token
     );
 
@@ -57,7 +74,7 @@ export default class UpdateAttendance
       throw new AttendanceNotFoundError(id);
     }
 
-    date !== undefined && (attendance.date = date);
+    occurredOn !== undefined && (attendance.date = occurredOn);
     day !== undefined && (attendance.day = day);
     hour !== undefined && (attendance.hour = hour);
     lesson !== undefined && (attendance.lesson = lesson);

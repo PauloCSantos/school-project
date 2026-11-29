@@ -3,7 +3,7 @@ import {
   HttpResponseData,
   HttpRequest,
 } from '@/modules/@shared/infraestructure/http/http.interface';
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import { UserTeacherController } from '../controller/teacher.controller';
 import {
   CreateUserTeacherInputDto,
@@ -12,7 +12,7 @@ import {
   UpdateUserTeacherInputDto,
   DeleteUserTeacherInputDto,
 } from '../../application/dto/teacher-usecase.dto';
-import { createRequestMiddleware } from '@/modules/@shared/application/middleware/request.middleware';
+import { createRequestMiddleware } from '@/modules/@shared/interface/middleware/request.middleware';
 import {
   FunctionCalledEnum,
   HttpStatus,
@@ -28,7 +28,7 @@ export class UserTeacherRoute {
     private readonly authMiddleware: AuthUserMiddleware
   ) {}
 
-  public routes(): void {
+  public routes(includeLegacyWrites = true): void {
     const REQUIRED_FIELDS_ALL = ['quantity', 'offset'];
     const REQUIRED_FIELDS = [
       'name',
@@ -38,22 +38,30 @@ export class UserTeacherRoute {
       'salary',
       'graduation',
       'academicDegrees',
+      'creationMode',
     ];
     const REQUIRED_FIELD = ['id'];
+    const REQUIRED_FIELDS_PARTIAL = ['graduation', 'salary', 'academicDegrees'];
 
     this.httpGateway.get('/users-teacher', this.findAllUserTeachers.bind(this), [
       this.authMiddleware,
       createRequestMiddleware(FunctionCalledEnum.FIND_ALL, REQUIRED_FIELDS_ALL),
     ]);
 
-    this.httpGateway.post('/user-teacher', this.createUserTeacher.bind(this), [
-      this.authMiddleware,
-      createRequestMiddleware(FunctionCalledEnum.CREATE, REQUIRED_FIELDS),
-    ]);
-
     this.httpGateway.get('/user-teacher/:id', this.findUserTeacher.bind(this), [
       this.authMiddleware,
       createRequestMiddleware(FunctionCalledEnum.FIND, REQUIRED_FIELD),
+    ]);
+
+    if (!includeLegacyWrites) return;
+
+    this.httpGateway.post('/user-teacher', this.createUserTeacher.bind(this), [
+      this.authMiddleware,
+      createRequestMiddleware(
+        FunctionCalledEnum.CREATE,
+        REQUIRED_FIELDS,
+        REQUIRED_FIELDS_PARTIAL
+      ),
     ]);
 
     this.httpGateway.patch('/user-teacher', this.updateUserTeacher.bind(this), [
@@ -68,7 +76,12 @@ export class UserTeacherRoute {
   }
 
   private async findAllUserTeachers(
-    req: HttpRequest<{}, FindAllUserTeacherInputDto, {}, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      FindAllUserTeacherInputDto,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { quantity, offset } = req.query;
@@ -86,7 +99,12 @@ export class UserTeacherRoute {
   }
 
   private async createUserTeacher(
-    req: HttpRequest<{}, {}, CreateUserTeacherInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      CreateUserTeacherInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -98,7 +116,12 @@ export class UserTeacherRoute {
   }
 
   private async findUserTeacher(
-    req: HttpRequest<FindUserTeacherInputDto, {}, {}, {}>
+    req: HttpRequest<
+      FindUserTeacherInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -113,7 +136,12 @@ export class UserTeacherRoute {
   }
 
   private async updateUserTeacher(
-    req: HttpRequest<{}, {}, UpdateUserTeacherInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      UpdateUserTeacherInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -125,7 +153,12 @@ export class UserTeacherRoute {
   }
 
   private async deleteUserTeacher(
-    req: HttpRequest<DeleteUserTeacherInputDto, {}, {}, {}>
+    req: HttpRequest<
+      DeleteUserTeacherInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;

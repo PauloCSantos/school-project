@@ -6,9 +6,6 @@ import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 
 describe('findAllCurriculum usecase unit test', () => {
-  let policieService: jest.Mocked<PoliciesServiceInterface>;
-  let token: TokenData;
-
   const MockRepository = () => {
     return {
       find: jest.fn(),
@@ -26,8 +23,8 @@ describe('findAllCurriculum usecase unit test', () => {
       verifyPolicies: jest.fn(),
     }) as jest.Mocked<PoliciesServiceInterface>;
 
-  policieService = MockPolicyService();
-  token = {
+  const policieService: jest.Mocked<PoliciesServiceInterface> = MockPolicyService();
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,
@@ -47,14 +44,8 @@ describe('findAllCurriculum usecase unit test', () => {
   describe('On success', () => {
     it('should find all curriculums', async () => {
       const curriculumRepository = MockRepository();
-      curriculumRepository.findAll.mockResolvedValue([
-        curriculum1,
-        curriculum2,
-      ]);
-      const usecase = new FindAllCurriculum(
-        curriculumRepository,
-        policieService
-      );
+      curriculumRepository.findAll.mockResolvedValue([curriculum1, curriculum2]);
+      const usecase = new FindAllCurriculum(curriculumRepository, policieService);
 
       const result = await usecase.execute({}, token);
 
@@ -64,10 +55,7 @@ describe('findAllCurriculum usecase unit test', () => {
     it('should return an empty array when the repository is empty', async () => {
       const curriculumRepository = MockRepository();
       curriculumRepository.findAll.mockResolvedValue([]);
-      const usecase = new FindAllCurriculum(
-        curriculumRepository,
-        policieService
-      );
+      const usecase = new FindAllCurriculum(curriculumRepository, policieService);
 
       const result = await usecase.execute({}, token);
 

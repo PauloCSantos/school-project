@@ -1,4 +1,7 @@
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
+import type { Application } from 'express';
+import type { HttpRequest } from '@/modules/@shared/infraestructure/http/http.interface';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import supertest from 'supertest';
 import { ExpressAdapter } from '@/modules/@shared/infraestructure/http/express.adapter';
@@ -7,7 +10,7 @@ import { UserMasterRoute } from '../../interface/route/master.route';
 
 describe('UserMasterRoute with ExpressAdapter', () => {
   let http: ExpressAdapter;
-  let app: any;
+  let app: Application;
   let userMasterController: jest.Mocked<UserMasterController>;
   let middleware: AuthUserMiddleware;
 
@@ -28,6 +31,7 @@ describe('UserMasterRoute with ExpressAdapter', () => {
     birthday: new Date('11-12-1995'),
     email: 'teste1@test.com',
     cnpj: '35.741.901/0001-58',
+    creationMode: 'full',
   };
 
   beforeEach(() => {
@@ -41,10 +45,10 @@ describe('UserMasterRoute with ExpressAdapter', () => {
     } as unknown as jest.Mocked<UserMasterController>;
 
     middleware = {
-      handle: jest.fn((_request: any, next: any) => {
+      handle: jest.fn((_request: HttpRequest, next: () => Promise<unknown>) => {
         _request.tokenData = {
           email: 'user@example.com',
-          role: 'administrator',
+          role: RoleUsersEnum.ADMINISTRATOR,
           masterId: 'validId',
         };
         return next();
@@ -77,6 +81,7 @@ describe('UserMasterRoute with ExpressAdapter', () => {
         birthday: date,
         email: 'teste1@test.com',
         cnpj: '35.741.901/0001-58',
+        creationMode: 'full',
       };
 
       const createdId = new Id().value;

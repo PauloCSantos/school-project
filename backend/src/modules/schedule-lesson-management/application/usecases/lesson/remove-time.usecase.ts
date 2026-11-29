@@ -25,12 +25,25 @@ export default class RemoveTime
    * Removes specified time entries from the given lesson.
    */
   async execute(
+    input: RemoveTimeInputDto,
+    token: TokenData
+  ): ReturnType<RemoveTime['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._lessonRepository.write ? this._lessonRepository.write!(work) : work();
+  }
+  async executeInUnit(
     { id, timesListToRemove }: RemoveTimeInputDto,
     token: TokenData
   ): Promise<RemoveTimeOutputDto> {
     await this.policiesService.verifyPolicies(
       ModulesNameEnum.LESSON,
       FunctionCalledEnum.REMOVE,
+      token
+    );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.LESSON,
+      FunctionCalledEnum.REMOVE,
+      { id, timesListToRemove },
       token
     );
 

@@ -1,0 +1,1183 @@
+import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
+import { FormControl } from '@angular/forms';
+import { HttpResponse } from '@angular/common/http';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { firstValueFrom, forkJoin, of, Observable } from 'rxjs';
+import { AuthService } from '../../core/services/auth.service';
+import { ApiError } from '../../core/interceptors/api-error.interceptor';
+import {
+  AcademicCommand,
+  AcademicOperationReceipts,
+} from '../../core/services/academic-operation-receipts.service';
+import {
+  AcademicParticipationApi,
+  type AcademicAttempt,
+} from '../../core/services/academic-participation-api.service';
+import { DraftCloseState, DraftValue } from '../../shared/ui/record-modal/draft-close.state';
+import { AcademicApi, Curriculum, Offering, Subject } from '../academic-structure';
+import { PeopleApi, Profile, Membership, DisplayReference } from '../users';
+import {
+  Lesson,
+  LessonWrite,
+  LessonPatch,
+  MeetingWrite,
+  LessonEvaluation,
+  LessonsApi,
+  AcademicLessonSchedule,
+  MeetingSlot,
+} from './lessons-api.service';
+import { lessonForm, meetingForm, meetingStart } from './lessons.forms';
+export type Mode = 'create' | 'edit' | 'relations' | 'deactivate';
+type State = 'ready' | 'saving' | 'unknown' | 'checking' | 'conflict' | 'verified' | 'success';
+type Pending = {
+  mode: Mode | 'student' | 'addMeeting' | 'removeMeeting' | 'endParticipation' | 'replaceSchedule';
+  record: Lesson | null;
+  body: Partial<LessonWrite>;
+  key: string;
+  target?: string;
+  add?: boolean;
+  meeting?: MeetingWrite;
+  acknowledged?: boolean;
+  resultId?: string;
+  academic?: {
+    command: AcademicCommand;
+    operationId: string;
+    resource: AcademicAttempt | AcademicLessonSchedule;
+  };
+};
+
+/** Owns contextual writes, stale-response guards and explicit recovery. */
+@Injectable()
+export class LessonsCoordinator {
+  readonly api = inject(LessonsApi);
+  private readonly academic = inject(AcademicApi);
+  private readonly participation = inject(AcademicParticipationApi);
+  private readonly receipts = inject(AcademicOperationReceipts);
+  private readonly peopleApi = inject(PeopleApi);
+  readonly auth = inject(AuthService);
+  readonly allowed = computed(() =>
+    ['master', 'administrator', 'teacher', 'student'].includes(this.auth.context()?.role ?? ''),
+  );
+  readonly manager = computed(() =>
+    ['master', 'administrator'].includes(this.auth.context()?.role ?? ''),
+  );
+  readonly writer = computed(() => this.manager() || this.auth.context()?.role === 'teacher');
+  readonly lessons = signal<Lesson[]>([]);
+  readonly evaluations = signal<LessonEvaluation[]>([]);
+  readonly subjects = signal<Subject[]>([]);
+  readonly profiles = signal<Profile[]>([]);
+  readonly members = signal<Membership[]>([]);
+  readonly loading = signal(false);
+  readonly modalLoading = signal(false);
+  readonly error = signal('');
+  readonly message = signal('');
+  readonly open = signal(false);
+  readonly state = signal<State>('ready');
+  readonly canStopTracking = signal(false);
+  readonly pending = signal<Pending | null>(null);
+  readonly offerings = signal<Offering[]>([]);
+  private readonly offeringsLoaded = signal(false);
+  readonly legacyParticipation = computed(
+    () => this.manager() && this.offeringsLoaded() && this.offerings().length === 0,
+  );
+  readonly curricula = signal<Curriculum[]>([]);
+  readonly selectedOffering = signal('');
+  readonly roster = signal<AcademicAttempt[]>([]);
+  readonly loadingRoster = signal(false);
+  readonly withdrawal = signal<AcademicAttempt | null>(null);
+  readonly slots = signal<MeetingSlot[]>([]);
+  readonly slotCursor = signal<string | null>(null);
+  readonly canResumePending = computed(
+    () => !!this.pending() && this.state() !== 'saving' && this.state() !== 'checking',
+  );
+  readonly locked = computed(() => this.modalLoading() || this.state() !== 'ready');
+  readonly days = [
+    { id: 'monday', name: 'Segunda-feira' },
+    { id: 'tuesday', name: 'Terça-feira' },
+    { id: 'wednesday', name: 'Quarta-feira' },
+    { id: 'thursday', name: 'Quinta-feira' },
+    { id: 'friday', name: 'Sexta-feira' },
+    { id: 'saturday', name: 'Sábado' },
+    { id: 'sunday', name: 'Domingo' },
+  ];
+  mode: Mode = 'create';
+  record: Lesson | null = null;
+  readonly form = lessonForm();
+  readonly meetingForm = meetingForm();
+  readonly studentControl = new FormControl('', { nonNullable: true });
+  readonly selectedControl = new FormControl<string[]>([], { nonNullable: true });
+  readonly meetingsControl = new FormControl<MeetingWrite[]>([], { nonNullable: true });
+  get selected(): string[] {
+    return this.selectedControl.value;
+  }
+  set selected(value: string[]) {
+    this.selectedControl.setValue(value);
+  }
+  get meetings(): MeetingWrite[] {
+    return this.meetingsControl.value;
+  }
+  set meetings(value: MeetingWrite[]) {
+    this.meetingsControl.setValue(value);
+  }
+  private readonly draft = new DraftCloseState();
+  private generation = 0;
+  private loadVersion = 0;
+  private modalVersion = 0;
+  constructor() {
+    const destroy = inject(DestroyRef);
+    destroy.onDestroy(() => this.generation++);
+    this.auth.contextChanged.pipe(takeUntilDestroyed(destroy)).subscribe(() => {
+      this.generation++;
+      this.loadVersion++;
+      this.modalVersion++;
+      this.lessons.set([]);
+      this.evaluations.set([]);
+      this.subjects.set([]);
+      this.profiles.set([]);
+      this.members.set([]);
+      this.draft.clear();
+      this.open.set(false);
+      this.pending.set(null);
+      this.canStopTracking.set(false);
+      this.record = null;
+      this.form.reset();
+      this.selected = [];
+      this.meetings = [];
+      this.meetingForm.reset();
+      this.studentControl.reset();
+      this.clearAcademicSelection();
+      this.state.set('ready');
+      this.message.set('');
+      this.error.set('');
+      this.loading.set(false);
+      this.modalLoading.set(false);
+    });
+  }
+  private clearAcademicSelection() {
+    this.offeringsLoaded.set(false);
+    this.offerings.set([]);
+    this.curricula.set([]);
+    this.selectedOffering.set('');
+    this.roster.set([]);
+    this.loadingRoster.set(false);
+    this.withdrawal.set(null);
+    this.slots.set([]);
+    this.slotCursor.set(null);
+  }
+
+  rosterIds() {
+    const enrolled = this.record?.studentIds ?? [];
+    if (!this.selectedOffering()) return enrolled;
+    return [
+      ...new Set(
+        this.roster()
+          .filter((row) => row.state === 'active' && enrolled.includes(row.studentId))
+          .map((row) => row.studentId),
+      ),
+    ];
+  }
+
+  offeringLabel(offering: Offering) {
+    const name = this.curricula().find((item) => item.id === offering.curriculumId)?.name;
+    return [
+      name ?? 'Currículo',
+      offering.cohort,
+      `${offering.calendar.year}/${offering.calendar.calendarPeriod}`,
+      offering.state === 'concluded' ? 'Concluída' : 'Aberta',
+    ].join(' · ');
+  }
+
+  async loadOfferings() {
+    const lesson = this.record;
+    if (!lesson || !this.writer() || this.loadingRoster() || this.locked()) return;
+    const generation = this.generation,
+      modal = this.modalVersion;
+    this.offeringsLoaded.set(false);
+    this.loadingRoster.set(true);
+    try {
+      const { offerings, curricula } = await firstValueFrom(
+        forkJoin({
+          offerings: this.academic.offerings(),
+          curricula: this.academic.all<Curriculum>('curricula'),
+        }),
+      );
+      if (!this.currentModal(generation, modal)) return;
+      const memberships =
+        offerings.length === 0
+          ? []
+          : await firstValueFrom(
+              forkJoin(offerings.map((offering) => this.academic.offeringLessons(offering.id))),
+            );
+      if (!this.currentModal(generation, modal)) return;
+      this.curricula.set(curricula);
+      this.offerings.set(
+        offerings.filter((_, index) =>
+          memberships[index].some((row) => row.lessonId === lesson.id),
+        ),
+      );
+      if (!this.offerings().some((offering) => offering.id === this.selectedOffering())) {
+        this.selectedOffering.set('');
+        this.roster.set([]);
+        this.withdrawal.set(null);
+      }
+      this.offeringsLoaded.set(true);
+      this.message.set(
+        this.offerings().length ? '' : 'A aula ainda não está vinculada a uma realização.',
+      );
+    } catch (error) {
+      if (this.currentModal(generation, modal) && !this.rejectAuthority(error, true))
+        this.message.set(this.errorText(error));
+    } finally {
+      if (this.currentModal(generation, modal)) this.loadingRoster.set(false);
+    }
+  }
+
+  async selectOffering(id: string) {
+    if (!this.record || !this.offeringsLoaded() || this.loadingRoster() || this.locked()) return;
+    if (id && !this.offerings().some((offering) => offering.id === id)) return;
+    this.selectedOffering.set(id);
+    this.roster.set([]);
+    this.withdrawal.set(null);
+    this.slots.set([]);
+    this.slotCursor.set(null);
+    this.message.set('');
+    if (!id) return;
+    const generation = this.generation,
+      modal = this.modalVersion;
+    this.loadingRoster.set(true);
+    try {
+      const rows = await firstValueFrom(
+        this.participation.attempts({
+          lessonId: this.record.id,
+          offeringId: id,
+        }),
+      );
+      if (this.currentModal(generation, modal)) this.roster.set(rows);
+    } catch (error) {
+      if (this.currentModal(generation, modal) && !this.rejectAuthority(error, true))
+        this.message.set(this.errorText(error));
+    } finally {
+      if (this.currentModal(generation, modal)) this.loadingRoster.set(false);
+    }
+  }
+
+  async prepareWithdrawal(studentId: string) {
+    const lessonId = this.record?.id,
+      offeringId = this.selectedOffering();
+    if (
+      !this.manager() ||
+      !lessonId ||
+      !this.canWithdraw() ||
+      this.locked() ||
+      this.loadingRoster()
+    )
+      return;
+    if (!this.rosterIds().includes(studentId)) return;
+    const generation = this.generation,
+      modal = this.modalVersion;
+    this.loadingRoster.set(true);
+    this.withdrawal.set(null);
+    try {
+      const rows = await firstValueFrom(
+        this.participation.attempts({ lessonId, offeringId, studentId, state: 'active' }),
+      );
+      if (!this.currentModal(generation, modal)) return;
+      const [attempt] = rows;
+      if (
+        rows.length !== 1 ||
+        attempt.state !== 'active' ||
+        attempt.studentId !== studentId ||
+        attempt.lessonId !== lessonId ||
+        attempt.offeringId !== offeringId
+      ) {
+        this.message.set('A tentativa ativa mudou. Consulte novamente a realização.');
+        return;
+      }
+      this.withdrawal.set(attempt);
+    } catch (error) {
+      if (this.currentModal(generation, modal) && !this.rejectAuthority(error, true))
+        this.message.set(this.errorText(error));
+    } finally {
+      if (this.currentModal(generation, modal)) this.loadingRoster.set(false);
+    }
+  }
+
+  canWithdraw() {
+    return (
+      this.manager() &&
+      this.offeringsLoaded() &&
+      !!this.selectedOffering() &&
+      this.offerings().every((row) => row.state === 'open')
+    );
+  }
+
+  async confirmWithdrawal() {
+    const attempt = this.withdrawal();
+    if (
+      !attempt ||
+      this.locked() ||
+      !this.canWithdraw() ||
+      attempt.lessonId !== this.record?.id ||
+      attempt.offeringId !== this.selectedOffering()
+    )
+      return;
+    const prepared = this.participation.endParticipation(attempt);
+    await this.academicWrite('endParticipation', 'endAcademicParticipation', attempt, prepared);
+  }
+
+  async loadSlots(more = false) {
+    const lesson = this.record;
+    const offerings = this.offerings();
+    if (
+      !this.manager() ||
+      !lesson ||
+      !offerings.length ||
+      offerings.some((row) => row.state !== 'open') ||
+      this.loadingRoster() ||
+      this.locked()
+    )
+      return;
+    const cursor = more ? this.slotCursor() ?? undefined : undefined;
+    const generation = this.generation,
+      modal = this.modalVersion;
+    this.loadingRoster.set(true);
+    try {
+      const page = await firstValueFrom(
+        this.api.meetingOptions(
+          lesson.teacherId,
+          lesson.durationMinutes,
+          offerings.map((row) => row.id),
+          lesson.id,
+          cursor,
+        ),
+      );
+      if (!this.currentModal(generation, modal)) return;
+      this.slots.update((slots) => (more ? [...slots, ...page.data] : page.data));
+      this.slotCursor.set(page.page.next);
+      this.message.set(page.data.length ? '' : 'Nenhum encontro compatível no recorte consultado.');
+    } catch (error) {
+      if (this.currentModal(generation, modal) && !this.rejectAuthority(error, true))
+        this.message.set(this.errorText(error));
+    } finally {
+      if (this.currentModal(generation, modal)) this.loadingRoster.set(false);
+    }
+  }
+
+  async addAcademicSlot(slot: MeetingSlot) {
+    const lesson = this.record;
+    const offerings = this.offerings();
+    if (
+      !this.manager() ||
+      !lesson ||
+      this.loadingRoster() ||
+      this.locked() ||
+      !offerings.length ||
+      offerings.some((row) => row.state !== 'open') ||
+      !this.slots().includes(slot)
+    )
+      return;
+    const generation = this.generation,
+      modal = this.modalVersion;
+    this.loadingRoster.set(true);
+    try {
+      const { data: schedule } = await firstValueFrom(this.api.academicSchedule(lesson.id));
+      if (!this.currentModal(generation, modal)) return;
+      if (
+        schedule.version !== lesson.version ||
+        schedule.teacherId !== lesson.teacherId ||
+        schedule.durationMinutes !== lesson.durationMinutes
+      ) {
+        this.message.set('O horário mudou. Reabra a aula e consulte as opções vigentes.');
+        return;
+      }
+      if (
+        schedule.meetings.some(
+          (row) =>
+            row.weekday === slot.weekday &&
+            row.startMinute < slot.endMinute &&
+            slot.startMinute < row.endMinute,
+        )
+      ) {
+        this.message.set('Este encontro se sobrepõe a um encontro da aula.');
+        return;
+      }
+      const prepared = this.api.replaceAcademicSchedule(schedule, {
+        teacherId: schedule.teacherId,
+        durationMinutes: schedule.durationMinutes,
+        meetings: [...schedule.meetings, slot],
+        offeringVersions: offerings.map((row) => ({ resourceId: row.id, version: row.version })),
+      });
+      await this.academicWrite(
+        'replaceSchedule',
+        'replaceAcademicLessonSchedule',
+        schedule,
+        prepared,
+      );
+    } catch (error) {
+      if (this.currentModal(generation, modal) && !this.rejectAuthority(error, true))
+        this.message.set(this.errorText(error));
+    } finally {
+      if (this.currentModal(generation, modal)) this.loadingRoster.set(false);
+    }
+  }
+
+  private async academicWrite(
+    mode: 'endParticipation' | 'replaceSchedule',
+    operationId: string,
+    resource: AcademicAttempt | AcademicLessonSchedule,
+    prepared: {
+      command: AcademicCommand;
+      response: Observable<
+        HttpResponse<{ data: AcademicAttempt | AcademicLessonSchedule; meta: { version: number } }>
+      >;
+    },
+  ) {
+    const generation = this.generation,
+      modal = this.modalVersion;
+    const p: Pending = {
+      mode,
+      record: this.record,
+      body: {},
+      key: prepared.command.key,
+      academic: {
+        command: prepared.command,
+        operationId,
+        resource,
+      },
+    };
+    this.pending.set(p);
+    this.state.set('saving');
+    this.message.set('Salvando…');
+    let received = false;
+    try {
+      const response = await firstValueFrom(prepared.response);
+      received = true;
+      if (generation !== this.generation) return;
+      const version = resource.version + 1;
+      const etag = response.headers.get('ETag');
+      if (
+        response.status !== 200 ||
+        response.body?.meta?.version !== version ||
+        (etag !== null && etag !== '"' + version + '"')
+      )
+        throw new Error('Resposta sem confirmação válida.');
+      await this.confirmAcademic(p, response.body.data, generation, modal);
+    } catch (error) {
+      if (generation !== this.generation || this.rejectAuthority(error, !received)) return;
+      const status = received ? 0 : this.status(error);
+      const operationPending =
+        error instanceof ApiError && error.envelope.body.code === 'OPERATION_PENDING';
+      if (!status || status >= 500 || operationPending) {
+        this.state.set('unknown');
+        this.message.set('Resultado desconhecido. Consulte o recibo para confirmar.');
+      } else {
+        this.pending.set(null);
+        this.withdrawal.set(null);
+        this.state.set('ready');
+        this.message.set(
+          status === 409
+            ? 'Os dados mudaram. Consulte a realização antes de tentar novamente.'
+            : this.errorText(error),
+        );
+      }
+    }
+  }
+
+  private async confirmAcademic(
+    p: Pending,
+    result: AcademicAttempt | AcademicLessonSchedule | undefined,
+    generation: number,
+    modal: number,
+  ) {
+    const target = p.academic?.resource;
+    if (
+      !target ||
+      !result ||
+      result.id !== target.id ||
+      result.version !== target.version + 1 ||
+      result.lessonId !== target.lessonId ||
+      ('state' in target &&
+        (!('state' in result) ||
+          result.state !== 'ended' ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(result.endedOn) ||
+          result.journeyId !== target.journeyId ||
+          result.offeringId !== target.offeringId ||
+          result.studentId !== target.studentId))
+    )
+      throw new Error('Resposta sem confirmação válida.');
+    const lesson = await firstValueFrom(this.api.get(p.record!.id));
+    if (generation !== this.generation) return;
+    if (!this.valid(lesson.data, p.record!.id))
+      throw new Error('Consulta de aula sem confirmação.');
+    if (this.open() && modal === this.modalVersion) {
+      this.roster.update((rows) => rows.filter((row) => row.id !== result.id));
+      this.withdrawal.set(null);
+      this.slots.set([]);
+      this.slotCursor.set(null);
+    }
+    this.success(lesson.data, modal);
+    await this.load();
+  }
+
+  private currentModal(generation: number, modal: number) {
+    return generation === this.generation && modal === this.modalVersion;
+  }
+
+  slotLabel(slot: MeetingSlot) {
+    const hhmm = (minute: number) =>
+      `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+    return `${this.day(slot.weekday)} ${hhmm(slot.startMinute)}–${hhmm(slot.endMinute)}`;
+  }
+  displayName(reference: DisplayReference | undefined) {
+    return reference?.displayName || 'Nome indisponível';
+  }
+  name(id: string) {
+    const lesson =
+      this.record?.teacherId === id || this.record?.studentIds.includes(id)
+        ? this.record
+        : this.lessons().find((item) => item.teacherId === id || item.studentIds.includes(id));
+    if (lesson)
+      return this.displayName(
+        lesson.teacherId === id
+          ? lesson.teacher
+          : lesson.students.find((student) => student.id === id),
+      );
+    return this.displayName(this.profiles().find((profile) => profile.id === id)?.person);
+  }
+  subject(id: string) {
+    return this.subjects().find((x) => x.id === id);
+  }
+  day(id: string) {
+    return this.days.find((x) => x.id === id)?.name || id;
+  }
+  eligible(role: 'teacher' | 'student') {
+    return this.profiles().filter(
+      (p) =>
+        p.role === role &&
+        p.state === 'active' &&
+        (!this.manager() ||
+          this.members().some(
+            (m) => m.personId === p.personId && m.role === role && m.state === 'active',
+          )),
+    );
+  }
+  studentOptions() {
+    return this.manager()
+      ? this.eligible('student').map((p) => p.id)
+      : [...new Set(this.lessons().flatMap((x) => x.studentIds))];
+  }
+  async load() {
+    if (!this.allowed()) return;
+    const generation = this.generation,
+      version = ++this.loadVersion;
+    this.loading.set(true);
+    this.error.set('');
+    try {
+      const manager = this.manager(),
+        teacher = this.auth.context()?.role === 'teacher';
+      const data = await firstValueFrom(
+        forkJoin({
+          lessons: this.api.all(),
+          subjects: this.academic.all<Subject>('subjects'),
+          teachers: manager || teacher ? this.peopleApi.profiles('teacher') : of([] as Profile[]),
+          students: manager ? this.peopleApi.profiles('student') : of([] as Profile[]),
+          members: manager ? this.peopleApi.memberships() : of([] as Membership[]),
+        }),
+      );
+      if (generation !== this.generation || version !== this.loadVersion) return;
+      this.lessons.set(data.lessons);
+      this.subjects.set(data.subjects);
+      this.profiles.set([...data.teachers, ...data.students]);
+      this.members.set(data.members);
+    } catch (e) {
+      if (generation === this.generation && version === this.loadVersion) {
+        this.lessons.set([]);
+        this.evaluations.set([]);
+        this.subjects.set([]);
+        this.profiles.set([]);
+        this.members.set([]);
+        this.error.set(this.errorText(e));
+      }
+    } finally {
+      if (generation === this.generation && version === this.loadVersion) this.loading.set(false);
+    }
+  }
+  async begin(mode: Mode, record: Lesson | null = null) {
+    if (
+      !this.writer() ||
+      (mode === 'deactivate' && !this.manager()) ||
+      this.pending() ||
+      this.loading() ||
+      this.modalLoading()
+    )
+      return;
+    const generation = this.generation,
+      modal = ++this.modalVersion;
+    this.mode = mode;
+    this.record = null;
+    this.clearAcademicSelection();
+    this.form.reset();
+    if (this.manager()) this.form.controls.teacherId.enable();
+    else this.form.controls.teacherId.disable();
+    this.selected = [];
+    this.meetings = [];
+    this.meetingForm.reset();
+    this.studentControl.reset();
+    if (!this.manager())
+      this.form.controls.teacherId.setValue(this.eligible('teacher')[0]?.id || '');
+    this.message.set('');
+    this.state.set('ready');
+    this.draft.captureBaseline(this.draftValue());
+    this.open.set(true);
+    if (!record) return;
+    this.modalLoading.set(true);
+    try {
+      const current = await firstValueFrom(this.api.get(record.id));
+      if (generation !== this.generation || modal !== this.modalVersion) return;
+      if (!this.valid(current?.data, record.id)) throw new Error('Consulta sem registro válido.');
+      this.record = current.data;
+      this.fill(current.data);
+      this.draft.captureBaseline(this.draftValue());
+    } catch (e) {
+      if (generation === this.generation && modal === this.modalVersion) {
+        if (this.rejectAuthority(e, true)) return;
+        this.message.set(this.errorText(e));
+        this.state.set('conflict');
+      }
+    } finally {
+      if (generation === this.generation && modal === this.modalVersion)
+        this.modalLoading.set(false);
+    }
+  }
+  hasDraftChanges(): boolean {
+    return this.state() !== 'success' && this.draft.hasChanges(this.draftValue());
+  }
+
+  private draftValue(): DraftValue {
+    if (this.mode === 'deactivate') return undefined;
+    const meeting = this.meetingForm.getRawValue();
+    if (this.mode === 'relations') return { meeting, student: this.studentControl.value };
+    const value = this.form.getRawValue();
+    const lesson = { ...value, name: value.name.trim(), semester: value.semester || null };
+    if (this.mode === 'edit') return lesson;
+    return {
+      ...lesson,
+      students: [...this.selected].sort(),
+      meetings: this.meetings.map((item) => item.weekday + ' ' + item.startTime).sort(),
+      meeting,
+    };
+  }
+
+  private fill(data: Lesson) {
+    this.form.reset({
+      name: data.name,
+      subjectId: data.subjectId,
+      teacherId: data.teacherId,
+      durationMinutes: data.durationMinutes,
+      semester: String(data.semester),
+    });
+    this.selected = [...data.studentIds];
+    this.meetings = data.meetings.map((x) => ({ weekday: x.weekday, startTime: x.startTime }));
+  }
+  toggle(id: string, checked: boolean) {
+    if (!this.studentOptions().includes(id)) return;
+    this.selected = checked
+      ? [...new Set([...this.selected, id])]
+      : this.selected.filter((x) => x !== id);
+  }
+  addDraftMeeting() {
+    if (!this.writer() || this.locked()) return;
+    const { weekday, startTime } = this.meetingForm.getRawValue();
+    if (
+      !this.days.some((x) => x.id === weekday) ||
+      !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(startTime)
+    ) {
+      this.message.set('Informe o dia e o horário inicial do encontro.');
+      return;
+    }
+    const meetings = this.mode === 'create' ? this.meetings : this.record?.meetings || [];
+    if (meetings.some((x) => x.weekday === weekday && x.startTime === startTime)) {
+      this.message.set('Este par dia/horário já existe na aula.');
+      return;
+    }
+    const duration =
+      this.mode === 'create'
+        ? this.form.controls.durationMinutes.value
+        : this.record?.durationMinutes;
+    if (duration) {
+      const start = meetingStart(startTime);
+      if (
+        start + duration > 1440 ||
+        meetings.some((row) => {
+          const other = meetingStart(row.startTime);
+          return row.weekday === weekday && start < other + duration && other < start + duration;
+        })
+      ) {
+        this.message.set('Os encontros devem terminar no mesmo dia e não podem se sobrepor.');
+        return;
+      }
+    }
+    if (this.mode === 'create') {
+      this.meetings = [...this.meetings, { weekday, startTime }];
+      this.meetingForm.reset();
+      this.message.set('Encontro incluído no rascunho.');
+    } else if (this.record)
+      void this.write({
+        mode: 'addMeeting',
+        record: this.record,
+        body: {},
+        key: crypto.randomUUID(),
+        meeting: { weekday, startTime },
+      });
+  }
+  removeDraftMeeting(index: number) {
+    if (!this.locked()) this.meetings = this.meetings.filter((_, i) => i !== index);
+  }
+  async submit() {
+    if (!this.writer() || this.locked()) return;
+    this.form.markAllAsTouched();
+    if (this.form.invalid) {
+      this.message.set('Preencha os campos obrigatórios com valores válidos.');
+      return;
+    }
+    const draft = this.form.getRawValue();
+    const name = draft.name.trim(),
+      duration = Number(draft.durationMinutes),
+      semester = Number(draft.semester);
+    if (
+      !name ||
+      !Number.isInteger(duration) ||
+      duration < 1 ||
+      duration > 1440 ||
+      ![1, 2].includes(semester)
+    ) {
+      this.message.set('Informe nome, duração inteira de 1 a 1440 minutos e semestre.');
+      return;
+    }
+    const subject = this.subject(draft.subjectId);
+    if (!subject || (subject.state !== 'active' && draft.subjectId !== this.record?.subjectId)) {
+      this.message.set('Selecione uma disciplina ativa pertinente.');
+      return;
+    }
+    if (
+      !this.eligible('teacher').some((p) => p.id === draft.teacherId) &&
+      draft.teacherId !== this.record?.teacherId
+    ) {
+      this.message.set('Selecione um professor elegível no contexto.');
+      return;
+    }
+    if (!this.manager() && draft.teacherId !== this.eligible('teacher')[0]?.id) return;
+    const body: LessonWrite = {
+      name,
+      durationMinutes: duration,
+      semester,
+      teacherId: draft.teacherId,
+      subjectId: draft.subjectId,
+    };
+    if (this.mode === 'create') {
+      body.studentIds = this.manager() ? [...this.selected] : [];
+      body.meetings = this.meetings.map((x) => ({ ...x }));
+    } else if (this.record) {
+      for (const key of Object.keys(body) as (keyof LessonPatch)[])
+        if (body[key] === this.record[key]) delete body[key];
+      if (!Object.keys(body).length) {
+        this.message.set('Nenhuma alteração. Nenhum pedido enviado.');
+        return;
+      }
+    } else return;
+    await this.write({ mode: this.mode, record: this.record, body, key: crypto.randomUUID() });
+  }
+  async student(id: string, add: boolean) {
+    if (
+      !this.legacyParticipation() ||
+      this.loadingRoster() ||
+      this.locked() ||
+      !this.record ||
+      !id ||
+      (add && !this.studentOptions().includes(id))
+    )
+      return;
+    await this.write({
+      mode: 'student',
+      record: this.record,
+      body: {},
+      key: crypto.randomUUID(),
+      target: id,
+      add,
+    });
+  }
+  async removeMeeting(id: string) {
+    if (
+      !this.writer() ||
+      this.locked() ||
+      !this.record ||
+      !this.record.meetings.some((x) => x.id === id)
+    )
+      return;
+    await this.write({
+      mode: 'removeMeeting',
+      record: this.record,
+      body: {},
+      key: crypto.randomUUID(),
+      target: id,
+    });
+  }
+  async deactivate() {
+    if (!this.manager() || this.locked() || !this.record) return;
+    await this.write({
+      mode: 'deactivate',
+      record: this.record,
+      body: {},
+      key: crypto.randomUUID(),
+    });
+  }
+  private valid(data: Lesson | undefined, id?: string): data is Lesson {
+    return (
+      !!data &&
+      (!id || data.id === id) &&
+      !!data.id &&
+      Number.isInteger(data.version) &&
+      data.version > 0 &&
+      Array.isArray(data.meetings) &&
+      Array.isArray(data.studentIds)
+    );
+  }
+  private async write(p: Pending) {
+    this.canStopTracking.set(false);
+    p = { ...p, acknowledged: false };
+    const generation = this.generation,
+      modal = this.modalVersion;
+    this.pending.set(p);
+    this.state.set('saving');
+    this.message.set('Salvando…');
+    let confirmed = false;
+    try {
+      if (p.mode === 'create' || p.mode === 'edit') {
+        const response = await firstValueFrom(
+          p.mode === 'create'
+            ? this.api.create(p.body as LessonWrite, p.key)
+            : this.api.patch(p.record!.id, p.body, p.record!.version, p.key),
+        );
+        if (generation !== this.generation) return;
+        confirmed = true;
+        if (!this.valid(response?.data, p.record?.id))
+          throw new Error('Resposta sem confirmação válida.');
+        p = { ...p, resultId: response.data.id };
+      } else {
+        const request: Observable<unknown> =
+          p.mode === 'student'
+            ? this.api.student(p.record!.id, p.target!, p.add!, p.record!.version)
+            : p.mode === 'addMeeting'
+              ? this.api.meeting(p.record!.id, p.meeting!, p.key, p.record!.version)
+              : p.mode === 'removeMeeting'
+                ? this.api.removeMeeting(p.record!.id, p.target!, p.record!.version, p.key)
+                : this.api.deactivate(p.record!.id, p.record!.version);
+        await firstValueFrom(request);
+        confirmed = true;
+      }
+      if (generation !== this.generation) return;
+      p = { ...p, acknowledged: true };
+      this.pending.set(p);
+      // Always read the published relationship after a mutation, including teacher transfer.
+      const id = p.resultId ?? p.record?.id;
+      if (!id) throw new Error('Resultado sem identificação.');
+      const current = await firstValueFrom(this.api.get(id));
+      if (generation !== this.generation) return;
+      if (!this.valid(current?.data, id) || !this.satisfied(p, current.data))
+        throw new Error('A consulta não confirmou a operação.');
+      await this.refreshEvaluations(p, current.data, generation);
+      if (generation !== this.generation) return;
+      this.success(current.data, modal);
+      await this.load();
+    } catch (e) {
+      if (generation !== this.generation) return;
+      if (this.rejectAuthority(e, confirmed)) return;
+      const status = confirmed ? 0 : this.status(e);
+      const operationPending =
+        e instanceof ApiError && e.envelope.body.code === 'OPERATION_PENDING';
+      if (status === 409 && !operationPending) {
+        this.state.set('conflict');
+        this.message.set('Conflito. Consulte a situação vigente antes de revisar o rascunho.');
+      } else if (operationPending || !status || status >= 500 || (status >= 200 && status < 300)) {
+        this.state.set('unknown');
+        this.message.set('Resultado desconhecido. Consulte a situação vigente antes de repetir.');
+      } else if (status === 404) {
+        this.state.set('conflict');
+        this.message.set('Operação recusada. Consulte a situação vigente antes de continuar.');
+      } else {
+        this.pending.set(null);
+        this.state.set('ready');
+        this.message.set(this.errorText(e));
+      }
+    }
+  }
+  private async refreshEvaluations(p: Pending, lesson: Lesson, generation: number) {
+    if (p.mode !== 'edit' || !Object.prototype.hasOwnProperty.call(p.body, 'teacherId')) return;
+    const data = await firstValueFrom(this.api.evaluations());
+    if (generation !== this.generation) return;
+    const affected = data.filter((x) => x.lesson === lesson.id);
+    if (affected.some((x) => x.teacher !== lesson.teacherId))
+      throw new Error('Relação do professor ainda sem confirmação.');
+    this.evaluations.set(affected);
+  }
+  private satisfied(p: Pending, data: Lesson) {
+    if (p.mode === 'deactivate') return data.state === 'inactive';
+    if (p.mode === 'student') return data.studentIds.includes(p.target!) === p.add;
+    if (p.mode === 'removeMeeting') return !data.meetings.some((x) => x.id === p.target);
+    if (p.mode === 'addMeeting')
+      return data.meetings.some(
+        (x) => x.weekday === p.meeting?.weekday && x.startTime === p.meeting?.startTime,
+      );
+    return Object.entries(p.body).every(([key, value]) =>
+      key === 'studentIds'
+        ? (value as string[]).length === data.studentIds.length &&
+          (value as string[]).every((id) => data.studentIds.includes(id))
+        : key === 'meetings'
+          ? (value as MeetingWrite[]).length === data.meetings.length &&
+            (value as MeetingWrite[]).every((m) =>
+              data.meetings.some((x) => x.weekday === m.weekday && x.startTime === m.startTime),
+            )
+          : data[key as keyof Lesson] === value,
+    );
+  }
+  private success(record: Lesson, modal: number): void {
+    this.pending.set(null);
+    const visibleInModal = this.open() && modal === this.modalVersion;
+    if (visibleInModal) {
+      this.record = record;
+      this.fill(record);
+      this.meetingForm.reset();
+      this.studentControl.reset();
+      this.draft.captureBaseline(this.draftValue());
+    }
+    this.state.set('success');
+    this.message.set(
+      visibleInModal ? 'Operação confirmada. Feche esta janela para continuar.' : 'Operação confirmada.',
+    );
+  }
+  private reportUnconfirmedObservation(): void {
+    this.canStopTracking.set(true);
+    this.state.set('unknown');
+    this.message.set(
+      'A consulta encontrou a situação esperada. O resultado do pedido segue sem confirmação.',
+    );
+  }
+
+  async check() {
+    const p = this.pending();
+    if (!p || !this.writer() || !['unknown', 'conflict', 'verified'].includes(this.state())) return;
+    const unknown = this.state() === 'unknown';
+    const generation = this.generation,
+      modal = this.modalVersion;
+    this.canStopTracking.set(false);
+    this.state.set('checking');
+    this.message.set('Consultando a situação vigente…');
+    if (p.academic) {
+      try {
+        const receipt = await firstValueFrom(
+          this.receipts.lookup<AcademicAttempt | AcademicLessonSchedule>(p.academic.command),
+        );
+        if (generation !== this.generation) return;
+        if (receipt.operationId !== p.academic.operationId) throw new Error('Recibo incompatível.');
+        await this.confirmAcademic(p, receipt.result, generation, modal);
+      } catch (error) {
+        if (generation !== this.generation || this.rejectAuthority(error)) return;
+        this.state.set('unknown');
+        this.message.set('O recibo ainda não confirmou a operação. Consulte novamente.');
+      }
+      return;
+    }
+    try {
+      if (
+        unknown &&
+        !p.acknowledged &&
+        p.record &&
+        ['edit', 'addMeeting', 'removeMeeting'].includes(p.mode) &&
+        (await this.recoverLinkedLesson(p, generation, modal))
+      )
+        return;
+      if (generation !== this.generation) return;
+      let current: Lesson | undefined;
+      // Once the POST identified a lesson, consultation follows that identity.
+      const id = p.resultId ?? p.record?.id;
+      if (id) {
+        const result = await firstValueFrom(this.api.get(id));
+        if (!this.valid(result?.data, id)) throw new Error('Consulta inválida.');
+        current = result.data;
+      } else {
+        await firstValueFrom(this.api.all());
+      }
+      if (generation !== this.generation) return;
+      if (current) await this.refreshEvaluations(p, current, generation);
+      if (generation !== this.generation) return;
+      if (current && this.satisfied(p, current)) {
+        if (p.acknowledged) this.success(current, modal);
+        else this.reportUnconfirmedObservation();
+        await this.load();
+        return;
+      }
+      if (p.mode === 'create' && p.resultId) {
+        this.state.set('unknown');
+        this.message.set(
+          'A aula foi localizada, mas a consulta não confirmou os dados publicados.',
+        );
+        await this.load();
+        return;
+      }
+      if (current) this.pending.set({ ...p, record: current });
+      this.state.set('verified');
+      this.message.set(
+        p.mode === 'create'
+          ? 'Consulta concluída. Criação sem confirmação; retome com a mesma chave para recuperar o resultado.'
+          : 'Consulta concluída. Revise o rascunho antes de confirmar sobre a versão atual.',
+      );
+      await this.load();
+    } catch (e) {
+      if (generation === this.generation) {
+        if (this.rejectAuthority(e, !!(p.resultId || p.record))) return;
+        this.state.set('unknown');
+        this.message.set(
+          'A consulta falhou. A operação continua sem confirmação. ' + this.errorText(e),
+        );
+      }
+    }
+  }
+
+  private async recoverLinkedLesson(p: Pending, generation: number, modal: number) {
+    const lesson = p.record;
+    if (!lesson || !['edit', 'addMeeting', 'removeMeeting'].includes(p.mode)) return false;
+    const base = '/api/v1/lessons/' + encodeURIComponent(lesson.id);
+    const address =
+      p.mode === 'edit'
+        ? ({ method: 'PATCH', path: base, operationId: 'updateLesson' } as const)
+        : p.mode === 'addMeeting'
+          ? ({ method: 'POST', path: base + '/meetings', operationId: 'addLessonMeeting' } as const)
+          : ({
+              method: 'DELETE',
+              path: base + '/meetings/' + encodeURIComponent(p.target!),
+              operationId: 'removeLessonMeeting',
+            } as const);
+    let receipt;
+    try {
+      receipt = await firstValueFrom(this.receipts.lookup({ ...address, key: p.key }));
+    } catch (error) {
+      if (generation !== this.generation) return true;
+      if (this.status(error) !== 404) throw error;
+      if (!this.offerings().length) {
+        const offerings = await firstValueFrom(this.academic.offerings());
+        if (generation !== this.generation) return true;
+        const links = offerings.length
+          ? await firstValueFrom(
+              forkJoin(offerings.map((row) => this.academic.offeringLessons(row.id))),
+            )
+          : [];
+        if (generation !== this.generation) return true;
+        if (!links.some((rows) => rows.some((row) => row.lessonId === lesson.id))) return false;
+      }
+      this.state.set('unknown');
+      this.message.set('O recibo ainda não confirmou a operação. Consulte novamente.');
+      return true;
+    }
+    if (generation !== this.generation) return true;
+    if (receipt.operationId !== address.operationId || !receipt.resourceIds.includes(lesson.id))
+      throw new Error('Recibo incompatível.');
+    const { data } = await firstValueFrom(this.api.get(lesson.id));
+    if (generation !== this.generation) return true;
+    if (!this.valid(data, lesson.id)) throw new Error('Consulta de aula sem confirmação.');
+    await this.refreshEvaluations(p, data, generation);
+    if (generation !== this.generation) return true;
+    this.success(data, modal);
+    await this.load();
+    return true;
+  }
+  async review() {
+    const p = this.pending();
+    if (!p || this.state() !== 'verified') return;
+    if (p.mode === 'create') {
+      if (!p.resultId) await this.write(p);
+      return;
+    }
+    this.record = p.record;
+    if (p.mode === 'edit' && p.record) {
+      // Rebase only the original intent; preserve unrelated concurrent changes.
+      this.fill(p.record);
+      this.draft.captureBaseline(this.draftValue());
+      this.restoreIntent(p);
+    }
+    this.pending.set(null);
+    this.state.set('ready');
+    this.message.set('Base vigente consultada. Revise e confirme novamente.');
+  }
+  private restoreIntent(p: Pending): void {
+    if (p.mode === 'create' || p.mode === 'edit') {
+      this.form.patchValue({
+        ...p.body,
+        semester: String(p.body.semester ?? p.record?.semester ?? ''),
+      });
+      if (p.mode === 'create') {
+        this.selected = p.body.studentIds ?? [];
+        this.meetings = p.body.meetings ?? [];
+      }
+    } else if (p.mode === 'addMeeting' && p.meeting) {
+      this.meetingForm.setValue(p.meeting);
+    } else if (p.mode === 'student' && p.add) {
+      this.studentControl.setValue(p.target ?? '');
+    }
+  }
+
+  resume() {
+    const p = this.pending();
+    if (!p || !this.canResumePending()) return;
+    this.record = p.record;
+    if (p.record) this.fill(p.record);
+    else if (!this.manager())
+      this.form.controls.teacherId.setValue(this.eligible('teacher')[0]?.id || '');
+    this.draft.captureBaseline(this.draftValue());
+    this.restoreIntent(p);
+    this.open.set(true);
+  }
+  close() {
+    this.open.set(false);
+    this.modalVersion++;
+    this.modalLoading.set(false);
+    this.draft.clear();
+    this.record = null;
+    this.form.reset();
+    this.selected = [];
+    this.meetings = [];
+    this.meetingForm.reset();
+    this.studentControl.reset();
+    this.clearAcademicSelection();
+    if (!this.pending()) {
+      this.message.set('');
+      this.state.set('ready');
+    }
+  }
+  stopTracking(): void {
+    if (!this.canStopTracking() || this.state() !== 'unknown') return;
+    this.pending.set(null);
+    this.canStopTracking.set(false);
+    this.close();
+  }
+
+  private rejectAuthority(error: unknown, readingResource = false): boolean {
+    const status = this.status(error);
+    if (status !== 401 && status !== 403 && (status !== 404 || !readingResource)) return false;
+    this.pending.set(null);
+    this.canStopTracking.set(false);
+    this.close();
+    this.error.set('A edição não está autorizada no contexto atual.');
+    return true;
+  }
+
+  private status(e: unknown) {
+    return e instanceof ApiError
+      ? e.envelope.statusCode
+      : e && typeof e === 'object' && 'status' in e
+        ? Number(e.status)
+        : 0;
+  }
+  private errorText(e: unknown) {
+    return e instanceof Error ? e.message : 'Não foi possível concluir a operação.';
+  }
+}

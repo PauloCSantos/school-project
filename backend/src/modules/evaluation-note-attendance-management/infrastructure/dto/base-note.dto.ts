@@ -1,7 +1,1 @@
-export interface IFindNoteOutput {
-  id: string;
-  evaluation: string;
-  student: string;
-  note: number;
-  state: string;
-}
+export type { NoteMapperProps as IFindNoteOutput } from '../../application/mappers/note.mapper';

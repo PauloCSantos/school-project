@@ -1,62 +1,33 @@
-import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
-import {
+import type UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
+import type { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
+import type { TokenData } from '@/modules/@shared/type/sharedTypes';
+import type LessonGateway from '../../gateway/lesson.gateway';
+import type {
   UpdateLessonInputDto,
   UpdateLessonOutputDto,
 } from '../../dto/lesson-usecase.dto';
-import LessonGateway from '@/modules/schedule-lesson-management/application/gateway/lesson.gateway';
-import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
-import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { LessonNotFoundError } from '../../errors/lesson-not-found.error';
-import { LessonMapper } from '@/modules/schedule-lesson-management/infrastructure/mapper/lesson-usecase.mapper';
+import { LessonCommands } from './lesson.commands';
+import { LessonOutputMapper } from './lesson.mapper';
 
-/**
- * Use case responsible for updating an existing lesson.
- */
+/** Legacy transport adapter; mutation rules are shared with the canonical API. */
 export default class UpdateLesson
   implements UseCaseInterface<UpdateLessonInputDto, UpdateLessonOutputDto>
 {
-  private _lessonRepository: LessonGateway;
-
-  constructor(
-    lessonRepository: LessonGateway,
-    private readonly policiesService: PoliciesServiceInterface
-  ) {
-    this._lessonRepository = lessonRepository;
+  private readonly commands: LessonCommands;
+  constructor(repository: LessonGateway, policies: PoliciesServiceInterface) {
+    this.commands = new LessonCommands(repository, policies);
   }
-
-  /**
-   * Updates lesson fields and persists changes.
-   */
   async execute(
-    { id, duration, name, semester, subject, teacher }: UpdateLessonInputDto,
+    input: UpdateLessonInputDto,
     token: TokenData
   ): Promise<UpdateLessonOutputDto> {
-    await this.policiesService.verifyPolicies(
-      ModulesNameEnum.LESSON,
-      FunctionCalledEnum.UPDATE,
-      token
+    const { id, name, duration, semester, subject, teacher } = input;
+    return LessonOutputMapper.toObjUsecase(
+      await this.commands.patch(
+        token,
+        { id, name, duration, semester, subject, teacher },
+        { confirmPending: true }
+      )
     );
-
-    const lesson = await this._lessonRepository.find(token.masterId, id);
-    if (!lesson) throw new LessonNotFoundError(id);
-
-    duration !== undefined && (lesson.duration = duration);
-    name !== undefined && (lesson.name = name);
-    semester !== undefined && (lesson.semester = semester);
-    subject !== undefined && (lesson.subject = subject);
-    teacher !== undefined && (lesson.teacher = teacher);
-
-    if (lesson.isPending) {
-      lesson.markVerified();
-    }
-
-    const result = await this._lessonRepository.update(
-      token.masterId,
-      lesson.id.value,
-      lesson
-    );
-
-    return LessonMapper.toObjUsecase(result);
   }
 }

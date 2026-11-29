@@ -1,3 +1,8 @@
+import { PeopleReferencesService } from '@/modules/user-management/application/services/people-references.facade';
+import { MemoryPeopleReferencesRepository } from '@/modules/user-management/infrastructure/repositories/memory-repository/people-references.repository';
+import { MemoryUnitOfWork } from '@/modules/@shared/infraestructure/memory/memory-unit-of-work';
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
+import { composeRegistration } from '@/test/support/onboarding';
 import { RoleUsers, TokenData } from '@/modules/@shared/type/sharedTypes';
 
 import MemoryAuthUserRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/user.repository';
@@ -27,7 +32,6 @@ import {
 import { AuthUserServiceInterface } from '@/modules/authentication-authorization-management/domain/service/interface/user-entity-service.interface';
 import AuthUserGateway from '@/modules/authentication-authorization-management/application/gateway/user.gateway';
 import UserWorkerGateway from '@/modules/user-management/application/gateway/worker.gateway';
-import TenantGateway from '@/modules/authentication-authorization-management/application/gateway/tenant.gateway';
 import {
   TenantService,
   TenantServiceInterface,
@@ -38,12 +42,15 @@ import UserGateway from '@/modules/user-management/application/gateway/user.gate
 import {
   UserService,
   UserServiceInterface,
-} from '@/modules/user-management/domain/services/user.service';
+} from '@/modules/user-management/application/services/user.service';
 import MemoryUserRepository from '@/modules/user-management/infrastructure/repositories/memory-repository/user.repository';
+import FindUserWorkerByBaseUser from '@/modules/user-management/application/usecases/worker/findUserTeacherByBaseUser.usecase';
+import { UserCreationModeEnum } from '@/modules/user-management/domain/@shared/enums/creation-mode.enum';
+import { CreateUserWorkerInputDto } from '@/modules/user-management/application/dto/worker-usecase.dto';
 
 describe('User Worker facade integration test', () => {
   let authUserRepository: AuthUserGateway;
-  let tenantRepository: TenantGateway;
+  let tenantRepository: MemoryTenantRepository;
   let workerRepository: UserWorkerGateway;
   let userRepository: UserGateway;
   let emailAuthValidator: EmailAuthValidatorService;
@@ -63,11 +70,12 @@ describe('User Worker facade integration test', () => {
   let findAllUserWorker: FindAllUserWorker;
   let findUserWorker: FindUserWorker;
   let updateUserWorker: UpdateUserWorker;
+  let findUserWorkerByBaseUser: FindUserWorkerByBaseUser;
   let facadeWorker: WorkerFacade;
 
   let policiesService: PoliciesServiceInterface;
 
-  const input = {
+  const input: CreateUserWorkerInputDto = {
     name: {
       firstName: 'John',
       lastName: 'Doe',
@@ -84,9 +92,10 @@ describe('User Worker facade integration test', () => {
       salary: 5000,
     },
     birthday: new Date('11-12-1995'),
-    email: 'teste1@test.com',
+    email: 'teste@teste.com',
+    creationMode: UserCreationModeEnum.FULL,
   };
-  const input2 = {
+  const input2: CreateUserWorkerInputDto = {
     name: {
       firstName: 'Marie',
       lastName: 'Doe',
@@ -104,8 +113,9 @@ describe('User Worker facade integration test', () => {
     },
     birthday: new Date('11-12-1995'),
     email: 'teste2@test.com',
+    creationMode: UserCreationModeEnum.FULL,
   };
-  const input3 = {
+  const input3: CreateUserWorkerInputDto = {
     name: {
       firstName: 'Paul',
       lastName: 'MCourtney',
@@ -123,9 +133,10 @@ describe('User Worker facade integration test', () => {
     },
     birthday: new Date('11-12-1995'),
     email: 'teste3@test.com',
+    creationMode: UserCreationModeEnum.FULL,
   };
   const token: TokenData = {
-    email: 'teste@teste.com.br',
+    email: 'teste@teste.com',
     masterId: 'validID',
     role: RoleUsersEnum.MASTER,
   };
@@ -140,9 +151,14 @@ describe('User Worker facade integration test', () => {
   }
 
   beforeEach(() => {
+    const database = new MemoryDatabase();
+    const peopleReferences = new PeopleReferencesService(
+      new MemoryPeopleReferencesRepository(database),
+      new MemoryUnitOfWork(database)
+    );
     authUserService = new AuthUserService();
     authUserRepository = new MemoryAuthUserRepository(authUserService);
-    tenantRepository = new MemoryTenantRepository();
+    tenantRepository = new MemoryTenantRepository([], database);
     workerRepository = new MemoryWorkerRepository();
     userRepository = new MemoryUserRepository();
 
@@ -152,7 +168,7 @@ describe('User Worker facade integration test', () => {
     userService = new UserService(userRepository);
 
     policiesService = new PoliciesService();
-    createAuthUser = new CreateAuthUser(
+    createAuthUser = composeRegistration(
       authUserRepository,
       tenantRepository,
       authUserService,
@@ -172,7 +188,7 @@ describe('User Worker facade integration test', () => {
       authUserRepository,
       authUserService,
       tokenService,
-      tenantService
+      peopleReferences
     );
 
     policiesService = new PoliciesService();
@@ -203,6 +219,10 @@ describe('User Worker facade integration test', () => {
       policiesService,
       userService
     );
+    findUserWorkerByBaseUser = new FindUserWorkerByBaseUser(
+      workerRepository,
+      userService
+    );
 
     facadeWorker = new WorkerFacade({
       createUserWorker,
@@ -210,6 +230,7 @@ describe('User Worker facade integration test', () => {
       findAllUserWorker,
       findUserWorker,
       updateUserWorker,
+      findUserWorkerByBaseUser,
     });
   });
 
@@ -276,5 +297,13 @@ describe('User Worker facade integration test', () => {
     );
 
     expect(result).toBeDefined();
+  });
+
+  it('should find a Worker by user id using the facade', async () => {
+    await createAuthUserFor(input.email);
+    await facadeWorker.create(input, token);
+    const userWorker = await facadeWorker.checkUserWorkerFromToken(token);
+
+    expect(userWorker).toBeDefined();
   });
 });

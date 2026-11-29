@@ -1,0 +1,21 @@
+.modal__header {
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--color-border);
+}
+.modal__body {
+  padding-top: 1rem;
+}
+.role-picker {
+  display: grid;
+  gap: 0.4rem;
+  margin-bottom: 1rem;
+}
+select {
+  min-height: 44px;
+  padding: 0.65rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radii-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}

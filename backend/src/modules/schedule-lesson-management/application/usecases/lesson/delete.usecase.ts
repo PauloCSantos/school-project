@@ -1,48 +1,25 @@
-import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
-import {
+import type UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
+import type { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
+import type { TokenData } from '@/modules/@shared/type/sharedTypes';
+import type LessonGateway from '../../gateway/lesson.gateway';
+import type {
   DeleteLessonInputDto,
   DeleteLessonOutputDto,
 } from '../../dto/lesson-usecase.dto';
-import LessonGateway from '@/modules/schedule-lesson-management/application/gateway/lesson.gateway';
-import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
-import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { LessonNotFoundError } from '../../errors/lesson-not-found.error';
+import { LessonCommands } from './lesson.commands';
 
-/**
- * Use case responsible for deleting a lesson.
- */
+/** Legacy transport adapter; mutation rules are shared with the canonical API. */
 export default class DeleteLesson
   implements UseCaseInterface<DeleteLessonInputDto, DeleteLessonOutputDto>
 {
-  private _lessonRepository: LessonGateway;
-
-  constructor(
-    lessonRepository: LessonGateway,
-    private readonly policiesService: PoliciesServiceInterface
-  ) {
-    this._lessonRepository = lessonRepository;
+  private readonly commands: LessonCommands;
+  constructor(repository: LessonGateway, policies: PoliciesServiceInterface) {
+    this.commands = new LessonCommands(repository, policies);
   }
-
-  /**
-   * Deletes a lesson after verifying its existence.
-   */
   async execute(
-    { id }: DeleteLessonInputDto,
+    input: DeleteLessonInputDto,
     token: TokenData
   ): Promise<DeleteLessonOutputDto> {
-    await this.policiesService.verifyPolicies(
-      ModulesNameEnum.LESSON,
-      FunctionCalledEnum.REMOVE,
-      token
-    );
-
-    const lesson = await this._lessonRepository.find(token.masterId, id);
-    if (!lesson) throw new LessonNotFoundError(id);
-    lesson.deactivate();
-
-    const result = await this._lessonRepository.delete(token.masterId, lesson);
-
-    return { message: result };
+    return this.commands.deactivate(token, input.id);
   }
 }

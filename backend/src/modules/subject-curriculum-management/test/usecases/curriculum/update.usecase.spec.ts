@@ -6,9 +6,6 @@ import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 
 describe('updateCurriculum usecase unit test', () => {
-  let policieService: jest.Mocked<PoliciesServiceInterface>;
-  let token: TokenData;
-
   const MockRepository = () => {
     return {
       find: jest.fn(),
@@ -26,8 +23,8 @@ describe('updateCurriculum usecase unit test', () => {
       verifyPolicies: jest.fn(),
     }) as jest.Mocked<PoliciesServiceInterface>;
 
-  policieService = MockPolicyService();
-  token = {
+  const policieService: jest.Mocked<PoliciesServiceInterface> = MockPolicyService();
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,
@@ -48,10 +45,7 @@ describe('updateCurriculum usecase unit test', () => {
     it('should throw an error if the curriculum does not exist', async () => {
       const curriculumRepository = MockRepository();
       curriculumRepository.find.mockResolvedValue(null);
-      const usecase = new UpdateCurriculum(
-        curriculumRepository,
-        policieService
-      );
+      const usecase = new UpdateCurriculum(curriculumRepository, policieService);
 
       await expect(
         usecase.execute(
@@ -69,10 +63,7 @@ describe('updateCurriculum usecase unit test', () => {
       const curriculumRepository = MockRepository();
       curriculumRepository.find.mockResolvedValue(curriculum1);
       curriculumRepository.update.mockResolvedValue(curriculum1);
-      const usecase = new UpdateCurriculum(
-        curriculumRepository,
-        policieService
-      );
+      const usecase = new UpdateCurriculum(curriculumRepository, policieService);
 
       const result = await usecase.execute(
         {

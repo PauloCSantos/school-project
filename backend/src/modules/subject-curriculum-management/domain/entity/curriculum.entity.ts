@@ -1,9 +1,7 @@
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import {
   areAllValuesUnique,
-  isGreaterZero,
   isNotEmpty,
-  isNumeric,
   isString,
   maxLengthInclusive,
   minLength,
@@ -12,8 +10,8 @@ import {
 import { States } from '@/modules/@shared/type/sharedTypes';
 import Lifecycle from '@/modules/@shared/domain/value-object/state.value-object';
 import { StatesEnum } from '@/modules/@shared/enums/enums';
-import { ValidationError } from '@/modules/@shared/application/errors/validation.error';
-import { ConflictError } from '@/modules/@shared/application/errors/conflict.error';
+import { ValidationError } from '@/modules/@shared/domain/errors/validation.error';
+import { ConflictError } from '@/modules/@shared/domain/errors/conflict.error';
 
 type CurriculumProps = {
   id?: Id;
@@ -48,7 +46,7 @@ export default class Curriculum {
 
     this._name = name;
     this._yearsToComplete = yearsToComplete;
-    this._subjectsList = subjectsList;
+    this._subjectsList = [...subjectsList];
     this._lifecycle = Lifecycle.from(state ?? StatesEnum.ACTIVE);
   }
 
@@ -62,7 +60,7 @@ export default class Curriculum {
     return this._yearsToComplete;
   }
   get subjectList(): string[] {
-    return this._subjectsList;
+    return [...this._subjectsList];
   }
 
   set name(input: string) {
@@ -74,6 +72,12 @@ export default class Curriculum {
     if (!this.validateYears(input))
       throw new ValidationError('Field description is not valid');
     this._yearsToComplete = input;
+  }
+
+  setCompositionSubjectIds(subjectIds: string[]): void {
+    if (!this.validateSubjects(subjectIds))
+      throw new ValidationError('Subject IDs do not match pattern');
+    this._subjectsList = [...subjectIds];
   }
 
   addSubject(input: string): void {
@@ -102,15 +106,19 @@ export default class Curriculum {
     return (
       isString(input) &&
       isNotEmpty(input) &&
-      maxLengthInclusive(input, 255) &&
-      minLength(input, 3)
+      maxLengthInclusive(input, 160) &&
+      minLength(input, 1)
     );
   }
   private validateYears(input: number): boolean {
-    return isNumeric(input) && isGreaterZero(input);
+    return Number.isInteger(input) && input >= 1 && input <= 20;
   }
   private validateSubjects(subjects: string[]): boolean {
-    return subjects.every(id => validId(id)) && areAllValuesUnique(subjects);
+    return (
+      Array.isArray(subjects) &&
+      subjects.every(id => validId(id)) &&
+      areAllValuesUnique(subjects)
+    );
   }
 
   get state(): States {

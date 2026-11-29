@@ -1,15 +1,17 @@
-import MemoryAuthUserRepository from '../../infrastructure/repositories/memory-repository/user.repository';
+import type { PeopleReferencesFacade } from '@/modules/user-management/application/public';
+import type { RegistrationOperation } from '../public';
 import AuthUserFacade from '../facade/facade/user.facade';
 import CreateAuthUser from '../usecases/authUser/create-user.usecase';
 import DeleteAuthUser from '../usecases/authUser/delete-user.usecase';
 import FindAuthUser from '../usecases/authUser/find-user.usecase';
 import UpdateAuthUser from '../usecases/authUser/update-user.usecase';
 import LoginAuthUser from '../usecases/authUser/login-user.usecase';
-import { AuthUserService } from '../../infrastructure/services/user-entity.service';
-import TokenService from '../../infrastructure/services/token.service';
-import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
-import MemoryTenantRepository from '../../infrastructure/repositories/memory-repository/tenant.repository';
-import { TenantService } from '../../domain/service/tenant.service';
+import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
+import { TenantServiceInterface } from '../../domain/service/tenant.service';
+import AuthUserGateway from '../gateway/user.gateway';
+import { AuthUserServiceInterface } from '../../domain/service/interface/user-entity-service.interface';
+import TenantGateway from '../gateway/tenant.gateway';
+import TokenServiceInterface from '../../domain/service/interface/token-service.interface';
 
 /**
  * Factory responsible for creating AuthUserFacade instances
@@ -20,21 +22,17 @@ export default class AuthUserFacadeFactory {
    * Creates an instance of AuthUserFacade with all dependencies properly configured
    * @returns Fully configured AuthUserFacade instance
    */
-  static create(secret: string): AuthUserFacade {
-    const authUserService = new AuthUserService();
-    const authUserRepository = new MemoryAuthUserRepository(authUserService);
-    const tenantRepository = new MemoryTenantRepository();
-    const tenantService = new TenantService(tenantRepository);
-    const tokenService = new TokenService(secret);
-    const policiesService = new PoliciesService();
-
-    const createAuthUser = new CreateAuthUser(
-      authUserRepository,
-      tenantRepository,
-      authUserService,
-      tenantService,
-      policiesService
-    );
+  static create(
+    authUserRepository: AuthUserGateway,
+    authUserService: AuthUserServiceInterface,
+    tenantRepository: TenantGateway,
+    tenantService: TenantServiceInterface,
+    tokenService: TokenServiceInterface,
+    policiesService: PoliciesServiceInterface,
+    registration: RegistrationOperation,
+    people: PeopleReferencesFacade
+  ): AuthUserFacade {
+    const createAuthUser = new CreateAuthUser(registration);
     const deleteAuthUser = new DeleteAuthUser(authUserRepository, policiesService);
     const findAuthUser = new FindAuthUser(authUserRepository, policiesService);
     const updateAuthUser = new UpdateAuthUser(
@@ -48,7 +46,7 @@ export default class AuthUserFacadeFactory {
       authUserRepository,
       authUserService,
       tokenService,
-      tenantService
+      people
     );
 
     const facade = new AuthUserFacade({

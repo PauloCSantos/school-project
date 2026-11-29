@@ -1,4 +1,7 @@
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import type { AcademicScheduleCoordinator } from '@/application/coordination/academic-schedule.coordinator';
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
+import { CanonicalLessonService } from '@/modules/schedule-lesson-management/application/usecases/lesson/canonical.service';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import MemoryLessonRepository from '@/modules/schedule-lesson-management/infrastructure/repositories/memory-repository/lesson.repository';
 import CreateLesson from '@/modules/schedule-lesson-management/application/usecases/lesson/create.usecase';
 import FindLesson from '@/modules/schedule-lesson-management/application/usecases/lesson/find.usecase';
@@ -23,14 +26,22 @@ export default function initializeLesson(
   express: HttpServer,
   tokenService: TokenService,
   policiesService: PoliciesService,
-  isProd: boolean
-): void {
-  const lessonRepository = new MemoryLessonRepository();
+  _isProd: boolean,
+  database = new MemoryDatabase(),
+  lessonRepository = new MemoryLessonRepository(undefined, database),
+  canonical?: CanonicalLessonService,
+  coordinator?: Pick<UpdateLesson, 'execute'> & {
+    patch: CanonicalLessonService['patch'];
+  },
+  academic?: AcademicScheduleCoordinator
+): MemoryLessonRepository {
+  policiesService.registerResource('lesson', lessonRepository);
 
   const createLessonUsecase = new CreateLesson(lessonRepository, policiesService);
   const findLessonUsecase = new FindLesson(lessonRepository, policiesService);
   const findAllLessonUsecase = new FindAllLesson(lessonRepository, policiesService);
-  const updateLessonUsecase = new UpdateLesson(lessonRepository, policiesService);
+  const updateLessonUsecase =
+    coordinator ?? new UpdateLesson(lessonRepository, policiesService);
   const deleteLessonUsecase = new DeleteLesson(lessonRepository, policiesService);
   const addStudents = new AddStudents(lessonRepository, policiesService);
   const removeStudents = new RemoveStudents(lessonRepository, policiesService);
@@ -60,6 +71,15 @@ export default function initializeLesson(
     RoleUsersEnum.STUDENT,
   ];
   const authUserMiddleware = new AuthUserMiddleware(tokenService, allowedRoles);
-  const lessonRoute = new LessonRoute(lessonController, express, authUserMiddleware);
+  const lessonRoute = new LessonRoute(
+    lessonController,
+    express,
+    authUserMiddleware,
+    tokenService,
+    canonical,
+    coordinator,
+    academic
+  );
   lessonRoute.routes();
+  return lessonRepository;
 }

@@ -37,14 +37,11 @@ describe('RemoveStudents usecase unit test', () => {
       day: 'fri',
       hour: '06:50',
       lesson: new Id().value,
-      studentsPresent: [new Id().value, new Id().value, new Id().value],
+      studentsPresent: [new Id().value],
     });
     input = {
       id: attendance.id.value,
-      studentsListToRemove: [
-        attendance.studentsPresent[0],
-        attendance.studentsPresent[1],
-      ],
+      studentsListToRemove: [attendance.studentsPresent[0]],
     };
     attendanceRepository = MockRepository();
     policieService = MockPolicyService();
@@ -64,13 +61,8 @@ describe('RemoveStudents usecase unit test', () => {
     it('should throw an error if the attendance does not exist', async () => {
       attendanceRepository.find.mockResolvedValue(null);
 
-      await expect(usecase.execute(input, token)).rejects.toThrow(
-        'Attendance not found'
-      );
-      expect(attendanceRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      await expect(usecase.execute(input, token)).rejects.toThrow('Attendance not found');
+      expect(attendanceRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(attendanceRepository.removeStudent).not.toHaveBeenCalled();
     });
 
@@ -85,11 +77,8 @@ describe('RemoveStudents usecase unit test', () => {
           },
           token
         )
-      ).rejects.toThrow('This student is not included in the attendance');
-      expect(attendanceRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      ).rejects.toThrow('Attendance owner is immutable');
+      expect(attendanceRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(attendanceRepository.removeStudent).not.toHaveBeenCalled();
     });
   });
@@ -97,16 +86,11 @@ describe('RemoveStudents usecase unit test', () => {
   describe('On success', () => {
     it('should remove students from the attendance', async () => {
       attendanceRepository.find.mockResolvedValue(attendance);
-      attendanceRepository.removeStudent.mockResolvedValue(
-        '2 values were removed'
-      );
+      attendanceRepository.removeStudent.mockResolvedValue('1 value was removed');
 
       const result = await usecase.execute(input, token);
 
-      expect(attendanceRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      expect(attendanceRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(attendanceRepository.removeStudent).toHaveBeenCalledWith(
         token.masterId,
         input.id,
@@ -114,7 +98,7 @@ describe('RemoveStudents usecase unit test', () => {
           studentsPresent: expect.arrayContaining(attendance.studentsPresent),
         })
       );
-      expect(result.message).toBe('2 values were removed');
+      expect(result.message).toBe('1 value was removed');
     });
   });
 });

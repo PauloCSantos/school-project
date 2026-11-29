@@ -7,7 +7,7 @@ import UserWorkerGateway from '@/modules/user-management/application/gateway/wor
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { UserServiceInterface } from '@/modules/user-management/domain/services/user.service';
+import { UserServiceInterface } from '@/modules/user-management/application/services/user.service';
 import { WorkerAssembler } from '../../assemblers/worker.assembler';
 
 export default class FindUserWorker
@@ -29,6 +29,12 @@ export default class FindUserWorker
     await this.policiesService.verifyPolicies(
       ModulesNameEnum.WORKER,
       FunctionCalledEnum.FIND,
+      token
+    );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.WORKER,
+      FunctionCalledEnum.FIND,
+      { id },
       token
     );
 

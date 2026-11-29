@@ -8,7 +8,7 @@ describe('Name unit test', () => {
         lastName: undefined,
       };
       expect(() => {
-        //@ts-expect-error
+        //@ts-expect-error Deliberately invalid input verifies runtime validation.
         new Name(invalidName);
       }).toThrow('First and last name are mandatory');
     });

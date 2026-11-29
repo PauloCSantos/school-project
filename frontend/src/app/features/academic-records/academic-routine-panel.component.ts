@@ -1,0 +1,151 @@
+import { Component, effect, inject, input, output, untracked } from '@angular/core';
+import { ReactiveFormsModule } from '@angular/forms';
+import {
+  RecordAction,
+  RecordActionsComponent,
+} from '../../shared/ui/record-actions/record-actions.component';
+import { RecordModalComponent } from '../../shared/ui/record-modal/record-modal.component';
+import { StateBannerComponent } from '../../shared/ui/state-banner/state-banner.component';
+import type { AcademicAttempt } from '../../core/services/academic-participation-api.service';
+import type { Offering } from '../academic-structure';
+import type { Lesson } from '../lessons';
+import type {
+  AcademicOccurrence,
+  AcademicResult,
+  Evaluation,
+  Grade,
+} from './academic-records.models';
+import { AcademicRoutineCoordinator } from './academic-routine.coordinator';
+
+const weekdays: Record<string, string> = {
+  monday: 'Segunda-feira',
+  tuesday: 'Terça-feira',
+  wednesday: 'Quarta-feira',
+  thursday: 'Quinta-feira',
+  friday: 'Sexta-feira',
+  saturday: 'Sábado',
+  sunday: 'Domingo',
+};
+
+@Component({
+  selector: 'app-academic-routine-panel',
+  imports: [
+    ReactiveFormsModule,
+    StateBannerComponent,
+    RecordActionsComponent,
+    RecordModalComponent,
+  ],
+  providers: [AcademicRoutineCoordinator],
+  templateUrl: './academic-routine-panel.component.html',
+  styleUrl: './academic-routine-panel.component.scss',
+})
+export class AcademicRoutinePanelComponent {
+  readonly lesson = input<Lesson | null>(null);
+  readonly role = input<string | null>(null);
+  readonly evaluations = input<readonly Evaluation[]>([]);
+  readonly grades = input<readonly Grade[]>([]);
+  readonly routineScope = output<{
+    lessonId: string | null;
+    offering: Offering | null;
+    attempts: readonly AcademicAttempt[];
+    occurrences: readonly AcademicOccurrence[];
+  }>();
+  readonly routineWritable = output<boolean>();
+  readonly recordsVersion = input(0);
+  readonly administrationPending = input(false);
+  readonly routineBusy = output<boolean>();
+  readonly routineCommitted = output<void>();
+  readonly evaluationAction = output<{
+    evaluation: Evaluation;
+    action: 'edit' | 'confirmApplication';
+  }>();
+  protected readonly routine = inject(AcademicRoutineCoordinator);
+
+  constructor() {
+    effect(() => this.routine.administrationPending.set(this.administrationPending()));
+    effect(() => this.routineBusy.emit(this.routine.state() !== 'ready' || this.routine.recoveryOpen()));
+    effect(() => {
+      const lesson = this.lesson();
+      if (this.routine.canSwitchScope()) {
+        untracked(() => void this.routine.selectLesson(lesson));
+      }
+    });
+    effect(() => {
+      const evaluations = this.evaluations();
+      const grades = this.grades();
+      untracked(() => this.routine.setRecords(evaluations, grades));
+    });
+    effect(() => {
+      if (this.recordsVersion() > 0) {
+        untracked(() => void this.routine.refresh());
+      }
+    });
+    effect(() => {
+      const offering = this.routine.offering();
+      const attempts = this.routine.attempts();
+      this.routineScope.emit({
+        lessonId: this.routine.lesson()?.id ?? null,
+        offering,
+        attempts,
+        occurrences: this.routine.occurrences(),
+      });
+    });
+    effect(() => this.routineWritable.emit(this.routine.canWrite()));
+    effect(() => {
+      if (this.routine.committed() > 0) this.routineCommitted.emit();
+    });
+  }
+
+  protected studentName(id: string) {
+    return (
+      this.lesson()?.students.find((student) => student.id === id)?.displayName ??
+      this.grades().find((grade) => grade.studentId === id)?.student.displayName ??
+      id
+    );
+  }
+
+  protected evaluationName(id: string) {
+    return this.evaluations().find((evaluation) => evaluation.id === id)?.type ?? id;
+  }
+
+  protected weekday(day: string) {
+    return weekdays[day] ?? day;
+  }
+
+  protected occurrenceTime(occurrence: AcademicOccurrence) {
+    const { startMinute } = occurrence;
+    return (
+      Math.floor(startMinute / 60)
+        .toString()
+        .padStart(2, '0') +
+      ':' +
+      (startMinute % 60).toString().padStart(2, '0')
+    );
+  }
+
+  protected attendanceLabel(result: AcademicResult): string {
+    if (result.attendanceStatus === 'not_assessable') return 'Não apurável';
+    if (result.attendanceStatus === 'pending') return 'Pendente';
+    return result.attendancePercent === null ? 'Não informada' : result.attendancePercent + '%';
+  }
+
+  protected evaluation(id: string) {
+    return this.evaluations().find((evaluation) => evaluation.id === id);
+  }
+
+  protected readonly plannedActions: RecordAction[] = [
+    { id: 'edit', label: 'Editar avaliação planejada' },
+    { id: 'confirmApplication', label: 'Confirmar aplicação' },
+  ];
+
+  protected civilDate(date: string) {
+    const [year, month, day] = date.split('-');
+    return [day, month, year].join('/');
+  }
+
+  protected emitEvaluationAction(evaluation: Evaluation, action: string) {
+    if (action === 'edit' || action === 'confirmApplication') {
+      this.evaluationAction.emit({ evaluation, action });
+    }
+  }
+}

@@ -1,6 +1,1 @@
-export interface IFindUserStudentOutput {
-  id: string;
-  userId: string;
-  paymentYear: number;
-  state: string;
-}
+export * from '../../application/dto/persistence-base-student.dto';

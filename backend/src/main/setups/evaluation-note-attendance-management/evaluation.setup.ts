@@ -1,4 +1,6 @@
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import type { EvaluationCommands } from '@/modules/evaluation-note-attendance-management/application/services/legacy-evaluation.commands';
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import MemoryEvaluationRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/evaluation.repository';
 import CreateEvaluation from '@/modules/evaluation-note-attendance-management/application/usecases/evaluation/create.usecase';
 import FindEvaluation from '@/modules/evaluation-note-attendance-management/application/usecases/evaluation/find.usecase';
@@ -17,13 +19,17 @@ export default function initializeEvaluation(
   express: HttpServer,
   tokenService: TokenService,
   policiesService: PoliciesService,
-  isProd: boolean
-): void {
-  const evaluationRepository = new MemoryEvaluationRepository();
+  _isProd: boolean,
+  database = new MemoryDatabase(),
+  evaluationRepository = new MemoryEvaluationRepository(undefined, database),
+  commands?: EvaluationCommands
+): MemoryEvaluationRepository {
+  policiesService.registerResource('evaluation', evaluationRepository);
 
   const createEvaluationUsecase = new CreateEvaluation(
     evaluationRepository,
-    policiesService
+    policiesService,
+    commands
   );
   const findEvaluationUsecase = new FindEvaluation(evaluationRepository, policiesService);
   const findAllEvaluationUsecase = new FindAllEvaluation(
@@ -32,11 +38,13 @@ export default function initializeEvaluation(
   );
   const updateEvaluationUsecase = new UpdateEvaluation(
     evaluationRepository,
-    policiesService
+    policiesService,
+    commands
   );
   const deleteEvaluationUsecase = new DeleteEvaluation(
     evaluationRepository,
-    policiesService
+    policiesService,
+    commands
   );
 
   const evaluationController = new EvaluationController(
@@ -60,4 +68,5 @@ export default function initializeEvaluation(
     authUserMiddleware
   );
   evaluationRoute.routes();
+  return evaluationRepository;
 }

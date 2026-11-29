@@ -13,7 +13,7 @@ describe('Subject unit test', () => {
     it('should throw an error if mandatory fields are missing', () => {
       expect(() => {
         new Subject({
-          //@ts-expect-error
+          // @ts-expect-error Deliberately omit mandatory fields to test runtime validation
           name: undefined,
         });
       }).toThrow('Name and description are mandatory');
@@ -23,7 +23,7 @@ describe('Subject unit test', () => {
       expect(() => {
         new Subject({
           ...validSubjectProps,
-          name: 'A',
+          name: '',
         });
       }).toThrow('Field name is not valid');
     });
@@ -32,7 +32,7 @@ describe('Subject unit test', () => {
       expect(() => {
         new Subject({
           ...validSubjectProps,
-          description: 'A',
+          description: 'A'.repeat(1001),
         });
       }).toThrow('Field description is not valid');
     });

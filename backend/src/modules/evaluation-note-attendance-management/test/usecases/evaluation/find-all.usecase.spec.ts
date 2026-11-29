@@ -7,9 +7,6 @@ import EvaluationGateway from '@/modules/evaluation-note-attendance-management/a
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 
 describe('findAllEvaluation usecase unit test', () => {
-  let policieService: jest.Mocked<PoliciesServiceInterface>;
-  let token: TokenData;
-
   const MockRepository = (): jest.Mocked<EvaluationGateway> => {
     return {
       find: jest.fn(),
@@ -25,8 +22,8 @@ describe('findAllEvaluation usecase unit test', () => {
       verifyPolicies: jest.fn(),
     }) as jest.Mocked<PoliciesServiceInterface>;
 
-  policieService = MockPolicyService();
-  token = {
+  const policieService: jest.Mocked<PoliciesServiceInterface> = MockPolicyService();
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,
@@ -48,15 +45,9 @@ describe('findAllEvaluation usecase unit test', () => {
   describe('On success', () => {
     it('should find all evaluations', async () => {
       const evaluationRepository = MockRepository();
-      evaluationRepository.findAll.mockResolvedValue([
-        evaluation1,
-        evaluation2,
-      ]);
+      evaluationRepository.findAll.mockResolvedValue([evaluation1, evaluation2]);
 
-      const usecase = new FindAllEvaluation(
-        evaluationRepository,
-        policieService
-      );
+      const usecase = new FindAllEvaluation(evaluationRepository, policieService);
 
       const result = await usecase.execute({}, token);
 
@@ -68,10 +59,7 @@ describe('findAllEvaluation usecase unit test', () => {
       const evaluationRepository = MockRepository();
       evaluationRepository.findAll.mockResolvedValue([]);
 
-      const usecase = new FindAllEvaluation(
-        evaluationRepository,
-        policieService
-      );
+      const usecase = new FindAllEvaluation(evaluationRepository, policieService);
 
       const result = await usecase.execute({}, token);
 

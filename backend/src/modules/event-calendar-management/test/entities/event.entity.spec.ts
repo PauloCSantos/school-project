@@ -22,7 +22,7 @@ describe('Event unit test', () => {
   describe('Failure cases', () => {
     it('should throw error when the input has missing values', () => {
       expect(() => {
-        //@ts-expect-error
+        // @ts-expect-error Constructor rejects incomplete event data.
         new Event({});
       }).toThrow('All event fields are mandatory');
     });

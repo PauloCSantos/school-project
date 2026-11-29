@@ -6,16 +6,12 @@ import {
 import UserTeacherGateway from '@/modules/user-management/application/gateway/teacher.gateway';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import {
-  FunctionCalledEnum,
-  ModulesNameEnum,
-} from '@/modules/@shared/enums/enums';
+import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
 import { TeacherAssembler } from '../../assemblers/teacher.assembler';
-import { UserServiceInterface } from '@/modules/user-management/domain/services/user.service';
+import { UserServiceInterface } from '@/modules/user-management/application/services/user.service';
 
 export default class FindAllUserTeacher
-  implements
-    UseCaseInterface<FindAllUserTeacherInputDto, FindAllUserTeacherOutputDto>
+  implements UseCaseInterface<FindAllUserTeacherInputDto, FindAllUserTeacherOutputDto>
 {
   private _userTeacherRepository: UserTeacherGateway;
 

@@ -16,8 +16,6 @@ import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 
 describe('LessonController unit test', () => {
-  let token: TokenData;
-
   const mockCreateLesson = jest.fn(() => {
     return {
       execute: jest.fn().mockResolvedValue(new Id().value),
@@ -119,7 +117,7 @@ describe('LessonController unit test', () => {
       execute: jest.fn().mockResolvedValue({ message: '2 values were removed' }),
     } as unknown as RemoveTime;
   });
-  token = {
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,

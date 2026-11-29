@@ -1,3 +1,8 @@
+import { PeopleReferencesService } from '@/modules/user-management/application/services/people-references.facade';
+import { MemoryPeopleReferencesRepository } from '@/modules/user-management/infrastructure/repositories/memory-repository/people-references.repository';
+import { MemoryUnitOfWork } from '@/modules/@shared/infraestructure/memory/memory-unit-of-work';
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
+import { composeRegistration } from '@/test/support/onboarding';
 import { RoleUsers, TokenData } from '@/modules/@shared/type/sharedTypes';
 
 import MemoryAuthUserRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/user.repository';
@@ -27,7 +32,6 @@ import {
 import { AuthUserServiceInterface } from '@/modules/authentication-authorization-management/domain/service/interface/user-entity-service.interface';
 import AuthUserGateway from '@/modules/authentication-authorization-management/application/gateway/user.gateway';
 import UserTeacherGateway from '@/modules/user-management/application/gateway/teacher.gateway';
-import TenantGateway from '@/modules/authentication-authorization-management/application/gateway/tenant.gateway';
 import {
   TenantService,
   TenantServiceInterface,
@@ -38,12 +42,16 @@ import UserGateway from '@/modules/user-management/application/gateway/user.gate
 import {
   UserService,
   UserServiceInterface,
-} from '@/modules/user-management/domain/services/user.service';
+} from '@/modules/user-management/application/services/user.service';
 import MemoryUserRepository from '@/modules/user-management/infrastructure/repositories/memory-repository/user.repository';
+import FindUserTeacherByBaseUser from '@/modules/user-management/application/usecases/teacher/findUserTeacherByBaseUser.usecase';
+import Id from '@/modules/@shared/domain/value-object/id.value-object';
+import { UserCreationModeEnum } from '@/modules/user-management/domain/@shared/enums/creation-mode.enum';
+import { CreateUserTeacherInputDto } from '@/modules/user-management/application/dto/teacher-usecase.dto';
 
 describe('User Teacher facade integration test', () => {
   let authUserRepository: AuthUserGateway;
-  let tenantRepository: TenantGateway;
+  let tenantRepository: MemoryTenantRepository;
   let teacherRepository: UserTeacherGateway;
   let userRepository: UserGateway;
   let emailAuthValidator: EmailAuthValidatorService;
@@ -63,11 +71,12 @@ describe('User Teacher facade integration test', () => {
   let findAllUserTeacher: FindAllUserTeacher;
   let findUserTeacher: FindUserTeacher;
   let updateUserTeacher: UpdateUserTeacher;
+  let findUserTeacherByBaseUser: FindUserTeacherByBaseUser;
   let facadeTeacher: TeacherFacade;
 
   let policiesService: PoliciesServiceInterface;
 
-  const input = {
+  const input: CreateUserTeacherInputDto = {
     name: {
       firstName: 'John',
       lastName: 'Doe',
@@ -84,11 +93,12 @@ describe('User Teacher facade integration test', () => {
       salary: 5000,
     },
     birthday: new Date('11-12-1995'),
-    email: 'teste1@test.com',
+    email: 'teste@teste.com',
     graduation: 'Math',
     academicDegrees: 'Msc',
+    creationMode: UserCreationModeEnum.FULL,
   };
-  const input2 = {
+  const input2: CreateUserTeacherInputDto = {
     name: {
       firstName: 'Marie',
       lastName: 'Doe',
@@ -108,8 +118,9 @@ describe('User Teacher facade integration test', () => {
     email: 'teste2@test.com',
     graduation: 'Spanish',
     academicDegrees: 'Msc',
+    creationMode: UserCreationModeEnum.FULL,
   };
-  const input3 = {
+  const input3: CreateUserTeacherInputDto = {
     name: {
       firstName: 'Paul',
       lastName: 'MCourtney',
@@ -129,10 +140,11 @@ describe('User Teacher facade integration test', () => {
     email: 'teste3@test.com',
     graduation: 'Japanese',
     academicDegrees: 'Dr.',
+    creationMode: UserCreationModeEnum.FULL,
   };
   const token: TokenData = {
-    email: 'teste@teste.com.br',
-    masterId: 'validID',
+    email: 'teste@teste.com',
+    masterId: new Id().value,
     role: RoleUsersEnum.MASTER,
   };
 
@@ -146,9 +158,14 @@ describe('User Teacher facade integration test', () => {
   }
 
   beforeEach(() => {
+    const database = new MemoryDatabase();
+    const peopleReferences = new PeopleReferencesService(
+      new MemoryPeopleReferencesRepository(database),
+      new MemoryUnitOfWork(database)
+    );
     authUserService = new AuthUserService();
     authUserRepository = new MemoryAuthUserRepository(authUserService);
-    tenantRepository = new MemoryTenantRepository();
+    tenantRepository = new MemoryTenantRepository([], database);
     teacherRepository = new MemoryTeacherRepository();
     userRepository = new MemoryUserRepository();
 
@@ -158,7 +175,7 @@ describe('User Teacher facade integration test', () => {
     userService = new UserService(userRepository);
 
     policiesService = new PoliciesService();
-    createAuthUser = new CreateAuthUser(
+    createAuthUser = composeRegistration(
       authUserRepository,
       tenantRepository,
       authUserService,
@@ -178,7 +195,7 @@ describe('User Teacher facade integration test', () => {
       authUserRepository,
       authUserService,
       tokenService,
-      tenantService
+      peopleReferences
     );
 
     policiesService = new PoliciesService();
@@ -213,6 +230,10 @@ describe('User Teacher facade integration test', () => {
       policiesService,
       userService
     );
+    findUserTeacherByBaseUser = new FindUserTeacherByBaseUser(
+      teacherRepository,
+      userService
+    );
 
     facadeTeacher = new TeacherFacade({
       createUserTeacher,
@@ -220,6 +241,7 @@ describe('User Teacher facade integration test', () => {
       findAllUserTeacher,
       findUserTeacher,
       updateUserTeacher,
+      findUserTeacherByBaseUser,
     });
   });
 
@@ -286,5 +308,13 @@ describe('User Teacher facade integration test', () => {
     );
 
     expect(result).toBeDefined();
+  });
+
+  it('should find a Teacher by user id using the facade', async () => {
+    await createAuthUserFor(input.email);
+    await facadeTeacher.create(input, token);
+    const userTeacher = await facadeTeacher.checkUserTeacherFromToken(token);
+
+    expect(userTeacher).toBeDefined();
   });
 });

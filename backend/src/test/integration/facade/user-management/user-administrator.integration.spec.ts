@@ -1,3 +1,8 @@
+import { PeopleReferencesService } from '@/modules/user-management/application/services/people-references.facade';
+import { MemoryPeopleReferencesRepository } from '@/modules/user-management/infrastructure/repositories/memory-repository/people-references.repository';
+import { MemoryUnitOfWork } from '@/modules/@shared/infraestructure/memory/memory-unit-of-work';
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
+import { composeRegistration } from '@/test/support/onboarding';
 import { RoleUsers, TokenData } from '@/modules/@shared/type/sharedTypes';
 
 import MemoryAuthUserRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/user.repository';
@@ -31,19 +36,21 @@ import {
   TenantService,
   TenantServiceInterface,
 } from '@/modules/authentication-authorization-management/domain/service/tenant.service';
-import TenantGateway from '@/modules/authentication-authorization-management/application/gateway/tenant.gateway';
 import AuthUserGateway from '@/modules/authentication-authorization-management/application/gateway/user.gateway';
 import UserAdministratorGateway from '@/modules/user-management/application/gateway/administrator.gateway';
 import UserGateway from '@/modules/user-management/application/gateway/user.gateway';
 import {
   UserService,
   UserServiceInterface,
-} from '@/modules/user-management/domain/services/user.service';
+} from '@/modules/user-management/application/services/user.service';
 import MemoryUserRepository from '@/modules/user-management/infrastructure/repositories/memory-repository/user.repository';
+import FindUserAdministratorByBaseUser from '@/modules/user-management/application/usecases/administrator/findUserAdministratorByBaseUser.usecase';
+import { UserCreationModeEnum } from '@/modules/user-management/domain/@shared/enums/creation-mode.enum';
+import { CreateUserAdministratorInputDto } from '@/modules/user-management/application/dto/administrator-usecase.dto';
 
 describe('User Administrator facade integration test', () => {
   let authUserRepository: AuthUserGateway;
-  let tenantRepository: TenantGateway;
+  let tenantRepository: MemoryTenantRepository;
   let administratorRepository: UserAdministratorGateway;
   let userRepository: UserGateway;
   let emailAuthValidator: EmailAuthValidatorService;
@@ -64,9 +71,10 @@ describe('User Administrator facade integration test', () => {
   let findAllUserAdministrator: FindAllUserAdministrator;
   let findUserAdministrator: FindUserAdministrator;
   let updateUserAdministrator: UpdateUserAdministrator;
+  let findUserAdministratorByBaseUser: FindUserAdministratorByBaseUser;
   let facadeAdministrator: AdministratorFacade;
 
-  const input = {
+  const input: CreateUserAdministratorInputDto = {
     name: {
       firstName: 'John',
       lastName: 'Doe',
@@ -83,10 +91,11 @@ describe('User Administrator facade integration test', () => {
       salary: 5000,
     },
     birthday: new Date('11-12-1995'),
-    email: 'teste1@test.com',
+    email: 'teste@teste.com',
     graduation: 'Math',
+    creationMode: UserCreationModeEnum.FULL,
   };
-  const input2 = {
+  const input2: CreateUserAdministratorInputDto = {
     name: {
       firstName: 'Marie',
       lastName: 'Doe',
@@ -105,8 +114,9 @@ describe('User Administrator facade integration test', () => {
     birthday: new Date('11-12-1995'),
     email: 'teste2@test.com',
     graduation: 'Spanish',
+    creationMode: UserCreationModeEnum.FULL,
   };
-  const input3 = {
+  const input3: CreateUserAdministratorInputDto = {
     name: {
       firstName: 'Paul',
       lastName: 'MCourtney',
@@ -125,9 +135,10 @@ describe('User Administrator facade integration test', () => {
     birthday: new Date('11-12-1995'),
     email: 'teste3@test.com',
     graduation: 'Japanese',
+    creationMode: UserCreationModeEnum.FULL,
   };
   const token: TokenData = {
-    email: 'teste@teste.com.br',
+    email: 'teste@teste.com',
     masterId: 'validID',
     role: RoleUsersEnum.MASTER,
   };
@@ -142,10 +153,15 @@ describe('User Administrator facade integration test', () => {
   }
 
   beforeEach(() => {
+    const database = new MemoryDatabase();
+    const peopleReferences = new PeopleReferencesService(
+      new MemoryPeopleReferencesRepository(database),
+      new MemoryUnitOfWork(database)
+    );
     authUserService = new AuthUserService();
     authUserRepository = new MemoryAuthUserRepository(authUserService);
     administratorRepository = new MemoryAdministratorRepository();
-    tenantRepository = new MemoryTenantRepository();
+    tenantRepository = new MemoryTenantRepository([], database);
     userRepository = new MemoryUserRepository();
     emailAuthValidator = new EmailAuthValidatorService(authUserRepository);
     tenantService = new TenantService(tenantRepository);
@@ -153,7 +169,7 @@ describe('User Administrator facade integration test', () => {
     userService = new UserService(userRepository);
 
     policiesService = new PoliciesService();
-    createAuthUser = new CreateAuthUser(
+    createAuthUser = composeRegistration(
       authUserRepository,
       tenantRepository,
       authUserService,
@@ -173,7 +189,7 @@ describe('User Administrator facade integration test', () => {
       authUserRepository,
       authUserService,
       tokenService,
-      tenantService
+      peopleReferences
     );
 
     facadeAuthUser = new AuthUserFacade({
@@ -209,6 +225,10 @@ describe('User Administrator facade integration test', () => {
       policiesService,
       userService
     );
+    findUserAdministratorByBaseUser = new FindUserAdministratorByBaseUser(
+      administratorRepository,
+      userService
+    );
 
     facadeAdministrator = new AdministratorFacade({
       createUserAdministrator,
@@ -216,6 +236,7 @@ describe('User Administrator facade integration test', () => {
       findAllUserAdministrator,
       findUserAdministrator,
       updateUserAdministrator,
+      findUserAdministratorByBaseUser,
     });
   });
 
@@ -282,5 +303,13 @@ describe('User Administrator facade integration test', () => {
     );
 
     expect(result).toBeDefined();
+  });
+  it('should find a Administrator by user id using the facade', async () => {
+    await createAuthUserFor(input.email);
+    await facadeAdministrator.create(input, token);
+    const userAdministrator =
+      await facadeAdministrator.checkUserAdministratorFromToken(token);
+
+    expect(userAdministrator).toBeDefined();
   });
 });

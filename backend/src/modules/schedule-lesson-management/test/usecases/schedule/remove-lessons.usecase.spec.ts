@@ -6,9 +6,6 @@ import RemoveLessons from '@/modules/schedule-lesson-management/application/usec
 import Schedule from '@/modules/schedule-lesson-management/domain/entity/schedule.entity';
 
 describe('RemoveLessons use case unit test', () => {
-  let policieService: jest.Mocked<PoliciesServiceInterface>;
-  let token: TokenData;
-
   const MockRepository = () => {
     return {
       find: jest.fn(),
@@ -26,8 +23,8 @@ describe('RemoveLessons use case unit test', () => {
       verifyPolicies: jest.fn(),
     }) as jest.Mocked<PoliciesServiceInterface>;
 
-  policieService = MockPolicyService();
-  token = {
+  const policieService: jest.Mocked<PoliciesServiceInterface> = MockPolicyService();
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,
@@ -50,13 +47,8 @@ describe('RemoveLessons use case unit test', () => {
 
       const usecase = new RemoveLessons(scheduleRepository, policieService);
 
-      await expect(usecase.execute(input, token)).rejects.toThrow(
-        'Schedule not found'
-      );
-      expect(scheduleRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      await expect(usecase.execute(input, token)).rejects.toThrow('Schedule not found');
+      expect(scheduleRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(scheduleRepository.removeLessons).not.toHaveBeenCalled();
     });
     it('should throw an error if the lesson is not found in the schedule', async () => {
@@ -66,15 +58,9 @@ describe('RemoveLessons use case unit test', () => {
       const usecase = new RemoveLessons(scheduleRepository, policieService);
 
       await expect(
-        usecase.execute(
-          { ...input, lessonsListToRemove: [new Id().value] },
-          token
-        )
+        usecase.execute({ ...input, lessonsListToRemove: [new Id().value] }, token)
       ).rejects.toThrow('This lesson is not included in the schedule');
-      expect(scheduleRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      expect(scheduleRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(scheduleRepository.removeLessons).not.toHaveBeenCalled();
     });
   });
@@ -88,10 +74,7 @@ describe('RemoveLessons use case unit test', () => {
       const usecase = new RemoveLessons(scheduleRepository, policieService);
       const result = await usecase.execute(input, token);
 
-      expect(scheduleRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      expect(scheduleRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(scheduleRepository.removeLessons).toHaveBeenCalledWith(
         token.masterId,
         input.id,

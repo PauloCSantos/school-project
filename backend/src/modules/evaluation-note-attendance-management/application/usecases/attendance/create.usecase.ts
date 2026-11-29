@@ -1,3 +1,4 @@
+import { attendanceDate } from '../../services/attendance-date';
 import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
 import {
   CreateAttendanceInputDto,
@@ -7,10 +8,7 @@ import AttendanceGateway from '@/modules/evaluation-note-attendance-management/a
 import Attendance from '@/modules/evaluation-note-attendance-management/domain/entity/attendance.entity';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import {
-  FunctionCalledEnum,
-  ModulesNameEnum,
-} from '@/modules/@shared/enums/enums';
+import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
 
 /**
  * Use case responsible for creating a new attendance record.
@@ -18,8 +16,7 @@ import {
  * Checks for attendance uniqueness and persists the record in the repository.
  */
 export default class CreateAttendance
-  implements
-    UseCaseInterface<CreateAttendanceInputDto, CreateAttendanceOutputDto>
+  implements UseCaseInterface<CreateAttendanceInputDto, CreateAttendanceOutputDto>
 {
   /** Repository for persisting and retrieving attendance records */
   private readonly _attendanceRepository: AttendanceGateway;
@@ -45,6 +42,15 @@ export default class CreateAttendance
    * @throws ValidationError if any of the input data fails validation during entity creation
    */
   async execute(
+    input: CreateAttendanceInputDto,
+    token: TokenData
+  ): ReturnType<CreateAttendance['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._attendanceRepository.write
+      ? this._attendanceRepository.write!(work)
+      : work();
+  }
+  async executeInUnit(
     { date, day, hour, lesson, studentsPresent }: CreateAttendanceInputDto,
     token: TokenData
   ): Promise<CreateAttendanceOutputDto> {
@@ -53,18 +59,22 @@ export default class CreateAttendance
       FunctionCalledEnum.CREATE,
       token
     );
+    const occurredOn = attendanceDate(date);
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.ATTENDANCE,
+      FunctionCalledEnum.CREATE,
+      { date: occurredOn, day, hour, lesson, studentsPresent },
+      token
+    );
     const attendance = new Attendance({
-      date: new Date(date),
+      date: occurredOn,
       day,
       hour,
       lesson,
       studentsPresent,
     });
 
-    const result = await this._attendanceRepository.create(
-      token.masterId,
-      attendance
-    );
+    const result = await this._attendanceRepository.create(token.masterId, attendance);
 
     return { id: result };
   }

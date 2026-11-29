@@ -1,50 +1,29 @@
-import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
-import { AddLessonsInputDto, AddLessonsOutputDto } from '../../dto/schedule-usecase.dto';
-import ScheduleGateway from '@/modules/schedule-lesson-management/application/gateway/schedule.gateway';
-import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
-import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { ScheduleNotFoundError } from '../../errors/schedule-not-found.error';
+import type UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
+import type { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
+import type { TokenData } from '@/modules/@shared/type/sharedTypes';
+import type ScheduleGateway from '../../gateway/schedule.gateway';
+import type {
+  AddLessonsInputDto,
+  AddLessonsOutputDto,
+} from '../../dto/schedule-usecase.dto';
+import { ScheduleCommands } from './schedule.commands';
 
-/**
- * Use case responsible for adding lessons to a schedule.
- */
+/** Compatibility transport adapter using the same mutation rules as the canonical API. */
 export default class AddLessons
   implements UseCaseInterface<AddLessonsInputDto, AddLessonsOutputDto>
 {
-  private _scheduleRepository: ScheduleGateway;
-
+  private readonly commands: ScheduleCommands;
   constructor(
-    scheduleRepository: ScheduleGateway,
-    private readonly policiesService: PoliciesServiceInterface
+    repository: ScheduleGateway,
+    policies: PoliciesServiceInterface,
+    commands?: ScheduleCommands
   ) {
-    this._scheduleRepository = scheduleRepository;
+    this.commands = commands ?? new ScheduleCommands(repository, policies);
   }
-  /**
-   * Adds lessons to the specified schedule.
-   */
   async execute(
-    { id, newLessonsList }: AddLessonsInputDto,
+    input: AddLessonsInputDto,
     token: TokenData
   ): Promise<AddLessonsOutputDto> {
-    await this.policiesService.verifyPolicies(
-      ModulesNameEnum.SCHEDULE,
-      FunctionCalledEnum.ADD,
-      token
-    );
-
-    const schedule = await this._scheduleRepository.find(token.masterId, id);
-    if (!schedule) throw new ScheduleNotFoundError(id);
-
-    newLessonsList.forEach(lessonId => {
-      schedule.addLesson(lessonId);
-    });
-    const result = await this._scheduleRepository.addLessons(
-      token.masterId,
-      id,
-      schedule
-    );
-
-    return { message: result };
+    return this.commands.lessons(token, input.id, input.newLessonsList, false);
   }
 }

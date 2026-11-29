@@ -7,7 +7,7 @@ import LessonGateway from '@/modules/schedule-lesson-management/application/gate
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { LessonMapper } from '@/modules/schedule-lesson-management/infrastructure/mapper/lesson-usecase.mapper';
+import { LessonOutputMapper as LessonMapper } from './lesson.mapper';
 
 /**
  * Use case responsible for retrieving all lessons with pagination.
@@ -28,6 +28,13 @@ export default class FindAllLesson
    * Fetches all lessons using offset and quantity.
    */
   async execute(
+    input: FindAllLessonInputDto,
+    token: TokenData
+  ): ReturnType<FindAllLesson['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._lessonRepository.read ? this._lessonRepository.read!(work) : work();
+  }
+  async executeInUnit(
     { offset, quantity }: FindAllLessonInputDto,
     token: TokenData
   ): Promise<FindAllLessonOutputDto> {
@@ -36,12 +43,35 @@ export default class FindAllLesson
       FunctionCalledEnum.FIND_ALL,
       token
     );
-    const results = await this._lessonRepository.findAll(
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.LESSON,
+      FunctionCalledEnum.FIND_ALL,
+      { offset, quantity },
+      token
+    );
+    const needsScope =
+      !!this.policiesService.hasResourceAuthorization &&
+      ['teacher', 'student'].includes(token.role);
+    let results = await this._lessonRepository.findAll(
       token.masterId,
-      quantity,
-      offset
+      needsScope ? Number.MAX_SAFE_INTEGER : quantity,
+      needsScope ? 0 : offset
     );
 
-    return LessonMapper.toObjList(results);
+    if (needsScope) {
+      results = await this.policiesService.scopeResources!(
+        ModulesNameEnum.LESSON,
+        results,
+        token
+      );
+      results = results.slice(offset ?? 0, (offset ?? 0) + (quantity ?? 10));
+    }
+    return this.policiesService.scopeOutput
+      ? this.policiesService.scopeOutput(
+          ModulesNameEnum.LESSON,
+          LessonMapper.toObjList(results),
+          token
+        )
+      : LessonMapper.toObjList(results);
   }
 }

@@ -5,7 +5,7 @@ describe('Salary unit test', () => {
     it('should throw an error for non-numeric salary', () => {
       expect(() => {
         new Salary({
-          //@ts-expect-error
+          //@ts-expect-error Deliberately invalid input verifies runtime validation.
           salary: '1200',
           currency: 'R$',
         });
@@ -25,7 +25,7 @@ describe('Salary unit test', () => {
       expect(() => {
         new Salary({
           salary: 2000,
-          //@ts-expect-error
+          //@ts-expect-error Deliberately invalid input verifies runtime validation.
           currency: 'YEN',
         });
       }).toThrow('This currency is not accepted');

@@ -1,3 +1,7 @@
+import { ContextualAuthorizationService } from './contextual-authorization.service';
+import { AcessDeniedError } from '../errors/access-denied.error';
+import { AppError } from '../../errors/errors';
+import { ErrorKindEnum } from '../../enums/enums';
 import { RoleUsersEnum } from '../../enums/enums';
 import { FunctionCalled, ModulesName, RoleUsers } from '../../type/sharedTypes';
 
@@ -19,7 +23,7 @@ type PolicyData = {
   targetRole?: RoleUsers;
 };
 
-class AccessDeniedException extends Error {
+class AccessDeniedException extends AcessDeniedError {
   constructor(
     public readonly module: ModulesName,
     public readonly action: FunctionCalled,
@@ -31,14 +35,28 @@ class AccessDeniedException extends Error {
   }
 }
 
-class UnauthorizedException extends Error {
+class UnauthorizedException extends AppError {
   constructor(message: string = 'User not authenticated') {
-    super(message);
+    super(ErrorKindEnum.UNAUTHORIZED, 'UNAUTHORIZED', message);
     this.name = 'UnauthorizedException';
   }
 }
 
 export interface PoliciesServiceInterface {
+  readonly hasResourceAuthorization?: boolean;
+  authorizeResource?(
+    module: ModulesName,
+    action: FunctionCalled,
+    input: any,
+    token: TokenProps
+  ): Promise<void>;
+  scopeResources?(
+    module: ModulesName,
+    resources: any[],
+    token: TokenProps
+  ): Promise<any[]>;
+  scopeOutput?(module: ModulesName, output: any, token: TokenProps): Promise<any>;
+
   verifyPolicies(
     module: ModulesName,
     action: FunctionCalled,
@@ -49,6 +67,34 @@ export interface PoliciesServiceInterface {
 
 export class PoliciesService implements PoliciesServiceInterface {
   private _policies: any = {};
+  private resources?: ContextualAuthorizationService;
+  get hasResourceAuthorization(): boolean {
+    return !!this.resources;
+  }
+  configureResources(resources: ContextualAuthorizationService): void {
+    this.resources = resources;
+  }
+  registerResource(module: string, gateway: any): void {
+    this.resources?.register(module, gateway);
+  }
+  async authorizeResource(
+    module: ModulesName,
+    action: FunctionCalled,
+    input: any,
+    token: TokenProps
+  ): Promise<void> {
+    await this.resources?.authorize(module, action, input, token);
+  }
+  async scopeResources(
+    module: ModulesName,
+    resources: any[],
+    token: TokenProps
+  ): Promise<any[]> {
+    return this.resources ? this.resources.filter(module, resources, token) : resources;
+  }
+  async scopeOutput(module: ModulesName, output: any, token: TokenProps): Promise<any> {
+    return this.resources ? this.resources.output(module, output, token) : output;
+  }
 
   async verifyPolicies(
     module: ModulesName,
@@ -64,9 +110,7 @@ export class PoliciesService implements PoliciesServiceInterface {
       ) {
         return;
       }
-      throw new UnauthorizedException(
-        'Authentication required for this operation'
-      );
+      throw new UnauthorizedException('Authentication required for this operation');
     }
 
     if (userToken.role === RoleUsersEnum.MASTER) {
@@ -110,6 +154,8 @@ export class PoliciesService implements PoliciesServiceInterface {
         );
 
       case PermissionType.SELF:
+        if (this.hasResourceAuthorization && String(module) === String(userToken.role))
+          return;
         if (data?.targetEmail !== userToken.email) {
           throw new AccessDeniedException(
             module,
@@ -150,6 +196,7 @@ export class PoliciesService implements PoliciesServiceInterface {
             find: PermissionType.EXCEPT_MASTER,
             update: PermissionType.EXCEPT_MASTER,
             delete: PermissionType.EXCEPT_MASTER,
+            add: PermissionType.EXCEPT_MASTER,
           },
           administrator: {
             create: PermissionType.ALLOW,
@@ -256,8 +303,8 @@ export class PoliciesService implements PoliciesServiceInterface {
             update: PermissionType.SELF,
           },
           student: {
-            findAll: PermissionType.ALLOW,
-            find: PermissionType.ALLOW,
+            findAll: PermissionType.DENY,
+            find: PermissionType.DENY,
           },
           subject: {
             findAll: PermissionType.ALLOW,
@@ -317,7 +364,7 @@ export class PoliciesService implements PoliciesServiceInterface {
             update: PermissionType.SELF,
           },
           teacher: {
-            find: PermissionType.ALLOW,
+            find: PermissionType.DENY,
           },
           student: {
             find: PermissionType.SELF,
@@ -336,6 +383,7 @@ export class PoliciesService implements PoliciesServiceInterface {
             find: PermissionType.ALLOW,
           },
           lesson: {
+            findAll: PermissionType.ALLOW,
             find: PermissionType.ALLOW,
           },
           event: {
@@ -343,12 +391,15 @@ export class PoliciesService implements PoliciesServiceInterface {
             find: PermissionType.ALLOW,
           },
           evaluation: {
+            findAll: PermissionType.ALLOW,
             find: PermissionType.ALLOW,
           },
           note: {
+            findAll: PermissionType.ALLOW,
             find: PermissionType.ALLOW,
           },
           attendance: {
+            findAll: PermissionType.ALLOW,
             find: PermissionType.ALLOW,
           },
         };

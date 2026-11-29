@@ -1,3 +1,4 @@
+import type { EvaluationCommands } from '../../services/legacy-evaluation.commands';
 import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
 import Evaluation from '@/modules/evaluation-note-attendance-management/domain/entity/evaluation.entity';
 import {
@@ -7,10 +8,7 @@ import {
 import EvaluationGateway from '@/modules/evaluation-note-attendance-management/application/gateway/evaluation.gateway';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import {
-  FunctionCalledEnum,
-  ModulesNameEnum,
-} from '@/modules/@shared/enums/enums';
+import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
 
 /**
  * Use case responsible for creating a new evaluation record.
@@ -18,8 +16,7 @@ import {
  * Checks for evaluation uniqueness and persists the record in the repository.
  */
 export default class CreateEvaluation
-  implements
-    UseCaseInterface<CreateEvaluationInputDto, CreateEvaluationOutputDto>
+  implements UseCaseInterface<CreateEvaluationInputDto, CreateEvaluationOutputDto>
 {
   /** Repository for persisting and retrieving evaluation records */
   private readonly _evaluationRepository: EvaluationGateway;
@@ -31,7 +28,8 @@ export default class CreateEvaluation
    */
   constructor(
     evaluationRepository: EvaluationGateway,
-    private readonly policiesService: PoliciesServiceInterface
+    private readonly policiesService: PoliciesServiceInterface,
+    private readonly commands?: EvaluationCommands
   ) {
     this._evaluationRepository = evaluationRepository;
   }
@@ -45,12 +43,28 @@ export default class CreateEvaluation
    * @throws ValidationError if any of the input data fails validation during entity creation
    */
   async execute(
+    input: CreateEvaluationInputDto,
+    token: TokenData
+  ): ReturnType<CreateEvaluation['executeInUnit']> {
+    if (this.commands) return this.commands.create(input, token);
+    const work = () => this.executeInUnit(input, token);
+    return this._evaluationRepository.write
+      ? this._evaluationRepository.write!(work)
+      : work();
+  }
+  async executeInUnit(
     { lesson, teacher, type, value }: CreateEvaluationInputDto,
     token: TokenData
   ): Promise<CreateEvaluationOutputDto> {
     await this.policiesService.verifyPolicies(
       ModulesNameEnum.EVALUATION,
       FunctionCalledEnum.CREATE,
+      token
+    );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.EVALUATION,
+      FunctionCalledEnum.CREATE,
+      { lesson, teacher, type, value },
       token
     );
 

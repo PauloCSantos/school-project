@@ -1,47 +1,29 @@
-import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
-import {
+import type UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
+import type { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
+import type { TokenData } from '@/modules/@shared/type/sharedTypes';
+import type ScheduleGateway from '../../gateway/schedule.gateway';
+import type {
   DeleteScheduleInputDto,
   DeleteScheduleOutputDto,
 } from '../../dto/schedule-usecase.dto';
-import ScheduleGateway from '@/modules/schedule-lesson-management/application/gateway/schedule.gateway';
-import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
-import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { ScheduleNotFoundError } from '../../errors/schedule-not-found.error';
+import { ScheduleCommands } from './schedule.commands';
 
-/**
- * Use case responsible for schedule operation.
- */
+/** Compatibility transport adapter using the same mutation rules as the canonical API. */
 export default class DeleteSchedule
   implements UseCaseInterface<DeleteScheduleInputDto, DeleteScheduleOutputDto>
 {
-  private _scheduleRepository: ScheduleGateway;
-
+  private readonly commands: ScheduleCommands;
   constructor(
-    scheduleRepository: ScheduleGateway,
-    private readonly policiesService: PoliciesServiceInterface
+    repository: ScheduleGateway,
+    policies: PoliciesServiceInterface,
+    commands?: ScheduleCommands
   ) {
-    this._scheduleRepository = scheduleRepository;
+    this.commands = commands ?? new ScheduleCommands(repository, policies);
   }
-  /**
-   * Executes the schedule use case.
-   */
   async execute(
-    { id }: DeleteScheduleInputDto,
+    input: DeleteScheduleInputDto,
     token: TokenData
   ): Promise<DeleteScheduleOutputDto> {
-    await this.policiesService.verifyPolicies(
-      ModulesNameEnum.SCHEDULE,
-      FunctionCalledEnum.DELETE,
-      token
-    );
-
-    const schedule = await this._scheduleRepository.find(token.masterId, id);
-    if (!schedule) throw new ScheduleNotFoundError(id);
-    schedule.deactivate();
-
-    const result = await this._scheduleRepository.delete(token.masterId, schedule);
-
-    return { message: result };
+    return this.commands.deactivate(token, input.id);
   }
 }

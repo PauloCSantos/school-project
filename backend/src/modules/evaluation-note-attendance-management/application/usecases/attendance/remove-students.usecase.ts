@@ -41,12 +41,27 @@ export default class RemoveStudents
    * @throws ValidationError if any student cannot be removed due to business rules
    */
   async execute(
+    input: RemoveStudentsInputDto,
+    token: TokenData
+  ): ReturnType<RemoveStudents['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._attendanceRepository.write
+      ? this._attendanceRepository.write!(work)
+      : work();
+  }
+  async executeInUnit(
     { id, studentsListToRemove }: RemoveStudentsInputDto,
     token: TokenData
   ): Promise<RemoveStudentsOutputDto> {
     await this.policiesService.verifyPolicies(
       ModulesNameEnum.ATTENDANCE,
       FunctionCalledEnum.REMOVE,
+      token
+    );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.ATTENDANCE,
+      FunctionCalledEnum.REMOVE,
+      { id, studentsListToRemove },
       token
     );
 

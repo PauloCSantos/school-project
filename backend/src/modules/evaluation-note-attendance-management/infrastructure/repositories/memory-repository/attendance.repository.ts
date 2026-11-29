@@ -1,3 +1,5 @@
+import { ConflictError } from '@/modules/@shared/application/errors/conflict.error';
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import Attendance from '@/modules/evaluation-note-attendance-management/domain/entity/attendance.entity';
 import AttendanceGateway from '../../../application/gateway/attendance.gateway';
 import { AttendanceMapper, AttendanceMapperProps } from '../../mapper/attendance.mapper';
@@ -8,14 +10,37 @@ import { AttendanceNotFoundError } from '@/modules/evaluation-note-attendance-ma
  * Stores and manipulates attendance records in memory.
  */
 export default class MemoryAttendanceRepository implements AttendanceGateway {
-  private _attendances: Map<string, Map<string, AttendanceMapperProps>> = new Map();
+  private get _attendances(): Map<string, Map<string, AttendanceMapperProps>> {
+    return this.database.collection('attendance.records', () => new Map());
+  }
+  read<T>(work: () => Promise<T>): Promise<T> {
+    return this.database.read(work);
+  }
+  write<T>(work: () => Promise<T>): Promise<T> {
+    return this.database.write(work);
+  }
+  version(tenant: string, id: string): number {
+    return (
+      this.database
+        .collection<Map<string, number>>('attendance.versions', () => new Map())
+        .get(JSON.stringify([tenant, id])) ?? 1
+    );
+  }
+  private bump(tenant: string, id: string): void {
+    this.database
+      .collection<Map<string, number>>('attendance.versions', () => new Map())
+      .set(JSON.stringify([tenant, id]), this.version(tenant, id) + 1);
+  }
 
   /**
  * Creates a new in-memory repository.
  * @param attendancesRecords - Optional initial array of attendance records
   Ex.: new MemoryAttendanceRepository([{ masterId, records: [a1, a2] }])
  */
-  constructor(attendancesRecords?: Array<{ masterId: string; records: Attendance[] }>) {
+  constructor(
+    attendancesRecords?: Array<{ masterId: string; records: Attendance[] }>,
+    private readonly database = new MemoryDatabase()
+  ) {
     if (attendancesRecords) {
       for (const { masterId, records } of attendancesRecords) {
         let attendances = this._attendances.get(masterId);
@@ -41,7 +66,7 @@ export default class MemoryAttendanceRepository implements AttendanceGateway {
    */
   async find(masterId: string, id: string): Promise<Attendance | null> {
     const obj = this._attendances.get(masterId)?.get(id);
-    return obj ? AttendanceMapper.toInstance(obj) : null;
+    return obj ? AttendanceMapper.toInstance(structuredClone(obj)) : null;
   }
 
   /**
@@ -61,7 +86,7 @@ export default class MemoryAttendanceRepository implements AttendanceGateway {
     const attendances = this._attendances.get(masterId);
     if (!attendances) return [];
     const page = Array.from(attendances.values()).slice(offS, offS + qtd);
-    return AttendanceMapper.toInstanceList(page);
+    return AttendanceMapper.toInstanceList(structuredClone(page));
   }
 
   /**
@@ -71,8 +96,19 @@ export default class MemoryAttendanceRepository implements AttendanceGateway {
    * @returns Promise resolving to the created attendance id
    */
   async create(masterId: string, attendance: Attendance): Promise<string> {
+    const existing = (await this.findAll(masterId, Number.MAX_SAFE_INTEGER, 0)).find(
+      e => e.sameOccurrenceAs(attendance)
+    );
+    if (existing) {
+      if (existing.day === attendance.day && existing.present === attendance.present)
+        return existing.id.value;
+      throw new ConflictError('Ocorrência já existente.');
+    }
     const attendances = this.getOrCreateBucket(masterId);
-    attendances.set(attendance.id.value, AttendanceMapper.toObjRepository(attendance));
+    attendances.set(
+      attendance.id.value,
+      structuredClone(AttendanceMapper.toObjRepository(attendance))
+    );
     return attendance.id.value;
   }
 
@@ -84,11 +120,21 @@ export default class MemoryAttendanceRepository implements AttendanceGateway {
    * @throws Error if the attendance record is not found
    */
   async update(masterId: string, attendance: Attendance): Promise<Attendance> {
+    if (
+      (await this.findAll(masterId, Number.MAX_SAFE_INTEGER, 0)).some(
+        e => e.id.value !== attendance.id.value && e.sameOccurrenceAs(attendance)
+      )
+    )
+      throw new ConflictError('Ocorrência já existente.');
     const attendances = this._attendances.get(masterId);
     if (!attendances || !attendances.has(attendance.id.value)) {
       throw new AttendanceNotFoundError(attendance.id.value);
     }
-    attendances.set(attendance.id.value, AttendanceMapper.toObjRepository(attendance));
+    this.bump(masterId, attendance.id.value);
+    attendances.set(
+      attendance.id.value,
+      structuredClone(AttendanceMapper.toObjRepository(attendance))
+    );
     return attendance;
   }
 
@@ -104,7 +150,11 @@ export default class MemoryAttendanceRepository implements AttendanceGateway {
     if (!attendances || !attendances.has(attendance.id.value)) {
       throw new AttendanceNotFoundError(attendance.id.value);
     }
-    attendances.set(attendance.id.value, AttendanceMapper.toObjRepository(attendance));
+    this.bump(masterId, attendance.id.value);
+    attendances.set(
+      attendance.id.value,
+      structuredClone(AttendanceMapper.toObjRepository(attendance))
+    );
     return 'Operation completed successfully';
   }
 
@@ -126,6 +176,7 @@ export default class MemoryAttendanceRepository implements AttendanceGateway {
     if (!obj) {
       throw new AttendanceNotFoundError(id);
     }
+    this.bump(masterId, id);
     attendances!.set(id, AttendanceMapper.toObjRepository(attendance));
     const totalStudents = attendance.studentsPresent.length - obj.studentsPresent.length;
     return `${totalStudents} ${
@@ -152,6 +203,7 @@ export default class MemoryAttendanceRepository implements AttendanceGateway {
       throw new AttendanceNotFoundError(id);
     }
 
+    this.bump(masterId, id);
     attendances!.set(id, AttendanceMapper.toObjRepository(attendance));
 
     const totalStudents = obj.studentsPresent.length - attendance.studentsPresent.length;

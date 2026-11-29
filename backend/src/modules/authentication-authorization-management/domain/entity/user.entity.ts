@@ -3,8 +3,8 @@ import { AuthUserServiceInterface } from '../service/interface/user-entity-servi
 import { isNotEmpty, validEmail } from '@/modules/@shared/utils/validations';
 import Lifecycle from '@/modules/@shared/domain/value-object/state.value-object';
 import { StatesEnum } from '@/modules/@shared/enums/enums';
-import { ValidationError } from '@/modules/@shared/application/errors/validation.error';
-import { InternalError } from '@/modules/@shared/application/errors/internal.error';
+import { ValidationError } from '@/modules/@shared/domain/errors/validation.error';
+import { InternalError } from '@/modules/@shared/domain/errors/internal.error';
 
 /**
  * Properties required to create an authenticated user.

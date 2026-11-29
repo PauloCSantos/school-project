@@ -1,16 +1,10 @@
-import { ConflictError } from '@/modules/@shared/application/errors/conflict.error';
-import { ValidationError } from '@/modules/@shared/application/errors/validation.error';
+import { ConflictError } from '@/modules/@shared/domain/errors/conflict.error';
+import { ValidationError } from '@/modules/@shared/domain/errors/validation.error';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import Lifecycle from '@/modules/@shared/domain/value-object/state.value-object';
 import { StatesEnum } from '@/modules/@shared/enums/enums';
 import { States } from '@/modules/@shared/type/sharedTypes';
-import {
-  areAllValuesUnique,
-  validDate,
-  validDay,
-  validHour24h,
-  validId,
-} from '@/modules/@shared/utils/validations';
+import { validDay, validHour24h, validId } from '@/modules/@shared/utils/validations';
 
 /**
  * Properties required to create an attendance record
@@ -21,7 +15,10 @@ export type AttendanceProps = {
   date: Date;
   hour: Hour;
   day: DayOfWeek;
-  studentsPresent: string[];
+  studentsPresent?: string[];
+  student?: string;
+  present?: boolean;
+  realizedOccurrenceId?: string;
   state?: States;
 };
 
@@ -36,7 +33,9 @@ export default class Attendance {
   private _date: Date;
   private _hour: Hour;
   private _day: DayOfWeek;
-  private _studentsPresent: string[];
+  private readonly _student: string;
+  private _present: boolean;
+  readonly realizedOccurrenceId?: string;
   private _lifecycle: Lifecycle;
 
   /**
@@ -53,7 +52,9 @@ export default class Attendance {
     this._date = input.date;
     this._hour = input.hour;
     this._day = input.day;
-    this._studentsPresent = input.studentsPresent;
+    this._student = input.student ?? input.studentsPresent![0];
+    this._present = input.present ?? true;
+    this.realizedOccurrenceId = input.realizedOccurrenceId;
     this._lifecycle = Lifecycle.from(input.state ?? StatesEnum.ACTIVE);
   }
 
@@ -66,7 +67,7 @@ export default class Attendance {
       input.date === undefined ||
       input.hour === undefined ||
       input.day === undefined ||
-      input.studentsPresent === undefined
+      (input.student === undefined && input.studentsPresent === undefined)
     ) {
       throw new ValidationError('All attendance fields are mandatory');
     }
@@ -75,11 +76,20 @@ export default class Attendance {
       throw new ValidationError('Invalid id');
     }
 
+    if (input.realizedOccurrenceId !== undefined && !validId(input.realizedOccurrenceId)) {
+      throw new ValidationError('Academic occurrence id is not valid');
+    }
+
     if (!validId(input.lesson)) {
       throw new ValidationError('Lesson id is not valid');
     }
 
-    if (!validDate(input.date)) {
+    if (
+      !(
+        Object.prototype.toString.call(input.date) === '[object Date]' &&
+        Number.isFinite(input.date.getTime())
+      )
+    ) {
       throw new ValidationError('Date is not up to standard');
     }
 
@@ -91,7 +101,11 @@ export default class Attendance {
       throw new ValidationError('Day is not up to standard');
     }
 
-    if (!this.validateStudentsList(input.studentsPresent)) {
+    if (
+      !validId(input.student ?? input.studentsPresent?.[0] ?? '') ||
+      (input.student === undefined && input.studentsPresent?.length !== 1) ||
+      (input.present !== undefined && typeof input.present !== 'boolean')
+    ) {
       throw new ValidationError('All student IDs do not follow standards');
     }
   }
@@ -131,7 +145,12 @@ export default class Attendance {
    * Sets a new date after validation
    */
   set date(value: Date) {
-    if (!validDate(value)) {
+    if (
+      !(
+        Object.prototype.toString.call(value) === '[object Date]' &&
+        Number.isFinite(value.getTime())
+      )
+    ) {
       throw new ValidationError('Date is not up to standard');
     }
     this._date = value;
@@ -175,64 +194,40 @@ export default class Attendance {
    * List of student IDs who were present
    */
   get studentsPresent(): string[] {
-    return this._studentsPresent;
+    return this._present ? [this._student] : [];
   }
 
-  /**
-   * Adds a student to the attendance record
-   *
-   * @param input - ID of the student to be added
-   * @throws Error if the student ID is invalid or already in the attendance
-   */
-  addStudent(input: string): void {
-    if (!validId(input)) {
-      throw new ValidationError('Student id is not valid');
-    }
-
-    if (this.findIndex(input) === -1) {
-      this._studentsPresent.push(input);
-    } else {
-      throw new ConflictError('This student is already on the attendance');
-    }
+  get student(): string {
+    return this._student;
+  }
+  sameOccurrenceAs(other: Attendance): boolean {
+    if (this.student !== other.student) return false;
+    if (this.realizedOccurrenceId || other.realizedOccurrenceId)
+      return this.realizedOccurrenceId === other.realizedOccurrenceId;
+    return (
+      this.lesson === other.lesson &&
+      this.date.toISOString().slice(0, 10) === other.date.toISOString().slice(0, 10) &&
+      this.hour === other.hour
+    );
   }
 
-  /**
-   * Removes a student from the attendance record
-   *
-   * @param input - ID of the student to be removed
-   * @throws Error if the student ID is invalid or not in the attendance
-   */
-  removeStudent(input: string): void {
-    if (!validId(input)) {
-      throw new ValidationError('Student id is not valid');
-    }
-
-    const index = this.findIndex(input);
-    if (index !== -1) {
-      this._studentsPresent.splice(index, 1);
-    } else {
-      throw new ConflictError('This student is not included in the attendance');
-    }
+  get present(): boolean {
+    return this._present;
   }
-
-  /**
-   * Validates the list of student IDs
-   *
-   * @param students - List of student IDs to validate
-   * @returns True if all IDs are valid and unique, false otherwise
-   */
-  private validateStudentsList(students: string[]): boolean {
-    return students.every(id => validId(id)) && areAllValuesUnique(students);
+  set present(value: boolean) {
+    if (typeof value !== 'boolean')
+      throw new ValidationError('Presence must be explicit');
+    this._present = value;
   }
-
-  /**
-   * Finds the index of a student ID in the students present list
-   *
-   * @param value - Student ID to find
-   * @returns Index of the student ID or -1 if not found
-   */
-  private findIndex(value: string): number {
-    return this._studentsPresent.indexOf(value);
+  addStudent(id: string): void {
+    if (!validId(id)) throw new ValidationError('Student id is not valid');
+    if (id !== this._student) throw new ConflictError('Attendance owner is immutable');
+    this._present = true;
+  }
+  removeStudent(id: string): void {
+    if (!validId(id)) throw new ValidationError('Student id is not valid');
+    if (id !== this._student) throw new ConflictError('Attendance owner is immutable');
+    this._present = false;
   }
 
   get state(): States {

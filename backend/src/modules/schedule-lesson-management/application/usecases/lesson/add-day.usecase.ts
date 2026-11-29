@@ -23,12 +23,25 @@ export default class AddDay implements UseCaseInterface<AddDayInputDto, AddDayOu
    * Adds new days to the specified lesson.
    */
   async execute(
+    input: AddDayInputDto,
+    token: TokenData
+  ): ReturnType<AddDay['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._lessonRepository.write ? this._lessonRepository.write!(work) : work();
+  }
+  async executeInUnit(
     { id, newDaysList }: AddDayInputDto,
     token: TokenData
   ): Promise<AddDayOutputDto> {
     await this.policiesService.verifyPolicies(
       ModulesNameEnum.LESSON,
       FunctionCalledEnum.ADD,
+      token
+    );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.LESSON,
+      FunctionCalledEnum.ADD,
+      { id, newDaysList },
       token
     );
 

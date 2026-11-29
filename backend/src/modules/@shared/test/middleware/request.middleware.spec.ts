@@ -1,4 +1,4 @@
-import RequestMiddleware from '../../application/middleware/request.middleware';
+import RequestMiddleware from '../../interface/middleware/request.middleware';
 import { FunctionCalledEnum } from '../../enums/enums';
 import * as validations from '../../utils/validations';
 

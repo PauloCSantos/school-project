@@ -1,13 +1,15 @@
+import type { RoleUsers } from '@/modules/@shared/type/sharedTypes';
 import AuthUser from '@/modules/authentication-authorization-management/domain/entity/user.entity';
 import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
 import AuthUserGateway from '@/modules/authentication-authorization-management/application/gateway/user.gateway';
-import TokenServiceInterface from '@/modules/authentication-authorization-management/infrastructure/services/token.service';
+import TokenServiceInterface from '@/modules/authentication-authorization-management/domain/service/interface/token-service.interface';
 import { AuthUserServiceInterface } from '@/modules/authentication-authorization-management/domain/service/interface/user-entity-service.interface';
 import {
   LoginAuthUserInputDto,
   LoginAuthUserOutputDto,
 } from '../../dto/user-usecase.dto';
-import { TenantServiceInterface } from '@/modules/authentication-authorization-management/domain/service/tenant.service';
+import type { PeopleReferencesFacade } from '@/modules/user-management/application/public';
+import { SessionError } from '../../errors/session.error';
 import { InvalidCredentialsError } from '../../errors/invalid-credentials.error';
 
 /**
@@ -29,7 +31,7 @@ export default class LoginAuthUser
     private readonly authUserRepository: AuthUserGateway,
     private readonly authUserService: AuthUserServiceInterface,
     private readonly tokenService: TokenServiceInterface,
-    private readonly tenantService: TenantServiceInterface
+    private readonly people: PeopleReferencesFacade
   ) {}
 
   /**
@@ -47,7 +49,11 @@ export default class LoginAuthUser
   }: LoginAuthUserInputDto): Promise<LoginAuthUserOutputDto> {
     const authUserVerification = await this.authUserRepository.find(email);
 
-    if (!authUserVerification) {
+    if (
+      !authUserVerification ||
+      authUserVerification.isActive === false ||
+      authUserVerification.isPending
+    ) {
       throw new InvalidCredentialsError();
     }
 
@@ -64,13 +70,27 @@ export default class LoginAuthUser
       throw new InvalidCredentialsError();
     }
 
+    const memberships = (
+      await this.people.membershipOptions({ email: authUser.email })
+    ).filter(member => member.eligible);
     if (masterId && role) {
-      await this.tenantService.verifyTenantRole(masterId, authUser.email, role);
+      if (
+        !memberships.some(
+          member => member.organizationId === masterId && member.role === role
+        )
+      )
+        throw new SessionError('FORBIDDEN', 'Contexto indisponível.');
       const token = await this.tokenService.generateToken(authUser, masterId, role);
       return { token };
     }
 
-    const data = await this.tenantService.getAvailableTenantsAndRoles(authUser.email);
+    const contexts = new Map<string, RoleUsers[]>();
+    for (const member of memberships) {
+      const roles = contexts.get(member.organizationId) ?? [];
+      if (!roles.includes(member.role)) roles.push(member.role);
+      contexts.set(member.organizationId, roles);
+    }
+    const data = [...contexts].map(([id, roles]) => ({ id, roles }));
 
     return { data };
   }

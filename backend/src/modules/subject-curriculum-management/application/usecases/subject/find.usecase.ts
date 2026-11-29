@@ -1,16 +1,10 @@
 import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
-import {
-  FindSubjectInputDto,
-  FindSubjectOutputDto,
-} from '../../dto/subject-usecase.dto';
+import { FindSubjectInputDto, FindSubjectOutputDto } from '../../dto/subject-usecase.dto';
 import SubjectGateway from '@/modules/subject-curriculum-management/application/gateway/subject.gateway';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import {
-  FunctionCalledEnum,
-  ModulesNameEnum,
-} from '@/modules/@shared/enums/enums';
-import { SubjectMapper } from '@/modules/subject-curriculum-management/infrastructure/mapper/subject.mapper';
+import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
+import { SubjectMapper } from '@/modules/subject-curriculum-management/application/mapper/subject.mapper';
 
 export default class FindSubject
   implements UseCaseInterface<FindSubjectInputDto, FindSubjectOutputDto | null>
@@ -30,6 +24,12 @@ export default class FindSubject
     await this.policiesService.verifyPolicies(
       ModulesNameEnum.SUBJECT,
       FunctionCalledEnum.FIND,
+      token
+    );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.SUBJECT,
+      FunctionCalledEnum.FIND,
+      { id },
       token
     );
 

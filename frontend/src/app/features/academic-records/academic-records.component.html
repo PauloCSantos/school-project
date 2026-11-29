@@ -1,0 +1,685 @@
+<section class="page">
+  <header class="top">
+    <div>
+      <p class="eyebrow">Vida acadêmica</p>
+      <h2 #editorFallback tabindex="-1">Avaliações, notas e presenças</h2>
+      <p class="muted">Mantenha os registros nas aulas pertinentes.</p>
+      <app-context-badge
+        [organization]="auth.context()?.organizationId ?? ''"
+        [role]="auth.context()?.role ?? ''"
+      />
+    </div>
+    <div class="row">
+      <button type="button" class="refresh" (click)="model.refresh()" [disabled]="model.loading()">
+        Atualizar
+      </button>
+      <button type="button" (click)="changeContext()">Trocar contexto</button>
+    </div>
+  </header>
+  @if (!model.allowed()) {
+    <app-state-banner
+      state="denied"
+      message="Seu papel não permite consultar registros acadêmicos."
+    />
+  } @else {
+    @if (model.error()) {
+      <app-state-banner state="error" [message]="model.error()" />
+    }
+    @if (model.pending() && !model.open()) {
+      <app-state-banner
+        state="unknown"
+        message="Há uma operação aguardando confirmação."
+        [recoveryLabel]="model.canResumePending() ? 'Retomar operação pendente' : ''"
+        (recoveryRequested)="model.resume()"
+      />
+    }
+    <app-list-filter [disabled]="model.loading() || !!model.closureCommand()" (clearRequested)="model.lessonFilter.reset()">
+      <label class="field filter"
+        >Aula pertinente<select name="lessonFilter" [formControl]="model.lessonFilter">
+          <option value="">Todas as aulas pertinentes</option>
+          @for (item of model.lessons(); track item.id) {
+            <option [value]="item.id">{{ item.name }} · {{ item.id }}</option>
+          }
+        </select></label
+      >
+    </app-list-filter>
+    <app-academic-routine-panel
+      [lesson]="model.lesson(model.lessonFilterId()) ?? null"
+      [role]="auth.context()?.role ?? null"
+      [evaluations]="model.evaluations()"
+      [grades]="model.grades()"
+      [recordsVersion]="model.routineRecordsVersion()"
+      [administrationPending]="!!model.closureCommand()"
+      (routineBusy)="model.routineBusy.set($event)"
+      (routineCommitted)="model.load()"
+      (evaluationAction)="runAction('evaluations', $event.action, $event.evaluation)"
+      (routineScope)="model.setRoutineScope($event)"
+      (routineWritable)="model.setRoutineWritable($event)"
+    />
+    @if (model.closureNotice()) {
+      <app-state-banner state="ready" [message]="model.closureNotice()" />
+    }
+    @if (!model.closureOpen() && model.closureState() === 'loading' && !model.closureCommand()) {
+      <app-state-banner state="loading" message="Consultando o registro da realização…" />
+    }
+    @if (model.closureCommand() && !model.closureOpen()) {
+      <app-state-banner
+        state="unknown"
+        message="Há uma operação de realização aguardando confirmação."
+        recoveryLabel="Retomar operação"
+        (recoveryRequested)="model.resumeClosure()"
+      />
+    }
+    @if (model.routineOffering(); as offering) {
+      <section class="card closure-toolbar" aria-label="Situação da realização">
+        <p><strong>Realização {{ offering.cohort }} · {{ offering.calendar.year }}/{{ offering.calendar.calendarPeriod }}</strong>
+          · {{ offering.state === 'concluded' ? 'Concluída' : 'Aberta' }}</p>
+        @if (model.writer() && offering.state === 'open') {
+          <button type="button" [disabled]="!!model.closureCommand() || model.routineBusy()" (click)="model.beginClosure('pending')">
+            {{ model.manager() ? 'Conferir e concluir realização' : 'Consultar pendências' }}
+          </button>
+        }
+        @if (model.manager() && offering.state === 'concluded') {
+          <button type="button" [disabled]="!!model.closureCommand() || model.routineBusy()" (click)="model.beginClosure('history')">
+            Histórico de ajustes
+          </button>
+        }
+      </section>
+    }
+    @if (model.routineOffering() && auth.context()?.role !== 'teacher') {
+      <section class="card" aria-labelledby="history-title">
+        <h3 id="history-title">Notas da tentativa encerrada</h3>
+        <label class="field history-filter">
+          Tentativa encerrada
+          <select
+            #historySelect
+            name="historicalAttempt"
+            [value]="model.historicalAttempt()?.id ?? ''"
+            (change)="model.selectHistoricalAttempt(historySelect.value)"
+          >
+            <option value="">Selecione a tentativa</option>
+            @for (attempt of model.endedAttempts(); track attempt.id) {
+              <option [value]="attempt.id">
+                {{ model.studentName(attempt.studentId) }} · {{ attempt.endedOn }} · {{ attempt.id }}
+              </option>
+            }
+          </select>
+        </label>
+        @if (model.historyLoading()) {
+          <p role="status">Consultando exigibilidade da tentativa…</p>
+        }
+        @if (model.historyError()) {
+          <app-state-banner state="error" [message]="model.historyError()" />
+        }
+        @if (model.historicalAttempt()) {
+          <div class="history-table">
+            <table>
+              <caption>Notas e situação por avaliação desta tentativa</caption>
+              <thead>
+                <tr><th scope="col">Avaliação</th><th scope="col">Nota histórica</th><th scope="col">Situação</th><th scope="col">Ações</th></tr>
+              </thead>
+              <tbody>
+              @for (row of model.historyRows(); track row.evaluationId) {
+                <tr>
+                  <th scope="row">{{ row.evaluation?.type ?? row.evaluationId }}</th>
+                  <td>{{ row.grade?.exactScore ?? row.grade?.score ?? '—' }}</td>
+                  <td>{{ requirementLabel(row.status) }}</td>
+                  <td>
+                    @if (model.canLaunchHistoricalGrade(row.evaluationId)) {
+                      <button type="button" (click)="beginHistoricalGrade(row.evaluationId)">Lançar nota</button>
+                    }
+                  </td>
+                </tr>
+              }
+              </tbody>
+            </table>
+          </div>
+        }
+      </section>
+    }
+    @for (kind of kinds; track kind) {
+      <article class="card">
+        <app-record-list
+          [label]="
+            kind === 'evaluations' ? 'Avaliações' : kind === 'grades' ? 'Notas' : 'Presenças'
+          "
+          [state]="
+            model.loading()
+              ? 'loading'
+              : model.error()
+                ? 'error'
+                : model.visible(kind).length
+                  ? 'ready'
+                  : 'empty'
+          "
+        >
+          <div listHeader class="list-head">
+            <h3>
+              {{
+                kind === 'evaluations' ? 'Avaliações' : kind === 'grades' ? 'Notas' : 'Presenças'
+              }}
+            </h3>
+            @if (model.writer() && model.routineOffering()?.state !== 'concluded' && (kind !== 'attendance-occurrences' || !model.linkedLesson(model.lessonFilterId()))) {
+              <button
+                type="button"
+                class="primary"
+                (click)="begin(kind, 'create')"
+                [disabled]="model.loading() || !!model.pending() || !!model.closureCommand()"
+              >
+                {{
+                  kind === 'evaluations'
+                    ? 'Criar avaliação'
+                    : kind === 'grades'
+                      ? 'Lançar nota'
+                      : 'Registrar presença'
+                }}
+              </button>
+            }
+          </div>
+          <p listState class="empty">
+            {{
+              model.loading()
+                ? 'Carregando registros…'
+                : model.error()
+                  ? 'Não foi possível consultar registros.'
+                  : 'Nenhum registro disponível neste recorte.'
+            }}
+          </p>
+          @for (item of model.visible(kind); track item.id) {
+            <div class="item">
+              <div>
+                @if (isEvaluation(item)) {
+                  <strong>{{ item.type }}</strong>
+                  <p>
+                    {{ model.lesson(item.lessonId)?.name || item.lessonId }} · Máximo
+                    {{ item.exactMaxScore ?? item.maxScore }}
+                  </p>
+                  @if (item.applicationStatus) {
+                    <p>{{ applicationStatusLabel(item.applicationStatus) }} · {{ item.assessedOn }}</p>
+                  }
+                  <p class="muted">
+                    Professor: {{ model.displayName(item.teacher) }}
+                    <small>{{ item.teacherId }}</small>
+                  </p>
+                } @else if (isGrade(item)) {
+                  <strong>{{
+                    model.evaluation(item.evaluationId)?.type || item.evaluationId
+                  }}</strong>
+                  <p>
+                    {{ model.displayName(item.student) }} <small>{{ item.studentId }}</small> · Nota
+                    {{ item.score }} / {{ model.evaluation(item.evaluationId)?.maxScore }}
+                  </p>
+                } @else if (isAttendance(item)) {
+                  <strong
+                    >{{ item.occurredOn }} · {{ model.dayNames[item.weekday] }}
+                    {{ item.startTime }}</strong
+                  >
+                  <p>{{ model.lesson(item.lessonId)?.name || item.lessonId }}</p>
+                  <p>
+                    {{ model.displayName(item.student) }} <small>{{ item.studentId }}</small> ·
+                    {{ item.present ? 'Presente' : 'Ausente' }}
+                  </p>
+                }
+                <small class="muted"
+                  >{{ item.id }} · {{ item.state === 'active' ? 'Ativo' : 'Inativo' }}</small
+                >
+              </div>
+              <app-record-actions
+                [identity]="'record-actions-' + item.id"
+                [recordLabel]="actionLabel(kind, item)"
+                [actions]="availableActions(kind, item)"
+                (actionSelected)="runAction(kind, $event, item)"
+              />
+            </div>
+          }
+        </app-record-list>
+      </article>
+    }
+    <p class="hint">
+      Aluno consulta somente seus registros. Cada presença possui identidade e versão próprias. Sem
+      registro significa não registrado, nunca ausência presumida.
+    </p>
+  }
+</section>
+@if (model.closureOpen() && model.closure(); as intent) {
+  <app-record-modal
+    #closureEditor
+    identity="academic-offering-editor"
+    [opened]="true"
+    [title]="model.closureTitle()"
+    [context]="'Realização ' + intent.offering.cohort + ' · ' + intent.offering.calendar.year + '/' + intent.offering.calendar.calendarPeriod"
+    [fallbackFocus]="editorFallback"
+    [draftChanged]="model.closureDraftChanged()"
+    [state]="closurePresentation()"
+    [tone]="model.closureState() === 'success' ? 'success' : undefined"
+    [message]="model.closureMessage()"
+    [recoveryLabel]="model.closureState() === 'unknown' ? 'Consultar recibo' : model.closureState() === 'conflict' ? 'Consultar dados vigentes' : ''"
+    (recoveryRequested)="model.recoverClosure()"
+    (closeRequested)="model.closeClosure()"
+  >
+    @if (model.closureState() === 'loading') {
+      <p role="status">Consultando dados da realização…</p>
+    }
+    @switch (intent.kind) {
+      @case ('pending') {
+        @if (model.closureSummary(); as summary) {
+          <p>{{ summary.pendingCount }} {{ summary.pendingCount === 1 ? 'pendência' : 'pendências' }} para fechar a realização.</p>
+          @if (model.closureItems().length) {
+            <ul class="closure-items" aria-label="Pendências de fechamento">
+              @for (item of model.closureItems(); track $index) {
+                <li>{{ item.message }}<br /><small>{{ item.resourceId }}
+                  @if (item.studentId) { · {{ model.studentName(item.studentId) }} }</small></li>
+              }
+            </ul>
+          } @else {
+            <p>Os registros exigíveis estão completos.</p>
+          }
+        }
+        @if (model.manager() && intent.offering.state === 'open') {
+          <button modalActions type="button" class="primary" (click)="model.submitClosure()"
+            [disabled]="model.closureState() !== 'ready' || !model.closureSummary()?.canClose">
+            Fechar realização
+          </button>
+        }
+      }
+      @case ('history') {
+        <ul class="closure-items" aria-label="Ajustes da realização">
+          @for (event of model.closureHistory(); track event.id) {
+            <li>
+              <strong>{{ event.targetKind === 'grade' ? 'Nota' : 'Presença' }} · {{ event.targetId }}</strong>
+              <p>{{ correctionValue(event.before) }} → {{ correctionValue(event.after) }}</p>
+              <p>{{ event.reason }}</p>
+              <small>{{ event.recordedAt }} · {{ event.actorId }}</small>
+              @if (event.reversesId) { <p>Reverte {{ event.reversesId }}</p> }
+              <button type="button" (click)="model.beginConcludedReversal(event)">Reverter ajuste</button>
+            </li>
+          } @empty {
+            @if (model.closureState() === 'ready') { <li>Nenhum ajuste registrado.</li> }
+          }
+        </ul>
+      }
+      @case ('correction') {
+        @if (model.closureTarget(); as record) {
+          <form id="academic-concluded-form" [formGroup]="model.closureForm" novalidate (ngSubmit)="model.submitClosure()">
+            <fieldset [disabled]="model.closureState() !== 'ready'">
+              <p>{{ model.displayName(record.student) }} · {{ record.id }}</p>
+              @if (isGrade(record)) {
+                <p>Nota atual {{ record.exactScore ?? record.score }}</p>
+                <label class="field">Nova nota
+                  <input data-modal-initial-focus name="concludedScore" inputmode="decimal"
+                    [formControl]="model.closureForm.controls.score" />
+                </label>
+              } @else {
+                <p>Marcação atual {{ record.present ? 'Presente' : 'Ausente' }}</p>
+                <label class="field">Nova marcação
+                  <select data-modal-initial-focus name="concludedPresence" [formControl]="model.closureForm.controls.presence">
+                    <option value="">Selecione</option>
+                    <option value="present">Presente</option>
+                    <option value="absent">Ausente</option>
+                  </select>
+                </label>
+              }
+              <label class="field">Motivo
+                <textarea name="concludedReason" rows="3" maxlength="500" required
+                  [formControl]="model.closureForm.controls.reason"></textarea>
+              </label>
+            </fieldset>
+          </form>
+          <button modalActions type="submit" form="academic-concluded-form" class="primary"
+            [disabled]="model.closureState() !== 'ready'">Registrar ajuste</button>
+        }
+      }
+      @case ('reversal') {
+        @if (model.closureTarget(); as record) {
+          <form id="academic-reversal-form" [formGroup]="model.closureForm" novalidate (ngSubmit)="model.submitClosure()">
+            <fieldset [disabled]="model.closureState() !== 'ready'">
+              <p>{{ model.displayName(record.student) }} · {{ intent.event.targetId }}</p>
+              <label class="field">Valor do histórico
+                <select data-modal-initial-focus name="reversalValueSide" [formControl]="model.closureForm.controls.side">
+                  <option value="">Selecione</option>
+                  <option value="before">Anterior · {{ correctionValue(intent.event.before) }}</option>
+                  <option value="after">Posterior · {{ correctionValue(intent.event.after) }}</option>
+                </select>
+              </label>
+              <label class="field">Motivo
+                <textarea name="reversalReason" rows="3" maxlength="500" required
+                  [formControl]="model.closureForm.controls.reason"></textarea>
+              </label>
+            </fieldset>
+          </form>
+          <button modalActions type="submit" form="academic-reversal-form" class="primary"
+            [disabled]="model.closureState() !== 'ready'">Registrar reversão</button>
+        }
+      }
+    }
+    @if (model.closureState() === 'unknown' && model.closureUnconfirmed()) {
+      <button modalActions type="button" (click)="model.closureNotApplied()">Não aplicado</button>
+    }
+    @if (model.closureState() !== 'success') {
+      <button modalActions type="button" data-modal-cancel (click)="closureEditor.requestClose()">Cancelar</button>
+    }
+  </app-record-modal>
+}
+@if (model.open()) {
+  <app-record-modal
+    #editor
+    identity="academic-record-modal"
+    [draftChanged]="model.hasDraftChanges()"
+    [fallbackFocus]="editorFocusFallback(editorFallback)"
+    [opened]="model.open()"
+    [title]="modalTitle()"
+    [variant]="
+      model.mode === 'deactivate' ? 'confirmation' : model.mode === 'create' ? 'create' : 'edit'
+    "
+    [context]="
+      (auth.context()?.organizationId ?? '') +
+      ' · ' +
+      (model.record
+        ? actionLabel(model.kind, model.record)
+        : 'Novo registro no contexto selecionado')
+    "
+    [state]="presentation()"
+    [message]="model.message()"
+    [tone]="model.state() === 'success' ? 'success' : undefined"
+    (closeRequested)="model.close()"
+  >
+    @if (model.modalLoading()) {
+      <p role="status">Consultando dados vigentes…</p>
+    }
+    @if (model.mode === 'create' || model.mode === 'edit') {
+      <form #htmlForm (submit)="$event.preventDefault(); model.submit(htmlForm)">
+        <fieldset [disabled]="model.locked()">
+          <div class="grid">
+            @if (model.kind === 'evaluations') {
+              @if (!model.confirmingApplication()) {
+              <label class="field"
+                >Aula<select
+                  name="lessonId"
+                  required
+                  [formControl]="model.evaluationForm.controls.lessonId"
+                  (change)="model.selectLesson()"
+                >
+                  <option value="">Selecione a aula</option>
+                  @for (item of model.lessons(); track item.id) {
+                    @if (item.state === 'active' || item.id === model.draft.lessonId) {
+                      <option [value]="item.id">{{ item.name }} · {{ item.id }}</option>
+                    }
+                  }
+                </select></label
+              >
+              <label class="field"
+                >Professor responsável<input
+                  name="teacherId"
+                  readonly
+                  [value]="model.displayName(model.selectedLesson()?.teacher)"
+                /><small
+                  >{{ model.selectedLesson()?.teacherId }} · Derivado da aula consultada.</small
+                ></label
+              >
+              <label class="field"
+                >Tipo de avaliação<input
+                  name="type"
+                  required
+                  maxlength="100"
+                  [formControl]="model.evaluationForm.controls.type"
+              /></label>
+              <label class="field"
+                >Valor máximo positivo<input
+                  name="maxScore"
+                  type="number"
+                  required
+                  min="0"
+                  step="any"
+                  [readonly]="model.linkedEvaluation() && model.mode === 'edit'"
+                  [formControl]="model.evaluationForm.controls.maxScore"
+              /></label>
+              } @else {
+                <p class="application-context">
+                  Aula {{ model.selectedLesson()?.name }} ·
+                  Realização {{ model.routineOffering()?.cohort || 'vinculada à aula' }}
+                </p>
+                <p class="application-context">
+                  A data e o instante informados definem se a nota é exigível na tentativa encerrada.
+                  O máximo da avaliação permanece igual.
+                </p>
+              }
+              @if (model.linkedEvaluation() && (model.mode === 'create' || model.confirmingApplication() || model.draft.applicationStatus !== 'applied')) {
+                @if (model.mode === 'create') {
+                  <label class="field">
+                    Situação da avaliação
+                    <select name="applicationStatus" [formControl]="model.evaluationForm.controls.applicationStatus">
+                      <option value="planned">Planejada</option>
+                      <option value="applied">Já aplicada</option>
+                    </select>
+                  </label>
+                }
+                <label class="field">
+                  {{ model.confirmingApplication() || model.draft.applicationStatus === 'applied' ? 'Data real da aplicação' : 'Data planejada' }}
+                  <input type="date" name="assessedOn" required
+                    [formControl]="model.evaluationForm.controls.assessedOn"
+                    [attr.aria-invalid]="model.applicationError() ? 'true' : null"
+                    [attr.aria-describedby]="model.applicationError() ? 'application-error' : null"
+                    (input)="model.applicationError.set('')"
+                  />
+                </label>
+                @if (model.confirmingApplication() || model.draft.applicationStatus === 'applied') {
+                  <label class="field application-context">
+                    Instante da aplicação
+                    <input type="text" name="appliedAt" required
+                      [formControl]="model.evaluationForm.controls.appliedAt"
+                      [attr.aria-invalid]="model.applicationError() ? 'true' : null"
+                      [attr.aria-describedby]="model.applicationError() ? 'application-help application-error' : 'application-help'"
+                      (input)="model.applicationError.set('')"
+                    />
+                    <small class="hint" id="application-help">Informe data, hora e deslocamento UTC. Exemplo 2026-11-26T09:00:00-03:00.</small>
+                  </label>
+                }
+                @if (model.applicationError()) {
+                  <p id="application-error" role="alert" class="application-context">{{ model.applicationError() }}</p>
+                }
+              }
+            } @else if (model.kind === 'grades') {
+              <label class="field"
+                >Avaliação<select
+                  name="evaluationId"
+                  required
+                  [formControl]="model.gradeForm.controls.evaluationId"
+                  (change)="model.selectGradeEvaluation()"
+                >
+                  <option value="">Selecione a avaliação</option>
+                  @for (item of model.evaluations(); track item.id) {
+                    @if (item.state === 'active' || item.id === model.draft.evaluationId) {
+                      <option [value]="item.id">
+                        {{ item.type }} · máximo {{ item.maxScore }} · {{ item.id }}
+                      </option>
+                    }
+                  }
+                </select></label
+              >
+              <label class="field"
+                >Aluno relacionado<select
+                  name="studentId"
+                  required
+                  [formControl]="model.gradeForm.controls.studentId"
+                >
+                  <option value="">Selecione o aluno</option>
+                  @if (model.linkedGrade() && model.mode === 'create' && !model.historicalGrade) {
+                    @for (attempt of model.gradeAttempts(); track attempt.id) {
+                      <option [value]="attempt.studentId">{{ model.studentName(attempt.studentId) }} · {{ attempt.studentId }}</option>
+                    }
+                  } @else {
+                    @for (id of model.students(); track id) {
+                      <option [value]="id">{{ model.studentName(id) }} · {{ id }}</option>
+                    }
+                  }
+                  @if ((model.mode === 'edit' || model.historicalGrade) && !model.students().includes(model.draft.studentId)) {
+                    <option [value]="model.draft.studentId">
+                      {{ model.studentName(model.draft.studentId) }} · {{ model.draft.studentId }}
+                    </option>
+                  }
+                </select></label
+              >
+              @if (model.linkedGrade()) {
+                <label class="field">
+                  Nota
+                  <input name="score" type="text" inputmode="decimal" required
+                    [formControl]="model.gradeForm.controls.linkedScore" />
+                </label>
+              } @else {
+              <label class="field"
+                >Nota<input
+                  name="score"
+                  type="number"
+                  required
+                  min="0"
+                  [max]="model.evaluation(model.draft.evaluationId)?.maxScore ?? null"
+                  step="any"
+                  [formControl]="model.gradeForm.controls.score"
+              /></label>
+              }
+              @if (model.mode === 'edit') {
+                <label class="field"
+                  >Motivo da correção (opcional)<input
+                    name="reason"
+                    maxlength="500"
+                    [formControl]="model.gradeForm.controls.reason"
+                /></label>
+              }
+            } @else {
+              <label class="field"
+                >Aula<select
+                  name="lessonId"
+                  required
+                  [formControl]="model.attendanceForm.controls.lessonId"
+                  (change)="model.selectLesson()"
+                >
+                  <option value="">Selecione a aula</option>
+                  @for (item of model.lessons(); track item.id) {
+                    @if (item.state === 'active' || item.id === model.draft.lessonId) {
+                      <option [value]="item.id">{{ item.name }} · {{ item.id }}</option>
+                    }
+                  }
+                  @if (model.mode === 'edit' && !model.selectedLesson()) {
+                    <option [value]="model.draft.lessonId">{{ model.draft.lessonId }}</option>
+                  }
+                </select></label
+              >
+              <label class="field"
+                >Aluno relacionado<select
+                  name="studentId"
+                  required
+                  [formControl]="model.attendanceForm.controls.studentId"
+                >
+                  <option value="">Selecione o aluno</option>
+                  @for (id of model.students(); track id) {
+                    <option [value]="id">{{ model.studentName(id) }} · {{ id }}</option>
+                  }
+                  @if (model.mode === 'edit' && !model.students().includes(model.draft.studentId)) {
+                    <option [value]="model.draft.studentId">
+                      {{ model.studentName(model.draft.studentId) }} · {{ model.draft.studentId }}
+                    </option>
+                  }
+                </select></label
+              >
+              <label class="field"
+                >Data da ocorrência<input
+                  name="occurredOn"
+                  type="date"
+                  required
+                  [formControl]="model.attendanceForm.controls.occurredOn"
+              /></label>
+              <label class="field"
+                >Par dia/horário da aula<select
+                  name="meeting"
+                  required
+                  [formControl]="model.attendanceForm.controls.meeting"
+                >
+                  <option value="">Selecione o encontro</option>
+                  @for (item of model.selectedLesson()?.meetings || []; track item.id) {
+                    <option [value]="item.weekday + '|' + item.startTime">
+                      {{ model.dayNames[item.weekday] }} · {{ item.startTime }}
+                    </option>
+                  }
+                  @if (model.mode === 'edit' && !model.hasCurrentMeeting()) {
+                    <option [value]="model.draft.meeting">
+                      {{ model.draft.meeting }} (histórico)
+                    </option>
+                  }
+                </select></label
+              >
+              <label class="presence-option"
+                ><input
+                  name="present"
+                  type="checkbox"
+                  [formControl]="model.attendanceForm.controls.present"
+                />
+                Presente</label
+              >
+              <p class="hint">
+                @if (model.mode === 'create' && model.linkedLesson(model.draft.lessonId)) {
+                  Escolha a ocorrência realizada e registre a presença na lista da Rotina.
+                } @else {
+                  Desmarcado registra ausência deste aluno. Um Salvar opera somente o aluno selecionado.
+                }
+              </p>
+            }
+          </div>
+          <div class="actions">
+            <button type="submit" class="primary"
+              [disabled]="model.kind === 'attendance-occurrences' && model.mode === 'create' && model.linkedLesson(model.draft.lessonId)">
+              {{
+                model.confirmingApplication()
+                  ? 'Confirmar aplicação'
+                  : model.mode === 'create'
+                    ? model.kind === 'grades' ? 'Lançar nota' : 'Salvar'
+                    : 'Salvar correção'
+              }}
+            </button>
+          </div>
+        </fieldset>
+      </form>
+    } @else if (model.mode === 'entries' && model.record && isAttendance(model.record)) {
+      <p>
+        {{ model.displayName(model.record.student) }} · {{ model.record.studentId }} ·
+        {{ model.record.present ? 'Presente' : 'Ausente' }}
+      </p>
+      <button
+        type="button"
+        (click)="model.entry(model.record.studentId, !model.record.present)"
+        [disabled]="model.locked()"
+      >
+        {{ model.record.present ? 'Marcar ausente' : 'Marcar presente' }}
+      </button>
+    } @else {
+      <p>
+        Confirme a inativação de {{ model.title() }}:
+        {{ model.record ? actionLabel(model.kind, model.record) : '' }}.
+      </p>
+      <button type="button" data-modal-cancel (click)="editor.requestClose()">Cancelar</button>
+      <button type="button" class="danger" (click)="model.deactivate()" [disabled]="model.locked()">
+        Confirmar inativação
+      </button>
+    }
+    <div modalActions>
+      @if (model.pending() && ['unknown', 'conflict', 'verified'].includes(model.state())) {
+        <button type="button" (click)="model.check()">
+          {{ model.pending()?.academic && !model.pending()?.refused ? 'Consultar recibo' : 'Consultar situação vigente' }}
+        </button>
+        @if (model.canStopTracking()) {
+          <button type="button" (click)="model.stopTracking()">Encerrar acompanhamento</button>
+        }
+        @if (model.state() === 'verified') {
+          <button type="button" (click)="model.review()">
+            {{
+              model.mode === 'create' && !model.pending()?.refused
+                ? 'Retomar com a mesma chave'
+                : 'Revisar rascunho'
+            }}
+          </button>
+        }
+      }
+      <p class="muted">Sucesso e falha permanecem nesta janela até o fechamento.</p>
+      <button type="button" (click)="editor.requestClose()">Fechar</button>
+    </div>
+  </app-record-modal>
+}

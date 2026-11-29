@@ -61,7 +61,10 @@ describe('TenantService', () => {
 
     it('verifyTenantRole should throw if role not assigned', async () => {
       const stubTenant = {
-        tenantUserRolesMap: new Map<string, any[]>(),
+        tenantUserRolesMap: new Map<
+          string,
+          import('../../domain/entity/tenant-user.entity').TenantUserRole[]
+        >(),
       } as unknown as Tenant;
       tenantGateway.find.mockResolvedValue(stubTenant);
       await expect(

@@ -1,3 +1,4 @@
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import UserTeacherGateway from '../../../application/gateway/teacher.gateway';
 import UserTeacher from '@/modules/user-management/domain/entity/teacher.entity';
 import { TeacherMapper, TeacherMapperProps } from '../../mapper/teacher.mapper';
@@ -9,7 +10,9 @@ import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
  * Stores and manipulates teacher records in memory.
  */
 export default class MemoryUserTeacherRepository implements UserTeacherGateway {
-  private _teacherUsers: Map<string, Map<string, TeacherMapperProps>> = new Map();
+  private get _teacherUsers(): Map<string, Map<string, TeacherMapperProps>> {
+    return this.database.collection('teacherProfiles', () => new Map());
+  }
 
   /**
    * Creates a new in-memory repository.
@@ -20,7 +23,8 @@ export default class MemoryUserTeacherRepository implements UserTeacherGateway {
     teacherRecords?: Array<{
       masterId: string;
       records: UserTeacher[];
-    }>
+    }>,
+    private readonly database = new MemoryDatabase()
   ) {
     if (teacherRecords) {
       for (const { masterId, records } of teacherRecords) {

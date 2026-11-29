@@ -18,7 +18,7 @@ describe('AuthUser unit test', () => {
 
   describe('Failure cases', () => {
     it('should throw an error when input is missing required fields', () => {
-      //@ts-expect-error
+      // @ts-expect-error Deliberately invalid input exercises runtime validation.
       expect(() => new AuthUser({})).toThrow('All fields are mandatory');
     });
 
@@ -55,7 +55,7 @@ describe('AuthUser unit test', () => {
 
     it('should throw an error when isHashed flag is not a boolean', () => {
       expect(() => {
-        //@ts-expect-error
+        // @ts-expect-error Deliberately invalid input exercises runtime validation.
         new AuthUser({ ...baseUserData, isHashed: 'true' });
       }).toThrow('The field isHashed must be a boolean');
     });

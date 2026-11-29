@@ -6,9 +6,6 @@ import DeleteLesson from '@/modules/schedule-lesson-management/application/useca
 import Lesson from '@/modules/schedule-lesson-management/domain/entity/lesson.entity';
 
 describe('deleteLesson usecase unit test', () => {
-  let policieService: jest.Mocked<PoliciesServiceInterface>;
-  let token: TokenData;
-
   const MockRepository = () => {
     return {
       find: jest.fn(),
@@ -30,8 +27,8 @@ describe('deleteLesson usecase unit test', () => {
       verifyPolicies: jest.fn(),
     }) as jest.Mocked<PoliciesServiceInterface>;
 
-  policieService = MockPolicyService();
-  token = {
+  const policieService: jest.Mocked<PoliciesServiceInterface> = MockPolicyService();
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,

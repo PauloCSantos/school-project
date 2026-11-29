@@ -8,12 +8,12 @@ describe('Id unit test', () => {
     });
     it('should throw an error for an invalid ID format', () => {
       const invalidId = 123;
-      //@ts-expect-error
+      //@ts-expect-error Deliberately invalid input verifies runtime validation.
       expect(() => new Id(invalidId)).toThrow('ID must be a string');
     });
     it('should throw an error for an invalid ID format', () => {
       const invalidId = true;
-      //@ts-expect-error
+      //@ts-expect-error Deliberately invalid input verifies runtime validation.
       expect(() => new Id(invalidId)).toThrow('ID must be a string');
     });
   });

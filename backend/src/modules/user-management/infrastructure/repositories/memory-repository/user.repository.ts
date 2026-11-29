@@ -1,3 +1,4 @@
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import UserGateway from '@/modules/user-management/application/gateway/user.gateway';
 import { UserBase } from '@/modules/user-management/domain/entity/user.entity';
 import { UserMapper, UserMapperProps } from '../../mapper/user.mapper';
@@ -8,13 +9,24 @@ import { UserNotFoundError } from '@/modules/user-management/application/errors/
  * Stores and manipulates user records in memory.
  */
 export default class MemoryUserRepository implements UserGateway {
-  private _users: Map<string, UserMapperProps> = new Map();
+  private get _users(): Map<string, UserMapperProps> {
+    return this.database.collection('people', () => new Map());
+  }
+
+  reservedId(email: string): string | undefined {
+    return this.database
+      .collection('personIdentities', () => new Map<string, string>())
+      .get(email.trim().toLowerCase());
+  }
 
   /**
    * Creates a new in-memory repository.
    * @param userRecords - Optional initial array of user records
    */
-  constructor(records?: UserBase[]) {
+  constructor(
+    records?: UserBase[],
+    private readonly database = new MemoryDatabase()
+  ) {
     if (!records?.length) return;
 
     for (const user of records) {
@@ -39,7 +51,11 @@ export default class MemoryUserRepository implements UserGateway {
    */
   async findByEmail(email: string): Promise<UserBase | null> {
     for (const user of this._users.values()) {
-      if (user.email === email) return UserMapper.toInstance(user);
+      if (
+        typeof user.email === 'string' &&
+        user.email.trim().toLowerCase() === email.trim().toLowerCase()
+      )
+        return UserMapper.toInstance(user);
     }
     return null;
   }

@@ -1,4 +1,7 @@
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
+import type { Application } from 'express';
+import type { HttpRequest } from '@/modules/@shared/infraestructure/http/http.interface';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import supertest from 'supertest';
 import { ExpressAdapter } from '@/modules/@shared/infraestructure/http/express.adapter';
@@ -7,7 +10,7 @@ import { UserAdministratorRoute } from '../../interface/route/administrator.rout
 
 describe('UserAdministratorRoute with ExpressAdapter', () => {
   let http: ExpressAdapter;
-  let app: any;
+  let app: Application;
   let userAdministratorController: jest.Mocked<UserAdministratorController>;
   let middleware: AuthUserMiddleware;
 
@@ -64,10 +67,10 @@ describe('UserAdministratorRoute with ExpressAdapter', () => {
     } as unknown as jest.Mocked<UserAdministratorController>;
 
     middleware = {
-      handle: jest.fn((_request: any, next: any) => {
+      handle: jest.fn((_request: HttpRequest, next: () => Promise<unknown>) => {
         _request.tokenData = {
           email: 'user@example.com',
-          role: 'administrator',
+          role: RoleUsersEnum.ADMINISTRATOR,
           masterId: 'validId',
         };
         return next();
@@ -119,6 +122,7 @@ describe('UserAdministratorRoute with ExpressAdapter', () => {
         birthday: date,
         email: 'teste1@test.com',
         graduation: 'Math',
+        creationMode: 'full',
       };
       const createdId = new Id().value;
       userAdministratorController.create.mockResolvedValue({ id: createdId });

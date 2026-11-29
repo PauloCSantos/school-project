@@ -3,7 +3,7 @@ import {
   HttpResponseData,
   HttpRequest,
 } from '@/modules/@shared/infraestructure/http/http.interface';
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import { UserWorkerController } from '../controller/worker.controller';
 import {
   CreateUserWorkerInputDto,
@@ -12,7 +12,7 @@ import {
   UpdateUserWorkerInputDto,
   DeleteUserWorkerInputDto,
 } from '../../application/dto/worker-usecase.dto';
-import { createRequestMiddleware } from '@/modules/@shared/application/middleware/request.middleware';
+import { createRequestMiddleware } from '@/modules/@shared/interface/middleware/request.middleware';
 import {
   FunctionCalledEnum,
   HttpStatus,
@@ -28,24 +28,38 @@ export class UserWorkerRoute {
     private readonly authMiddleware: AuthUserMiddleware
   ) {}
 
-  public routes(): void {
+  public routes(includeLegacyWrites = true): void {
     const REQUIRED_FIELDS_ALL = ['quantity', 'offset'];
-    const REQUIRED_FIELDS = ['name', 'address', 'email', 'birthday', 'salary'];
+    const REQUIRED_FIELDS = [
+      'name',
+      'address',
+      'email',
+      'birthday',
+      'salary',
+      'creationMode',
+    ];
     const REQUIRED_FIELD = ['id'];
+    const REQUIRED_FIELDS_PARTIAL = ['salary'];
 
     this.httpGateway.get('/users-worker', this.findAllUserWorkers.bind(this), [
       this.authMiddleware,
       createRequestMiddleware(FunctionCalledEnum.FIND_ALL, REQUIRED_FIELDS_ALL),
     ]);
 
-    this.httpGateway.post('/user-worker', this.createUserWorker.bind(this), [
-      this.authMiddleware,
-      createRequestMiddleware(FunctionCalledEnum.CREATE, REQUIRED_FIELDS),
-    ]);
-
     this.httpGateway.get('/user-worker/:id', this.findUserWorker.bind(this), [
       this.authMiddleware,
       createRequestMiddleware(FunctionCalledEnum.FIND, REQUIRED_FIELD),
+    ]);
+
+    if (!includeLegacyWrites) return;
+
+    this.httpGateway.post('/user-worker', this.createUserWorker.bind(this), [
+      this.authMiddleware,
+      createRequestMiddleware(
+        FunctionCalledEnum.CREATE,
+        REQUIRED_FIELDS,
+        REQUIRED_FIELDS_PARTIAL
+      ),
     ]);
 
     this.httpGateway.patch('/user-worker', this.updateUserWorker.bind(this), [
@@ -60,7 +74,12 @@ export class UserWorkerRoute {
   }
 
   private async findAllUserWorkers(
-    req: HttpRequest<{}, FindAllUserWorkerInputDto, {}, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      FindAllUserWorkerInputDto,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { quantity, offset } = req.query;
@@ -78,7 +97,12 @@ export class UserWorkerRoute {
   }
 
   private async findUserWorker(
-    req: HttpRequest<FindUserWorkerInputDto, {}, {}, {}>
+    req: HttpRequest<
+      FindUserWorkerInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;
@@ -93,7 +117,12 @@ export class UserWorkerRoute {
   }
 
   private async createUserWorker(
-    req: HttpRequest<{}, {}, CreateUserWorkerInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      CreateUserWorkerInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -105,7 +134,12 @@ export class UserWorkerRoute {
   }
 
   private async updateUserWorker(
-    req: HttpRequest<{}, {}, UpdateUserWorkerInputDto, {}>
+    req: HttpRequest<
+      Record<string, never>,
+      Record<string, never>,
+      UpdateUserWorkerInputDto,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const input = req.body;
@@ -117,7 +151,12 @@ export class UserWorkerRoute {
   }
 
   private async deleteUserWorker(
-    req: HttpRequest<DeleteUserWorkerInputDto, {}, {}, {}>
+    req: HttpRequest<
+      DeleteUserWorkerInputDto,
+      Record<string, never>,
+      Record<string, never>,
+      Record<string, never>
+    >
   ): Promise<HttpResponseData> {
     try {
       const { id } = req.params;

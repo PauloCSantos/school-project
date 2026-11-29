@@ -1,0 +1,168 @@
+/* You can add global styles to this file, and also import other style files */
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+}
+
+:root {
+  --color-primary: #2855d9;
+  --color-on-primary: #ffffff;
+  --color-secondary: #7245c4;
+  --color-background: #f5f7fc;
+  --color-surface: #ffffff;
+  --color-text: #17243e;
+  --color-muted: #5d6b82;
+  --color-border: #d5ddeb;
+  --color-control-border: #7b879e;
+  --color-success: #13734d;
+  --color-warning: #8a5b0d;
+  --color-error: #b82e44;
+  --color-focus: #2855d9;
+}
+:root[data-theme='dark'] {
+  --color-primary: #97b2ff;
+  --color-on-primary: #111827;
+  --color-secondary: #c2a3ff;
+  --color-background: #111827;
+  --color-surface: #1a2538;
+  --color-text: #edf2ff;
+  --color-muted: #adbbd2;
+  --color-border: #53647f;
+  --color-control-border: #8795ad;
+  --color-success: #70dbad;
+  --color-warning: #f2c56c;
+  --color-error: #ffa0ad;
+  --color-focus: #bcd0ff;
+}
+:root {
+  --spacing-xs: 0.25rem;
+  --spacing-sm: 0.5rem;
+  --spacing-md: 1rem;
+  --spacing-lg: 1.5rem;
+  --spacing-xl: 2rem;
+  --spacing-xxl: 3rem;
+  --radii-sm: 0.625rem;
+  --radii-md: 1rem;
+  --radii-lg: 1.5rem;
+  --radii-pill: 999px;
+  --font-family: 'Segoe UI', Inter, system-ui, -apple-system, sans-serif;
+  --font-caption: 0.8125rem;
+  --font-body: 0.9375rem;
+  --font-heading: 1.875rem;
+  --font-hero: 2.75rem;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+}
+body {
+  font:
+    400 0.9375rem/1.55 'Segoe UI',
+    Inter,
+    system-ui,
+    sans-serif;
+  color: var(--color-text);
+  background: var(--color-background);
+}
+
+html {
+  color-scheme: light;
+}
+html[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+/* Projected content of the shared foundation; business-specific fields stay in features. */
+app-record-modal {
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+  }
+  form {
+    margin: 0;
+  }
+  input,
+  select,
+  textarea {
+    border-color: var(--color-control-border);
+  }
+  input[readonly],
+  input:disabled {
+    background: var(--color-background);
+    color: var(--color-muted);
+    border-color: var(--color-border);
+  }
+  input[readonly] {
+    border-style: dashed;
+  }
+  [modalSteps] {
+    padding: 14px 16px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radii-sm);
+    background: var(--color-background);
+  }
+}
+app-record-list table {
+  border-collapse: collapse;
+  min-width: 100%;
+  font-size: 0.875rem;
+}
+app-record-list th,
+app-record-list td {
+  text-align: left;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--color-border);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+app-record-list th {
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: var(--color-background);
+}
+app-record-list tr:last-child td {
+  border-bottom: 0;
+}
+app-record-list tbody tr:hover {
+  background: var(--color-background);
+}
+app-list-filter label {
+  display: grid;
+  gap: 4px;
+  min-width: min(100%, 170px);
+}
+app-list-filter input,
+app-list-filter select {
+  box-sizing: border-box;
+  min-height: 46px;
+  max-width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radii-sm);
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-surface);
+}
+app-list-filter input[readonly],
+app-list-filter :is(input, select):disabled {
+  border-color: var(--color-border);
+}
+app-record-modal input:focus-visible,
+app-list-filter :is(input, select):focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 3px;
+}
+body:has(app-record-modal dialog[open]) {
+  overflow: hidden;
+}
+@media (max-width: 600px) {
+  app-record-modal .form-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,3 +1,5 @@
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
+import { MemoryAcademicHistory } from '../../../infrastructure/repositories/memory-repository/academic-history.repository';
 import RemoveSubjects from '@/modules/subject-curriculum-management/application/usecases/curriculum/remove-subjects.usecase';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import Curriculum from '@/modules/subject-curriculum-management/domain/entity/curriculum.entity';
@@ -6,8 +8,6 @@ import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 
 describe('RemoveSubjects use case unit test', () => {
-  let policieService: jest.Mocked<PoliciesServiceInterface>;
-  let token: TokenData;
   let curriculum: Curriculum;
   let input: {
     id: string;
@@ -31,8 +31,8 @@ describe('RemoveSubjects use case unit test', () => {
       verifyPolicies: jest.fn(),
     }) as jest.Mocked<PoliciesServiceInterface>;
 
-  policieService = MockPolicyService();
-  token = {
+  const policieService: jest.Mocked<PoliciesServiceInterface> = MockPolicyService();
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,
@@ -55,33 +55,34 @@ describe('RemoveSubjects use case unit test', () => {
       const curriculumRepository = MockRepository();
       curriculumRepository.find.mockResolvedValue(null);
 
-      const usecase = new RemoveSubjects(curriculumRepository, policieService);
+      const usecase = new RemoveSubjects(
+        curriculumRepository,
+        policieService,
+        undefined,
+        new MemoryAcademicHistory(new MemoryDatabase()),
+        () => 1
+      );
 
-      await expect(usecase.execute(input, token)).rejects.toThrow(
-        'Curriculum not found'
-      );
-      expect(curriculumRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      await expect(usecase.execute(input, token)).rejects.toThrow('Curriculum not found');
+      expect(curriculumRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(curriculumRepository.removeSubjects).not.toHaveBeenCalled();
     });
     it('should throw an error if the subject is not found in the curriculum', async () => {
       const curriculumRepository = MockRepository();
       curriculumRepository.find.mockResolvedValue(curriculum);
 
-      const usecase = new RemoveSubjects(curriculumRepository, policieService);
+      const usecase = new RemoveSubjects(
+        curriculumRepository,
+        policieService,
+        undefined,
+        new MemoryAcademicHistory(new MemoryDatabase()),
+        () => 1
+      );
 
       await expect(
-        usecase.execute(
-          { ...input, subjectsListToRemove: [new Id().value] },
-          token
-        )
+        usecase.execute({ ...input, subjectsListToRemove: [new Id().value] }, token)
       ).rejects.toThrow('This subject is not included in the curriculum');
-      expect(curriculumRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      expect(curriculumRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(curriculumRepository.removeSubjects).not.toHaveBeenCalled();
     });
   });
@@ -90,17 +91,18 @@ describe('RemoveSubjects use case unit test', () => {
     it('should remove subjects from the curriculum', async () => {
       const curriculumRepository = MockRepository();
       curriculumRepository.find.mockResolvedValue(curriculum);
-      curriculumRepository.removeSubjects.mockResolvedValue(
-        '1 value was removed'
-      );
+      curriculumRepository.removeSubjects.mockResolvedValue('1 value was removed');
 
-      const usecase = new RemoveSubjects(curriculumRepository, policieService);
+      const usecase = new RemoveSubjects(
+        curriculumRepository,
+        policieService,
+        undefined,
+        new MemoryAcademicHistory(new MemoryDatabase()),
+        () => 1
+      );
       const result = await usecase.execute(input, token);
 
-      expect(curriculumRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      expect(curriculumRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(curriculumRepository.removeSubjects).toHaveBeenCalledWith(
         token.masterId,
         input.id,

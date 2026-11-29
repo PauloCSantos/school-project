@@ -1,3 +1,4 @@
+import { UserCreationModeEnum } from '../../domain/@shared/enums/creation-mode.enum';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 import CreateUserStudent from '../../application/usecases/student/createUserStudent.usecase';
 import DeleteUserStudent from '../../application/usecases/student/deleteUserStudent.usecase';
@@ -9,8 +10,6 @@ import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 
 describe('UserStudentController unit test', () => {
-  let token: TokenData;
-
   const mockCreateUserStudent = jest.fn(() => {
     return {
       execute: jest.fn().mockResolvedValue(new Id().value),
@@ -102,7 +101,7 @@ describe('UserStudentController unit test', () => {
     } as unknown as DeleteUserStudent;
   });
 
-  token = {
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,
@@ -125,6 +124,7 @@ describe('UserStudentController unit test', () => {
   it('should return a id for the new user created', async () => {
     const result = await controller.create(
       {
+        creationMode: UserCreationModeEnum.FULL,
         name: {
           firstName: 'John',
           lastName: 'Doe',

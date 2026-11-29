@@ -1,5 +1,9 @@
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import Schedule from '@/modules/schedule-lesson-management/domain/entity/schedule.entity';
-import ScheduleGateway from '../../../application/gateway/schedule.gateway';
+import ScheduleGateway, {
+  ScheduleReplay,
+  ScheduleReplayStore,
+} from '../../../application/gateway/schedule.gateway';
 import { ScheduleMapper, ScheduleMapperProps } from '../../mapper/schedule.mapper';
 import { ScheduleNotFoundError } from '@/modules/schedule-lesson-management/application/errors/schedule-not-found.error';
 
@@ -8,20 +12,59 @@ import { ScheduleNotFoundError } from '@/modules/schedule-lesson-management/appl
  * Stores and manipulates schedules in memory.
  * Useful for testing and development purposes.
  */
-export default class MemoryScheduleRepository implements ScheduleGateway {
-  private _schedules: Map<string, Map<string, ScheduleMapperProps>> = new Map();
+export default class MemoryScheduleRepository
+  implements ScheduleGateway, ScheduleReplayStore
+{
+  getReplay(scope: string): ScheduleReplay | undefined {
+    const value = this.database
+      .collection<Map<string, ScheduleReplay>>('schedule.retries', () => new Map())
+      .get(scope);
+    return value && structuredClone(value);
+  }
+  saveReplay(scope: string, replay: ScheduleReplay): void {
+    this.database
+      .collection<Map<string, ScheduleReplay>>('schedule.retries', () => new Map())
+      .set(scope, structuredClone(replay));
+  }
+  private get _schedules(): Map<string, Map<string, ScheduleMapperProps>> {
+    return this.database.collection('schedule.records', () => new Map());
+  }
+  write<T>(work: () => Promise<T>): Promise<T> {
+    return this.database.write(work);
+  }
+  read<T>(work: () => Promise<T>): Promise<T> {
+    return this.database.read(work);
+  }
+  version(tenant: string, id: string): number {
+    return (
+      this.database
+        .collection<Map<string, number>>('schedule.versions', () => new Map())
+        .get(JSON.stringify([tenant, id])) ?? 1
+    );
+  }
+  private bump(tenant: string, id: string): void {
+    this.database
+      .collection<Map<string, number>>('schedule.versions', () => new Map())
+      .set(JSON.stringify([tenant, id]), this.version(tenant, id) + 1);
+  }
 
   /**
    * Creates a new in-memory repository.
    * @param schedulesRecords - Optional initial array of schedule records
    *  Ex.: new MemoryScheduleRepository([{ masterId, records: [a1, a2] }])
    */
-  constructor(schedulesRecords?: Array<{ masterId: string; records: Schedule[] }>) {
+  constructor(
+    schedulesRecords?: Array<{ masterId: string; records: Schedule[] }>,
+    private readonly database = new MemoryDatabase()
+  ) {
     if (schedulesRecords && schedulesRecords.length > 0) {
       for (const bucket of schedulesRecords) {
         const map = this.getOrCreateBucket(bucket.masterId);
         for (const schedule of bucket.records) {
-          map.set(schedule.id.value, ScheduleMapper.toObjRepository(schedule));
+          map.set(
+            schedule.id.value,
+            structuredClone(ScheduleMapper.toObjRepository(schedule))
+          );
         }
       }
     }
@@ -35,7 +78,7 @@ export default class MemoryScheduleRepository implements ScheduleGateway {
    */
   async find(masterId: string, id: string): Promise<Schedule | null> {
     const obj = this._schedules.get(masterId)?.get(id);
-    return obj ? ScheduleMapper.toInstance(obj) : null;
+    return obj ? ScheduleMapper.toInstance(structuredClone(obj)) : null;
   }
 
   /**
@@ -55,7 +98,7 @@ export default class MemoryScheduleRepository implements ScheduleGateway {
     const schedules = this._schedules.get(masterId);
     if (!schedules) return [];
     const page = Array.from(schedules.values()).slice(offS, offS + qtd);
-    return ScheduleMapper.toInstanceList(page);
+    return ScheduleMapper.toInstanceList(structuredClone(page));
   }
 
   /**
@@ -66,7 +109,10 @@ export default class MemoryScheduleRepository implements ScheduleGateway {
    */
   async create(masterId: string, schedule: Schedule): Promise<string> {
     const schedules = this.getOrCreateBucket(masterId);
-    schedules.set(schedule.id.value, ScheduleMapper.toObjRepository(schedule));
+    schedules.set(
+      schedule.id.value,
+      structuredClone(ScheduleMapper.toObjRepository(schedule))
+    );
     return schedule.id.value;
   }
 
@@ -82,7 +128,11 @@ export default class MemoryScheduleRepository implements ScheduleGateway {
     if (!schedules || !schedules.has(schedule.id.value)) {
       throw new ScheduleNotFoundError(schedule.id.value);
     }
-    schedules.set(schedule.id.value, ScheduleMapper.toObjRepository(schedule));
+    this.bump(masterId, schedule.id.value);
+    schedules.set(
+      schedule.id.value,
+      structuredClone(ScheduleMapper.toObjRepository(schedule))
+    );
     return schedule;
   }
 
@@ -98,7 +148,11 @@ export default class MemoryScheduleRepository implements ScheduleGateway {
     if (!schedules || !schedules.has(schedule.id.value)) {
       throw new ScheduleNotFoundError(schedule.id.value);
     }
-    schedules.set(schedule.id.value, ScheduleMapper.toObjRepository(schedule));
+    this.bump(masterId, schedule.id.value);
+    schedules.set(
+      schedule.id.value,
+      structuredClone(ScheduleMapper.toObjRepository(schedule))
+    );
     return 'Operation completed successfully';
   }
 
@@ -116,7 +170,8 @@ export default class MemoryScheduleRepository implements ScheduleGateway {
     if (!obj) {
       throw new ScheduleNotFoundError(id);
     }
-    schedules!.set(id, ScheduleMapper.toObjRepository(schedule));
+    this.bump(masterId, schedule.id.value);
+    schedules!.set(id, structuredClone(ScheduleMapper.toObjRepository(schedule)));
     const totalLessons = schedule.lessonsList.length - obj.lessonsList.length;
     return `${totalLessons} ${totalLessons === 1 ? 'value was' : 'values were'} entered`;
   }
@@ -135,7 +190,8 @@ export default class MemoryScheduleRepository implements ScheduleGateway {
     if (!obj) {
       throw new ScheduleNotFoundError(id);
     }
-    schedules!.set(id, ScheduleMapper.toObjRepository(schedule));
+    this.bump(masterId, schedule.id.value);
+    schedules!.set(id, structuredClone(ScheduleMapper.toObjRepository(schedule)));
     const totalLessons = obj.lessonsList.length - schedule.lessonsList.length;
     return `${totalLessons} ${totalLessons === 1 ? 'value was' : 'values were'} removed`;
   }

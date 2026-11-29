@@ -58,7 +58,7 @@ export class LessonController {
     private readonly createLesson: CreateLesson,
     private readonly findLesson: FindLesson,
     private readonly findAllLesson: FindAllLesson,
-    private readonly updateLesson: UpdateLesson,
+    private readonly updateLesson: Pick<UpdateLesson, 'execute'>,
     private readonly deleteLesson: DeleteLesson,
     private readonly addStudentstoLesson: AddStudents,
     private readonly removeStudentstoLesson: RemoveStudents,
@@ -164,10 +164,7 @@ export class LessonController {
    * @param input - The input containing lesson ID and time data to add
    * @returns Promise resolving to the updated lesson with added time
    */
-  async addTime(
-    input: AddTimeInputDto,
-    token: TokenData
-  ): Promise<AddTimeOutputDto> {
+  async addTime(input: AddTimeInputDto, token: TokenData): Promise<AddTimeOutputDto> {
     const response = await this.addTimetoLesson.execute(input, token);
     return response;
   }
@@ -190,10 +187,7 @@ export class LessonController {
    * @param input - The input containing lesson ID and day data to add
    * @returns Promise resolving to the updated lesson with added day
    */
-  async addDay(
-    input: AddDayInputDto,
-    token: TokenData
-  ): Promise<AddDayOutputDto> {
+  async addDay(input: AddDayInputDto, token: TokenData): Promise<AddDayOutputDto> {
     const response = await this.addDaytoLesson.execute(input, token);
     return response;
   }

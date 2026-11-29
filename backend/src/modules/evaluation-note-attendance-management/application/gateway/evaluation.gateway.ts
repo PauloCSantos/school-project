@@ -5,6 +5,10 @@ import Evaluation from '../../domain/entity/evaluation.entity';
  * Provides methods to interact with evaluation data persistence layer.
  */
 export default interface EvaluationGateway {
+  findByLesson?(masterId: string, lessonId: string): Promise<Evaluation[]>;
+  version?(tenant: string, id: string): number;
+  write?<T>(work: () => Promise<T>): Promise<T>;
+  read?<T>(work: () => Promise<T>): Promise<T>;
   /**
    * Finds an evaluation by its unique identifier.
    * @param id - The unique identifier of the evaluation to search for

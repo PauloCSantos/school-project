@@ -1,13 +1,15 @@
+import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
+import { HttpMiddleware } from '@/modules/@shared/infraestructure/http/http.interface';
 import supertest from 'supertest';
 import { ExpressAdapter } from '@/modules/@shared/infraestructure/http/express.adapter';
 import AuthUserRoute from '../../interface/route/user.route';
 import AuthUserController from '../../interface/controller/user.controller';
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import { RoleUsers } from '@/modules/@shared/type/sharedTypes';
 
 describe('AuthUserRoute with ExpressAdapter', () => {
   let http: ExpressAdapter;
-  let app: any;
+  let app: ReturnType<ExpressAdapter['getNativeServer']>;
   let controller: jest.Mocked<AuthUserController>;
   let middleware: AuthUserMiddleware;
 
@@ -21,20 +23,27 @@ describe('AuthUserRoute with ExpressAdapter', () => {
       find: jest.fn(),
       update: jest.fn(),
       delete: jest.fn(),
+      checkUserRegistration: jest.fn(),
+      addNewRole: jest.fn(),
     } as unknown as jest.Mocked<AuthUserController>;
 
     middleware = {
-      handle: jest.fn((_request: any, next: any) => {
+      handle: jest.fn<
+        ReturnType<HttpMiddleware['handle']>,
+        Parameters<HttpMiddleware['handle']>
+      >((_request, next) => {
         _request.tokenData = {
           email: 'user@example.com',
-          role: 'administrator',
+          role: RoleUsersEnum.ADMINISTRATOR,
           masterId: 'validId',
         };
         return next();
       }),
     } as unknown as AuthUserMiddleware;
 
-    new AuthUserRoute(controller, http, middleware).routes();
+    new AuthUserRoute(controller, http, middleware, {
+      authorize: jest.fn().mockResolvedValue(undefined),
+    }).routes();
   });
 
   afterEach(() => {
@@ -51,7 +60,7 @@ describe('AuthUserRoute with ExpressAdapter', () => {
       const response = await supertest(app).post('/register').send({
         email: 'user@example.com',
         password: '123456',
-        role: 'administrator',
+        role: RoleUsersEnum.ADMINISTRATOR,
       });
 
       expect(response.statusCode).toBe(201);
@@ -59,7 +68,7 @@ describe('AuthUserRoute with ExpressAdapter', () => {
         {
           email: 'user@example.com',
           password: '123456',
-          role: 'administrator',
+          role: RoleUsersEnum.ADMINISTRATOR,
         },
         expect.objectContaining({
           email: expect.any(String),
@@ -79,14 +88,14 @@ describe('AuthUserRoute with ExpressAdapter', () => {
       const response = await supertest(app).post('/login').send({
         email: 'user@example.com',
         password: '123456',
-        role: 'administrator',
+        role: RoleUsersEnum.ADMINISTRATOR,
       });
 
       expect(response.statusCode).toBe(200);
       expect(controller.login).toHaveBeenCalledWith({
         email: 'user@example.com',
         password: '123456',
-        role: 'administrator',
+        role: RoleUsersEnum.ADMINISTRATOR,
       });
       expect(response.body).toEqual({ token: 'valid-token-123' });
     });
@@ -160,6 +169,47 @@ describe('AuthUserRoute with ExpressAdapter', () => {
       expect(response.body).toEqual({
         message: 'Operação realizada com sucesso',
       });
+    });
+
+    it('should check registration user using token', async () => {
+      controller.checkUserRegistration.mockResolvedValue(true);
+
+      const response = await supertest(app)
+        .post('/checkRegistration')
+        .set('Authorization', 'Bearer teste-token');
+
+      expect(response.statusCode).toBe(200);
+      expect(controller.checkUserRegistration).toHaveBeenCalledWith(
+        expect.objectContaining({
+          email: expect.any(String),
+          role: expect.any(String),
+          masterId: expect.any(String),
+        })
+      );
+      expect(response.body.registered).toEqual(true);
+    });
+
+    it('should add a new role to user', async () => {
+      controller.addNewRole.mockResolvedValue(undefined);
+
+      const response = await supertest(app)
+        .post('/authUser/add')
+        .set('Authorization', 'Bearer teste-token')
+        .send({
+          email: 'user@example.com',
+          role: RoleUsersEnum.ADMINISTRATOR,
+        });
+
+      expect(response.statusCode).toBe(204);
+      expect(controller.addNewRole).toHaveBeenCalledWith(
+        { email: 'user@example.com', role: 'administrator' },
+        expect.objectContaining({
+          email: expect.any(String),
+          role: expect.any(String),
+          masterId: expect.any(String),
+        })
+      );
+      expect(response.statusCode).toEqual(204);
     });
   });
 
@@ -245,7 +295,7 @@ describe('AuthUserRoute with ExpressAdapter', () => {
     });
 
     it('should return 404 when user is not found on find', async () => {
-      controller.find.mockResolvedValue(null as any);
+      controller.find.mockResolvedValue(null);
 
       const response = await supertest(app).get('/authUser/user@example.com');
 
@@ -256,6 +306,24 @@ describe('AuthUserRoute with ExpressAdapter', () => {
         message: expect.any(String),
         details: expect.any(Object),
       });
+    });
+
+    it('should check registration user using token', async () => {
+      controller.checkUserRegistration.mockResolvedValue(false);
+
+      const response = await supertest(app)
+        .post('/checkRegistration')
+        .set('Authorization', 'Bearer teste-token');
+
+      expect(response.statusCode).toBe(200);
+      expect(controller.checkUserRegistration).toHaveBeenCalledWith(
+        expect.objectContaining({
+          email: expect.any(String),
+          role: expect.any(String),
+          masterId: expect.any(String),
+        })
+      );
+      expect(response.body.registered).toEqual(false);
     });
   });
 });

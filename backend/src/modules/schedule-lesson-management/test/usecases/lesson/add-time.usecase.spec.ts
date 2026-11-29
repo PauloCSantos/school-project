@@ -6,9 +6,6 @@ import AddTime from '@/modules/schedule-lesson-management/application/usecases/l
 import Lesson from '@/modules/schedule-lesson-management/domain/entity/lesson.entity';
 
 describe('AddTime use case unit test', () => {
-  let policieService: jest.Mocked<PoliciesServiceInterface>;
-  let token: TokenData;
-
   const MockRepository = () => {
     return {
       find: jest.fn(),
@@ -30,8 +27,8 @@ describe('AddTime use case unit test', () => {
       verifyPolicies: jest.fn(),
     }) as jest.Mocked<PoliciesServiceInterface>;
 
-  policieService = MockPolicyService();
-  token = {
+  const policieService: jest.Mocked<PoliciesServiceInterface> = MockPolicyService();
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,
@@ -59,13 +56,8 @@ describe('AddTime use case unit test', () => {
 
       const usecase = new AddTime(lessonRepository, policieService);
 
-      await expect(usecase.execute(input, token)).rejects.toThrow(
-        'Lesson not found'
-      );
-      expect(lessonRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      await expect(usecase.execute(input, token)).rejects.toThrow('Lesson not found');
+      expect(lessonRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(lessonRepository.addDay).not.toHaveBeenCalled();
     });
     it('should throw an error if the time already exists in the lesson', async () => {
@@ -83,10 +75,7 @@ describe('AddTime use case unit test', () => {
           token
         )
       ).rejects.toThrow(`Time 15:55 is already added to the lesson`);
-      expect(lessonRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      expect(lessonRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(lessonRepository.addDay).not.toHaveBeenCalled();
     });
   });
@@ -100,18 +89,12 @@ describe('AddTime use case unit test', () => {
       const usecase = new AddTime(lessonRepository, policieService);
       const result = await usecase.execute(input, token);
 
-      expect(lessonRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      expect(lessonRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(lessonRepository.addTime).toHaveBeenCalledWith(
         token.masterId,
         input.id,
         expect.objectContaining({
-          times: expect.arrayContaining([
-            ...lesson.times,
-            ...input.newTimesList,
-          ]),
+          times: expect.arrayContaining([...lesson.times, ...input.newTimesList]),
         })
       );
       expect(result.message).toBe('2 values were entered');

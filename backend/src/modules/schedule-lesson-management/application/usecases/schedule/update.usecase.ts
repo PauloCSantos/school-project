@@ -1,54 +1,32 @@
-import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
-import {
+import type UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
+import type { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
+import type { TokenData } from '@/modules/@shared/type/sharedTypes';
+import type ScheduleGateway from '../../gateway/schedule.gateway';
+import type {
   UpdateScheduleInputDto,
   UpdateScheduleOutputDto,
 } from '../../dto/schedule-usecase.dto';
-import ScheduleGateway from '@/modules/schedule-lesson-management/application/gateway/schedule.gateway';
-import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
-import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { ScheduleNotFoundError } from '../../errors/schedule-not-found.error';
+import { ScheduleCommands } from './schedule.commands';
 
-/**
- * Use case responsible for schedule operation.
- */
+/** Compatibility transport adapter using the same mutation rules as the canonical API. */
 export default class UpdateSchedule
   implements UseCaseInterface<UpdateScheduleInputDto, UpdateScheduleOutputDto>
 {
-  private _scheduleRepository: ScheduleGateway;
-
+  private readonly commands: ScheduleCommands;
   constructor(
-    scheduleRepository: ScheduleGateway,
-    private readonly policiesService: PoliciesServiceInterface
+    repository: ScheduleGateway,
+    policies: PoliciesServiceInterface,
+    commands?: ScheduleCommands
   ) {
-    this._scheduleRepository = scheduleRepository;
+    this.commands = commands ?? new ScheduleCommands(repository, policies);
   }
-  /**
-   * Executes the schedule use case.
-   */
   async execute(
-    { id, curriculum }: UpdateScheduleInputDto,
+    input: UpdateScheduleInputDto,
     token: TokenData
   ): Promise<UpdateScheduleOutputDto> {
-    await this.policiesService.verifyPolicies(
-      ModulesNameEnum.SCHEDULE,
-      FunctionCalledEnum.ADD,
-      token
-    );
-
-    const schedule = await this._scheduleRepository.find(token.masterId, id);
-    if (!schedule) throw new ScheduleNotFoundError(id);
-    curriculum !== undefined && (schedule.curriculum = curriculum);
-
-    if (schedule.isPending) {
-      schedule.markVerified();
-    }
-
-    const result = await this._scheduleRepository.update(token.masterId, schedule);
-
-    return {
-      id: result.id.value,
-      curriculum: result.curriculum,
-    };
+    const schedule = await this.commands.patch(token, input.id, input.curriculum, {
+      confirmPending: true,
+    });
+    return { id: schedule.id.value, curriculum: schedule.curriculum };
   }
 }

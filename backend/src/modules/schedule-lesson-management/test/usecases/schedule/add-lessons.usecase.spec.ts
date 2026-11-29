@@ -6,9 +6,6 @@ import AddLessons from '@/modules/schedule-lesson-management/application/usecase
 import Schedule from '@/modules/schedule-lesson-management/domain/entity/schedule.entity';
 
 describe('AddLessons use case unit test', () => {
-  let policieService: jest.Mocked<PoliciesServiceInterface>;
-  let token: TokenData;
-
   const MockRepository = () => {
     return {
       find: jest.fn(),
@@ -26,8 +23,8 @@ describe('AddLessons use case unit test', () => {
       verifyPolicies: jest.fn(),
     }) as jest.Mocked<PoliciesServiceInterface>;
 
-  policieService = MockPolicyService();
-  token = {
+  const policieService: jest.Mocked<PoliciesServiceInterface> = MockPolicyService();
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,
@@ -50,13 +47,8 @@ describe('AddLessons use case unit test', () => {
 
       const usecase = new AddLessons(scheduleRepository, policieService);
 
-      await expect(usecase.execute(input, token)).rejects.toThrow(
-        'Schedule not found'
-      );
-      expect(scheduleRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      await expect(usecase.execute(input, token)).rejects.toThrow('Schedule not found');
+      expect(scheduleRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(scheduleRepository.addLessons).not.toHaveBeenCalled();
     });
     it('should throw an error if the lesson`s id is already on the schedule', async () => {
@@ -74,10 +66,7 @@ describe('AddLessons use case unit test', () => {
           token
         )
       ).rejects.toThrow('This lesson is already on the schedule');
-      expect(scheduleRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      expect(scheduleRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(scheduleRepository.addLessons).not.toHaveBeenCalled();
     });
   });
@@ -91,10 +80,7 @@ describe('AddLessons use case unit test', () => {
       const usecase = new AddLessons(scheduleRepository, policieService);
       const result = await usecase.execute(input, token);
 
-      expect(scheduleRepository.find).toHaveBeenCalledWith(
-        token.masterId,
-        input.id
-      );
+      expect(scheduleRepository.find).toHaveBeenCalledWith(token.masterId, input.id);
       expect(scheduleRepository.addLessons).toHaveBeenCalledWith(
         token.masterId,
         input.id,

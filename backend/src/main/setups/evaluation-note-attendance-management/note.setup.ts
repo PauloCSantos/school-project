@@ -1,4 +1,5 @@
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import MemoryNoteRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/note.repository';
 import CreateNote from '@/modules/evaluation-note-attendance-management/application/usecases/note/create.usecase';
 import FindNote from '@/modules/evaluation-note-attendance-management/application/usecases/note/find.usecase';
@@ -17,9 +18,11 @@ export default function initializeNote(
   express: HttpServer,
   tokenService: TokenService,
   policiesService: PoliciesService,
-  isProd: boolean
+  _isProd: boolean,
+  database = new MemoryDatabase(),
+  noteRepository = new MemoryNoteRepository(undefined, database)
 ): void {
-  const noteRepository = new MemoryNoteRepository();
+  policiesService.registerResource('note', noteRepository);
 
   const createNoteUsecase = new CreateNote(noteRepository, policiesService);
   const findNoteUsecase = new FindNote(noteRepository, policiesService);

@@ -7,16 +7,13 @@ import NoteGateway from '@/modules/evaluation-note-attendance-management/applica
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 
 describe('deleteNote usecase unit test', () => {
-  let policieService: jest.Mocked<PoliciesServiceInterface>;
-  let token: TokenData;
-
   const MockRepository = (): jest.Mocked<NoteGateway> => {
     return {
       find: jest.fn(),
       findAll: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
-      delete: jest.fn((_id: string) =>
+      delete: jest.fn((_masterId: string, _note: Note) =>
         Promise.resolve('Operation completed successfully')
       ),
     };
@@ -27,8 +24,8 @@ describe('deleteNote usecase unit test', () => {
       verifyPolicies: jest.fn(),
     }) as jest.Mocked<PoliciesServiceInterface>;
 
-  policieService = MockPolicyService();
-  token = {
+  const policieService: jest.Mocked<PoliciesServiceInterface> = MockPolicyService();
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,

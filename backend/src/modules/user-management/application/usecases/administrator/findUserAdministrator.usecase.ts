@@ -7,7 +7,7 @@ import UserAdministratorGateway from '@/modules/user-management/application/gate
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { UserServiceInterface } from '@/modules/user-management/domain/services/user.service';
+import { UserServiceInterface } from '@/modules/user-management/application/services/user.service';
 import { AdministratorAssembler } from '../../assemblers/administrator.assembler';
 
 export default class FindUserAdministrator
@@ -33,6 +33,12 @@ export default class FindUserAdministrator
     await this.policiesService.verifyPolicies(
       ModulesNameEnum.ADMINISTRATOR,
       FunctionCalledEnum.FIND,
+      token
+    );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.ADMINISTRATOR,
+      FunctionCalledEnum.FIND,
+      { id },
       token
     );
 

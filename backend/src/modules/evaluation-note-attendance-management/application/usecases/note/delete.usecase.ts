@@ -37,12 +37,25 @@ export default class DeleteNote
    * @throws Error if the note with the specified id does not exist
    */
   async execute(
+    input: DeleteNoteInputDto,
+    token: TokenData
+  ): ReturnType<DeleteNote['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._noteRepository.write ? this._noteRepository.write!(work) : work();
+  }
+  async executeInUnit(
     { id }: DeleteNoteInputDto,
     token: TokenData
   ): Promise<DeleteNoteOutputDto> {
     await this.policiesService.verifyPolicies(
       ModulesNameEnum.NOTE,
       FunctionCalledEnum.DELETE,
+      token
+    );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.NOTE,
+      FunctionCalledEnum.DELETE,
+      { id },
       token
     );
 

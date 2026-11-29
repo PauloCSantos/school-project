@@ -1,0 +1,59 @@
+<div [formGroup]="group" class="grid">
+  <label class="field"
+    >Logradouro<input
+      name="street"
+      type="text"
+      formControlName="street"
+      required
+      maxlength="160"
+      [readOnly]="readonly || preserved.has('street')"
+  /></label>
+  <label class="field"
+    >Complemento / avenida<input
+      name="avenue"
+      type="text"
+      formControlName="avenue"
+      required
+      maxlength="160"
+      [readOnly]="readonly || preserved.has('avenue')"
+  /></label>
+  <label class="field"
+    >Cidade<input
+      name="city"
+      type="text"
+      formControlName="city"
+      required
+      maxlength="120"
+      [readOnly]="readonly || preserved.has('city')"
+  /></label>
+  <label class="field"
+    >CEP<input
+      name="zip"
+      type="text"
+      formControlName="zip"
+      required
+      pattern="[0-9]{8}"
+      maxlength="8"
+      [readOnly]="readonly || preserved.has('zip')"
+  /></label>
+  <label class="field"
+    >Número<input
+      name="number"
+      type="number"
+      formControlName="number"
+      required
+      min="0"
+      step="1"
+      [readOnly]="readonly || preserved.has('number')"
+  /></label>
+  <label class="field"
+    >Estado<input
+      name="addressState"
+      type="text"
+      formControlName="state"
+      required
+      pattern="[A-Z]{2}"
+      maxlength="2"
+      [readOnly]="readonly || preserved.has('state')"
+  /></label>
+</div>

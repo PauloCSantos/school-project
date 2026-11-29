@@ -6,9 +6,11 @@ export interface HttpRequest<P = any, Q = any, B = any, H = any> {
   body: B;
   headers: H;
   tokenData?: TokenData;
+  readonly jsonNumberLexemes?: ReadonlyMap<string, string>;
 }
 
 export interface HttpResponseData {
+  headers?: Record<string, string | string[]>;
   statusCode: number;
   body: any;
 }
@@ -28,32 +30,26 @@ export interface HttpController<P = any, Q = any, B = any, H = any> {
  * HTTP server abstraction for registering routes and middlewares.
  */
 export interface HttpServer {
+  put: HttpServer['patch'];
   get(
     path: string,
-    handler: (
-      req: HttpRequest<any, any, any, any>
-    ) => Promise<HttpResponseData>,
-    middlewares: HttpMiddleware<any, any, any, any>[]
+    handler: (req: HttpRequest<any, any, any, any>) => Promise<HttpResponseData>,
+    middlewares: HttpMiddleware<any, any, any, any>[],
+    options?: { transaction: 'read' }
   ): void;
   post(
     path: string,
-    handler: (
-      req: HttpRequest<any, any, any, any>
-    ) => Promise<HttpResponseData>,
+    handler: (req: HttpRequest<any, any, any, any>) => Promise<HttpResponseData>,
     middlewares: HttpMiddleware<any, any, any, any>[]
   ): void;
   patch(
     path: string,
-    handler: (
-      req: HttpRequest<any, any, any, any>
-    ) => Promise<HttpResponseData>,
+    handler: (req: HttpRequest<any, any, any, any>) => Promise<HttpResponseData>,
     middlewares: HttpMiddleware<any, any, any, any>[]
   ): void;
   delete(
     path: string,
-    handler: (
-      req: HttpRequest<any, any, any, any>
-    ) => Promise<HttpResponseData>,
+    handler: (req: HttpRequest<any, any, any, any>) => Promise<HttpResponseData>,
     middlewares: HttpMiddleware<any, any, any, any>[]
   ): void;
 }

@@ -7,8 +7,6 @@ import EvaluationGateway from '@/modules/evaluation-note-attendance-management/a
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 
 describe('createEvaluation usecase unit test', () => {
-  let policieService: jest.Mocked<PoliciesServiceInterface>;
-  let token: TokenData;
   const MockRepository = (): jest.Mocked<EvaluationGateway> => {
     return {
       find: jest.fn(),
@@ -24,9 +22,9 @@ describe('createEvaluation usecase unit test', () => {
       verifyPolicies: jest.fn(),
     }) as jest.Mocked<PoliciesServiceInterface>;
 
-  policieService = MockPolicyService();
+  const policieService: jest.Mocked<PoliciesServiceInterface> = MockPolicyService();
 
-  token = {
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,
@@ -43,10 +41,7 @@ describe('createEvaluation usecase unit test', () => {
     it('should create an evaluation', async () => {
       const evaluationRepository = MockRepository();
 
-      const usecase = new CreateEvaluation(
-        evaluationRepository,
-        policieService
-      );
+      const usecase = new CreateEvaluation(evaluationRepository, policieService);
       const result = await usecase.execute(input, token);
 
       expect(evaluationRepository.create).toHaveBeenCalledWith(

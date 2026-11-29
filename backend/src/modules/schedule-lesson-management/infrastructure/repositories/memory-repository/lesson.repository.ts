@@ -1,5 +1,6 @@
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import Lesson from '@/modules/schedule-lesson-management/domain/entity/lesson.entity';
-import LessonGateway from '../../../application/gateway/lesson.gateway';
+import LessonGateway, { LessonReplay } from '../../../application/gateway/lesson.gateway';
 import { LessonMapper, LessonMapperProps } from '../../mapper/lesson-usecase.mapper';
 import { LessonNotFoundError } from '@/modules/schedule-lesson-management/application/errors/lesson-not-found.error';
 
@@ -8,14 +9,53 @@ import { LessonNotFoundError } from '@/modules/schedule-lesson-management/applic
  * Stores and manipulates lesson records in memory.
  */
 export default class MemoryLessonRepository implements LessonGateway {
-  private _lessons: Map<string, Map<string, LessonMapperProps>> = new Map();
+  private get _lessons(): Map<string, Map<string, LessonMapperProps>> {
+    return this.database.collection('lesson.records', () => new Map());
+  }
+  write<T>(work: () => Promise<T>): Promise<T> {
+    return this.database.write(work);
+  }
+  read<T>(work: () => Promise<T>): Promise<T> {
+    return this.database.read(work);
+  }
+  getReplay(scope: string): LessonReplay | undefined {
+    const replay = this.database
+      .collection<Map<string, LessonReplay>>('lesson.retries', () => new Map())
+      .get(scope);
+    return replay ? structuredClone(replay) : undefined;
+  }
+  saveReplay(scope: string, replay: LessonReplay): void {
+    this.database
+      .collection<Map<string, LessonReplay>>('lesson.retries', () => new Map())
+      .set(scope, structuredClone(replay));
+  }
+  version(tenant: string, id: string): number {
+    return (
+      this.database
+        .collection<Map<string, number>>('lesson.versions', () => new Map())
+        .get(JSON.stringify([tenant, id])) ?? 1
+    );
+  }
+  advanceVersion(tenant: string, id: string): number {
+    this.bump(tenant, id);
+    return this.version(tenant, id);
+  }
+
+  private bump(tenant: string, id: string): void {
+    this.database
+      .collection<Map<string, number>>('lesson.versions', () => new Map())
+      .set(JSON.stringify([tenant, id]), this.version(tenant, id) + 1);
+  }
 
   /**
    * Creates a new in-memory repository.
    * @param lessonsRecords - Optional initial array of lesson records
    *  Ex.: new MemoryLessonRepository([{ masterId, records: [a1, a2] }])
    */
-  constructor(lessonsRecords?: Array<{ masterId: string; records: Lesson[] }>) {
+  constructor(
+    lessonsRecords?: Array<{ masterId: string; records: Lesson[] }>,
+    private readonly database = new MemoryDatabase()
+  ) {
     if (lessonsRecords && lessonsRecords.length > 0) {
       for (const bucket of lessonsRecords) {
         const map = this.getOrCreateBucket(bucket.masterId);
@@ -34,7 +74,7 @@ export default class MemoryLessonRepository implements LessonGateway {
    */
   async find(masterId: string, id: string): Promise<Lesson | null> {
     const obj = this._lessons.get(masterId)?.get(id);
-    return obj ? LessonMapper.toInstance(obj) : null;
+    return obj ? LessonMapper.toInstance(structuredClone(obj)) : null;
   }
 
   /**
@@ -50,7 +90,7 @@ export default class MemoryLessonRepository implements LessonGateway {
     const lessons = this._lessons.get(masterId);
     if (!lessons) return [];
     const page = Array.from(lessons.values()).slice(offS, offS + qtd);
-    return LessonMapper.toInstanceList(page);
+    return LessonMapper.toInstanceList(structuredClone(page));
   }
 
   /**
@@ -78,6 +118,7 @@ export default class MemoryLessonRepository implements LessonGateway {
     if (!lessons || !lessons.has(id)) {
       throw new LessonNotFoundError(id);
     }
+    this.bump(masterId, lesson.id.value);
     lessons.set(id, LessonMapper.toObjRepository(lesson));
     return lesson;
   }
@@ -94,6 +135,7 @@ export default class MemoryLessonRepository implements LessonGateway {
     if (!lessons || !lessons.has(lesson.id.value)) {
       throw new LessonNotFoundError(lesson.id.value);
     }
+    this.bump(masterId, lesson.id.value);
     lessons.set(lesson.id.value, LessonMapper.toObjRepository(lesson));
     return 'Operation completed successfully';
   }
@@ -113,6 +155,7 @@ export default class MemoryLessonRepository implements LessonGateway {
       throw new LessonNotFoundError(id);
     }
 
+    this.bump(masterId, lesson.id.value);
     lessons!.set(id, LessonMapper.toObjRepository(lesson));
 
     const totalStudents = lesson.studentsList.length - obj.studentsList.length;
@@ -136,6 +179,7 @@ export default class MemoryLessonRepository implements LessonGateway {
       throw new LessonNotFoundError(id);
     }
 
+    this.bump(masterId, lesson.id.value);
     lessons!.set(id, LessonMapper.toObjRepository(lesson));
 
     const totalStudents = obj.studentsList.length - lesson.studentsList.length;
@@ -158,6 +202,7 @@ export default class MemoryLessonRepository implements LessonGateway {
     if (!obj) {
       throw new LessonNotFoundError(id);
     }
+    this.bump(masterId, lesson.id.value);
     lessons!.set(id, LessonMapper.toObjRepository(lesson));
 
     const totalStudents = lesson.days.length - obj.days.length;
@@ -181,6 +226,7 @@ export default class MemoryLessonRepository implements LessonGateway {
       throw new LessonNotFoundError(id);
     }
 
+    this.bump(masterId, lesson.id.value);
     lessons!.set(id, LessonMapper.toObjRepository(lesson));
 
     const totalStudents = obj.days.length - lesson.days.length;
@@ -204,6 +250,7 @@ export default class MemoryLessonRepository implements LessonGateway {
       throw new LessonNotFoundError(id);
     }
 
+    this.bump(masterId, lesson.id.value);
     lessons!.set(id, LessonMapper.toObjRepository(lesson));
 
     const totalStudents = lesson.times.length - obj.times.length;
@@ -227,6 +274,7 @@ export default class MemoryLessonRepository implements LessonGateway {
       throw new LessonNotFoundError(id);
     }
 
+    this.bump(masterId, lesson.id.value);
     lessons!.set(id, LessonMapper.toObjRepository(lesson));
 
     const totalStudents = obj.times.length - lesson.times.length;

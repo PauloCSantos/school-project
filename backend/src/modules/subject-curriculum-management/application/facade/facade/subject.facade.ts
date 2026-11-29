@@ -1,3 +1,4 @@
+import { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
 import CreateSubject from '../../usecases/subject/create.usecase';
 import DeleteSubject from '../../usecases/subject/delete.usecase';
 import FindAllSubject from '../../usecases/subject/find-all.usecase';
@@ -19,6 +20,7 @@ import {
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 
 type SubjectFacadeProps = {
+  readonly unitOfWork: UnitOfWork;
   readonly createSubject: CreateSubject;
   readonly deleteSubject: DeleteSubject;
   readonly findAllSubject: FindAllSubject;
@@ -32,7 +34,9 @@ export default class SubjectFacade implements SubjectFacadeInterface {
   private readonly _findSubject: FindSubject;
   private readonly _updateSubject: UpdateSubject;
 
+  private readonly unitOfWork: UnitOfWork;
   constructor(input: SubjectFacadeProps) {
+    this.unitOfWork = input.unitOfWork;
     this._createSubject = input.createSubject;
     this._deleteSubject = input.deleteSubject;
     this._findAllSubject = input.findAllSubject;
@@ -44,30 +48,30 @@ export default class SubjectFacade implements SubjectFacadeInterface {
     input: CreateSubjectInputDto,
     token: TokenData
   ): Promise<CreateSubjectOutputDto> {
-    return await this._createSubject.execute(input, token);
+    return this.unitOfWork.write(() => this._createSubject.execute(input, token));
   }
   async find(
     input: FindSubjectInputDto,
     token: TokenData
   ): Promise<FindSubjectOutputDto | null> {
-    return await this._findSubject.execute(input, token);
+    return this.unitOfWork.read(() => this._findSubject.execute(input, token));
   }
   async findAll(
     input: FindAllSubjectInputDto,
     token: TokenData
   ): Promise<FindAllSubjectOutputDto> {
-    return await this._findAllSubject.execute(input, token);
+    return this.unitOfWork.read(() => this._findAllSubject.execute(input, token));
   }
   async delete(
     input: DeleteSubjectInputDto,
     token: TokenData
   ): Promise<DeleteSubjectOutputDto> {
-    return await this._deleteSubject.execute(input, token);
+    return this.unitOfWork.write(() => this._deleteSubject.execute(input, token));
   }
   async update(
     input: UpdateSubjectInputDto,
     token: TokenData
   ): Promise<UpdateSubjectOutputDto> {
-    return await this._updateSubject.execute(input, token);
+    return this.unitOfWork.write(() => this._updateSubject.execute(input, token));
   }
 }

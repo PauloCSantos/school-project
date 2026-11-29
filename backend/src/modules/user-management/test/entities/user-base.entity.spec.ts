@@ -7,6 +7,10 @@ import Address from '@/modules/user-management/domain/@shared/value-object/addre
 import Name from '@/modules/user-management/domain/@shared/value-object/name.value-object';
 
 describe('UserBase unit test', () => {
+  const now = new Date('2026-10-15T12:00:00Z');
+  const day = 24 * 60 * 60 * 1000;
+  beforeEach(() => jest.useFakeTimers().setSystemTime(now));
+  afterEach(() => jest.useRealTimers());
   const id = new Id();
   const address = new Address({
     street: 'Street A',
@@ -41,7 +45,7 @@ describe('UserBase unit test', () => {
     it('should throw an error for an invalid birthday', () => {
       const invalidBirthdayProps = {
         ...userBase,
-        birthday: new Date('2026-01-06'),
+        birthday: new Date(now.getTime() + day),
       };
       expect(() => new UserBase(invalidBirthdayProps)).toThrow(
         'Field birthday is not valid'
@@ -49,7 +53,7 @@ describe('UserBase unit test', () => {
     });
     it('should throw an error when setting an invalid birthday', () => {
       const user = new UserBase(userBase);
-      expect(() => (user.birthday = new Date('2026-01-06'))).toThrow(
+      expect(() => (user.birthday = new Date(now.getTime() + day))).toThrow(
         'Field birthday is not valid'
       );
     });
@@ -66,7 +70,7 @@ describe('UserBase unit test', () => {
     });
     it('should update birthday when setting a valid date', () => {
       const user = new UserBase(userBase);
-      const newBirthday = new Date('1995-01-01');
+      const newBirthday = new Date(now.getTime() - day);
       user.birthday = newBirthday;
       expect(user.birthday).toEqual(newBirthday);
     });

@@ -1,3 +1,4 @@
+import { UserCreationModeEnum } from '../../domain/@shared/enums/creation-mode.enum';
 import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 import CreateUserAdministrator from '../../application/usecases/administrator/createUserAdministrator.usecase';
 import DeleteUserAdministrator from '../../application/usecases/administrator/deleteUserAdministrator.usecase';
@@ -9,8 +10,6 @@ import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 
 describe('UserAdministratorController unit test', () => {
-  let token: TokenData;
-
   const mockCreateUserAdministrator = jest.fn(() => {
     return {
       execute: jest.fn().mockResolvedValue(new Id().value),
@@ -98,7 +97,7 @@ describe('UserAdministratorController unit test', () => {
     } as unknown as DeleteUserAdministrator;
   });
 
-  token = {
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,
@@ -121,6 +120,7 @@ describe('UserAdministratorController unit test', () => {
   it('should return a id for the new user created', async () => {
     const result = await controller.create(
       {
+        creationMode: UserCreationModeEnum.FULL,
         name: {
           firstName: 'John',
           lastName: 'Doe',

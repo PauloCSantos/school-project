@@ -24,7 +24,7 @@ describe('UserStudent unit test', () => {
       });
       const invalidPaymentYear = 'invalid';
       expect(() => {
-        // @ts-expect-error
+        // @ts-expect-error Deliberately invalid input verifies runtime validation.
         user.paymentYear = invalidPaymentYear;
       }).toThrow('Field payment is not valid');
     });

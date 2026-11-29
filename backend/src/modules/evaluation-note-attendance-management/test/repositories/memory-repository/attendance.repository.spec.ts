@@ -1,5 +1,4 @@
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
-import { States } from '@/modules/@shared/type/sharedTypes';
 import Attendance from '@/modules/evaluation-note-attendance-management/domain/entity/attendance.entity';
 import { AttendanceMapper } from '@/modules/evaluation-note-attendance-management/infrastructure/mapper/attendance.mapper';
 import MemoryAttendanceRepository from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/attendance.repository';
@@ -22,9 +21,9 @@ describe('MemoryAttendanceRepository unit test', () => {
   const day1: DayOfWeek = 'fri';
   const day2: DayOfWeek = 'mon';
   const day3: DayOfWeek = 'wed';
-  const studentsPresent1 = [new Id().value, new Id().value, new Id().value];
-  const studentsPresent2 = [new Id().value, new Id().value, new Id().value];
-  const studentsPresent3 = [new Id().value, new Id().value, new Id().value];
+  const studentsPresent1 = [new Id().value];
+  const studentsPresent2 = [new Id().value];
+  const studentsPresent3 = [new Id().value];
 
   beforeEach(() => {
     attendance1 = new Attendance({
@@ -42,7 +41,7 @@ describe('MemoryAttendanceRepository unit test', () => {
       studentsPresent: studentsPresent2,
     });
     attendance3 = new Attendance({
-      lesson: lesson2,
+      lesson: lesson3,
       date: date2,
       hour: hour2,
       day: day2,
@@ -103,10 +102,10 @@ describe('MemoryAttendanceRepository unit test', () => {
       expect(attendanceFound).toBeDefined();
       expect(attendanceFound!.id.value).toBe(attendance1.id.value);
       expect(attendanceFound!.lesson).toBe(attendance1.lesson);
-      expect(attendanceFound!.date).toBe(attendance1.date);
+      expect(attendanceFound!.date).toEqual(attendance1.date);
       expect(attendanceFound!.hour).toBe(attendance1.hour);
       expect(attendanceFound!.day).toBe(attendance1.day);
-      expect(attendanceFound!.studentsPresent).toBe(attendance1.studentsPresent);
+      expect(attendanceFound!.studentsPresent).toEqual(attendance1.studentsPresent);
     });
 
     it('should create a new attendance and return its id', async () => {
@@ -156,8 +155,8 @@ describe('MemoryAttendanceRepository unit test', () => {
       expect(allAttendances[1].lesson).toBe(attendance2.lesson);
       expect(allAttendances[0].hour).toBe(attendance1.hour);
       expect(allAttendances[1].hour).toBe(attendance2.hour);
-      expect(allAttendances[0].studentsPresent).toBe(attendance1.studentsPresent);
-      expect(allAttendances[1].studentsPresent).toBe(attendance2.studentsPresent);
+      expect(allAttendances[0].studentsPresent).toEqual(attendance1.studentsPresent);
+      expect(allAttendances[1].studentsPresent).toEqual(attendance2.studentsPresent);
     });
 
     it('should delete an existing attendance and update repository state', async () => {
@@ -167,15 +166,13 @@ describe('MemoryAttendanceRepository unit test', () => {
     });
 
     it('should add new students to the attendance and persist changes', async () => {
-      const newStudents = [new Id().value, new Id().value];
-      const attendanceObj = AttendanceMapper.toObj(attendance1);
-      const updatedAttendance = new Attendance({
+      attendance1.present = false;
+      await repository.update(masterId, attendance1);
+      const newStudents = [attendance1.student];
+      const attendanceObj = AttendanceMapper.toObjRepository(attendance1);
+      const updatedAttendance = AttendanceMapper.toInstance({
         ...attendanceObj,
-        id: new Id(attendanceObj.id),
-        hour: attendanceObj.hour as Hour,
-        day: attendanceObj.day as DayOfWeek,
         studentsPresent: [...attendanceObj.studentsPresent],
-        state: attendanceObj.state as States,
       });
       newStudents.forEach(student => {
         updatedAttendance.addStudent(student);
@@ -186,7 +183,7 @@ describe('MemoryAttendanceRepository unit test', () => {
         updatedAttendance
       );
 
-      expect(response).toBe('2 values were entered');
+      expect(response).toBe('1 value was entered');
 
       // Verify students were added to the attendance
       const updated = await repository.find(masterId, attendance1.id.value);
@@ -194,19 +191,14 @@ describe('MemoryAttendanceRepository unit test', () => {
         updatedAttendance.studentsPresent.length
       );
       expect(updated!.studentsPresent).toContain(newStudents[0]);
-      expect(updated!.studentsPresent).toContain(newStudents[1]);
     });
 
     it('should remove students from the attendance and persist changes', async () => {
       const attendance = await repository.find(masterId, attendance1.id.value);
-      const attendanceObj = AttendanceMapper.toObj(attendance!);
-      const updatedAttendance = new Attendance({
+      const attendanceObj = AttendanceMapper.toObjRepository(attendance!);
+      const updatedAttendance = AttendanceMapper.toInstance({
         ...attendanceObj,
-        id: new Id(attendanceObj.id),
-        hour: attendanceObj.hour as Hour,
-        day: attendanceObj.day as DayOfWeek,
         studentsPresent: [...attendanceObj.studentsPresent],
-        state: attendanceObj.state as States,
       });
       const studentToRemove = attendance?.studentsPresent[0];
       updatedAttendance.removeStudent(studentToRemove!);

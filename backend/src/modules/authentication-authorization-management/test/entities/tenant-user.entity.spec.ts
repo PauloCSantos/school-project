@@ -22,7 +22,7 @@ describe('TenantUserRole entity', () => {
     });
 
     it('should throw an error when role is not in the enum', () => {
-      const badRole = 'INVALID_ROLE' as any;
+      const badRole = 'INVALID_ROLE' as RoleUsersEnum;
       expect(() => new TenantUserRole({ email: validEmail, role: badRole })).toThrow(
         `Invalid role`
       );

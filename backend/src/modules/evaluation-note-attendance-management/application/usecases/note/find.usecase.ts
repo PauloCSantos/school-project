@@ -1,16 +1,10 @@
 import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
-import {
-  FindNoteInputDto,
-  FindNoteOutputDto,
-} from '../../dto/note-usecase.dto';
+import { FindNoteInputDto, FindNoteOutputDto } from '../../dto/note-usecase.dto';
 import NoteGateway from '@/modules/evaluation-note-attendance-management/application/gateway/note.gateway';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import {
-  FunctionCalledEnum,
-  ModulesNameEnum,
-} from '@/modules/@shared/enums/enums';
-import { NoteMapper } from '@/modules/evaluation-note-attendance-management/infrastructure/mapper/note.mapper';
+import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
+import { NoteMapper } from '@/modules/evaluation-note-attendance-management/application/mappers/note.mapper';
 
 /**
  * Use case responsible for finding a note by id.
@@ -42,6 +36,13 @@ export default class FindNote
    * @returns Note data if found, null otherwise
    */
   async execute(
+    input: FindNoteInputDto,
+    token: TokenData
+  ): ReturnType<FindNote['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._noteRepository.read ? this._noteRepository.read!(work) : work();
+  }
+  async executeInUnit(
     { id }: FindNoteInputDto,
     token: TokenData
   ): Promise<FindNoteOutputDto | null> {
@@ -50,11 +51,23 @@ export default class FindNote
       FunctionCalledEnum.FIND,
       token
     );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.NOTE,
+      FunctionCalledEnum.FIND,
+      { id },
+      token
+    );
 
     const response = await this._noteRepository.find(token.masterId, id);
 
     if (response) {
-      return NoteMapper.toObj(response)
+      return this.policiesService.scopeOutput
+        ? this.policiesService.scopeOutput(
+            ModulesNameEnum.NOTE,
+            NoteMapper.toObj(response),
+            token
+          )
+        : NoteMapper.toObj(response);
     }
 
     return null;

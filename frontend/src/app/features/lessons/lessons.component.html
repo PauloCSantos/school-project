@@ -1,0 +1,421 @@
+<header class="top">
+  <div>
+    <app-context-badge
+      [organization]="auth.context()?.organizationId ?? ''"
+      [role]="auth.context()?.role ?? ''"
+    />
+    <h2 #editorFallback tabindex="-1">Aulas e participantes</h2>
+    <p class="muted">Organize professores, alunos e encontros de cada aula.</p>
+  </div>
+  <div class="row">
+    <button (click)="changeContext()">Trocar contexto / Sair</button
+    ><button class="refresh" (click)="load()" [disabled]="loading() || !allowed()">
+      Atualizar
+    </button>
+  </div>
+</header>
+@if (!allowed()) {
+  <app-state-banner state="denied" message="Seu papel não permite consultar aulas." />
+} @else {
+  @if (pending() && !open()) {
+    <app-state-banner
+      state="unknown"
+      message="Existe uma operação pendente de confirmação."
+      [recoveryLabel]="
+        model.canResumePending()
+          ? pending()?.academic
+            ? 'Consultar recibo'
+            : 'Retomar operação'
+          : ''
+      "
+      (recoveryRequested)="pending()?.academic ? check() : resume()"
+    />
+  } @else if (!open() && message()) {
+    <app-state-banner [message]="message()" [tone]="state() === 'success' ? 'success' : 'error'" />
+  }
+  @if (error()) {
+    <app-state-banner
+      state="error"
+      [message]="error()"
+      recoveryLabel="Tentar consulta novamente"
+      (recoveryRequested)="load()"
+    />
+  }
+  <app-list-filter (clearRequested)="searchControl.reset()">
+    <label class="field"
+      >Buscar por nome ou ID<input [formControl]="searchControl" placeholder="Buscar aula"
+    /></label>
+  </app-list-filter>
+  <app-record-list
+    label="Aulas"
+    [state]="
+      loading() ? 'loading' : error() ? 'error' : visibleLessons().length ? 'ready' : 'empty'
+    "
+  >
+    <div listHeader class="list-head">
+      <h3>
+        Aulas <small>({{ visibleLessons().length }})</small>
+      </h3>
+      @if (writer()) {
+        <button class="primary" (click)="begin('create')" [disabled]="loading() || !!pending()">
+          Criar aula
+        </button>
+      }
+    </div>
+    <p listState class="muted">
+      {{
+        loading()
+          ? 'Carregando aulas e referências pertinentes…'
+          : error()
+            ? 'Não foi possível consultar as aulas.'
+            : 'Nenhuma aula encontrada neste recorte.'
+      }}
+    </p>
+    @for (item of visibleLessons(); track item.id) {
+      <article class="item">
+        <div>
+          <strong>{{ item.name }}</strong>
+          <p>
+            {{ subject(item.subjectId)?.name || item.subjectId }} · Professor:
+            {{ displayName(item.teacher) }}<small class="muted">{{ item.teacherId }}</small>
+          </p>
+          <small class="muted"
+            >{{ item.id }} · {{ item.state === 'active' ? 'Ativa' : 'Inativa' }} ·
+            {{ item.durationMinutes }} min · {{ item.semester }}º semestre</small
+          >
+          <ul class="relations">
+            @for (meeting of item.meetings; track meeting.id) {
+              <li>{{ day(meeting.weekday) }} {{ meeting.startTime }}</li>
+            } @empty {
+              <li>Sem encontros.</li>
+            }
+          </ul>
+          @if (writer()) {
+            <p class="muted">{{ item.studentIds.length }} aluno(s)</p>
+          }
+        </div>
+        <app-record-actions
+          [identity]="'lesson-actions-' + item.id"
+          [recordLabel]="actionLabel(item)"
+          [actions]="availableActions(item)"
+          (actionSelected)="runAction($event, item)"
+        />
+      </article>
+    }
+  </app-record-list>
+}
+@if (open()) {
+  <app-record-modal
+    #editor
+    identity="lesson-editor"
+    [draftChanged]="model.hasDraftChanges()"
+    [fallbackFocus]="editorFallback"
+    [opened]="true"
+    [title]="title()"
+    [context]="modalContext()"
+    [variant]="mode === 'deactivate' ? 'confirmation' : mode === 'create' ? 'create' : 'edit'"
+    [state]="presentation()"
+    [message]="modalLoading() ? 'Consultando aula vigente…' : message()"
+    [tone]="state() === 'success' ? 'success' : undefined"
+    (closeRequested)="close()"
+  >
+    @if (mode === 'create' || mode === 'edit') {
+      <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
+        <fieldset [disabled]="locked()">
+          <div class="grid">
+            <label class="field"
+              >Nome da aula<input
+                name="name"
+                data-modal-initial-focus
+                [formControl]="form.controls.name"
+                required
+                maxlength="160" /></label
+            ><label class="field"
+              >Disciplina<select name="subject" [formControl]="form.controls.subjectId" required>
+                <option value="">Selecione uma disciplina</option>
+                @for (item of subjects(); track item.id) {
+                  @if (item.state === 'active' || item.id === record?.subjectId) {
+                    <option [value]="item.id">{{ item.name }} · {{ item.id }}</option>
+                  }
+                }
+              </select></label
+            ><label class="field"
+              >Professor pertinente<select
+                name="teacher"
+                [formControl]="form.controls.teacherId"
+                required
+                [attr.aria-readonly]="!manager()"
+              >
+                <option value="">Selecione um professor</option>
+                @for (item of eligible('teacher'); track item.id) {
+                  <option [value]="item.id">{{ name(item.id) }} · {{ item.id }}</option>
+                }
+              </select>
+              @if (!manager()) {
+                <small
+                  >Responsável:
+                  {{
+                    form.controls.teacherId.value
+                      ? name(form.controls.teacherId.value)
+                      : 'Perfil próprio indisponível'
+                  }}. A criação mantém sua própria atuação.</small
+                >
+              }
+            </label>
+          </div>
+          @if (mode === 'create') {
+            @if (manager()) {
+              <fieldset class="selection">
+                <legend>Alunos (múltipla seleção)</legend>
+                <div class="options">
+                  @for (id of studentOptions(); track id) {
+                    <label
+                      ><input
+                        type="checkbox"
+                        [checked]="selected.includes(id)"
+                        (change)="toggle(id, $event)"
+                      /><span
+                        >{{ name(id) }}<small>{{ id }}</small></span
+                      ></label
+                    >
+                  } @empty {
+                    <p>Nenhum aluno disponível no recorte autorizado.</p>
+                  }
+                </div>
+                <p>{{ selected.length }} selecionado(s)</p>
+              </fieldset>
+            }
+            <fieldset class="selection">
+              <legend>Encontros da aula</legend>
+              <ul class="relations">
+                @for (meeting of meetings; track $index) {
+                  <li>
+                    <span>{{ day(meeting.weekday) }} {{ meeting.startTime }}</span
+                    ><button type="button" (click)="removeDraftMeeting($index)">
+                      Remover
+                      <span class="sr-only"
+                        >{{ day(meeting.weekday) }} {{ meeting.startTime }}</span
+                      >
+                    </button>
+                  </li>
+                } @empty {
+                  <li>Nenhum encontro no rascunho.</li>
+                }
+              </ul>
+              <div class="grid">
+                <label class="field"
+                  >Dia da semana<select name="weekday" [formControl]="meetingForm.controls.weekday">
+                    <option value="">Selecione um dia</option>
+                    @for (day of days; track day.id) {
+                      <option [value]="day.id">{{ day.name }}</option>
+                    }
+                  </select></label
+                ><label class="field"
+                  >Horário inicial<input
+                    name="time"
+                    type="time"
+                    [formControl]="meetingForm.controls.startTime"
+                /></label>
+              </div>
+              <button type="button" (click)="addDraftMeeting()">Adicionar encontro</button>
+            </fieldset>
+          }
+          <div class="grid">
+            <label class="field"
+              >Duração em minutos<input
+                name="duration"
+                type="number"
+                min="1"
+                max="1440"
+                step="1"
+                required
+                [formControl]="form.controls.durationMinutes" /></label
+            ><label class="field"
+              >Semestre<select name="semester" required [formControl]="form.controls.semester">
+                <option value="">Selecione o semestre</option>
+                <option value="1">1º semestre</option>
+                <option value="2">2º semestre</option>
+              </select></label
+            >
+          </div>
+        </fieldset>
+        <div class="actions">
+          <button type="button" (click)="editor.requestClose()">Cancelar</button
+          ><button
+            type="submit"
+            class="primary"
+            [disabled]="locked() || (mode === 'edit' && !record)"
+          >
+            {{ mode === 'create' ? 'Criar' : 'Salvar alterações' }}
+          </button>
+        </div>
+      </form>
+    }
+    @if (mode === 'relations' && record) {
+      <fieldset [disabled]="locked() || model.loadingRoster()">
+        <div class="actions">
+          <button type="button" (click)="model.loadOfferings()">
+            Consultar realizações da aula
+          </button>
+        </div>
+        @if (model.offerings().length) {
+          <label class="field"
+            >Realização
+            <select
+              #offering
+              [value]="model.selectedOffering()"
+              (change)="model.selectOffering(offering.value)"
+            >
+              <option value="">Todas as realizações</option>
+              @for (item of model.offerings(); track item.id) {
+                <option [value]="item.id">{{ model.offeringLabel(item) }}</option>
+              }
+            </select>
+          </label>
+        }
+        <h4>Alunos participantes</h4>
+        <ul class="relations">
+          @for (id of model.rosterIds(); track id) {
+            <li>
+              <span
+                >{{ name(id) }}
+                @if (manager()) {
+                  <small>{{ id }}</small>
+                }
+              </span>
+              @if (model.canWithdraw()) {
+                <button type="button" (click)="model.prepareWithdrawal(id)">
+                  Encerrar participação <span class="sr-only">de {{ name(id) }}</span>
+                </button>
+              } @else if (model.legacyParticipation()) {
+                <button (click)="student(id, false)">
+                  Remover aluno <span class="sr-only">{{ name(id) }} · {{ id }}</span>
+                </button>
+              }
+            </li>
+          } @empty {
+            <li>Nenhum aluno associado.</li>
+          }
+        </ul>
+        @if (model.withdrawal(); as target) {
+          <section class="selection" aria-label="Confirmação de encerramento">
+            <p>
+              Encerrar a participação de {{ name(target.studentId) }} nesta realização? Notas e
+              presenças registradas ficam no histórico.
+            </p>
+            <div class="actions">
+              <button type="button" (click)="model.withdrawal.set(null)">
+                Cancelar encerramento
+              </button>
+              <button type="button" class="danger" (click)="model.confirmWithdrawal()">
+                Confirmar encerramento
+              </button>
+            </div>
+          </section>
+        }
+        @if (model.legacyParticipation()) {
+          <label class="field"
+            >Adicionar aluno<select [formControl]="studentControl">
+              <option value="">Selecione um aluno</option>
+              @for (id of studentOptions(); track id) {
+                @if (!record.studentIds.includes(id)) {
+                  <option [value]="id">{{ name(id) }} · {{ id }}</option>
+                }
+              }
+            </select></label
+          ><button
+            (click)="student(studentControl.value, true)"
+            [disabled]="!studentControl.value || locked()"
+          >
+            Associar aluno
+          </button>
+        }
+        <h4>Encontros da aula</h4>
+        <ul class="relations">
+          @for (meeting of record.meetings; track meeting.id) {
+            <li>
+              <span
+                >{{ day(meeting.weekday) }} {{ meeting.startTime
+                }}<small>{{ meeting.id }}</small></span
+              ><button (click)="removeMeeting(meeting.id)">
+                Remover encontro
+                <span class="sr-only">{{ day(meeting.weekday) }} {{ meeting.startTime }}</span>
+              </button>
+            </li>
+          } @empty {
+            <li>Nenhum encontro associado.</li>
+          }
+        </ul>
+        @if (!manager() || !model.offerings().length) {
+          <div class="grid">
+            <label class="field"
+              >Dia da semana<select [formControl]="meetingForm.controls.weekday">
+                <option value="">Selecione um dia</option>
+                @for (day of days; track day.id) {
+                  <option [value]="day.id">{{ day.name }}</option>
+                }
+              </select></label
+            ><label class="field"
+              >Horário inicial<input type="time" [formControl]="meetingForm.controls.startTime"
+            /></label>
+          </div>
+          <button (click)="addDraftMeeting()">Adicionar encontro</button>
+        }
+        @if (manager() && model.offerings().length) {
+          <div class="actions">
+            <button type="button" (click)="model.loadSlots()">
+              Consultar horários compatíveis
+            </button>
+          </div>
+          @if (model.slots().length) {
+            <ul class="relations" aria-label="Horários compatíveis">
+              @for (slot of model.slots(); track slot.weekday + slot.startMinute) {
+                <li>
+                  <span>{{ model.slotLabel(slot) }}</span>
+                  <button type="button" (click)="model.addAcademicSlot(slot)">
+                    Adicionar este encontro
+                  </button>
+                </li>
+              }
+            </ul>
+          }
+          @if (model.slotCursor()) {
+            <button type="button" (click)="model.loadSlots(true)">Mais horários</button>
+          }
+        }
+      </fieldset>
+    }
+    @if (mode === 'deactivate') {
+      <p>A desativação preserva os registros acadêmicos e as relações existentes.</p>
+      <div class="actions">
+        <button data-modal-cancel (click)="editor.requestClose()">Cancelar</button
+        ><button class="danger" (click)="deactivate()" [disabled]="locked() || !record">
+          Confirmar desativação
+        </button>
+      </div>
+    }
+    @if (state() === 'verified' && pending()?.record) {
+      <p class="muted">
+        Base vigente: {{ pending()?.record?.name }} · Versão {{ pending()?.record?.version }} ·
+        Professor {{ displayName(pending()?.record?.teacher) }} · {{ pending()?.record?.teacherId }}
+      </p>
+    }
+    @if (pending() && (state() === 'unknown' || state() === 'conflict' || state() === 'verified')) {
+      <div class="actions">
+        <button (click)="check()">
+          {{ pending()?.academic ? 'Consultar recibo' : 'Consultar situação vigente' }}
+        </button>
+        @if (model.canStopTracking()) {
+          <button type="button" (click)="model.stopTracking()">Encerrar acompanhamento</button>
+        }
+        @if (state() === 'verified') {
+          <button (click)="review()">
+            {{
+              pending()?.mode === 'create' ? 'Retomar criação com segurança' : 'Revisar operação'
+            }}
+          </button>
+        }
+      </div>
+    }
+  </app-record-modal>
+}

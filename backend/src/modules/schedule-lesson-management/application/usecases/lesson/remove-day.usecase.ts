@@ -25,12 +25,25 @@ export default class RemoveDay
    * Removes specified days from the given lesson.
    */
   async execute(
+    input: RemoveDayInputDto,
+    token: TokenData
+  ): ReturnType<RemoveDay['executeInUnit']> {
+    const work = () => this.executeInUnit(input, token);
+    return this._lessonRepository.write ? this._lessonRepository.write!(work) : work();
+  }
+  async executeInUnit(
     { id, daysListToRemove }: RemoveDayInputDto,
     token: TokenData
   ): Promise<RemoveDayOutputDto> {
     await this.policiesService.verifyPolicies(
       ModulesNameEnum.LESSON,
       FunctionCalledEnum.REMOVE,
+      token
+    );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.LESSON,
+      FunctionCalledEnum.REMOVE,
+      { id, daysListToRemove },
       token
     );
     const lesson = await this._lessonRepository.find(token.masterId, id);

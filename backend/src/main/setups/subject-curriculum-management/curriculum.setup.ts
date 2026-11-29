@@ -1,4 +1,8 @@
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import type { AcademicStateGateway } from '@/modules/subject-curriculum-management/application/gateway/academic-state.gateway';
+import MemorySubjectRepository from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/subject.repository';
+import { MemoryAcademicHistory } from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/academic-history.repository';
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
+import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
 import MemoryCurriculumRepository from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/curriculum.repository';
 import CreateCurriculum from '@/modules/subject-curriculum-management/application/usecases/curriculum/create.usecase';
 import FindCurriculum from '@/modules/subject-curriculum-management/application/usecases/curriculum/find.usecase';
@@ -19,13 +23,19 @@ export default function initializeCurriculum(
   express: HttpServer,
   tokenService: TokenService,
   policiesService: PoliciesService,
-  isProd: boolean
-): void {
-  const curriculumRepository = new MemoryCurriculumRepository();
+  _isProd: boolean,
+  database?: MemoryDatabase,
+  structure?: AcademicStateGateway
+): MemoryCurriculumRepository {
+  const sharedDatabase = database ?? new MemoryDatabase();
+  const curriculumRepository = new MemoryCurriculumRepository(undefined, sharedDatabase);
+  policiesService.registerResource('curriculum', curriculumRepository);
+  const subjects = new MemorySubjectRepository(undefined, sharedDatabase);
 
   const createCurriculumUsecase = new CreateCurriculum(
     curriculumRepository,
-    policiesService
+    policiesService,
+    subjects
   );
   const findCurriculumUsecase = new FindCurriculum(curriculumRepository, policiesService);
   const findAllCurriculumUsecase = new FindAllCurriculum(
@@ -34,14 +44,36 @@ export default function initializeCurriculum(
   );
   const updateCurriculumUsecase = new UpdateCurriculum(
     curriculumRepository,
-    policiesService
+    policiesService,
+    subjects,
+    undefined,
+    undefined,
+    structure
   );
   const deleteCurriculumUsecase = new DeleteCurriculum(
     curriculumRepository,
-    policiesService
+    policiesService,
+    subjects,
+    undefined,
+    undefined,
+    structure
   );
-  const addSubjects = new AddSubjects(curriculumRepository, policiesService);
-  const removeSubjects = new RemoveSubjects(curriculumRepository, policiesService);
+  const addSubjects = new AddSubjects(
+    curriculumRepository,
+    policiesService,
+    subjects,
+    undefined,
+    undefined,
+    structure
+  );
+  const removeSubjects = new RemoveSubjects(
+    curriculumRepository,
+    policiesService,
+    subjects,
+    new MemoryAcademicHistory(sharedDatabase),
+    (organization, id) => curriculumRepository.version(organization, id),
+    structure
+  );
 
   const curriculumController = new CurriculumController(
     createCurriculumUsecase,
@@ -66,4 +98,5 @@ export default function initializeCurriculum(
     authUserMiddleware
   );
   curriculumRoute.routes();
+  return curriculumRepository;
 }

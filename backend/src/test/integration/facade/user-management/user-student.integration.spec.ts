@@ -1,3 +1,8 @@
+import { PeopleReferencesService } from '@/modules/user-management/application/services/people-references.facade';
+import { MemoryPeopleReferencesRepository } from '@/modules/user-management/infrastructure/repositories/memory-repository/people-references.repository';
+import { MemoryUnitOfWork } from '@/modules/@shared/infraestructure/memory/memory-unit-of-work';
+import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
+import { composeRegistration } from '@/test/support/onboarding';
 import { RoleUsers, TokenData } from '@/modules/@shared/type/sharedTypes';
 
 import MemoryAuthUserRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/user.repository';
@@ -25,7 +30,6 @@ import {
   PoliciesServiceInterface,
 } from '@/modules/@shared/application/services/policies.service';
 import { AuthUserServiceInterface } from '@/modules/authentication-authorization-management/domain/service/interface/user-entity-service.interface';
-import TenantGateway from '@/modules/authentication-authorization-management/application/gateway/tenant.gateway';
 import AuthUserGateway from '@/modules/authentication-authorization-management/application/gateway/user.gateway';
 import UserStudentGateway from '@/modules/user-management/application/gateway/student.gateway';
 import {
@@ -38,12 +42,15 @@ import UserGateway from '@/modules/user-management/application/gateway/user.gate
 import {
   UserService,
   UserServiceInterface,
-} from '@/modules/user-management/domain/services/user.service';
+} from '@/modules/user-management/application/services/user.service';
 import MemoryUserRepository from '@/modules/user-management/infrastructure/repositories/memory-repository/user.repository';
+import FindUserStudentByBaseUser from '@/modules/user-management/application/usecases/student/findUserStudentByBaseUser.usecase';
+import { UserCreationModeEnum } from '@/modules/user-management/domain/@shared/enums/creation-mode.enum';
+import { CreateUserStudentInputDto } from '@/modules/user-management/application/dto/student-usecase.dto';
 
 describe('User Student facade integration test', () => {
   let authUserRepository: AuthUserGateway;
-  let tenantRepository: TenantGateway;
+  let tenantRepository: MemoryTenantRepository;
   let studentRepository: UserStudentGateway;
   let userRepository: UserGateway;
   let emailAuthValidator: EmailAuthValidatorService;
@@ -63,11 +70,12 @@ describe('User Student facade integration test', () => {
   let findAllUserStudent: FindAllUserStudent;
   let findUserStudent: FindUserStudent;
   let updateUserStudent: UpdateUserStudent;
+  let findUserStudentByBaseUser: FindUserStudentByBaseUser;
   let facadeStudent: StudentFacade;
 
   let policiesService: PoliciesServiceInterface;
 
-  const input = {
+  const input: CreateUserStudentInputDto = {
     name: {
       firstName: 'John',
       lastName: 'Doe',
@@ -81,10 +89,11 @@ describe('User Student facade integration test', () => {
       state: 'State A',
     },
     birthday: new Date('11-12-1995'),
-    email: 'teste1@test.com',
+    email: 'teste@teste.com',
     paymentYear: 20000,
+    creationMode: UserCreationModeEnum.FULL,
   };
-  const input2 = {
+  const input2: CreateUserStudentInputDto = {
     name: {
       firstName: 'Marie',
       lastName: 'Doe',
@@ -100,8 +109,9 @@ describe('User Student facade integration test', () => {
     birthday: new Date('11-12-1995'),
     email: 'teste2@test.com',
     paymentYear: 28000,
+    creationMode: UserCreationModeEnum.FULL,
   };
-  const input3 = {
+  const input3: CreateUserStudentInputDto = {
     name: {
       firstName: 'Paul',
       lastName: 'MCourtney',
@@ -117,9 +127,10 @@ describe('User Student facade integration test', () => {
     birthday: new Date('11-12-1995'),
     email: 'teste3@test.com',
     paymentYear: 32000,
+    creationMode: UserCreationModeEnum.FULL,
   };
   const token: TokenData = {
-    email: 'teste@teste.com.br',
+    email: 'teste@teste.com',
     masterId: 'validID',
     role: RoleUsersEnum.MASTER,
   };
@@ -134,9 +145,14 @@ describe('User Student facade integration test', () => {
   }
 
   beforeEach(() => {
+    const database = new MemoryDatabase();
+    const peopleReferences = new PeopleReferencesService(
+      new MemoryPeopleReferencesRepository(database),
+      new MemoryUnitOfWork(database)
+    );
     authUserService = new AuthUserService();
     authUserRepository = new MemoryAuthUserRepository(authUserService);
-    tenantRepository = new MemoryTenantRepository();
+    tenantRepository = new MemoryTenantRepository([], database);
     studentRepository = new MemoryStudentRepository();
     userRepository = new MemoryUserRepository();
 
@@ -146,7 +162,7 @@ describe('User Student facade integration test', () => {
     userService = new UserService(userRepository);
 
     policiesService = new PoliciesService();
-    createAuthUser = new CreateAuthUser(
+    createAuthUser = composeRegistration(
       authUserRepository,
       tenantRepository,
       authUserService,
@@ -166,7 +182,7 @@ describe('User Student facade integration test', () => {
       authUserRepository,
       authUserService,
       tokenService,
-      tenantService
+      peopleReferences
     );
 
     policiesService = new PoliciesService();
@@ -201,6 +217,10 @@ describe('User Student facade integration test', () => {
       policiesService,
       userService
     );
+    findUserStudentByBaseUser = new FindUserStudentByBaseUser(
+      studentRepository,
+      userService
+    );
 
     facadeStudent = new StudentFacade({
       createUserStudent,
@@ -208,6 +228,7 @@ describe('User Student facade integration test', () => {
       findAllUserStudent,
       findUserStudent,
       updateUserStudent,
+      findUserStudentByBaseUser,
     });
   });
 
@@ -269,5 +290,13 @@ describe('User Student facade integration test', () => {
       token
     );
     expect(result).toBeDefined();
+  });
+
+  it('should find a Student by user id using the facade', async () => {
+    await createAuthUserFor(input.email);
+    await facadeStudent.create(input, token);
+    const userStudent = await facadeStudent.checkUserStudentFromToken(token);
+
+    expect(userStudent).toBeDefined();
   });
 });

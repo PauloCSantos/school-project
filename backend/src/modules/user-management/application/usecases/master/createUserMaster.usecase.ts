@@ -11,24 +11,22 @@ import { EmailAuthValidator } from '../../services/email-auth-validator.service'
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
 import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
-import { UserServiceInterface } from '@/modules/user-management/domain/services/user.service';
+import { UserServiceInterface } from '@/modules/user-management/application/services/user.service';
 import { ConflictError } from '@/modules/@shared/application/errors/conflict.error';
+import { TenantServiceInterface } from '@/modules/user-management/application/services/tenant.service';
 
 export default class CreateUserMaster
   implements UseCaseInterface<CreateUserMasterInputDto, CreateUserMasterOutputDto>
 {
-  private _userMasterRepository: UserMasterGateway;
-
   constructor(
-    userMasterRepository: UserMasterGateway,
-    readonly emailValidatorService: EmailAuthValidator,
+    private readonly userMasterRepository: UserMasterGateway,
+    private readonly emailValidatorService: EmailAuthValidator,
     private readonly policiesService: PoliciesServiceInterface,
-    private readonly userService: UserServiceInterface
-  ) {
-    this._userMasterRepository = userMasterRepository;
-  }
+    private readonly userService: UserServiceInterface,
+    private readonly tenantService: TenantServiceInterface
+  ) {}
   async execute(
-    { name, address, email, birthday, cnpj }: CreateUserMasterInputDto,
+    input: CreateUserMasterInputDto,
     token: TokenData
   ): Promise<CreateUserMasterOutputDto> {
     await this.policiesService.verifyPolicies(
@@ -37,29 +35,39 @@ export default class CreateUserMaster
       token
     );
 
+    const { email, creationMode } = input;
+    let baseUser;
+
     if (!(await this.emailValidatorService.validate(email))) {
       throw new ConflictError('You must register this email before creating the user.');
     }
 
-    const baseUser = await this.userService.getOrCreateUser(email, {
-      email: email,
-      name: new Name(name),
-      address: new Address(address),
-      birthday: new Date(birthday),
-    });
+    if (creationMode === 'partial') {
+      baseUser = await this.userService.getOrCreateUser(email, 'partial');
+    } else {
+      const { name, address, birthday } = input;
+      baseUser = await this.userService.getOrCreateUser(email, 'full', {
+        email,
+        name: new Name(name),
+        address: new Address(address),
+        birthday: new Date(birthday),
+      });
+    }
+
+    const tenant = await this.tenantService.getTenant(token.masterId);
 
     const userMaster = new UserMaster({
       userId: baseUser.id.value,
-      cnpj,
+      cnpj: tenant.cnpj,
     });
 
-    const userVerification = await this._userMasterRepository.findByBaseUserId(
+    const userVerification = await this.userMasterRepository.findByBaseUserId(
       token.masterId,
       baseUser.id.value
     );
     if (userVerification) throw new ConflictError('User already exists');
 
-    const result = await this._userMasterRepository.create(token.masterId, userMaster);
+    const result = await this.userMasterRepository.create(token.masterId, userMaster);
 
     return { id: result };
   }

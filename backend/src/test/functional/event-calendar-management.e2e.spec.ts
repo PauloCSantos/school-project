@@ -1,410 +1,786 @@
-import supertest from 'supertest';
-import { ExpressAdapter } from '@/modules/@shared/infraestructure/http/express.adapter';
-import AuthUserMiddleware from '@/modules/@shared/application/middleware/authUser.middleware';
+import { EventsService } from '@/modules/event-calendar-management/application/services/events.service';
+import { MemoryCalendarEventRepository } from '@/modules/event-calendar-management/infrastructure/repositories/memory-repository/calendar-event.repository';
+import { MemoryPeopleReferencesRepository } from '@/modules/user-management/infrastructure/repositories/memory-repository/people-references.repository';
 import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
-import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
-import Id from '@/modules/@shared/domain/value-object/id.value-object';
-import TokenService from '@/modules/authentication-authorization-management/infrastructure/services/token.service';
-import AuthUser from '@/modules/authentication-authorization-management/domain/entity/user.entity';
-import { AuthUserService } from '@/modules/authentication-authorization-management/infrastructure/services/user-entity.service';
-import MemoryEventRepository from '@/modules/event-calendar-management/infrastructure/repositories/memory-repository/event.repository';
-import CreateEvent from '@/modules/event-calendar-management/application/usecases/event/create.usecase';
-import FindEvent from '@/modules/event-calendar-management/application/usecases/event/find.usecase';
-import FindAllEvent from '@/modules/event-calendar-management/application/usecases/event/find-all.usecase';
-import UpdateEvent from '@/modules/event-calendar-management/application/usecases/event/update.usecase';
-import DeleteEvent from '@/modules/event-calendar-management/application/usecases/event/delete.usecase';
-import EventController from '@/modules/event-calendar-management/interface/controller/event.controller';
-import EventRoute from '@/modules/event-calendar-management/interface/route/event.route';
-
-let tokenService: TokenService;
-
-async function makeToken(): Promise<string> {
-  const authService = new AuthUserService();
-  const authUser = new AuthUser(
-    {
-      email: 'eventsuite@example.com',
-      password: 'StrongPass1!',
-      isHashed: false,
-    },
-    authService
-  );
-  const masterId = new Id().value;
-  return tokenService.generateToken(
-    authUser as any,
-    masterId,
-    RoleUsersEnum.MASTER,
-    '30m'
-  );
-}
-
-async function authHeader() {
-  const token = await makeToken();
-  return { authorization: token };
-}
-
-describe('Event calendar management module end to end test', () => {
-  let eventRepository: MemoryEventRepository;
-  let app: any;
-
-  beforeEach(() => {
-    eventRepository = new MemoryEventRepository();
-    const policiesService = new PoliciesService();
-
-    tokenService = new TokenService('e2e-secret');
-
-    const createEventUsecase = new CreateEvent(eventRepository, policiesService);
-    const findEventUsecase = new FindEvent(eventRepository, policiesService);
-    const findAllEventUsecase = new FindAllEvent(eventRepository, policiesService);
-    const updateEventUsecase = new UpdateEvent(eventRepository, policiesService);
-    const deleteEventUsecase = new DeleteEvent(eventRepository, policiesService);
-
-    const eventController = new EventController(
-      createEventUsecase,
-      findEventUsecase,
-      findAllEventUsecase,
-      updateEventUsecase,
-      deleteEventUsecase
-    );
-
-    const expressHttp = new ExpressAdapter();
-    const authMiddleware = new AuthUserMiddleware(tokenService, [
-      RoleUsersEnum.MASTER,
-      RoleUsersEnum.ADMINISTRATOR,
-      RoleUsersEnum.STUDENT,
-      RoleUsersEnum.TEACHER,
-      RoleUsersEnum.WORKER,
-    ]);
-
-    new EventRoute(eventController, expressHttp, authMiddleware).routes();
-
-    app = expressHttp.getNativeServer();
+import request from 'supertest';
+import { randomUUID } from 'crypto';
+import { PeopleReferencesService } from '@/modules/user-management/application/services/people-references.facade';
+import type { createApplication as Factory } from '@/main/app';
+process.env.JWT_SECRET = 'events-test-secret';
+process.env.ENVIRONMENT = 'development';
+let createApplication: typeof Factory;
+beforeAll(async () => {
+  ({ createApplication } = await import('@/main/app'));
+});
+const password = 'Password123!';
+const person = {
+  name: { firstName: 'Ana', lastName: 'Martins' },
+  address: {
+    street: 'Rua Escola',
+    avenue: 'Centro',
+    city: 'São Paulo',
+    zip: '01001000',
+    number: 12,
+    state: 'SP',
+  },
+  birthday: '1990-01-30',
+};
+const event = {
+  name: 'Feira',
+  occurredOn: '2026-10-17',
+  weekday: 'saturday',
+  startTime: '00:01',
+  type: 'Cultural',
+  place: 'Escola',
+};
+describe('FEAT-009 B1 real app institutional events', () => {
+  let app: ReturnType<typeof createApplication>,
+    now: Date,
+    master: string,
+    org: string,
+    teacher: string,
+    other: string,
+    student: string,
+    worker: string,
+    admin: string;
+  const server = () => app.http.getNativeServer();
+  const post = (body: object = event, token = master, key: string = randomUUID()) =>
+    request(server())
+      .post('/api/v1/events')
+      .set('Authorization', 'Bearer ' + token)
+      .set('Idempotency-Key', key)
+      .send(body);
+  const get = (token = master, query: object = {}) =>
+    request(server())
+      .get('/api/v1/events')
+      .set('Authorization', 'Bearer ' + token)
+      .query(query);
+  const detail = (id: string, token = master) =>
+    request(server())
+      .get('/api/v1/events/' + id)
+      .set('Authorization', 'Bearer ' + token);
+  const patch = (id: string, body: object, token = master, version = '"1"') =>
+    request(server())
+      .patch('/api/v1/events/' + id)
+      .set('Content-Type', 'application/merge-patch+json')
+      .set('Authorization', 'Bearer ' + token)
+      .set('If-Match', version)
+      .send(body);
+  const login = async (email: string, role: string, organizationId = org) => {
+    const r = await request(server())
+      .post('/api/v1/auth/sessions')
+      .set('Origin', 'http://localhost:4200')
+      .send({ email, password, role, organizationId });
+    expect(r.status).toBe(201);
+    return r.body.accessToken as string;
+  };
+  const register = async (email: string, role: string) => {
+    const profile =
+      role === 'student'
+        ? { paymentYear: 1200 }
+        : role === 'worker'
+          ? { salary: { amount: 5000 } }
+          : role === 'administrator'
+            ? { graduation: 'Matemática', salary: { amount: 5000 } }
+            : {
+                graduation: 'Matemática',
+                academicTitle: 'Mestrado',
+                salary: { amount: 5000 },
+              };
+    const r = await request(server())
+      .post('/api/v1/people/registrations')
+      .set('Authorization', 'Bearer ' + master)
+      .set('Idempotency-Key', randomUUID())
+      .send({
+        mode: 'complete',
+        role,
+        credential: { email, initialPassword: password },
+        person,
+        profile,
+      });
+    expect(r.status).toBe(201);
+    return r.body.data;
+  };
+  beforeEach(async () => {
+    now = new Date('2026-10-17T15:00:00Z');
+    app = createApplication({ clock: () => now });
+    const r = await request(server()).post('/registerTenant').send({
+      email: 'master@events.test',
+      password,
+      role: 'master',
+      cnpj: '12345678000111',
+    });
+    expect(r.status).toBe(201);
+    org = r.body.masterId;
+    master = await login('master@events.test', 'master');
+    for (const [email, role] of [
+      ['teacher', 'teacher'],
+      ['other', 'teacher'],
+      ['student', 'student'],
+      ['worker', 'worker'],
+      ['admin', 'administrator'],
+    ]) {
+      await register(email + '@events.test', role);
+    }
+    teacher = await login('teacher@events.test', 'teacher');
+    other = await login('other@events.test', 'teacher');
+    student = await login('student@events.test', 'student');
+    worker = await login('worker@events.test', 'worker');
+    admin = await login('admin@events.test', 'administrator');
   });
-
-  describe('Event', () => {
-    describe('On error', () => {
-      describe('POST /event', () => {
-        it('should return 422 when the data to create an event is wrong', async () => {
-          const headers = await authHeader();
-          const response = await supertest(app).post('/event').set(headers).send({
-            creator: 'John',
-            name: 123,
-            date: 'not-a-date',
-            day: 'abc',
-            hour: '25:99',
-            place: 777,
-            type: 'invalid',
-          });
-
-          expect(response.status).toBe(422);
-          expect(response.body.code).toBeDefined();
-          expect(response.body.message).toBeDefined();
-        });
-
-        it('should return 422 when day is invalid', async () => {
-          const headers = await authHeader();
-          const response = await supertest(app).post('/event').set(headers).send({
-            creator: new Id().value,
-            name: 'School meeting',
-            date: new Date(),
-            day: 'someday',
-            hour: '08:30',
-            place: 'Auditorium',
-            type: 'event',
-          });
-
-          expect(response.status).toBe(422);
-          expect(response.body.code).toBeDefined();
-          expect(response.body.message).toBeDefined();
-        });
-
-        it('should return 422 when hour is invalid', async () => {
-          const headers = await authHeader();
-          const response = await supertest(app).post('/event').set(headers).send({
-            creator: new Id().value,
-            name: 'Meeting',
-            date: new Date(),
-            day: 'fri',
-            hour: '99:99',
-            place: 'Room 1',
-            type: 'event',
-          });
-
-          expect(response.status).toBe(422);
-          expect(response.body.code).toBeDefined();
-          expect(response.body.message).toBeDefined();
-        });
-
-        it('should return 422 when date is invalid', async () => {
-          const headers = await authHeader();
-          const response = await supertest(app).post('/event').set(headers).send({
-            creator: new Id().value,
-            name: 'Conference',
-            date: '32/13/2024',
-            day: 'mon',
-            hour: '10:00',
-            place: 'Hall',
-            type: 'event',
-          });
-
-          expect(response.status).toBe(422);
-          expect(response.body.code).toBeDefined();
-          expect(response.body.message).toBeDefined();
-        });
+  it('AC-FR-013-01 D-043 stable creator including master without profile; canonical author rejected', async () => {
+    const r = await post();
+    expect(r.status).toBe(201);
+    const members = await request(server())
+      .get('/api/v1/memberships')
+      .set('Authorization', 'Bearer ' + master);
+    expect(r.body.data.creatorId).toBe(
+      members.body.data.find(
+        (m: { role: string; personId: string; email: string }) => m.role === 'master'
+      ).personId
+    );
+    // REGRESSION AC-FR-015-01/04: incomplete master has an explicit missing name.
+    expect(r.body.data.creator).toEqual({
+      id: r.body.data.creatorId,
+      displayName: null,
+    });
+    expect((await post({ ...event, creatorId: r.body.data.creatorId })).status).toBe(400);
+    expect(
+      (await patch(r.body.data.id, { creatorId: r.body.data.creatorId })).status
+    ).toBe(400);
+    expect((await post()).body.data.id).not.toBe(r.body.data.id);
+  });
+  it('REGRESSION AC-FR-015-01/02/06 creator projection covers writes and authorized reads without exposing the directory', async () => {
+    const created = await post(event, teacher);
+    expect(created.status).toBe(201);
+    const creator = { id: created.body.data.creatorId, displayName: 'Ana Martins' };
+    expect(created.body.data.creator).toEqual(creator);
+    const updated = await patch(
+      created.body.data.id,
+      { name: 'Feira atualizada' },
+      teacher
+    );
+    expect(updated.status).toBe(200);
+    expect(updated.body.data.creator).toEqual(creator);
+    for (const token of [master, admin, teacher, other, student, worker]) {
+      const page = await get(token);
+      const found = await detail(created.body.data.id, token);
+      expect(page.status).toBe(200);
+      expect(found.status).toBe(200);
+      expect(page.body.data).toEqual([updated.body.data]);
+      expect(found.body).toEqual(updated.body);
+      expect(Object.keys(found.body.data).sort()).toEqual(
+        [
+          'creator',
+          'creatorId',
+          'id',
+          'name',
+          'occurredOn',
+          'place',
+          'startTime',
+          'state',
+          'type',
+          'version',
+          'weekday',
+        ].sort()
+      );
+      expect(found.headers['cache-control']).toBe('no-store');
+      expect(found.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/);
+    }
+    for (const token of [other, student, worker]) {
+      const directory = await request(server())
+        .get('/api/v1/people/' + creator.id)
+        .set('Authorization', 'Bearer ' + token);
+      expect([403, 404]).toContain(directory.status);
+    }
+    expect((await post({ ...event, creator })).status).toBe(400);
+    expect((await patch(created.body.data.id, { creator }, master, '"2"')).status).toBe(
+      400
+    );
+    expect((await detail(created.body.data.id)).body).toEqual(updated.body);
+  });
+  it('AC-FR-013-02/03 D-045 role and author authority; all roles read institutionally', async () => {
+    const r = await post(event, teacher);
+    expect(r.status).toBe(201);
+    const id = r.body.data.id;
+    for (const token of [master, admin, teacher, other, student, worker])
+      expect((await get(token)).body.data).toHaveLength(1);
+    expect((await patch(id, { name: 'Autoral' }, other)).status).toBe(403);
+    expect((await patch(id, { name: 'Autoral' }, teacher)).status).toBe(200);
+    for (const token of [student, worker]) {
+      expect((await post(event, token)).status).toBe(403);
+      expect((await patch(id, { name: 'Recusado' }, token, '"2"')).status).toBe(403);
+    }
+    expect(
+      (
+        await request(server())
+          .delete('/api/v1/events/' + id)
+          .set('Authorization', 'Bearer ' + teacher)
+          .set('If-Match', '"2"')
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await request(server())
+          .delete('/api/v1/events/' + id)
+          .set('Authorization', 'Bearer ' + admin)
+          .set('If-Match', '"2"')
+      ).status
+    ).toBe(204);
+    expect((await get()).body.data).toHaveLength(0);
+  });
+  it('D-044 civil yesterday/today/future/leap/impossible/weekday and no ceiling', async () => {
+    expect(
+      (await post({ ...event, occurredOn: '2026-10-16', weekday: 'friday' })).status
+    ).toBe(422);
+    expect((await post()).status).toBe(201);
+    expect(
+      (await post({ ...event, occurredOn: '2026-10-18', weekday: 'sunday' })).status
+    ).toBe(201);
+    expect(
+      (await post({ ...event, occurredOn: '2028-02-29', weekday: 'tuesday' })).status
+    ).toBe(201);
+    expect(
+      (await post({ ...event, occurredOn: '2027-02-29', weekday: 'monday' })).status
+    ).toBe(422);
+    expect((await post({ ...event, weekday: 'monday' })).status).toBe(422);
+    expect(
+      (await post({ ...event, occurredOn: '2099-01-01', weekday: 'thursday' })).status
+    ).toBe(201);
+  });
+  it('D-044 past text correction preserves temporal fields; mismatches and stale versions rollback', async () => {
+    const r = await post();
+    const id = r.body.data.id;
+    now = new Date('2026-10-18T03:00:00Z');
+    const corrected = await patch(id, { name: 'Corrigido' });
+    expect(corrected.status).toBe(200);
+    expect(corrected.body.data).toMatchObject({
+      occurredOn: event.occurredOn,
+      weekday: event.weekday,
+      startTime: event.startTime,
+      creatorId: r.body.data.creatorId,
+    });
+    expect((await patch(id, { startTime: '10:00' }, master, '"2"')).status).toBe(422);
+    expect((await patch(id, { name: 'Desatualizado' })).status).toBe(409);
+    expect(
+      (
+        await patch(
+          id,
+          {
+            occurredOn: event.occurredOn,
+            weekday: event.weekday,
+            startTime: event.startTime,
+          },
+          master,
+          '"2"'
+        )
+      ).status
+    ).toBe(200);
+  });
+  it('D-044 midnight Sao Paulo evaluated after queue; confirmed replay survives date change', async () => {
+    now = new Date('2026-10-18T02:59:59Z');
+    const key: string = randomUUID();
+    const confirmed = await post(event, master, key);
+    expect(confirmed.status).toBe(201);
+    let release!: () => void;
+    let entered!: () => void;
+    const ready = new Promise<void>(r => (entered = r));
+    const blocker = app.database.write(async () => {
+      entered();
+      await new Promise<void>(r => (release = r));
+    });
+    await ready;
+    const pending = post(event, master).then(r => r);
+    await new Promise(r => setTimeout(r, 20));
+    now = new Date('2026-10-18T03:00:00Z');
+    release();
+    await blocker;
+    expect((await pending).status).toBe(422);
+    expect((await post({ ...event }, master, key)).body).toEqual(confirmed.body);
+    expect((await post({ ...event, name: 'Divergente' }, master, key)).status).toBe(409);
+  });
+  it('tenant-safe detail and bounded cursor with >25 records and inclusive filters', async () => {
+    // REGRESSION AC-FR-015-04/05: homonyms retain their own IDs on every page.
+    const expectedCreators = new Map<string, string>();
+    for (let i = 0; i < 28; i++) {
+      const created = await post(
+        { ...event, name: 'Evento ' + i },
+        i % 2 ? teacher : other
+      );
+      expect(created.status).toBe(201);
+      expectedCreators.set(created.body.data.id, created.body.data.creatorId);
+    }
+    expect(new Set(expectedCreators.values()).size).toBe(2);
+    const future = await post({ ...event, occurredOn: '2026-10-18', weekday: 'sunday' });
+    expect(future.status).toBe(201);
+    const seen = new Set<string>();
+    let cursor: string | null = null;
+    do {
+      const r = await get(teacher, {
+        dateFrom: event.occurredOn,
+        dateTo: event.occurredOn,
+        'page[size]': '7',
+        ...(cursor ? { 'page[after]': cursor } : {}),
       });
-
-      describe('GET /event/:id', () => {
-        it('should return 422 when the ID is wrong or non-standard', async () => {
-          const headers = await authHeader();
-          const response = await supertest(app).get('/event/123').set(headers);
-
-          expect(response.status).toBe(422);
-          expect(response.body.code).toBeDefined();
-          expect(response.body.message).toBeDefined();
-        });
-
-        it('should return 404 when event does not exist', async () => {
-          const headers = await authHeader();
-          const response = await supertest(app)
-            .get(`/event/${new Id().value}`)
-            .set(headers);
-
-          expect(response.status).toBe(404);
-          expect(response.body.code).toBeDefined();
-          expect(response.body.message).toBeDefined();
-        });
+      expect(r.status).toBe(200);
+      r.body.data.forEach((e: { id: string; creatorId: string; creator: unknown }) => {
+        expect(seen.has(e.id)).toBe(false);
+        expect(e.creatorId).toBe(expectedCreators.get(e.id));
+        expect(e.creator).toEqual({ id: e.creatorId, displayName: 'Ana Martins' });
+        seen.add(e.id);
       });
-
-      describe('PATCH /event', () => {
-        it('should return 400 when the data to update an event is wrong', async () => {
-          const headers = await authHeader();
-          const created = await supertest(app).post('/event').set(headers).send({
-            creator: new Id().value,
-            name: 'Sports day',
-            date: new Date(),
-            day: 'fri',
-            hour: '09:00',
-            place: 'Field',
-            type: 'event',
-          });
-
-          const response = await supertest(app).patch('/event').set(headers).send({
-            id: created.body.id,
-            name: 999,
-          });
-
-          expect(response.status).toBe(422);
-          expect(response.body.code).toBeDefined();
-          expect(response.body.message).toBeDefined();
-        });
-
-        it('should return 400 when id is missing on body', async () => {
-          const headers = await authHeader();
-          const response = await supertest(app).patch('/event').set(headers).send({
-            name: 'No id here',
-          });
-
-          expect(response.status).toBe(400);
-          expect(response.body.code).toBeDefined();
-          expect(response.body.message).toBeDefined();
-        });
-
-        it('should return 422 when id is malformed', async () => {
-          const headers = await authHeader();
-          const response = await supertest(app).patch('/event').set(headers).send({
-            id: '123',
-            name: 'Bad id',
-          });
-
-          expect(response.status).toBe(422);
-          expect(response.body.code).toBeDefined();
-          expect(response.body.message).toBeDefined();
-        });
-
-        it('should return 404 when trying to update a non-existent event', async () => {
-          const headers = await authHeader();
-          const response = await supertest(app).patch('/event').set(headers).send({
-            id: new Id().value,
-            name: 'Edited',
-          });
-
-          expect(response.status).toBe(404);
-          expect(response.body.code).toBeDefined();
-          expect(response.body.message).toBeDefined();
-        });
+      cursor = r.body.page.next;
+    } while (cursor);
+    expect(seen.size).toBe(28);
+    const page = await get(master, { 'page[size]': '7' });
+    expect(
+      (await get(teacher, { 'page[size]': '7', 'page[after]': page.body.page.next }))
+        .status
+    ).toBe(400);
+    expect(
+      (await get(master, { dateFrom: '2026-10-18', dateTo: '2026-10-17' })).status
+    ).toBe(422);
+    const tenant = await request(server()).post('/registerTenant').send({
+      email: 'second@events.test',
+      password,
+      role: 'master',
+      cnpj: '98765432000199',
+    });
+    const outside = await login('second@events.test', 'master', tenant.body.masterId);
+    expect((await get(outside)).body.data).toEqual([]);
+    expect(
+      (
+        await request(server())
+          .get('/api/v1/events/' + future.body.data.id)
+          .set('Authorization', 'Bearer ' + outside)
+      ).status
+    ).toBe(404);
+    expect((await patch(future.body.data.id, { name: 'Ataque' }, outside)).status).toBe(
+      404
+    );
+    const outsideCreated = await post(event, outside);
+    expect(outsideCreated.status).toBe(201);
+    expect((await detail(outsideCreated.body.data.id, student)).status).toBe(404);
+    const ownPage = await get(master, { 'page[size]': '100' });
+    expect(ownPage.body.data).toHaveLength(29);
+    expect(
+      ownPage.body.data.some(
+        (row: { id: string }) => row.id === outsideCreated.body.data.id
+      )
+    ).toBe(false);
+  });
+  it('D-043 legacy bridge matches canonical identity and shares records, refuses transfer', async () => {
+    const canonical = await post(event, teacher);
+    const creator = canonical.body.data.creatorId;
+    const legacy = {
+      creator,
+      name: event.name,
+      date: event.occurredOn,
+      day: 'sat',
+      hour: event.startTime,
+      type: event.type,
+      place: event.place,
+    };
+    const r = await request(server())
+      .post('/event')
+      .set('Authorization', 'Bearer ' + teacher)
+      .send(legacy);
+    expect(r.status).toBe(201);
+    expect(r.body.creator).toBe(creator);
+    expect((await get()).body.data).toHaveLength(2);
+    const legacyHeaders = { Authorization: 'Bearer ' + teacher };
+    const legacyDetail = await request(server())
+      .get('/event/' + r.body.id)
+      .set(legacyHeaders);
+    expect(legacyDetail.status).toBe(200);
+    expect(legacyDetail.body).toEqual(r.body);
+    const legacyList = await request(server())
+      .get('/events')
+      .set(legacyHeaders)
+      .query({ quantity: 1, offset: 1 });
+    expect(legacyList.status).toBe(200);
+    expect(legacyList.body).toHaveLength(1);
+    const updated = await request(server())
+      .patch('/event')
+      .set(legacyHeaders)
+      .send({ id: r.body.id, name: 'Bridge atualizado' });
+    expect(updated.status).toBe(200);
+    expect(updated.body).toMatchObject({
+      id: r.body.id,
+      creator,
+      name: 'Bridge atualizado',
+    });
+    expect((await detail(r.body.id)).body.data).toMatchObject({
+      name: 'Bridge atualizado',
+      version: 2,
+      creatorId: creator,
+    });
+    const forbiddenDelete = await request(server())
+      .delete('/event/' + r.body.id)
+      .set(legacyHeaders);
+    expect(forbiddenDelete.status).toBe(403);
+    const removed = await request(server())
+      .delete('/event/' + r.body.id)
+      .set('Authorization', 'Bearer ' + master);
+    expect(removed.status).toBe(200);
+    expect(removed.body).toEqual({ message: 'Operation completed successfully' });
+    expect((await detail(r.body.id)).body.data).toMatchObject({
+      state: 'inactive',
+      version: 3,
+      creatorId: creator,
+    });
+    expect(
+      (
+        await request(server())
+          .post('/event')
+          .set('Authorization', 'Bearer ' + other)
+          .send(legacy)
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await request(server())
+          .patch('/event')
+          .set('Authorization', 'Bearer ' + master)
+          .send({ id: r.body.id, creator: randomUUID(), name: 'Transferido' })
+      ).status
+    ).toBe(403);
+  });
+  it('D-043/D-045 rename and another current role preserve person identity without granting author authority', async () => {
+    const created = await post(event, teacher);
+    const id = created.body.data.id,
+      personId = created.body.data.creatorId;
+    const extra = await request(server())
+      .post('/api/v1/people/registrations')
+      .set('Authorization', 'Bearer ' + master)
+      .set('Idempotency-Key', randomUUID())
+      .send({
+        mode: 'complete',
+        role: 'worker',
+        credential: { email: 'teacher@events.test' },
+        person,
+        profile: { salary: { amount: 5000 } },
       });
-
-      describe('DELETE /event/:id', () => {
-        it('should return 422 when the ID is wrong or non-standard', async () => {
-          const headers = await authHeader();
-          const response = await supertest(app).delete('/event/123').set(headers);
-
-          expect(response.status).toBe(422);
-          expect(response.body.code).toBeDefined();
-          expect(response.body.message).toBeDefined();
-        });
-
-        it('should return 404 when trying to delete a non-existent event', async () => {
-          const headers = await authHeader();
-          const response = await supertest(app)
-            .delete(`/event/${new Id().value}`)
-            .set(headers);
-
-          expect(response.status).toBe(404);
-          expect(response.body.code).toBeDefined();
-          expect(response.body.message).toBeDefined();
-        });
+    expect(extra.status).toBe(201);
+    expect(extra.body.data.personId).toBe(personId);
+    const asWorker = await login('teacher@events.test', 'worker');
+    expect((await patch(id, { name: 'Novo papel' }, asWorker)).status).toBe(403);
+    const before = await request(server())
+      .get('/api/v1/people/' + personId)
+      .set('Authorization', 'Bearer ' + master);
+    const renamed = await request(server())
+      .patch('/api/v1/people/' + personId)
+      .set('Content-Type', 'application/merge-patch+json')
+      .set('Authorization', 'Bearer ' + master)
+      .set('If-Match', '"' + before.body.meta.version + '"')
+      .send({
+        email: 'renamed@events.test',
+        name: { firstName: 'Ána' + 'm'.repeat(40), lastName: 'Ávila' + 's'.repeat(40) },
       });
-
-      describe('MIDDLEWARE /event', () => {
-        it('should return 401 when authorization header is missing', async () => {
-          const response = await supertest(app).get('/events');
-
-          expect(response.status).toBe(401);
-          expect(response.body.code).toBeDefined();
-          expect(response.body.message).toBeDefined();
-        });
-
-        it('should return 401 when token is invalid', async () => {
-          const response = await supertest(app)
-            .get('/events')
-            .set('authorization', 'invalid-token');
-
-          expect(response.status).toBe(401);
-          expect(response.body.code).toBeDefined();
-          expect(response.body.message).toBeDefined();
-        });
+    expect(renamed.status).toBe(200);
+    const renamedCreator = { id: personId, displayName: renamed.body.data.name.fullName };
+    expect((await detail(id, student)).body.data.creator).toEqual(renamedCreator);
+    expect((await get(worker)).body.data[0].creator).toEqual(renamedCreator);
+    const renamedToken = await login('renamed@events.test', 'teacher');
+    const updated = await patch(id, { name: 'Renomeado' }, renamedToken);
+    expect(updated.status).toBe(200);
+    expect(updated.body.data.creator).toEqual(renamedCreator);
+    const next = await post(event, renamedToken);
+    expect(next.body.data.creatorId).toBe(personId);
+    expect(next.body.data.creator).toEqual(renamedCreator);
+    const list = await request(server())
+      .get('/api/v1/memberships')
+      .set('Authorization', 'Bearer ' + master);
+    const membership = list.body.data.find(
+      (m: { role: string; personId: string; email: string }) =>
+        m.personId === personId && m.role === 'teacher'
+    );
+    const revoke = await request(server())
+      .patch('/api/v1/memberships/' + membership.id)
+      .set('Content-Type', 'application/merge-patch+json')
+      .set('Authorization', 'Bearer ' + master)
+      .set('If-Match', '"' + membership.version + '"')
+      .send({ state: 'inactive', reason: 'Inativação para regressão' });
+    expect(revoke.status).toBe(200);
+    expect((await get(renamedToken)).status).toBe(401);
+    // REGRESSION AC-FR-015-04: historical creator remains readable after revocation.
+    expect((await detail(id, student)).body.data.creator).toEqual(renamedCreator);
+  });
+  it('EDGE CASES AC-FR-015-04 missing creator name preserves the authorized historical event', async () => {
+    const created = await post(event, teacher);
+    const id = created.body.data.id;
+    const unusualName = '<script> & D’Ávila ' + 'Nome'.repeat(45);
+    await app.database.write(async () => {
+      const people = app.database.collection<Map<string, { name: { fullName: string } }>>(
+        'people',
+        () => new Map()
+      );
+      const stored = people.get(created.body.data.creatorId)!;
+      people.set(created.body.data.creatorId, {
+        ...stored,
+        name: { ...stored.name, fullName: unusualName },
       });
     });
-
-    describe('On success', () => {
-      describe('GET /events (empty state)', () => {
-        it('should return empty array when there are no events', async () => {
-          const headers = await authHeader();
-          const response = await supertest(app).get('/events').set(headers);
-
-          expect(response.status).toBe(200);
-          expect(Array.isArray(response.body)).toBe(true);
-          expect(response.body.length).toBe(0);
-        });
-      });
-
-      describe('POST /event', () => {
-        it('should create an event', async () => {
-          const headers = await authHeader();
-          const response = await supertest(app).post('/event').set(headers).send({
-            creator: new Id().value,
-            name: 'Hackathon',
-            date: new Date(),
-            day: 'sat',
-            hour: '10:30',
-            type: 'event',
-            place: 'Lab',
-          });
-
-          expect(response.status).toBe(201);
-          expect(response.body).toBeDefined();
-          expect(response.body.id).toBeDefined();
-        });
-      });
-
-      describe('GET /event/:id', () => {
-        it('should find an event by ID', async () => {
-          const headers = await authHeader();
-          const created = await supertest(app).post('/event').set(headers).send({
-            creator: new Id().value,
-            name: 'Conference',
-            date: new Date(),
-            day: 'mon',
-            hour: '14:00',
-            place: 'Main hall',
-            type: 'event',
-          });
-
-          const response = await supertest(app)
-            .get(`/event/${created.body.id}`)
-            .set(headers);
-
-          expect(response.status).toBe(200);
-          expect(response.body).toBeDefined();
-        });
-      });
-
-      describe('GET /events', () => {
-        it('should find all events', async () => {
-          const headers = await authHeader();
-
-          await supertest(app).post('/event').set(headers).send({
-            creator: new Id().value,
-            name: 'Meeting 1',
-            date: new Date(),
-            day: 'tue',
-            hour: '09:00',
-            place: 'Room A',
-            type: 'event',
-          });
-          await supertest(app).post('/event').set(headers).send({
-            creator: new Id().value,
-            name: 'Meeting 2',
-            date: new Date(),
-            day: 'wed',
-            hour: '11:00',
-            place: 'Room B',
-            type: 'event',
-          });
-
-          const response = await supertest(app).get('/events').set(headers);
-
-          expect(response.status).toBe(200);
-          expect(response.body).toBeDefined();
-          expect(response.body.length).toBe(2);
-        });
-      });
-
-      describe('PATCH /event', () => {
-        it('should update an event by ID', async () => {
-          const headers = await authHeader();
-          const created = await supertest(app).post('/event').set(headers).send({
-            creator: new Id().value,
-            name: 'Workshop',
-            date: new Date(),
-            day: 'thu',
-            hour: '15:00',
-            place: 'Room C',
-            type: 'event',
-          });
-
-          const response = await supertest(app).patch('/event').set(headers).send({
-            id: created.body.id,
-            name: 'Workshop - Updated',
-            hour: '16:00',
-          });
-
-          expect(response.status).toBe(200);
-          expect(response.body).toBeDefined();
-        });
-      });
-
-      describe('DELETE /event/:id', () => {
-        it('should delete an event by ID', async () => {
-          const headers = await authHeader();
-          const created = await supertest(app).post('/event').set(headers).send({
-            creator: new Id().value,
-            name: 'Cleanup',
-            date: new Date(),
-            day: 'fri',
-            hour: '18:00',
-            place: 'Room D',
-            type: 'event',
-          });
-
-          const response = await supertest(app)
-            .delete(`/event/${created.body.id}`)
-            .set(headers);
-
-          expect(response.status).toBe(200);
-          expect(response.body).toBeDefined();
-        });
-      });
+    expect((await detail(id, student)).body.data.creator).toEqual({
+      id: created.body.data.creatorId,
+      displayName: unusualName,
     });
+    // Controlled external storage boundary: historical relation with no person record.
+    await app.database.write(async () => {
+      app.database
+        .collection<Map<string, unknown>>('people', () => new Map())
+        .delete(created.body.data.creatorId);
+    });
+    const expected = { id: created.body.data.creatorId, displayName: null };
+    expect((await detail(id, student)).body.data).toEqual({
+      ...created.body.data,
+      creator: expected,
+    });
+    expect((await get(worker)).body.data).toEqual([
+      { ...created.body.data, creator: expected },
+    ]);
+    expect((await patch(id, { place: 'Auditório' })).body.data.creator).toEqual(expected);
+  });
+  it('REGRESSION AC-FR-015-02 resolver runs only for the authorized page and failures stay distinct from missing names', async () => {
+    const created = await post(event, teacher);
+    const second = await post(event, teacher);
+    const failedKey = randomUUID();
+    const resolve = jest.spyOn(
+      PeopleReferencesService.prototype,
+      'authorizedEventCreatorDisplays'
+    );
+    try {
+      const page = await get(student, { 'page[size]': '1' });
+      expect(page.status).toBe(200);
+      expect(page.body.data).toHaveLength(1);
+      expect(resolve).toHaveBeenCalledTimes(1);
+      expect(resolve).toHaveBeenLastCalledWith(
+        expect.objectContaining({ masterId: org, role: 'student' }),
+        [created.body.data.creatorId]
+      );
+      resolve.mockClear();
+      expect((await detail(randomUUID(), student)).status).toBe(404);
+      expect(resolve).not.toHaveBeenCalled();
+      resolve.mockImplementation(async () => {
+        throw new Error('Private resolver failure');
+      });
+      const failed = await detail(second.body.data.id, student);
+      expect(failed.status).toBe(500);
+      expect(failed.body.error.code).toBe('INTERNAL_ERROR');
+      expect(JSON.stringify(failed.body)).not.toContain('Private resolver failure');
+      expect(failed.body).not.toHaveProperty('data');
+      const previous = app.eventRepository.records(org);
+      expect((await post(event, master, failedKey)).status).toBe(500);
+      expect(
+        (await patch(created.body.data.id, { name: 'Falha na projeção' })).status
+      ).toBe(500);
+      expect(app.eventRepository.records(org)).toEqual(previous);
+      expect(app.eventRepository.version(org, created.body.data.id)).toBe(1);
+    } finally {
+      resolve.mockRestore();
+    }
+    expect((await post(event, master, failedKey)).status).toBe(201);
+  });
+  it('D-043 replay revalidates active membership and canonical boundaries', async () => {
+    const key: string = randomUUID();
+    expect((await post(event, teacher, key)).status).toBe(201);
+    const memberships = await request(server())
+      .get('/api/v1/memberships')
+      .set('Authorization', 'Bearer ' + master);
+    const member = memberships.body.data.find(
+      (m: { role: string; personId: string; email: string }) =>
+        m.email === 'teacher@events.test'
+    );
+    const response = await request(server())
+      .patch('/api/v1/memberships/' + member.id)
+      .set('Content-Type', 'application/merge-patch+json')
+      .set('Authorization', 'Bearer ' + master)
+      .set('If-Match', '"' + member.version + '"')
+      .send({ state: 'inactive', reason: 'Revalidar replay' });
+    expect(response.status).toBe(200);
+    expect((await post(event, teacher, key)).status).toBe(401);
+    expect((await post(event, master, 'short')).status).toBe(400);
+    expect((await post({ ...event, occurredOn: 'bad-date' })).status).toBe(400);
+    expect((await get(master, { dateFrom: '2027-02-29' })).status).toBe(400);
+    expect((await get(master, { 'page[after]': 'a'.repeat(513) })).status).toBe(400);
+    expect((await request(server()).get('/api/v1/events')).status).toBe(401);
+  });
+  it('REGRESSION AC-FR-013-03 malformed EventId is 400 while absent UUID is a safe 404 without mutation', async () => {
+    const created = await post();
+    const previous = app.eventRepository.records(org);
+    for (const [id, status] of [
+      ['invalid-event-id', 400],
+      [randomUUID(), 404],
+    ] as const) {
+      expect((await detail(id)).status).toBe(status);
+      expect((await patch(id, { name: 'Recusado' })).status).toBe(status);
+      expect(
+        (
+          await request(server())
+            .delete('/api/v1/events/' + id)
+            .set('Authorization', 'Bearer ' + master)
+            .set('If-Match', '"1"')
+        ).status
+      ).toBe(status);
+    }
+    expect(app.eventRepository.records(org)).toEqual(previous);
+    expect((await detail(created.body.data.id)).body).toEqual(created.body);
+    expect((await request(server()).get('/api/v1/events/invalid-event-id')).status).toBe(
+      401
+    );
+  });
+  it.each(['post', 'patch'] as const)(
+    'REGRESSION AC-FR-013-03/NFR-004 malformed JSON in %s returns a safe canonical envelope without mutation',
+    async method => {
+      const created = await post();
+      const previous = app.eventRepository.records(org);
+      const response = await request(server())
+        [method](
+          '/api/v1/events' + (method === 'patch' ? '/' + created.body.data.id : '')
+        )
+        .set('Authorization', 'Bearer ' + master)
+        .set(
+          'Content-Type',
+          method === 'patch' ? 'application/merge-patch+json' : 'application/json'
+        )
+        .set('If-Match', '"1"')
+        .set('Idempotency-Key', randomUUID())
+        .send('{"name":');
+      expect(response.status).toBe(400);
+      expect(response.headers['content-type']).toContain('application/json');
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(response.headers['x-request-id']).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+      );
+      expect(response.body).toEqual({
+        error: {
+          code: 'BAD_REQUEST',
+          message: 'Pedido inválido.',
+          requestId: response.headers['x-request-id'],
+        },
+      });
+      expect(response.text).not.toMatch(
+        /stack|SyntaxError|node_modules|<html|at\s+\S+\s*\(/i
+      );
+      expect(app.eventRepository.records(org)).toEqual(previous);
+      expect(app.eventRepository.version(org, created.body.data.id)).toBe(1);
+      expect((await detail(created.body.data.id)).body).toEqual(created.body);
+    }
+  );
+  it('EDGE CASES D-043 projection is tenant-filtered before lookup and shares the event read snapshot', async () => {
+    const created = await post(event, teacher);
+    const root = await request(server()).post('/registerTenant').send({
+      email: 'outside@events.test',
+      password,
+      role: 'master',
+      cnpj: '98765432000199',
+    });
+    const outside = await login('outside@events.test', 'master', root.body.masterId);
+    const resolve = jest.spyOn(
+      PeopleReferencesService.prototype,
+      'authorizedEventCreatorDisplays'
+    );
+    try {
+      expect((await detail(created.body.data.id, outside)).status).toBe(404);
+      expect(resolve).not.toHaveBeenCalled();
+      expect((await get(outside)).body.data).toEqual([]);
+      expect(resolve).toHaveBeenLastCalledWith(
+        expect.objectContaining({ masterId: root.body.masterId }),
+        []
+      );
+    } finally {
+      resolve.mockRestore();
+    }
+
+    const references = new PeopleReferencesService(
+      new MemoryPeopleReferencesRepository(app.database),
+      app.unitOfWork
+    );
+    const service = new EventsService(
+      app.unitOfWork,
+      new MemoryCalendarEventRepository(app.eventRepository, app.database),
+      app.peopleFacade,
+      new PoliciesService(),
+      () => now,
+      references
+    );
+    let entered!: () => void, release!: () => void;
+    const ready = new Promise<void>(done => {
+      entered = done;
+    });
+    const paused = new Promise<void>(done => {
+      release = done;
+    });
+    const original = references.authorizedEventCreatorDisplays.bind(references);
+    const projection = jest
+      .spyOn(references, 'authorizedEventCreatorDisplays')
+      .mockImplementationOnce(async (context, ids) => {
+        entered();
+        await paused;
+        return original(context, ids);
+      });
+    try {
+      const reading = service.get(student, created.body.data.id);
+      await ready;
+      await app.database.write(async () => {
+        const record = app.eventRepository
+          .records(org)
+          .find(row => row.id === created.body.data.id)!;
+        app.eventRepository.saveRecord(org, { ...record, name: 'Nova raiz' });
+        const people = app.database.collection<
+          Map<string, { name: { fullName: string } }>
+        >('people', () => new Map());
+        const person = people.get(created.body.data.creatorId)!;
+        people.set(created.body.data.creatorId, {
+          ...person,
+          name: { ...person.name, fullName: 'Nome novo' },
+        });
+      });
+      release();
+      expect(await reading).toEqual(created.body);
+      expect((await service.get(student, created.body.data.id)).data).toMatchObject({
+        name: 'Nova raiz',
+        version: 2,
+        creator: { id: created.body.data.creatorId, displayName: 'Nome novo' },
+      });
+    } finally {
+      release();
+      projection.mockRestore();
+    }
+  });
+  it('EDGE CASES NFR-004 unexpected authorization failure stays a safe technical failure without mutation', async () => {
+    const created = await post();
+    const previous = app.eventRepository.records(org);
+    const verify = jest
+      .spyOn(PoliciesService.prototype, 'verifyPolicies')
+      .mockRejectedValue(new Error('Private policy failure'));
+    try {
+      const response = await patch(created.body.data.id, { name: 'Recusado' });
+      expect(response.status).toBe(500);
+      expect(response.body.error.code).toBe('INTERNAL_ERROR');
+      expect(JSON.stringify(response.body)).not.toContain('Private policy failure');
+      expect(app.eventRepository.records(org)).toEqual(previous);
+      expect(app.eventRepository.version(org, created.body.data.id)).toBe(1);
+    } finally {
+      verify.mockRestore();
+    }
+  });
+  it('failed publication leaves event and versions untouched', async () => {
+    const r = await post();
+    const previous = app.eventRepository.records(org);
+    const write = jest.spyOn(app.eventRepository, 'saveRecord');
+    const original = write.getMockImplementation();
+    write.mockImplementationOnce((tenant, record) => {
+      app.database
+        .collection<Map<string, Map<string, unknown>>>('events', () => new Map())
+        .get(tenant)!
+        .set(record.id, record);
+      throw new Error('Before publication');
+    });
+    expect((await patch(r.body.data.id, { name: 'Failure' })).status).toBe(500);
+    expect(app.eventRepository.records(org)).toEqual(previous);
+    expect(app.eventRepository.version(org, r.body.data.id)).toBe(1);
+    write.mockRestore();
+    void original;
   });
 });

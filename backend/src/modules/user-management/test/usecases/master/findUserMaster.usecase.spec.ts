@@ -9,9 +9,6 @@ import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 import { UserBase } from '@/modules/user-management/domain/entity/user.entity';
 
 describe('findUserMaster usecase unit test', () => {
-  let policieService: jest.Mocked<PoliciesServiceInterface>;
-  let token: TokenData;
-
   const MockRepository = () => {
     return {
       find: jest.fn(),
@@ -26,6 +23,7 @@ describe('findUserMaster usecase unit test', () => {
       findBaseUsers: jest.fn(),
       findBaseUser: jest.fn(),
       update: jest.fn(),
+      findBaseUserByEmail: jest.fn(),
     };
   };
 
@@ -34,8 +32,8 @@ describe('findUserMaster usecase unit test', () => {
       verifyPolicies: jest.fn(),
     }) as jest.Mocked<PoliciesServiceInterface>;
 
-  policieService = MockPolicyService();
-  token = {
+  const policieService: jest.Mocked<PoliciesServiceInterface> = MockPolicyService();
+  const token: TokenData = {
     email: 'caller@domain.com',
     role: RoleUsersEnum.MASTER,
     masterId: new Id().value,

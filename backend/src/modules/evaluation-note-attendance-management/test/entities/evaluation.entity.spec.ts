@@ -17,15 +17,13 @@ describe('Evaluation unit test', () => {
 
   describe('Failure cases', () => {
     it('should throw an error when input is missing required fields', () => {
-      //@ts-expect-error
-      expect(() => new Evaluation({})).toThrow(
-        'All evaluation fields are mandatory'
-      );
+      // @ts-expect-error Deliberately omit mandatory constructor fields.
+      expect(() => new Evaluation({})).toThrow('All evaluation fields are mandatory');
     });
 
     it('should throw an error when id is invalid', () => {
       expect(() => {
-        new Evaluation({ ...baseEvaluationData, id: 'invalid-id' as any });
+        new Evaluation({ ...baseEvaluationData, id: 'invalid-id' as unknown as Id });
       }).toThrow('Invalid id');
     });
 
@@ -41,10 +39,8 @@ describe('Evaluation unit test', () => {
       }).toThrow('Lesson id is not valid');
     });
 
-    it('should throw an error when type is too short', () => {
-      expect(() => {
-        new Evaluation({ ...baseEvaluationData, type: 'Ex' });
-      }).toThrow('Type field is not valid');
+    it('OpenAPI EvaluationWrite: accepts type with one character', () => {
+      expect(new Evaluation({ ...baseEvaluationData, type: 'P' }).type).toBe('P');
     });
 
     it('should throw an error when type is empty', () => {
@@ -62,20 +58,20 @@ describe('Evaluation unit test', () => {
 
     it('should throw an error when value is not numeric', () => {
       expect(() => {
-        new Evaluation({ ...baseEvaluationData, value: 'ten' as any });
-      }).toThrow('The value field must be numeric and between 0 and 10');
+        new Evaluation({ ...baseEvaluationData, value: 'ten' as unknown as number });
+      }).toThrow('The value field must be finite and positive');
     });
 
     it('should throw an error when value is negative', () => {
       expect(() => {
         new Evaluation({ ...baseEvaluationData, value: -1 });
-      }).toThrow('The value field must be numeric and between 0 and 10');
+      }).toThrow('The value field must be finite and positive');
     });
 
-    it('should throw an error when value is greater than 10', () => {
+    it('should throw an error when value is infinite', () => {
       expect(() => {
-        new Evaluation({ ...baseEvaluationData, value: 11 });
-      }).toThrow('The value field must be numeric and between 0 and 10');
+        new Evaluation({ ...baseEvaluationData, value: Infinity });
+      }).toThrow('The value field must be finite and positive');
     });
 
     it('should throw an error when setting an invalid teacher id after creation', () => {
@@ -98,8 +94,8 @@ describe('Evaluation unit test', () => {
 
     it('should throw an error when setting an invalid value after creation', () => {
       expect(() => {
-        evaluation.value = 15;
-      }).toThrow('The value field must be numeric and between 0 and 10');
+        evaluation.value = NaN;
+      }).toThrow('The value field must be finite and positive');
     });
   });
 
@@ -141,9 +137,14 @@ describe('Evaluation unit test', () => {
       expect(evaluation.value).toBe(8);
     });
 
-    it('should allow value to be 0', () => {
-      evaluation.value = 0;
-      expect(evaluation.value).toBe(0);
+    it('D-028: maxScore is positive and accepts scales 5/20', () => {
+      expect(() => {
+        evaluation.value = 0;
+      }).toThrow();
+      evaluation.value = 5;
+      expect(evaluation.value).toBe(5);
+      evaluation.value = 20;
+      expect(evaluation.value).toBe(20);
     });
 
     it('should allow value to be 10', () => {

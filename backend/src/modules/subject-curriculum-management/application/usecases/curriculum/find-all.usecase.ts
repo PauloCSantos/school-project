@@ -6,15 +6,11 @@ import {
 import CurriculumGateway from '@/modules/subject-curriculum-management/application/gateway/curriculum.gateway';
 import { PoliciesServiceInterface } from '@/modules/@shared/application/services/policies.service';
 import { TokenData } from '@/modules/@shared/type/sharedTypes';
-import {
-  FunctionCalledEnum,
-  ModulesNameEnum,
-} from '@/modules/@shared/enums/enums';
-import { CurriculumMapper } from '@/modules/subject-curriculum-management/infrastructure/mapper/curriculum.mapper';
+import { FunctionCalledEnum, ModulesNameEnum } from '@/modules/@shared/enums/enums';
+import { CurriculumMapper } from '@/modules/subject-curriculum-management/application/mapper/curriculum.mapper';
 
 export default class FindAllCurriculum
-  implements
-    UseCaseInterface<FindAllCurriculumInputDto, FindAllCurriculumOutputDto>
+  implements UseCaseInterface<FindAllCurriculumInputDto, FindAllCurriculumOutputDto>
 {
   private _curriculumRepository: CurriculumGateway;
 
@@ -31,6 +27,12 @@ export default class FindAllCurriculum
     await this.policiesService.verifyPolicies(
       ModulesNameEnum.CURRICULUM,
       FunctionCalledEnum.FIND_ALL,
+      token
+    );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.CURRICULUM,
+      FunctionCalledEnum.FIND_ALL,
+      { offset, quantity },
       token
     );
 

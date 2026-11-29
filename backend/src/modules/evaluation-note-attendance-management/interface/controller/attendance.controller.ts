@@ -135,10 +135,7 @@ export default class AttendanceController {
     input: RemoveStudentsInputDto,
     token: TokenData
   ): Promise<RemoveStudentsOutputDto> {
-    const response = await this.removeStudentsFromAttendance.execute(
-      input,
-      token
-    );
+    const response = await this.removeStudentsFromAttendance.execute(input, token);
     return response;
   }
 }

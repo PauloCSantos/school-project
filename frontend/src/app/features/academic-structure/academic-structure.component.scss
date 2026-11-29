@@ -1,0 +1,267 @@
+:host {
+  display: block;
+  color: var(--color-text);
+}
+.catalog {
+  display: grid;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.offering-details {
+  padding: 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radii-sm);
+}
+* {
+  box-sizing: border-box;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+button {
+  cursor: pointer;
+  min-height: 44px;
+  padding: 0.65rem 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radii-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-weight: 600;
+}
+button:hover {
+  background: color-mix(in srgb, var(--color-primary) 7%, var(--color-surface));
+  border-color: var(--color-primary);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 3px;
+}
+.primary,
+button[type='submit'] {
+  background: var(--color-primary);
+  color: var(--color-surface);
+  border-color: var(--color-primary);
+}
+h2 {
+  font-size: 1.875rem;
+  line-height: 1.2;
+  letter-spacing: -0.04em;
+  margin: 0.5rem 0;
+}
+h3 {
+  font-size: 1.075rem;
+  line-height: 1.4;
+}
+h2,
+h3,
+p {
+  overflow-wrap: anywhere;
+}
+small {
+  font-size: 0.8125rem;
+}
+.muted,
+.hint {
+  color: var(--color-muted);
+}
+.hint {
+  font-size: 0.875rem;
+}
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+  padding-bottom: 1.5rem;
+  border-bottom: 1px solid var(--color-border);
+}
+.top > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 1.5rem;
+}
+.list-head h3 {
+  margin: 0;
+}
+.field {
+  flex: 1 1 12rem;
+}
+.field {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0.8rem 0;
+  font-size: 0.875rem;
+  font-weight: 500;
+  min-width: 0;
+}
+.field input,
+.field select,
+.field textarea {
+  min-width: 0;
+  width: 100%;
+  min-height: 46px;
+  padding: 0.65rem 0.8rem;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radii-sm);
+  font-weight: 400;
+}
+.field small {
+  color: var(--color-muted);
+}
+input::placeholder {
+  color: var(--color-muted);
+}
+textarea {
+  resize: vertical;
+  min-height: 100px;
+}
+.item {
+  border-top: 1px solid var(--color-border);
+  padding: 1rem 0.1rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.item p {
+  margin: 0.2rem 0;
+}
+.item > div {
+  min-width: 0;
+}
+.item strong,
+.item small {
+  overflow-wrap: anywhere;
+}
+
+fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+legend {
+  font-weight: 600;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.relations {
+  padding-left: 1.2rem;
+}
+.relations li {
+  overflow-wrap: anywhere;
+  padding: 0.5rem 0;
+}
+.relations small,
+.options small {
+  display: block;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+.relation-editor li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+.options {
+  max-height: 18rem;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radii-sm);
+}
+.options label {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 44px;
+  padding: 0.5rem;
+}
+.options input {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+.selection {
+  margin-top: 1rem;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.danger,
+.field-error {
+  color: var(--color-error);
+}
+.current-base {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 1rem 0;
+}
+.item > app-record-actions {
+  flex-shrink: 0;
+}
+@media (max-width: 768px) {
+  .list-head {
+    flex-wrap: wrap;
+  }
+  .item {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .relation-editor li {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 600px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+  .top {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+:host-context([data-theme='dark']) .primary {
+  color: var(--color-background);
+}

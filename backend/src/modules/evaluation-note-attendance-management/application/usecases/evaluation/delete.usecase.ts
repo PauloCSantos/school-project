@@ -1,3 +1,4 @@
+import type { EvaluationCommands } from '../../services/legacy-evaluation.commands';
 import UseCaseInterface from '@/modules/@shared/application/usecases/use-case.interface';
 import {
   DeleteEvaluationInputDto,
@@ -27,7 +28,8 @@ export default class DeleteEvaluation
    */
   constructor(
     evaluationRepository: EvaluationGateway,
-    private readonly policiesService: PoliciesServiceInterface
+    private readonly policiesService: PoliciesServiceInterface,
+    private readonly commands?: EvaluationCommands
   ) {
     this._evaluationRepository = evaluationRepository;
   }
@@ -40,12 +42,28 @@ export default class DeleteEvaluation
    * @throws Error if the evaluation record with the specified id does not exist
    */
   async execute(
+    input: DeleteEvaluationInputDto,
+    token: TokenData
+  ): ReturnType<DeleteEvaluation['executeInUnit']> {
+    if (this.commands) return this.commands.deactivate(input, token);
+    const work = () => this.executeInUnit(input, token);
+    return this._evaluationRepository.write
+      ? this._evaluationRepository.write!(work)
+      : work();
+  }
+  async executeInUnit(
     { id }: DeleteEvaluationInputDto,
     token: TokenData
   ): Promise<DeleteEvaluationOutputDto> {
     await this.policiesService.verifyPolicies(
       ModulesNameEnum.EVALUATION,
       FunctionCalledEnum.DELETE,
+      token
+    );
+    await this.policiesService.authorizeResource?.(
+      ModulesNameEnum.EVALUATION,
+      FunctionCalledEnum.DELETE,
+      { id },
       token
     );
     const evaluation = await this._evaluationRepository.find(token.masterId, id);

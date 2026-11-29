@@ -1,5 +1,4 @@
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
-import { States } from '@/modules/@shared/type/sharedTypes';
 import Schedule from '@/modules/schedule-lesson-management/domain/entity/schedule.entity';
 import { ScheduleMapper } from '@/modules/schedule-lesson-management/infrastructure/mapper/schedule.mapper';
 import MemoryScheduleRepository from '@/modules/schedule-lesson-management/infrastructure/repositories/memory-repository/schedule.repository';
@@ -81,7 +80,7 @@ describe('MemoryScheduleRepository unit test', () => {
       expect(scheduleFound!.id).toBeDefined();
       expect(scheduleFound!.student).toBe(schedule1.student);
       expect(scheduleFound!.curriculum).toBe(schedule1.curriculum);
-      expect(scheduleFound!.lessonsList).toBe(schedule1.lessonsList);
+      expect(scheduleFound!.lessonsList).toEqual(schedule1.lessonsList);
     });
     it('should create a new schedule and return its id', async () => {
       const result = await repository.create(masterId, schedule3);
@@ -104,8 +103,8 @@ describe('MemoryScheduleRepository unit test', () => {
       expect(allSchedules[1].student).toBe(schedule2.student);
       expect(allSchedules[0].curriculum).toBe(schedule1.curriculum);
       expect(allSchedules[1].curriculum).toBe(schedule2.curriculum);
-      expect(allSchedules[0].lessonsList).toBe(schedule1.lessonsList);
-      expect(allSchedules[1].lessonsList).toBe(schedule2.lessonsList);
+      expect(allSchedules[0].lessonsList).toEqual(schedule1.lessonsList);
+      expect(allSchedules[1].lessonsList).toEqual(schedule2.lessonsList);
     });
     it('should remove the schedule', async () => {
       const response = await repository.delete(masterId, schedule1);
@@ -114,12 +113,10 @@ describe('MemoryScheduleRepository unit test', () => {
     });
 
     it('should add a new student to the schedule', async () => {
-      const scheduleObj = ScheduleMapper.toObj(schedule1);
-      const updatedSchedule = new Schedule({
+      const scheduleObj = ScheduleMapper.toObjRepository(schedule1);
+      const updatedSchedule = ScheduleMapper.toInstance({
         ...scheduleObj,
-        id: new Id(scheduleObj.id),
         lessonsList: [...scheduleObj.lessonsList],
-        state: scheduleObj.state as States,
       });
       updatedSchedule.addLesson(new Id().value);
       const response = await repository.addLessons(
@@ -130,12 +127,10 @@ describe('MemoryScheduleRepository unit test', () => {
       expect(response).toBe('1 value was entered');
     });
     it('should remove a student from the schedule', async () => {
-      const scheduleObj = ScheduleMapper.toObj(schedule1);
-      const updatedSchedule = new Schedule({
+      const scheduleObj = ScheduleMapper.toObjRepository(schedule1);
+      const updatedSchedule = ScheduleMapper.toInstance({
         ...scheduleObj,
-        id: new Id(scheduleObj.id),
         lessonsList: [...scheduleObj.lessonsList],
-        state: scheduleObj.state as States,
       });
       updatedSchedule.removeLesson(schedule1.lessonsList[0]);
       const response = await repository.removeLessons(
@@ -146,5 +141,23 @@ describe('MemoryScheduleRepository unit test', () => {
 
       expect(response).toBe('1 value was removed');
     });
+  });
+  it('REGRESSION NFR-003: detached reads and rejected candidate writes cannot mutate published associations', async () => {
+    const found = (await repository.find(masterId, schedule1.id.value))!;
+    const before = [...found.lessonsList];
+    found.addLesson(new Id().value);
+    expect((await repository.find(masterId, schedule1.id.value))!.lessonsList).toEqual(
+      before
+    );
+    await expect(
+      repository.write(async () => {
+        await repository.update(masterId, found);
+        throw Error('rollback');
+      })
+    ).rejects.toThrow('rollback');
+    expect((await repository.find(masterId, schedule1.id.value))!.lessonsList).toEqual(
+      before
+    );
+    expect(repository.version(masterId, schedule1.id.value)).toBe(1);
   });
 });
