@@ -1,12 +1,13 @@
 import type { RoleUsers } from '@/modules/@shared/type/sharedTypes';
-import type { UserMapperProps } from '../mapper/user.mapper';
+import type { StoredBaseUser } from '../dto/persistence-base-user.dto';
 import type { NativeProfile, MembershipRecord, Replay } from '../dto/people.dto';
 
 /** People-owned persistence ports. No database, transaction or arbitrary collection escapes. */
 export interface PeopleStore {
-  person(id: string): UserMapperProps | undefined;
-  allPeople(): UserMapperProps[];
-  savePerson(id: string, person: UserMapperProps): void;
+  person(id: string): StoredBaseUser | undefined;
+  allPeople(): StoredBaseUser[];
+  savePerson(id: string, person: StoredBaseUser): void;
+  personVersion(id: string): number;
   identity(email: string): string | undefined;
   saveIdentity(email: string, id: string): void;
   removeIdentity(email: string): void;

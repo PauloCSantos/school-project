@@ -2,7 +2,9 @@ import { Injectable, inject, signal, DestroyRef } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../../core/services/auth.service';
-import { PeopleApi, Person, Profile, PersonPatch, ProfileInput } from './people-api.service';
+import {
+  PeopleApi, Person, PersonRegistrationData, Profile, PersonPatch, ProfileInput,
+} from './people-api.service';
 import { ApiError } from '../../../core/interceptors/api-error.interceptor';
 export type EditState =
   | 'ready'
@@ -11,8 +13,17 @@ export type EditState =
   | 'unknown_result'
   | 'checking'
   | 'conflict'
+  | 'observed'
   | 'success';
 type Resource = 'person' | 'profile';
+type ExistingBase = Exclude<PersonRegistrationData, { baseState: 'absent' }>;
+type EditedResource = Person | ExistingBase | Profile;
+const identity = (resource: EditedResource) => 'membershipId' in resource
+  ? { id: resource.personId, version: resource.personVersion }
+  : { id: resource.id, version: resource.version };
+export function errorCode(error: unknown): string | undefined {
+  return error instanceof ApiError ? error.envelope.body.code : undefined;
+}
 export function errorStatus(error: unknown): number {
   return error instanceof ApiError
     ? error.envelope.statusCode
@@ -20,6 +31,7 @@ export function errorStatus(error: unknown): number {
       ? Number(error.status)
       : 0;
 }
+export const isAccessLoss = (error: unknown) => [401, 403, 404].includes(errorStatus(error));
 export const uncertainResult = (status: number) =>
   status === 0 || status >= 500 || (status >= 200 && status < 300);
 export function errorMessage(error: unknown): string {
@@ -40,6 +52,16 @@ export function personDiff(base: Person, draft: PersonPatch): PersonPatch {
   }
   if (draft.address && !same(draft.address, base.address)) diff.address = draft.address;
   if (draft.birthday !== undefined && draft.birthday !== base.birthday)
+    diff.birthday = draft.birthday;
+  if (draft.email !== undefined && draft.email.trim().toLowerCase() !== base.email)
+    diff.email = draft.email.trim().toLowerCase();
+  return diff;
+}
+export function registrationPersonDiff(base: ExistingBase, draft: PersonPatch): PersonPatch {
+  const diff: PersonPatch = {};
+  if (draft.name && !same(draft.name, base.person.name)) diff.name = draft.name;
+  if (draft.address && !same(draft.address, base.person.address)) diff.address = draft.address;
+  if (draft.birthday !== undefined && draft.birthday !== base.person.birthday)
     diff.birthday = draft.birthday;
   if (draft.email !== undefined && draft.email.trim().toLowerCase() !== base.email)
     diff.email = draft.email.trim().toLowerCase();
@@ -71,13 +93,14 @@ export class PeopleEditFacade {
   readonly profileStatus = signal('Sem alterações enviadas');
   readonly verified = signal(false);
   person: Person | null = null;
+  personSource: ExistingBase | null = null;
   profile: Profile | null = null;
   personPatch: PersonPatch = {};
   profilePatch: ProfileInput = {};
   private generation = 0;
   private current: Resource | null = null;
   private confirmed = new Set<Resource>();
-  private original: Person | Profile | null = null;
+  private original: EditedResource | null = null;
   constructor() {
     this.auth.contextChanged
       .pipe(takeUntilDestroyed(inject(DestroyRef)))
@@ -86,6 +109,7 @@ export class PeopleEditFacade {
   clear() {
     this.generation++;
     this.person = null;
+    this.personSource = null;
     this.profile = null;
     this.personPatch = {};
     this.profilePatch = {};
@@ -103,10 +127,20 @@ export class PeopleEditFacade {
     this.person = structuredClone(person);
     this.profile = structuredClone(profile);
   }
+  openShared(person: ExistingBase): void {
+    this.clear();
+    this.personSource = structuredClone(person);
+  }
+  openProfile(profile: Profile): void {
+    this.clear();
+    this.profile = structuredClone(profile);
+  }
   async save(person: PersonPatch, profile: ProfileInput): Promise<void> {
-    if (!this.person || !this.profile || !['ready', 'success'].includes(this.state())) return;
-    this.personPatch = personDiff(this.person, person);
-    this.profilePatch = profileDiff(this.profile, profile);
+    if (!['ready', 'success'].includes(this.state())) return;
+    this.personPatch = this.personSource
+      ? registrationPersonDiff(this.personSource, person)
+      : this.person ? personDiff(this.person, person) : {};
+    this.profilePatch = this.profile ? profileDiff(this.profile, profile) : {};
     this.confirmed.clear();
     if (!Object.keys(this.personPatch).length)
       this.personStatus.set('Intacto; nenhum pedido enviado');
@@ -128,9 +162,13 @@ export class PeopleEditFacade {
   private status(resource: Resource, text: string) {
     (resource === 'person' ? this.personStatus : this.profileStatus).set(text);
   }
-  private confirm(resource: Resource, current: Person | Profile) {
-    if (resource === 'person') this.person = current as Person;
+  private updateBase(resource: Resource, current: EditedResource) {
+    if ('membershipId' in current) this.personSource = current;
+    else if (resource === 'person') this.person = current as Person;
     else this.profile = current as Profile;
+  }
+  private confirm(resource: Resource, current: EditedResource) {
+    this.updateBase(resource, current);
     this.confirmed.add(resource);
     this.status(resource, 'Alteração confirmada; não será repetida');
   }
@@ -144,34 +182,56 @@ export class PeopleEditFacade {
       return;
     }
     this.current = resource;
-    this.original = structuredClone(resource === 'person' ? this.person : this.profile);
+    const base = this.baseFor(resource);
+    if (!base) return;
+    this.original = structuredClone(base);
+    const { id, version } = identity(base);
     this.verified.set(false);
     this.state.set('saving');
     try {
       const result =
         resource === 'person'
           ? await firstValueFrom(
-              this.api.patchPerson(this.person!.id, this.personPatch, this.person!.version),
+              this.api.patchPerson(id, this.personPatch, version),
             )
           : await firstValueFrom(
               this.api.patchProfile(
                 this.profile!.role,
-                this.profile!.id,
+                id,
                 this.profilePatch,
-                this.profile!.version,
+                version,
               ),
             );
       if (generation !== this.generation) return;
       if (
         !result?.data ||
-        result.data.id !== this.original?.id ||
-        !Number.isInteger(result.data.version)
+        result.data.id !== id ||
+        !Number.isInteger(result.data.version) ||
+        result.meta?.version !== result.data.version
       )
         throw new Error('Resposta de salvamento sem confirmação válida.');
-      this.confirm(resource, result.data);
+      const source = this.personSource;
+      if (resource === 'person' && source) {
+        const { name, address, birthday } = this.personPatch;
+        const fields = {
+          ...(name ? { name } : {}),
+          ...(address ? { address } : {}),
+          ...(birthday ? { birthday } : {}),
+        };
+        const person = result.data as Person;
+        const revised = { personVersion: person.version, email: person.email };
+        const current: ExistingBase = source.baseState === 'complete'
+          ? { ...source, ...revised, person: { ...source.person, ...fields } }
+          : { ...source, ...revised, person: { ...source.person, ...fields } };
+        this.confirm(resource, current);
+      } else this.confirm(resource, result.data);
       await this.advance();
     } catch (error) {
       if (generation !== this.generation) return;
+      if (isAccessLoss(error)) {
+        this.clear();
+        throw error;
+      }
       const status = errorStatus(error);
       this.state.set(
         status === 409
@@ -198,11 +258,26 @@ export class PeopleEditFacade {
       );
     }
   }
+  private baseFor(resource: Resource): EditedResource | null {
+    return resource === 'person' ? (this.personSource ?? this.person) : this.profile;
+  }
+  private async readResource(resource: Resource): Promise<EditedResource> {
+    if (resource === 'profile') {
+      const profile = this.profile!;
+      return (await firstValueFrom(this.api.profile(profile.role, profile.id))).data;
+    }
+    const source = this.personSource;
+    if (!source) return (await firstValueFrom(this.api.person(this.person!.id))).data;
+    const { data } = await firstValueFrom(this.api.registrationData(source.membershipId));
+    if (data.baseState === 'absent' || data.personId !== source.personId ||
+      data.membershipId !== source.membershipId || data.role !== source.role)
+      throw new Error('A pessoa-base selecionada não está mais disponível.');
+    return data;
+  }
   async check(): Promise<void> {
     if (
       !this.current ||
-      !this.person ||
-      !this.profile ||
+      !this.baseFor(this.current) ||
       !['unknown_result', 'partial_success', 'conflict'].includes(this.state())
     )
       return;
@@ -212,37 +287,37 @@ export class PeopleEditFacade {
     this.state.set('checking');
     this.verified.set(false);
     try {
-      const result =
-        resource === 'person'
-          ? await firstValueFrom(this.api.person(this.person.id))
-          : await firstValueFrom(this.api.profile(this.profile.role, this.profile.id));
+      const current = await this.readResource(resource);
       if (generation !== this.generation) return;
       const diff =
         resource === 'person'
-          ? personDiff(result.data as Person, this.personPatch)
-          : profileDiff(result.data as Profile, this.profilePatch);
+          ? ('membershipId' in current
+            ? registrationPersonDiff(current, this.personPatch)
+            : personDiff(current as Person, this.personPatch))
+          : profileDiff(current as Profile, this.profilePatch);
       if (!Object.keys(diff).length) {
-        this.confirm(resource, result.data);
+        this.updateBase(resource, current);
+        this.confirmed.add(resource);
+        this.status(resource, 'O estado atual coincide; o pedido anterior não foi confirmado');
         const next = this.pending();
         this.current = next;
         if (!next) {
-          this.state.set('success');
+          this.state.set('observed');
           this.message.set(
-            'Conferência encontrou todas as alterações. Nenhum pedido foi repetido.',
+            'A conferência encontrou os dados esperados. O pedido anterior não foi confirmado nem repetido.',
           );
           return;
         }
         // Read the next pending resource before allowing its mutation.
-        this.original = structuredClone(next === 'person' ? this.person : this.profile);
+        this.original = structuredClone(this.baseFor(next));
         this.state.set('partial_success');
         await this.check();
         return;
       }
       const original = this.original;
-      const changed = original && result.data.version !== original.version;
-      if (resource === 'person') this.person = result.data as Person;
-      else this.profile = result.data as Profile;
-      this.original = structuredClone(result.data);
+      const changed = original && identity(current).version !== identity(original).version;
+      this.updateBase(resource, current);
+      this.original = structuredClone(current);
       if (conflict || changed) {
         this.verified.set(true);
         this.state.set('conflict');
@@ -257,8 +332,12 @@ export class PeopleEditFacade {
       this.message.set(
         'Conferência confirmou os campos ainda pendentes. Retome somente a etapa faltante.',
       );
-    } catch {
+    } catch (error) {
       if (generation !== this.generation) return;
+      if (isAccessLoss(error)) {
+        this.clear();
+        throw error;
+      }
       this.state.set('unknown_result');
       this.message.set(
         'A conferência falhou. O resultado continua sem confirmação; tente conferir novamente.',

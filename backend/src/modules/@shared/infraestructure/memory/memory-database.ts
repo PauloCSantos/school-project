@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from 'async_hooks';
 type Transaction = {
   state: Map<string, unknown>;
   notifications: Map<string, () => void>;
+  settlements: Set<() => void>;
   readOnly?: boolean;
   failed?: boolean;
 };
@@ -21,10 +22,16 @@ export class MemoryDatabase {
     if (transaction) transaction.notifications.set(key, notify);
     else notify();
   }
+  /** Clear request-local state when the outer candidate commits or is discarded. */
+  afterWriteSettled(settle: () => void): void {
+    const transaction = this.context.getStore();
+    if (!transaction || transaction.readOnly) throw new Error('No active write candidate');
+    transaction.settlements.add(settle);
+  }
   async read<T>(work: () => Promise<T>): Promise<T> {
     if (this.context.getStore()) return work();
     return this.context.run(
-      { state: this.state, notifications: new Map(), readOnly: true },
+      { state: this.state, notifications: new Map(), settlements: new Set(), readOnly: true },
       work
     );
   }
@@ -67,6 +74,7 @@ export class MemoryDatabase {
     const candidate: Transaction = {
       state: structuredClone(this.state),
       notifications: new Map(),
+      settlements: new Set(),
     };
     let published = false;
     try {
@@ -87,7 +95,11 @@ export class MemoryDatabase {
       }
       throw error;
     } finally {
-      release();
+      try {
+        for (const settle of candidate.settlements) settle();
+      } finally {
+        release();
+      }
     }
   }
 }

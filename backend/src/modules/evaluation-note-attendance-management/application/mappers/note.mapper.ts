@@ -5,6 +5,8 @@ export type NoteMapperProps = {
   evaluation: string;
   student: string;
   note: number;
+  exactScore?: string;
+  attemptId?: string;
   state: string;
 };
 import { toStateType } from '@/modules/@shared/utils/formatting';
@@ -32,6 +34,8 @@ export class NoteMapper {
       student: input.student,
       note: input.note,
       state: input.state,
+      ...(input.exactScore === undefined ? {} : { exactScore: input.exactScore }),
+      ...(input.attemptId === undefined ? {} : { attemptId: input.attemptId }),
     };
   }
   /**
@@ -64,6 +68,8 @@ export class NoteMapper {
       student: input.student,
       note: input.note,
       state: toStateType(input.state),
+      exactScore: input.exactScore,
+      attemptId: input.attemptId,
     });
   }
 

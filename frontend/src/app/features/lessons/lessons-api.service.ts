@@ -2,6 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { EMPTY, expand, reduce } from 'rxjs';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
+import { AcademicOperationReceipts } from '../../core/services/academic-operation-receipts.service';
 import { DisplayReference } from '../users';
 export type LessonEvaluation = { id: string; teacher: string; lesson: string; version?: number };
 export type MeetingWrite = { weekday: string; startTime: string };
@@ -27,9 +28,26 @@ export type Lesson = Omit<LessonWrite, 'studentIds' | 'meetings'> & {
 };
 export type Envelope<T> = { data: T; meta: { version: number } };
 export type Page<T> = { data: T[]; page: { next: string | null } };
+export type MeetingSlot = { weekday: string; startMinute: number; endMinute: number };
+export type AcademicLessonSchedule = {
+  id: string;
+  lessonId: string;
+  version: number;
+  teacherId: string;
+  durationMinutes: number;
+  meetings: (MeetingSlot & { meetingId: string })[];
+};
+export type AcademicLessonScheduleWrite = Pick<
+  AcademicLessonSchedule,
+  'teacherId' | 'durationMinutes'
+> & {
+  meetings: (MeetingSlot & { meetingId?: string })[];
+  offeringVersions: { resourceId: string; version: number }[];
+};
 @Injectable({ providedIn: 'root' })
 export class LessonsApi {
   private readonly http = inject(HttpClient);
+  private readonly receipts = inject(AcademicOperationReceipts);
   private readonly origin = inject(API_BASE_URL);
   private readonly base = this.origin + '/api/v1/lessons';
   all() {
@@ -60,9 +78,13 @@ export class LessonsApi {
       headers: { 'Idempotency-Key': key },
     });
   }
-  patch(id: string, body: Partial<LessonPatch>, version: number) {
+  patch(id: string, body: Partial<LessonPatch>, version: number, key?: string) {
     return this.http.patch<Envelope<Lesson>>(this.base + '/' + id, this.writeBody(body), {
-      headers: { 'If-Match': '"' + version + '"', 'Content-Type': 'application/merge-patch+json' },
+      headers: {
+        'If-Match': '"' + version + '"',
+        'Content-Type': 'application/merge-patch+json',
+        ...(key ? { 'Idempotency-Key': key } : {}),
+      },
     });
   }
   deactivate(id: string, version: number) {
@@ -79,11 +101,47 @@ export class LessonsApi {
       headers: { ...this.headers(version).headers, 'Idempotency-Key': key },
     });
   }
-  removeMeeting(id: string, meeting: string, version: number) {
-    return this.http.delete<void>(
-      this.base + '/' + id + '/meetings/' + meeting,
-      this.headers(version),
+  removeMeeting(id: string, meeting: string, version: number, key?: string) {
+    return this.http.delete<void>(this.base + '/' + id + '/meetings/' + meeting, {
+      headers: { ...this.headers(version).headers, ...(key ? { 'Idempotency-Key': key } : {}) },
+    });
+  }
+  academicSchedule(id: string) {
+    return this.http.get<Envelope<AcademicLessonSchedule>>(
+      this.base + '/' + encodeURIComponent(id) + '/academic-schedule',
     );
+  }
+  meetingOptions(
+    teacherId: string,
+    durationMinutes: number,
+    offeringIds: string[],
+    lessonId: string,
+    cursor?: string,
+  ) {
+    return this.http.get<Page<MeetingSlot>>(this.origin + '/api/v1/academic/meeting-options', {
+      params: {
+        teacherId,
+        durationMinutes,
+        offeringIds,
+        lessonId,
+        'page[size]': 25,
+        ...(cursor ? { 'page[after]': cursor } : {}),
+      },
+    });
+  }
+  replaceAcademicSchedule(schedule: AcademicLessonSchedule, body: AcademicLessonScheduleWrite) {
+    const command = this.receipts.command(
+      'PUT',
+      'lessons/' + encodeURIComponent(schedule.lessonId) + '/academic-schedule',
+    );
+    return {
+      command,
+      response: this.receipts.send<Envelope<AcademicLessonSchedule>>(
+        command,
+        body,
+        schedule.version,
+      ),
+    };
   }
   private writeBody(body: Partial<LessonWrite>, create = false): Partial<LessonWrite> {
     const fields: (keyof LessonWrite)[] = [

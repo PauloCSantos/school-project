@@ -3,6 +3,9 @@ import type {
   AcademicStructureFacade,
   LessonContext,
   LessonMutationFacade,
+  LessonMeeting,
+  OfferingLessonFacade,
+  OfferingLessonReference,
 } from '../../public';
 import type {
   AcademicLessonContext,
@@ -18,7 +21,11 @@ import type {
 
 /** Structure owns lesson mutation and exposes only authorized DTOs to other contexts. */
 export class LessonStructureFacade
-  implements LessonMutationFacade, AcademicStructureFacade, AcademicStructureQueryFacade
+  implements
+    LessonMutationFacade,
+    AcademicStructureFacade,
+    AcademicStructureQueryFacade,
+    OfferingLessonFacade
 {
   constructor(
     private readonly canonical: CanonicalLessonService,
@@ -34,6 +41,37 @@ export class LessonStructureFacade
       studentIds: [...data.studentIds],
       meetings: structuredClone(data.meetings),
     };
+  }
+  private offeringReference(data: Envelope['data']): OfferingLessonReference {
+    return {
+      ...this.reference(data),
+      name: data.name,
+      subjectId: data.subjectId,
+      durationMinutes: data.durationMinutes,
+    };
+  }
+  async getOfferingLesson(
+    context: TokenData,
+    lessonId: string
+  ): Promise<OfferingLessonReference> {
+    return this.offeringReference((await this.canonical.get(context, lessonId)).data);
+  }
+  listOfferingLessons(context: TokenData): Promise<OfferingLessonReference[]> {
+    return this.listReferences(context, data => this.offeringReference(data));
+  }
+  async initializeOfferingMeetings(
+    context: TokenData,
+    lessonId: string,
+    version: number,
+    meetings: ReadonlyArray<Omit<LessonMeeting, 'id'>>
+  ): Promise<OfferingLessonReference> {
+    const result = await this.canonical.initializeOfferingMeetings(
+      context,
+      lessonId,
+      version,
+      meetings
+    );
+    return this.offeringReference(result.data);
   }
   private academicReference(data: Envelope['data']): AcademicLessonContext {
     return { ...this.reference(data), name: data.name, semester: data.semester };
@@ -86,13 +124,17 @@ export class LessonStructureFacade
       ).data
     );
   }
+  replaceSchedule: CanonicalLessonService['replaceSchedule'] = (...args) =>
+    this.canonical.replaceSchedule(...args);
+
   patchLesson(
     context: TokenData,
     id: string,
     raw: unknown,
-    match: unknown
+    match: unknown,
+    renewMeetings?: boolean
   ): Promise<Envelope> {
-    return this.canonical.patch(context, id, raw, match);
+    return this.canonical.patch(context, id, raw, match, renewMeetings);
   }
   updateLegacyLesson(
     context: TokenData,

@@ -1,0 +1,616 @@
+@if (lesson() && routine.error() && !routine.recoveryOpen()) {
+  <app-state-banner state="error" [message]="routine.error()" />
+}
+@if (routine.lesson(); as selected) {
+  @if (routine.loading()) {
+    <app-state-banner state="loading" message="Carregando a rotina da aula…" />
+  }
+  @if (routine.distribution(); as distribution) {
+    @if (distribution.offerings?.length) {
+      <section class="routine" aria-labelledby="academic-routine-title">
+        <header class="routine-header">
+          <div>
+            <h3 id="academic-routine-title">Rotina da aula</h3>
+            <p>{{ selected.name }}</p>
+          </div>
+          <label class="field">
+            Realização
+            <select
+              #offeringSelect
+              name="routineOffering"
+              [value]="routine.offeringId()"
+              [disabled]="routine.loading() || !routine.canSwitchScope()"
+              (change)="routine.selectOffering(offeringSelect.value)"
+            >
+              <option value="">Selecione a realização</option>
+              @for (offering of routine.offeringDetails(); track offering.id) {
+                <option [value]="offering.id">
+                  {{ offering.cohort }} · {{ offering.calendar.year }}/{{
+                    offering.calendar.calendarPeriod
+                  }}
+                </option>
+              }
+            </select>
+          </label>
+        </header>
+
+        @if (routine.message() && !routine.recoveryOpen()) {
+          <app-state-banner
+            [state]="
+              routine.state() === 'unknown'
+                ? 'unknown'
+                : routine.state() === 'conflict'
+                  ? 'conflict'
+                  : 'ready'
+            "
+            [message]="routine.message()"
+            [recoveryLabel]="
+              routine.canResumeRecovery()
+                ? ''
+                : routine.state() === 'unknown'
+                  ? 'Consultar recibo'
+                  : routine.state() === 'conflict'
+                    ? 'Recarregar e revisar'
+                    : ''
+            "
+            (recoveryRequested)="routine.recover()"
+          />
+        }
+
+        <div class="routine-grid">
+          <section class="card" aria-labelledby="routine-distribution-title">
+            <h4 id="routine-distribution-title" data-distribution-title tabindex="-1">
+              Distribuição de pontos
+            </h4>
+            <p>
+              Total {{ distribution.regularMaximumTotal }} de {{ distribution.gradeCeiling }} pontos
+              · {{ distribution.complete ? 'Completa' : 'Incompleta' }}
+            </p>
+            @if (routine.policy(); as policy) {
+              <dl class="criteria">
+                <div>
+                  <dt>Mínimo de nota</dt>
+                  <dd>
+                    {{
+                      policy.minimumGradePercent === undefined
+                        ? 'Desabilitado'
+                        : policy.minimumGradePercent + '%'
+                    }}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Mínimo de frequência</dt>
+                  <dd>
+                    {{
+                      policy.minimumAttendancePercent === undefined
+                        ? 'Desabilitado'
+                        : policy.minimumAttendancePercent + '%'
+                    }}
+                  </dd>
+                </div>
+              </dl>
+            }
+            @if (distribution.evaluations.length) {
+              <form (submit)="$event.preventDefault(); routine.saveDistribution()">
+                <fieldset
+                  [disabled]="!routine.canWrite() || routine.locked()"
+                  aria-label="Máximos das avaliações"
+                >
+                  @for (
+                    item of routine.distributionForm.controls;
+                    track item.controls.evaluationId.value
+                  ) {
+                    <div class="distribution-row">
+                      <label class="field">
+                        {{ evaluationName(item.controls.evaluationId.value) }} · Máximo
+                        <input inputmode="decimal" [formControl]="item.controls.maximum" />
+                      </label>
+                      @if (evaluation(item.controls.evaluationId.value); as itemEvaluation) {
+                        @if (itemEvaluation.applicationStatus) {
+                          <p class="status">
+                            {{
+                              itemEvaluation.applicationStatus === 'planned'
+                                ? 'Planejada'
+                                : 'Aplicada'
+                            }}
+                            @if (itemEvaluation.assessedOn; as date) {
+                              ·
+                              {{
+                                itemEvaluation.applicationStatus === 'planned'
+                                  ? 'Prevista para'
+                                  : 'Aplicada em'
+                              }}
+                              <time [attr.datetime]="date">{{ civilDate(date) }}</time>
+                            }
+                          </p>
+                        }
+                        @if (itemEvaluation.applicationStatus === 'planned' && routine.writer()) {
+                          <app-record-actions
+                            [identity]="'routine-evaluation-actions-' + itemEvaluation.id"
+                            [recordLabel]="itemEvaluation.type"
+                            [actions]="plannedActions"
+                            (actionSelected)="emitEvaluationAction(itemEvaluation, $event)"
+                          />
+                        }
+                      }
+                    </div>
+                  }
+                  @if (routine.distributionPreview(); as preview) {
+                    <p class="status" aria-live="polite">
+                      @switch (preview.status) {
+                        @case ('complete') {
+                          Total proposto {{ preview.total }} de {{ distribution.gradeCeiling }}.
+                        }
+                        @case ('partial') {
+                          Total proposto {{ preview.total }} de {{ distribution.gradeCeiling }}.
+                          Distribuição incompleta.
+                        }
+                        @case ('excess') {
+                          Total proposto {{ preview.total }}. O teto é
+                          {{ distribution.gradeCeiling }}.
+                        }
+                        @default {
+                          Informe máximos positivos, com até duas casas decimais.
+                        }
+                      }
+                    </p>
+                    @if (preview.grades.length) {
+                      <details>
+                        <summary>Prévia de recálculo das notas</summary>
+                        <ul class="recalculation">
+                          @for (
+                            grade of preview.grades;
+                            track grade.studentId + grade.evaluationId
+                          ) {
+                            <li>
+                              {{ studentName(grade.studentId) }} ·
+                              {{ evaluationName(grade.evaluationId) }}: {{ grade.previous }} →
+                              {{ grade.converted }}
+                            </li>
+                          }
+                        </ul>
+                      </details>
+                    }
+                  }
+                  <button type="submit" [disabled]="!routine.canReplaceDistribution()">
+                    Salvar distribuição
+                  </button>
+                </fieldset>
+              </form>
+            } @else {
+              <p>Adicione avaliações para distribuir os pontos.</p>
+            }
+          </section>
+
+          @if (role() !== 'student') {
+            <section class="card" aria-labelledby="routine-grade-batch-title">
+              <h4 id="routine-grade-batch-title">Notas em lote</h4>
+              @if (routine.offering()) {
+                <form [formGroup]="routine.batchForm" (ngSubmit)="routine.saveBatch()">
+                  <fieldset
+                    [disabled]="!routine.canWrite() || routine.locked()"
+                    aria-label="Notas individuais do lote"
+                  >
+                    <label class="field">
+                      Avaliação
+                      <select
+                        #batchEvaluation
+                        name="batchEvaluation"
+                        [value]="routine.batchForm.controls.evaluationId.value"
+                        (change)="routine.selectBatchEvaluation(batchEvaluation.value)"
+                      >
+                        <option value="">Selecione a avaliação</option>
+                        @for (evaluation of evaluations(); track evaluation.id) {
+                          @if (
+                            evaluation.lessonId === selected.id && evaluation.state === 'active'
+                          ) {
+                            <option [value]="evaluation.id">{{ evaluation.type }}</option>
+                          }
+                        }
+                      </select>
+                    </label>
+                    @for (row of routine.batchRows(); track row.attempt.id) {
+                      <label class="field">
+                        {{ studentName(row.attempt.studentId) }}
+                        <input
+                          inputmode="decimal"
+                          [formControl]="row.control"
+                          [placeholder]="
+                            row.grade
+                              ? 'Nota registrada: ' + (row.grade.exactScore ?? row.grade.score)
+                              : 'Pendente'
+                          "
+                          [attr.aria-invalid]="
+                            routine.batchErrors().get(row.attempt.id) ? true : null
+                          "
+                          [attr.aria-describedby]="
+                            routine.batchErrors().get(row.attempt.id)
+                              ? 'batch-error-' + row.attempt.id
+                              : null
+                          "
+                        />
+                        @if (routine.batchErrors().get(row.attempt.id); as error) {
+                          <span class="field-error" [id]="'batch-error-' + row.attempt.id">{{
+                            error
+                          }}</span>
+                        }
+                      </label>
+                    } @empty {
+                      <p>Os alunos elegíveis aparecem após a seleção da avaliação.</p>
+                    }
+                    @if (routine.batchRows().length) {
+                      <button type="submit">Salvar lote</button>
+                    }
+                  </fieldset>
+                </form>
+              } @else {
+                <p>Selecione a realização para consultar os alunos.</p>
+              }
+            </section>
+          }
+        </div>
+
+        <div class="routine-grid">
+          @if (role() !== 'student') {
+            <section class="card" aria-labelledby="routine-occurrences-title">
+              <h4 id="routine-occurrences-title">Ocorrências e listas</h4>
+              @if (routine.writer()) {
+                <form [formGroup]="routine.occurrenceForm" (ngSubmit)="routine.declareOccurrence()">
+                  <fieldset [disabled]="!routine.canWrite()" aria-label="Nova ocorrência">
+                    <label class="field"
+                      >Data civil <input type="date" formControlName="occurredOn"
+                    /></label>
+                    <label class="field">
+                      Encontro
+                      <select formControlName="meetingId">
+                        <option value="">Selecione o encontro</option>
+                        @for (meeting of selected.meetings; track meeting.id) {
+                          <option [value]="meeting.id">
+                            {{ weekday(meeting.weekday) }} · {{ meeting.startTime }}
+                          </option>
+                        }
+                      </select>
+                    </label>
+                    <label class="field">
+                      Situação da ocorrência
+                      <select formControlName="state">
+                        <option value="realized">Realizada</option>
+                        <option value="cancelled">Cancelada</option>
+                      </select>
+                    </label>
+                    <button type="submit" [disabled]="routine.occurrenceForm.invalid">
+                      Declarar ocorrência
+                    </button>
+                  </fieldset>
+                </form>
+              }
+              <label class="field">
+                Ocorrência
+                <select
+                  #occurrenceSelect
+                  name="routineOccurrence"
+                  [value]="routine.selectedOccurrence()?.id ?? ''"
+                  [disabled]="routine.locked()"
+                  (change)="routine.selectOccurrence(occurrenceSelect.value)"
+                >
+                  <option value="">Selecione a ocorrência</option>
+                  @for (occurrence of routine.occurrences(); track occurrence.id) {
+                    <option [value]="occurrence.id">
+                      {{ occurrence.occurredOn }} · {{ occurrenceTime(occurrence) }} ·
+                      {{ occurrence.state === 'realized' ? 'Realizada' : 'Cancelada' }}
+                    </option>
+                  }
+                </select>
+              </label>
+              @if (routine.selectedOccurrence(); as occurrence) {
+                <h5>Lista de presença</h5>
+                <ul class="records">
+                  @for (row of routine.roster(); track row.attemptId) {
+                    <li class="record">
+                      <span>{{ studentName(row.studentId) }}</span>
+                      <span>{{
+                        row.status === 'pending'
+                          ? 'Marcação pendente'
+                          : row.present
+                            ? 'Presente'
+                            : 'Ausente'
+                      }}</span>
+                      @if (occurrence.state === 'realized' && routine.writer()) {
+                        <div
+                          class="actions"
+                          [attr.aria-label]="'Presença de ' + studentName(row.studentId)"
+                        >
+                          <button
+                            type="button"
+                            [disabled]="!routine.canWrite() || row.present === true"
+                            (click)="routine.mark(row, true)"
+                          >
+                            Marcar presente
+                          </button>
+                          <button
+                            type="button"
+                            [disabled]="!routine.canWrite() || row.present === false"
+                            (click)="routine.mark(row, false)"
+                          >
+                            Marcar ausente
+                          </button>
+                        </div>
+                      }
+                    </li>
+                  } @empty {
+                    <li>Sem participantes neste recorte.</li>
+                  }
+                </ul>
+                @if (routine.writer()) {
+                  <details>
+                    <summary>Alterar situação</summary>
+                    <form
+                      [formGroup]="routine.occurrenceStateForm"
+                      (ngSubmit)="routine.changeOccurrenceState()"
+                    >
+                      <fieldset
+                        [disabled]="!routine.canWrite()"
+                        aria-label="Alterar situação da ocorrência"
+                      >
+                        <label class="field">
+                          Nova situação
+                          <select formControlName="state">
+                            <option value="realized">Realizada</option>
+                            <option value="cancelled">Cancelada</option>
+                          </select>
+                        </label>
+                        <label class="field"
+                          >Motivo <input formControlName="reason" maxlength="500"
+                        /></label>
+                        <button type="submit" [disabled]="routine.occurrenceStateForm.invalid">
+                          Salvar situação
+                        </button>
+                      </fieldset>
+                    </form>
+                  </details>
+                }
+              }
+            </section>
+          }
+
+          <section class="card" aria-labelledby="routine-results-title">
+            <h4 #recoveryFallback id="routine-results-title" tabindex="-1">
+              Resultados da tentativa
+            </h4>
+            @if (routine.attempts().length) {
+              <label class="field">
+                Tentativa para apuração
+                <select
+                  #resultAttempt
+                  name="routineResultAttempt"
+                  [value]="routine.selectedAttemptId()"
+                  [disabled]="routine.loading() || !routine.canSwitchScope()"
+                  (change)="routine.selectResultAttempt(resultAttempt.value)"
+                >
+                  <option value="">Selecione a tentativa</option>
+                  @for (attempt of routine.attempts(); track attempt.id) {
+                    <option [value]="attempt.id">
+                      {{ studentName(attempt.studentId) }} · {{ attempt.participationFrom }} ·
+                      {{ attempt.state === 'ended' ? 'Encerrada' : 'Ativa' }}
+                    </option>
+                  }
+                </select>
+              </label>
+              @for (result of routine.results(); track result.obligationId) {
+                <dl class="criteria">
+                  <div>
+                    <dt>Nota regular</dt>
+                    <dd>
+                      {{
+                        result.regularFinal === null || result.regularFinal === undefined
+                          ? 'Pendente'
+                          : result.regularFinal + ' / ' + result.ceiling
+                      }}
+                    </dd>
+                  </div>
+                  @if (result.recoveryScore !== null && result.recoveryScore !== undefined) {
+                    <div>
+                      <dt>Nota recuperativa</dt>
+                      <dd>{{ result.recoveryScore }}</dd>
+                    </div>
+                  }
+                  <div>
+                    <dt>Final vigente</dt>
+                    <dd>
+                      {{
+                        result.currentFinal === null
+                          ? 'Pendente'
+                          : result.currentFinal + ' / ' + result.ceiling
+                      }}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Frequência</dt>
+                    <dd>{{ attendanceLabel(result) }}</dd>
+                  </div>
+                  <div>
+                    <dt>Resultado</dt>
+                    <dd>
+                      {{
+                        result.status === 'approved'
+                          ? 'Aprovado'
+                          : result.status === 'failed'
+                            ? 'Reprovado'
+                            : 'Pendente'
+                      }}
+                    </dd>
+                  </div>
+                </dl>
+              } @empty {
+                @if (routine.selectedAttemptId()) {
+                  <p>Sem resultado corrente para a tentativa selecionada.</p>
+                }
+              }
+              @if (routine.writer() && routine.selectedAttempt()) {
+                <button
+                  type="button"
+                  [disabled]="!routine.canOpenRecovery() && !routine.canResumeRecovery()"
+                  (click)="routine.canResumeRecovery() ? routine.recover() : routine.openRecovery()"
+                >
+                  {{
+                    routine.canResumeRecovery()
+                      ? routine.state() === 'unknown'
+                        ? 'Consultar recibo'
+                        : 'Recarregar e revisar'
+                      : 'Recuperação'
+                  }}
+                </button>
+              }
+            } @else {
+              <p>
+                {{
+                  routine.offering()
+                    ? 'Sem tentativas neste recorte.'
+                    : 'Selecione a realização para consultar resultados.'
+                }}
+              </p>
+            }
+            <app-record-modal
+              identity="routine-recovery"
+              variant="edit"
+              title="Recuperação acadêmica"
+              [context]="
+                routine.selectedAttempt() ? studentName(routine.selectedAttempt()!.studentId) : ''
+              "
+              [opened]="routine.recoveryOpen()"
+              [draftChanged]="routine.hasRecoveryDraft()"
+              [fallbackFocus]="recoveryFallback"
+              [state]="
+                routine.error() || routine.recoveryError()
+                  ? 'error'
+                  : routine.state() === 'unknown'
+                    ? 'unknown'
+                    : routine.state() === 'conflict'
+                      ? 'conflict'
+                      : routine.state() === 'saving' || routine.state() === 'checking'
+                        ? 'loading'
+                        : 'ready'
+              "
+              [message]="routine.recoveryError() || routine.error() || routine.message()"
+              [recoveryLabel]="
+                routine.state() === 'unknown'
+                  ? 'Consultar recibo'
+                  : routine.state() === 'conflict'
+                    ? 'Recarregar e revisar'
+                    : routine.recoveryError()
+                      ? 'Atualizar histórico'
+                      : ''
+              "
+              (recoveryRequested)="
+                routine.recoveryError() && routine.state() === 'ready'
+                  ? routine.loadRecoveryHistory()
+                  : routine.recover()
+              "
+              (closeRequested)="routine.closeRecovery()"
+            >
+              @if (routine.recoveryOpen()) {
+                <p>Modalidade: {{ routine.recoveryModeLabel() }}</p>
+                @if (routine.recoveryLoading()) {
+                  <p role="status">Consultando histórico de recuperação…</p>
+                }
+                @if (routine.recoveryInputAllowed()) {
+                  <form
+                    id="routine-recovery-form"
+                    [formGroup]="routine.recoveryForm"
+                    (ngSubmit)="routine.saveRecovery()"
+                  >
+                    <fieldset [disabled]="routine.locked()" aria-label="Nota recuperativa">
+                      <label class="field">
+                        Nota recuperativa
+                        <input
+                          formControlName="score"
+                          inputmode="decimal"
+                          aria-describedby="routine-recovery-scale-help"
+                          [attr.aria-invalid]="
+                            routine.recoveryForm.controls.score.touched &&
+                            (routine.recoveryForm.controls.score.invalid ||
+                              routine.recoveryForm.hasError('exceedsMaximum'))
+                              ? true
+                              : null
+                          "
+                          data-modal-initial-focus
+                        />
+                      </label>
+                      <label class="field">
+                        Máximo da recuperação
+                        <input
+                          formControlName="maximum"
+                          inputmode="decimal"
+                          aria-describedby="routine-recovery-scale-help"
+                          [attr.aria-invalid]="
+                            routine.recoveryForm.controls.maximum.touched &&
+                            routine.recoveryForm.controls.maximum.invalid
+                              ? true
+                              : null
+                          "
+                        />
+                      </label>
+                      <p id="routine-recovery-scale-help">
+                        Informe um máximo positivo e uma nota entre zero e esse máximo.
+                      </p>
+                      @if (routine.recoveryPreview(); as preview) {
+                        <p aria-live="polite">
+                          Prévia de aproveitamento: {{ preview.percentage }}%.
+                          @if (preview.converted; as converted) {
+                            Nota convertida: {{ converted }} / {{ preview.ceiling }}.
+                          }
+                          A apuração é confirmada ao salvar.
+                        </p>
+                      }
+                    </fieldset>
+                  </form>
+                } @else if (!routine.recoveryLoading() && routine.recoveryMode() !== 'none') {
+                  <p>O lançamento exige realização aberta e notas regulares completas.</p>
+                }
+
+                <h5>Tentativas de recuperação</h5>
+                @if (!routine.recoveryLoading() && !routine.recoveryError()) {
+                  <ul class="records">
+                    @for (entry of routine.recoveryHistory(); track entry.id) {
+                      <li class="record">
+                        <span>
+                          {{ civilDate(entry.createdAt.slice(0, 10)) }}
+                          · {{ entry.score }} / {{ entry.maximum }} → {{ entry.convertedScore }}
+                          @if (entry.targetEvaluationId; as target) {
+                            · {{ evaluationName(target) }}
+                          }
+                        </span>
+                        <span>
+                          Final vigente {{ entry.currentFinal }} ·
+                          {{ entry.applied ? 'Melhoria aplicada' : 'Final anterior preservada' }}
+                        </span>
+                      </li>
+                    } @empty {
+                      <li>Sem recuperações registradas.</li>
+                    }
+                  </ul>
+                }
+              }
+              <div modalActions>
+                @if (routine.recoveryInputAllowed()) {
+                  <button
+                    type="submit"
+                    form="routine-recovery-form"
+                    [disabled]="
+                      routine.locked() ||
+                      routine.recoveryLoading() ||
+                      !!routine.recoveryError() ||
+                      routine.recoveryForm.invalid
+                    "
+                  >
+                    Salvar recuperação
+                  </button>
+                }
+              </div>
+            </app-record-modal>
+          </section>
+        </div>
+      </section>
+    }
+  }
+}

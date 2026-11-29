@@ -85,6 +85,22 @@ export class UserBase {
       );
   }
 
+  static assertPopulatedFields<T extends object>(
+    current: { [K in keyof T]?: T[K] | null },
+    candidate: T
+  ): void {
+    for (const key of Object.keys(current) as Array<keyof T>) {
+      const value = current[key];
+      const normalized = typeof value === 'string' ? value.trim() : value;
+      if (normalized != null && normalized !== candidate[key])
+        throw new AppError(
+          ErrorKindEnum.CONFLICT,
+          'SHARED_PERSON_DATA_MISMATCH',
+          'Dados compartilhados divergentes. Edite a pessoa antes de adicionar o papel.'
+        );
+    }
+  }
+
   get id(): Id {
     return this._id;
   }

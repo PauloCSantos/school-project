@@ -66,6 +66,7 @@ import {
     </app-record-list>
     <button class="opener" type="button" (click)="open.set(true)">Editar Ana</button>
     <app-record-modal
+      #modal
       identity="ana-edit"
       title="Editar registro"
       context="Escola sintética · Ana Martins"
@@ -84,7 +85,7 @@ import {
         <label>Nome <input data-modal-initial-focus [formControl]="draft" /></label>
         <label>Identidade <input value="ana" readonly /></label>
       </form>
-      <button modalActions data-modal-cancel type="button" (click)="requestClose('button')">
+      <button modalActions data-modal-cancel type="button" (click)="modal.requestClose()">
         Cancelar
       </button>
       <button

@@ -216,3 +216,43 @@ legend {
   width: 20px;
   height: 20px;
 }
+
+.application-context {
+  grid-column: 1 / -1;
+}
+
+.history-filter {
+  max-width: 40rem;
+  margin-block: 0.75rem;
+}
+
+.history-table {
+  overflow-x: auto;
+}
+
+.history-table table {
+  min-width: 32rem;
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.history-table th,
+.history-table td {
+  padding: 0.6rem;
+  text-align: start;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.closure-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.closure-items {
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}

@@ -7,7 +7,7 @@ import type {
 } from '../../../application/gateway/people-references.gateway';
 import type { ParticipantReference } from '../../../application/public';
 
-type PersonRow = { id: string; email: string; name?: { fullName?: string } };
+import type { StoredBaseUser } from '../../../application/dto/persistence-base-user.dto';
 type MembershipRow = { email: string; role: RoleUsers; state: States };
 type ProfileRow = { id: string; userId: string; state: string };
 const normalize = (email: string) => email.trim().toLowerCase();
@@ -17,7 +17,7 @@ export class MemoryPeopleReferencesRepository implements PeopleReferencesGateway
   constructor(private readonly database: MemoryDatabase) {}
 
   private people() {
-    return this.database.collection('people', () => new Map<string, PersonRow>());
+    return this.database.collection('people', () => new Map<string, StoredBaseUser>());
   }
   private identities() {
     return this.database.collection('personIdentities', () => new Map<string, string>());
@@ -25,7 +25,9 @@ export class MemoryPeopleReferencesRepository implements PeopleReferencesGateway
   private personId(email: string): string | null {
     const key = normalize(email);
     return (
-      [...this.people().values()].find(person => normalize(person.email) === key)?.id ??
+      [...this.people().values()].find(
+        person => typeof person.email === 'string' && normalize(person.email) === key
+      )?.id ??
       this.identities().get(key) ??
       null
     );

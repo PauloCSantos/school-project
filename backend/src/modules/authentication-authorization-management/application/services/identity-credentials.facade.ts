@@ -9,6 +9,7 @@ import AuthUser from '../../domain/entity/user.entity';
 import { AuthUserServiceInterface } from '../../domain/service/interface/user-entity-service.interface';
 import { ConflictError } from '@/modules/@shared/application/errors/conflict.error';
 import { AppError } from '@/modules/@shared/errors/errors';
+import { SessionError } from '../errors/session.error';
 import { InternalError } from '@/modules/@shared/application/errors/internal.error';
 
 export class IdentityCredentials implements IdentityMaintenanceFacade {
@@ -59,6 +60,29 @@ export class IdentityCredentials implements IdentityMaintenanceFacade {
     await user.hashPassword();
     await this.repository.update(user, email);
   }
+  async changeAuthenticatedPassword(
+    email: string,
+    currentPassword: string,
+    newPassword: string,
+    revalidate: () => Promise<unknown>
+  ): Promise<void> {
+    const user = await this.repository.find(email);
+    if (
+      !user?.isActive ||
+      user.isPending ||
+      !(await user.comparePassword(currentPassword))
+    )
+      throw new SessionError('UNAUTHORIZED', 'Senha atual inválida.');
+    const previousHash = user.password;
+    user.password = newPassword;
+    await user.hashPassword();
+    await revalidate();
+    const current = await this.repository.find(email);
+    if (!current?.isActive || current.isPending || current.password !== previousHash)
+      throw new SessionError('UNAUTHORIZED', 'Credencial alterada. Entre novamente.');
+    await this.repository.update(user, email);
+  }
+
   async verifyExisting(input: {
     email: string;
     password: string;

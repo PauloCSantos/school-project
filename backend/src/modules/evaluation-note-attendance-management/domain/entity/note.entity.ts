@@ -1,4 +1,5 @@
 import { ValidationError } from '@/modules/@shared/domain/errors/validation.error';
+import { AcademicDecimal } from '@/modules/@shared/domain/value-object/academic-decimal.value-object';
 import Id from '@/modules/@shared/domain/value-object/id.value-object';
 import Lifecycle from '@/modules/@shared/domain/value-object/state.value-object';
 import { StatesEnum } from '@/modules/@shared/enums/enums';
@@ -13,6 +14,8 @@ export type NoteProps = {
   evaluation: string;
   student: string;
   note: number;
+  exactScore?: string;
+  attemptId?: string;
   state?: States;
 };
 
@@ -26,6 +29,8 @@ export default class Note {
   private _evaluation: string;
   private _student: string;
   private _note: number;
+  private _exactScore?: string;
+  private readonly _attemptId?: string;
   private _lifecycle: Lifecycle;
 
   /**
@@ -41,6 +46,9 @@ export default class Note {
     this._evaluation = input.evaluation;
     this._student = input.student;
     this._note = input.note;
+    this._attemptId = input.attemptId;
+    if (input.exactScore !== undefined)
+      this.setExactScore(AcademicDecimal.parse(input.exactScore));
     this._lifecycle = Lifecycle.from(input.state ?? StatesEnum.ACTIVE);
   }
 
@@ -66,6 +74,10 @@ export default class Note {
 
     if (!validId(input.student)) {
       throw new ValidationError('Student id is not valid');
+    }
+
+    if (input.attemptId !== undefined && !validId(input.attemptId)) {
+      throw new ValidationError('Attempt id is not valid');
     }
 
     if (!this.validateNote(input.note)) {
@@ -128,7 +140,23 @@ export default class Note {
     if (!this.validateNote(value)) {
       throw new ValidationError('The note field must be finite and nonnegative');
     }
+    if (this._exactScore !== undefined) {
+      throw new ValidationError('Exact score is required for linked grades');
+    }
     this._note = value;
+  }
+
+  get attemptId(): string | undefined {
+    return this._attemptId;
+  }
+
+  get exactScore(): string | undefined {
+    return this._exactScore;
+  }
+
+  setExactScore(score: AcademicDecimal): void {
+    this._note = Number(score.publish().toString());
+    this._exactScore = score.toString();
   }
 
   /**

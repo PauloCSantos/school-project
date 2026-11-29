@@ -106,6 +106,20 @@ export class PeopleReferencesService implements PeopleReferencesFacade {
     });
   }
 
+  /** The initial master has an active identity before completing a profile. */
+  activePersonId(context: TokenData): Promise<string> {
+    return this.unitOfWork.read(async () => {
+      const members = await this.context(context);
+      const self = members.find(
+        member =>
+          normalize(member.email) === normalize(context.email) &&
+          member.role === context.role &&
+          member.state === 'active'
+      );
+      return self?.personId ?? notFound();
+    });
+  }
+
   ownParticipant(context: TokenData): Promise<ParticipantReference> {
     return this.unitOfWork.read(async () => {
       const members = await this.context(context);

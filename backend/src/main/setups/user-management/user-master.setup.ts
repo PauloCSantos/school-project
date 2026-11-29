@@ -55,5 +55,5 @@ export default function initializeUserMaster(
     express,
     authUserMiddleware
   );
-  userMasterRoute.routes();
+  userMasterRoute.routes(false);
 }

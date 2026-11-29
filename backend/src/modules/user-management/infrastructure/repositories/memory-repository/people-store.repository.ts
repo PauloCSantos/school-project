@@ -1,5 +1,6 @@
 import type { PeopleStore } from '../../../application/gateway/people-store.gateway';
-import type { UserMapperProps } from '../../../application/mapper/user.mapper';
+import type { StoredBaseUser } from '../../../application/dto/persistence-base-user.dto';
+import { isDeepStrictEqual } from 'node:util';
 import type {
   NativeProfile,
   MembershipRecord,
@@ -10,9 +11,13 @@ import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-
 
 /** Resolves every collection against the active shared read/write context. */
 export class MemoryPeopleStore implements PeopleStore {
-  constructor(private readonly database: MemoryDatabase) {}
+  constructor(private readonly database: MemoryDatabase) {
+    this.people();
+    this.personVersions();
+    this.memberships();
+  }
   private people() {
-    return this.database.collection('people', () => new Map<string, UserMapperProps>());
+    return this.database.collection('people', () => new Map<string, StoredBaseUser>());
   }
   person(id: string) {
     return this.people().get(id);
@@ -20,8 +25,17 @@ export class MemoryPeopleStore implements PeopleStore {
   allPeople() {
     return [...this.people().values()];
   }
-  savePerson(id: string, person: UserMapperProps) {
+  savePerson(id: string, person: StoredBaseUser) {
+    const previous = this.person(id);
+    if (previous && !isDeepStrictEqual(previous, person))
+      this.personVersions().set(id, this.personVersion(id) + 1);
     this.people().set(id, person);
+  }
+  personVersion(id: string): number {
+    return this.personVersions().get(id) ?? 1;
+  }
+  private personVersions() {
+    return this.database.collection('personVersions', () => new Map<string, number>());
   }
   private identities() {
     return this.database.collection('personIdentities', () => new Map<string, string>());

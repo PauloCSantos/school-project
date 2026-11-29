@@ -1,3 +1,4 @@
+import type { AcademicStateGateway } from '../../gateway/academic-state.gateway';
 import { AcademicHistory } from '../../gateway/academic-history.gateway';
 import SubjectGateway from '../../gateway/subject.gateway';
 import { AcademicMutations } from '../../services/academic-mutations';
@@ -22,7 +23,8 @@ export default class AddSubjects
     private readonly policiesService: PoliciesServiceInterface,
     private readonly subjects: SubjectGateway,
     private readonly history?: AcademicHistory,
-    private readonly version?: (organization: string, id: string) => number
+    private readonly version?: (organization: string, id: string) => number,
+    private readonly structure?: AcademicStateGateway
   ) {
     this._curriculumRepository = curriculumRepository;
   }
@@ -49,7 +51,8 @@ export default class AddSubjects
       this.subjects,
       this._curriculumRepository,
       this.history,
-      this.version
+      this.version,
+      this.structure
     ).changeSubjects(token, curriculum, newSubjectsList, false);
 
     return { message: result };

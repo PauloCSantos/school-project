@@ -12,6 +12,7 @@ import {
   PresentationState,
   StateBannerComponent,
 } from '../state-banner/state-banner.component';
+import { DiscardConfirmationComponent } from './discard-confirmation.component';
 
 export type ModalVariant = 'confirmation' | 'create' | 'edit' | 'wizard';
 export type ModalCloseOrigin = 'button' | 'escape' | 'native';
@@ -19,7 +20,7 @@ export type ModalCloseOrigin = 'button' | 'escape' | 'native';
 @Component({
   selector: 'app-record-modal',
   standalone: true,
-  imports: [StateBannerComponent],
+  imports: [DiscardConfirmationComponent, StateBannerComponent],
   template: `
     <dialog
       #dialog
@@ -33,9 +34,7 @@ export type ModalCloseOrigin = 'button' | 'escape' | 'native';
     >
       <div class="modal-heading">
         <h2 [id]="identity() + '-title'">{{ title() }}</h2>
-        <button type="button" class="close-button" (click)="closeRequested.emit('button')">
-          Fechar
-        </button>
+        <button type="button" class="close-button" (click)="requestClose()">Fechar</button>
       </div>
       @if (context()) {
         <p class="modal-context" [id]="identity() + '-context'">{{ context() }}</p>
@@ -50,6 +49,12 @@ export type ModalCloseOrigin = 'button' | 'escape' | 'native';
         (recoveryRequested)="recoveryRequested.emit()"
       />
       <div class="modal-actions"><ng-content select="[modalActions]" /></div>
+      <app-discard-confirmation
+        [identity]="identity() + '-discard'"
+        [context]="context()"
+        (keepEditing)="keepEditing()"
+        (discard)="confirmDiscard()"
+      />
     </dialog>
   `,
   styleUrl: './record-modal.component.scss',
@@ -60,6 +65,9 @@ export class RecordModalComponent implements OnDestroy {
   readonly context = input('');
   readonly variant = input<ModalVariant>('edit');
   readonly opened = input(false);
+  readonly deferInitialFocus = input(false);
+  readonly draftChanged = input(false);
+  readonly fallbackFocus = input<HTMLElement | null>(null);
   readonly state = input<PresentationState>('ready');
   readonly message = input('');
   readonly tone = input<NoticeTone>();
@@ -68,49 +76,115 @@ export class RecordModalComponent implements OnDestroy {
   readonly closed = output<void>();
   readonly recoveryRequested = output<void>();
   private readonly dialog = viewChild<ElementRef<HTMLDialogElement>>('dialog');
+  private readonly confirmation = viewChild(DiscardConfirmationComponent);
+  private pendingClose: ModalCloseOrigin | null = null;
   private opener: HTMLElement | null = null;
   private wasOpen = false;
+  private initialFocusDeferred = false;
 
   constructor() {
     afterRenderEffect(() => {
       const element = this.dialog()?.nativeElement;
       if (!element) return;
-      if (this.opened() && !element.open) {
-        this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const deferFocus = this.deferInitialFocus();
+      if (this.opened() && !element.open && !this.wasOpen) {
+        const activeElement = element.ownerDocument.activeElement;
+        this.opener = activeElement instanceof HTMLElement ? activeElement : null;
         this.wasOpen = true;
         element.showModal();
-        const selector =
-          this.variant() === 'confirmation'
-            ? '[data-modal-cancel]'
-            : '[data-modal-initial-focus], [autofocus]';
-        const initial = element.querySelector<HTMLElement>(selector);
-        initial?.focus();
-      } else if (!this.opened() && element.open) {
-        element.close();
-        this.restoreFocus();
+        this.initialFocusDeferred = deferFocus;
+        if (deferFocus) this.focus(element.querySelector<HTMLElement>('.close-button'));
+        else this.focusInitialControl(element);
+      } else if (this.opened() && element.open && this.initialFocusDeferred && !deferFocus) {
+        this.initialFocusDeferred = false;
+        if (element.ownerDocument.activeElement === element.querySelector('.close-button'))
+          this.focusInitialControl(element);
+      } else if (!this.opened() && this.wasOpen) {
+        this.dismissConfirmation();
+        if (element.open) element.close();
+        this.finishClose();
       }
     });
   }
 
+  requestClose(origin: ModalCloseOrigin = 'button'): void {
+    if (!this.opened() || this.pendingClose !== null) return;
+    if (this.draftChanged()) {
+      this.pendingClose = origin;
+      this.confirmation()?.show();
+    } else {
+      this.closeRequested.emit(origin);
+    }
+  }
+
+  keepEditing(): void {
+    this.dismissConfirmation();
+    const element = this.dialog()?.nativeElement;
+    if (element?.open && element.ownerDocument.activeElement?.closest('dialog') !== element) {
+      this.focusInitialControl(element);
+    }
+  }
+
+  confirmDiscard(): void {
+    const origin = this.pendingClose;
+    this.dismissConfirmation();
+    if (origin !== null) this.closeRequested.emit(origin);
+  }
+
   cancel(event: Event): void {
     event.preventDefault();
-    this.closeRequested.emit('escape');
+    this.requestClose('escape');
   }
 
   didClose(): void {
-    if (!this.wasOpen) return;
-    this.wasOpen = false;
     // Native form method=dialog is a consumer close, not a business success signal.
+    const element = this.dialog()?.nativeElement;
+    if (!this.wasOpen || !element || element.open) return;
+    if (this.opened() && this.draftChanged()) {
+      element.showModal();
+      this.focusInitialControl(element);
+      this.requestClose('native');
+      return;
+    }
     if (this.opened()) this.closeRequested.emit('native');
+    this.finishClose();
+  }
+
+  private finishClose(): void {
+    this.wasOpen = false;
+    this.initialFocusDeferred = false;
     this.restoreFocus();
     this.closed.emit();
   }
 
+  private dismissConfirmation(): void {
+    this.pendingClose = null;
+    this.confirmation()?.close();
+  }
+
+  private focusInitialControl(element: HTMLDialogElement): void {
+    const selector =
+      this.variant() === 'confirmation'
+        ? '[data-modal-cancel]'
+        : '[data-modal-initial-focus], [autofocus]';
+    if (!this.focus(element.querySelector<HTMLElement>(selector))) {
+      this.focus(element.querySelector<HTMLElement>('.close-button'));
+    }
+  }
+
   private restoreFocus(): void {
-    if (this.opener?.isConnected) this.opener.focus();
+    if (!this.focus(this.opener)) this.focus(this.fallbackFocus());
+    this.opener = null;
+  }
+
+  private focus(target: HTMLElement | null): boolean {
+    if (!target?.isConnected) return false;
+    target.focus();
+    return target.ownerDocument.activeElement === target;
   }
 
   ngOnDestroy(): void {
+    this.dismissConfirmation();
     const element = this.dialog()?.nativeElement;
     if (element?.open) {
       element.close();

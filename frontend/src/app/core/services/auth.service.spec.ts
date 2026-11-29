@@ -139,6 +139,24 @@ describe('REGRESSION — FEAT-002 context lifecycle / D-031', () => {
     current.flush({ ...session, accessToken: 'fresh-b' });
     expect(auth.getToken()).toBe('fresh-b');
   });
+  it('AC-R12-003-02: suspends data while waiting for a refresh already sent', () => {
+    auth.setSession(session);
+    auth.refresh().subscribe();
+    const refreshing = http.expectOne(base + '/api/v1/auth/sessions/refresh');
+    let ready = false;
+    auth.beginContextTransition().subscribe((started) => (ready = started));
+    expect(auth.getToken()).toBeNull();
+    expect(auth.context()).toBeNull();
+    expect(ready).toBeFalse();
+    auth.ensureSession().subscribe((restored) => expect(restored).toBeFalse());
+    expect(refreshing.cancelled).toBeFalse();
+    http.expectNone(base + '/api/v1/auth/sessions/refresh');
+    refreshing.flush({ ...session, accessToken: 'refreshed-source' });
+    expect(ready).toBeTrue();
+    expect(auth.contextTransitionSource()?.token).toBe('refreshed-source');
+    expect(auth.getToken()).toBeNull();
+    expect(auth.context()).toBeNull();
+  });
   it('D-031: HttpBackend refresh errors preserve the canonical message and requestId', () => {
     let error: { message?: string; envelope?: { body: { requestId?: string } } } = {};
     auth.refresh(false).subscribe({ error: (value) => (error = value) });

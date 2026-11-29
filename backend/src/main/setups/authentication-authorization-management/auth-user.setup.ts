@@ -7,6 +7,7 @@ import {
   RegistrationOrganizationsGateway,
 } from '@/modules/user-management/application/services/organization-registration.facade';
 import { CredentialAuthorizationService } from '@/modules/authentication-authorization-management/application/services/credential-authorization.service';
+import { ContextTransitionService } from '@/modules/authentication-authorization-management/application/services/context-transition.service';
 import { ContextualSessionService } from '@/modules/authentication-authorization-management/application/services/contextual-session.service';
 import { SessionRoute } from '@/modules/authentication-authorization-management/interface/route/session.route';
 import AuthUserMiddleware from '@/modules/@shared/interface/middleware/authUser.middleware';
@@ -52,6 +53,8 @@ export default function initializeAuthUser(
   allowedOrigins: readonly string[]
 ): void {
   const sessions = new ContextualSessionService(people, sessionPorts);
+  const transitions = new ContextTransitionService(sessions, sessionPorts);
+  const identity = new IdentityCredentials(authUserRepository, authUserService);
   tenantRepository.onMembershipChange?.((organizationId, email, role) =>
     sessions.invalidate(organizationId, email, role as RoleUsers | undefined)
   );
@@ -60,10 +63,10 @@ export default function initializeAuthUser(
     issue: async (user, organizationId, role) =>
       (await sessions.createFor(user.email, organizationId, role)).response.accessToken,
   });
-  new SessionRoute(express, sessions, allowedOrigins).routes();
+  new SessionRoute(express, sessions, allowedOrigins, transitions, identity).routes();
   const createAuthUser = new CreateAuthUser(
     new OnboardingCoordinator(
-      new IdentityCredentials(authUserRepository, authUserService),
+      identity,
       new OrganizationMemberships(tenantRepository, tenantService),
       policiesService
     )
@@ -122,5 +125,5 @@ export default function initializeAuthUser(
     authUserMiddleware,
     new CredentialAuthorizationService(people, policiesService)
   );
-  authUserRoute.routes();
+  authUserRoute.routes(false);
 }

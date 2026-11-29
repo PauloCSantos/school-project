@@ -698,9 +698,60 @@ describe('FEAT-006 canonical schedules through app.ts', () => {
     expect([404, 422]).toContain((await association(id, l.body.data.id)).status);
     expect((await get('schedules/' + id)).body).toEqual(g.body);
   });
+  it('AC-R12-007-01: options and writes reject overlap while consecutive classes fit', async () => {
+    const first = await lesson({
+      meetings: [{ weekday: 'monday', startTime: '08:00' }],
+    }).expect(201);
+    const overlap = await lesson({
+      teacherId: otherTeacherId,
+      meetings: [{ weekday: 'monday', startTime: '08:30' }],
+    }).expect(201);
+    const adjacent = await lesson({
+      teacherId: otherTeacherId,
+      meetings: [{ weekday: 'monday', startTime: '09:00' }],
+    }).expect(201);
+    const enrolled = await grade({ lessonIds: [first.body.data.id] }).expect(201);
+    const id = enrolled.body.data.id;
+    const opts = await get('schedules/' + id + '/eligible-lessons', studentToken).expect(
+      200
+    );
+    expect(opts.body.data.map((row: { id: string }) => row.id)).toEqual([
+      adjacent.body.data.id,
+    ]);
+    await association(id, overlap.body.data.id).expect(409);
+    await association(id, adjacent.body.data.id).expect(204);
+    await patch(first.body.data.id, { durationMinutes: 90 }).expect(409);
+    await get('lessons/' + first.body.data.id)
+      .expect(200)
+      .expect(result => expect(result.body.data.durationMinutes).toBe(60));
+  });
+
+  it('REGRESSION AC-R12-007-05: changing a legacy semester cannot introduce a conflict in an existing grade', async () => {
+    const first = await lesson({
+      meetings: [{ weekday: 'monday', startTime: '08:00' }],
+    }).expect(201);
+    const second = await lesson({
+      teacherId: otherTeacherId,
+      semester: 2,
+      meetings: [{ weekday: 'monday', startTime: '08:00' }],
+    }).expect(201);
+    const id = second.body.data.id;
+    await grade({ lessonIds: [first.body.data.id, id] }).expect(201);
+    await patch(id, { semester: 1 })
+      .expect(409)
+      .expect(response => expect(response.body.error.code).toBe('SCHEDULE_CONFLICT'));
+    await get('lessons/' + id)
+      .expect(200)
+      .expect('ETag', '"1"')
+      .expect(response => expect(response.body.data.semester).toBe(2));
+  });
+
   it('AC-FR-008-03: teacher query projects only acting lessons and preserves student-only privacy', async () => {
     const own = await lesson(),
-      other = await lesson({ teacherId: otherTeacherId });
+      other = await lesson({
+        teacherId: otherTeacherId,
+        meetings: [{ weekday: 'monday', startTime: '11:00' }],
+      });
     const g = await grade({ lessonIds: [own.body.data.id, other.body.data.id] }),
       id = g.body.data.id;
     expect((await get('schedules/' + id, teacherToken)).body.data.lessonIds).toEqual([

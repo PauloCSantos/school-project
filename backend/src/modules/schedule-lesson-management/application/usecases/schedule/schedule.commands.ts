@@ -24,7 +24,11 @@ export class ScheduleCommands {
     ) => Promise<void> = async () => {},
     private readonly absent: (id: string) => never = id => {
       throw new ScheduleNotFoundError(id);
-    }
+    },
+    private readonly verifyUnmapped: (
+      context: TokenData,
+      ids: readonly string[]
+    ) => void = () => {}
   ) {}
   private write<T>(work: () => Promise<T>): Promise<T> {
     return this.schedules.write ? this.schedules.write(work) : work();
@@ -47,6 +51,7 @@ export class ScheduleCommands {
     return this.write(async () => {
       await this.authorize(context, Action.CREATE, { ...props });
       const schedule = new Schedule(props);
+      this.verifyUnmapped(context, schedule.lessonsList);
       await this.validate(context, schedule);
       const id = await this.schedules.create(context.masterId, schedule);
       return { id, schedule };
@@ -65,6 +70,7 @@ export class ScheduleCommands {
       const before = JSON.stringify([schedule.curriculum, schedule.state]);
       if (curriculum !== undefined) schedule.curriculum = curriculum;
       if (options.confirmPending && schedule.isPending) schedule.markVerified();
+      this.verifyUnmapped(context, schedule.lessonsList);
       await this.validate(context, schedule);
       if (before !== JSON.stringify([schedule.curriculum, schedule.state]))
         await this.schedules.update(context.masterId, schedule);
@@ -80,6 +86,7 @@ export class ScheduleCommands {
       await this.authorize(context, Action.DELETE, { id });
       const schedule = await this.find(context, id);
       options.beforeChange?.();
+      this.verifyUnmapped(context, schedule.lessonsList);
       if (!schedule.isActive) return { message: 'Operation completed successfully' };
       schedule.deactivate();
       return { message: await this.schedules.delete(context.masterId, schedule) };
@@ -104,6 +111,7 @@ export class ScheduleCommands {
       });
       const schedule = await this.find(context, id);
       options.beforeChange?.();
+      this.verifyUnmapped(context, [...schedule.lessonsList, ...ids]);
       let changed = false;
       for (const lessonId of ids) {
         const exists = schedule.lessonsList.includes(lessonId);

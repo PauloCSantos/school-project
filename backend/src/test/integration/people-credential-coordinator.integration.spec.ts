@@ -70,7 +70,7 @@ describe('FEAT-003 — coordinated Identity/People publication', () => {
       .mockRejectedValueOnce(new Error('private storage detail'));
     const failed = await register('student@example.test', key);
     expect(failed.status).toBe(500);
-    expect(failed.body.error.code).toBe('INTERNAL_ERROR');
+    expect(failed.body.error.code).toBe('INTERNAL_SERVER_ERROR');
     expect(JSON.stringify(failed.body)).not.toContain('private storage detail');
     expect(await application.authUserRepository.find('student@example.test')).toBeNull();
     const members = await request(server())

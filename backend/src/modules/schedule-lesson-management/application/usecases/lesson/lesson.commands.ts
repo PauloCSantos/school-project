@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import type { TokenData } from '@/modules/@shared/type/sharedTypes';
 import {
   FunctionCalledEnum as Action,
@@ -8,11 +9,13 @@ import Lesson, { LessonProps } from '../../../domain/entity/lesson.entity';
 import type LessonGateway from '../../gateway/lesson.gateway';
 import { LessonNotFoundError } from '../../errors/lesson-not-found.error';
 import type { UpdateLessonInputDto } from '../../dto/lesson-usecase.dto';
+import { AcessDeniedError } from '@/modules/@shared/domain/errors/access-denied.error';
 
 type Guard = () => void;
 type PatchCompatibility = {
   /** Historical legacy PATCH confirms pending lessons; canonical PATCH does not. */
   confirmPending?: boolean;
+  renewMeetings?: boolean;
   beforeChange?: Guard;
 };
 type ParticipantCompatibility = {
@@ -39,6 +42,17 @@ export class LessonCommands {
     input: Record<string, unknown>
   ): Promise<void> {
     await this.policies.verifyPolicies(Module.LESSON, action, context);
+    const participants = input.studentsList;
+    if (
+      context.role !== 'master' &&
+      context.role !== 'administrator' &&
+      Array.isArray(participants) &&
+      (action === Action.ADD ||
+        action === Action.REMOVE ||
+        (action === Action.CREATE && participants.length > 0))
+    ) {
+      throw new AcessDeniedError('Ação não permitida.');
+    }
     await this.policies.authorizeResource?.(Module.LESSON, action, input, context);
   }
   private async find(context: TokenData, id: string): Promise<Lesson> {
@@ -73,7 +87,15 @@ export class LessonCommands {
         lesson.state,
       ]);
       if (input.name !== undefined) lesson.name = input.name;
-      if (input.duration !== undefined) lesson.duration = input.duration;
+      if (input.duration !== undefined && input.duration !== lesson.duration) {
+        lesson.duration = input.duration;
+        if (compatibility.renewMeetings) {
+          for (const meeting of lesson.meetings) {
+            lesson.removeMeeting(meeting.id);
+            lesson.addMeeting({ ...meeting, id: randomUUID() });
+          }
+        }
+      }
       if (input.teacher !== undefined) lesson.teacher = input.teacher;
       if (input.subject !== undefined) lesson.subject = input.subject;
       if (input.semester !== undefined) lesson.semester = input.semester;

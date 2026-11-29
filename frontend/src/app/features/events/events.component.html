@@ -3,7 +3,7 @@
     [organization]="auth.context()?.organizationId ?? ''"
     [role]="auth.context()?.role ?? ''"
   />
-  <h2 tabindex="-1">Eventos institucionais</h2>
+  <h2 #editorFallback tabindex="-1">Eventos institucionais</h2>
   <p>Consulte os eventos da sua organização. O criador é registrado automaticamente.</p>
 </section>
 <form class="card filters" [formGroup]="filterForm" (ngSubmit)="consult()">
@@ -119,14 +119,16 @@
   </section>
 }
 <app-record-modal
+  #editor
   identity="event-modal"
+  [fallbackFocus]="editorFallback"
   [title]="selected() ? 'Editar evento' : 'Criar evento'"
   context="Confira os dados. O criador é definido automaticamente."
   [variant]="selected() ? 'edit' : 'create'"
   [opened]="editing()"
   [state]="modalPresentation()"
   [tone]="saved() ? 'success' : undefined"
-  (closeRequested)="closeEditor()"
+  (closeRequested)="requestEditorClose()"
 >
   <div id="event-modal-feedback" tabindex="-1">
     <app-state-banner
@@ -183,7 +185,7 @@
       [disabled]="busy() || blocked() || saved() || modalState() === 'denied'"
     >
       Salvar evento</button
-    ><button type="button" (click)="closeEditor()">
+    ><button type="button" (click)="editor.requestClose()">
       {{ saved() ? 'Fechar' : 'Cancelar' }}
     </button>
   </div>

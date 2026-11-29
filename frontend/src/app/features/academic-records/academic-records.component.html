@@ -2,7 +2,7 @@
   <header class="top">
     <div>
       <p class="eyebrow">Vida acadêmica</p>
-      <h2>Avaliações, notas e presenças</h2>
+      <h2 #editorFallback tabindex="-1">Avaliações, notas e presenças</h2>
       <p class="muted">Mantenha os registros nas aulas pertinentes.</p>
       <app-context-badge
         [organization]="auth.context()?.organizationId ?? ''"
@@ -10,7 +10,7 @@
       />
     </div>
     <div class="row">
-      <button type="button" class="refresh" (click)="model.load()" [disabled]="model.loading()">
+      <button type="button" class="refresh" (click)="model.refresh()" [disabled]="model.loading()">
         Atualizar
       </button>
       <button type="button" (click)="changeContext()">Trocar contexto</button>
@@ -29,11 +29,11 @@
       <app-state-banner
         state="unknown"
         message="Há uma operação aguardando confirmação."
-        recoveryLabel="Retomar operação pendente"
+        [recoveryLabel]="model.canResumePending() ? 'Retomar operação pendente' : ''"
         (recoveryRequested)="model.resume()"
       />
     }
-    <app-list-filter [disabled]="model.loading()" (clearRequested)="model.lessonFilter.reset()">
+    <app-list-filter [disabled]="model.loading() || !!model.closureCommand()" (clearRequested)="model.lessonFilter.reset()">
       <label class="field filter"
         >Aula pertinente<select name="lessonFilter" [formControl]="model.lessonFilter">
           <option value="">Todas as aulas pertinentes</option>
@@ -43,6 +43,100 @@
         </select></label
       >
     </app-list-filter>
+    <app-academic-routine-panel
+      [lesson]="model.lesson(model.lessonFilterId()) ?? null"
+      [role]="auth.context()?.role ?? null"
+      [evaluations]="model.evaluations()"
+      [grades]="model.grades()"
+      [recordsVersion]="model.routineRecordsVersion()"
+      [administrationPending]="!!model.closureCommand()"
+      (routineBusy)="model.routineBusy.set($event)"
+      (routineCommitted)="model.load()"
+      (evaluationAction)="runAction('evaluations', $event.action, $event.evaluation)"
+      (routineScope)="model.setRoutineScope($event)"
+      (routineWritable)="model.setRoutineWritable($event)"
+    />
+    @if (model.closureNotice()) {
+      <app-state-banner state="ready" [message]="model.closureNotice()" />
+    }
+    @if (!model.closureOpen() && model.closureState() === 'loading' && !model.closureCommand()) {
+      <app-state-banner state="loading" message="Consultando o registro da realização…" />
+    }
+    @if (model.closureCommand() && !model.closureOpen()) {
+      <app-state-banner
+        state="unknown"
+        message="Há uma operação de realização aguardando confirmação."
+        recoveryLabel="Retomar operação"
+        (recoveryRequested)="model.resumeClosure()"
+      />
+    }
+    @if (model.routineOffering(); as offering) {
+      <section class="card closure-toolbar" aria-label="Situação da realização">
+        <p><strong>Realização {{ offering.cohort }} · {{ offering.calendar.year }}/{{ offering.calendar.calendarPeriod }}</strong>
+          · {{ offering.state === 'concluded' ? 'Concluída' : 'Aberta' }}</p>
+        @if (model.writer() && offering.state === 'open') {
+          <button type="button" [disabled]="!!model.closureCommand() || model.routineBusy()" (click)="model.beginClosure('pending')">
+            {{ model.manager() ? 'Conferir e concluir realização' : 'Consultar pendências' }}
+          </button>
+        }
+        @if (model.manager() && offering.state === 'concluded') {
+          <button type="button" [disabled]="!!model.closureCommand() || model.routineBusy()" (click)="model.beginClosure('history')">
+            Histórico de ajustes
+          </button>
+        }
+      </section>
+    }
+    @if (model.routineOffering() && auth.context()?.role !== 'teacher') {
+      <section class="card" aria-labelledby="history-title">
+        <h3 id="history-title">Notas da tentativa encerrada</h3>
+        <label class="field history-filter">
+          Tentativa encerrada
+          <select
+            #historySelect
+            name="historicalAttempt"
+            [value]="model.historicalAttempt()?.id ?? ''"
+            (change)="model.selectHistoricalAttempt(historySelect.value)"
+          >
+            <option value="">Selecione a tentativa</option>
+            @for (attempt of model.endedAttempts(); track attempt.id) {
+              <option [value]="attempt.id">
+                {{ model.studentName(attempt.studentId) }} · {{ attempt.endedOn }} · {{ attempt.id }}
+              </option>
+            }
+          </select>
+        </label>
+        @if (model.historyLoading()) {
+          <p role="status">Consultando exigibilidade da tentativa…</p>
+        }
+        @if (model.historyError()) {
+          <app-state-banner state="error" [message]="model.historyError()" />
+        }
+        @if (model.historicalAttempt()) {
+          <div class="history-table">
+            <table>
+              <caption>Notas e situação por avaliação desta tentativa</caption>
+              <thead>
+                <tr><th scope="col">Avaliação</th><th scope="col">Nota histórica</th><th scope="col">Situação</th><th scope="col">Ações</th></tr>
+              </thead>
+              <tbody>
+              @for (row of model.historyRows(); track row.evaluationId) {
+                <tr>
+                  <th scope="row">{{ row.evaluation?.type ?? row.evaluationId }}</th>
+                  <td>{{ row.grade?.exactScore ?? row.grade?.score ?? '—' }}</td>
+                  <td>{{ requirementLabel(row.status) }}</td>
+                  <td>
+                    @if (model.canLaunchHistoricalGrade(row.evaluationId)) {
+                      <button type="button" (click)="beginHistoricalGrade(row.evaluationId)">Lançar nota</button>
+                    }
+                  </td>
+                </tr>
+              }
+              </tbody>
+            </table>
+          </div>
+        }
+      </section>
+    }
     @for (kind of kinds; track kind) {
       <article class="card">
         <app-record-list
@@ -65,12 +159,12 @@
                 kind === 'evaluations' ? 'Avaliações' : kind === 'grades' ? 'Notas' : 'Presenças'
               }}
             </h3>
-            @if (model.writer()) {
+            @if (model.writer() && model.routineOffering()?.state !== 'concluded' && (kind !== 'attendance-occurrences' || !model.linkedLesson(model.lessonFilterId()))) {
               <button
                 type="button"
                 class="primary"
                 (click)="begin(kind, 'create')"
-                [disabled]="model.loading() || !!model.pending()"
+                [disabled]="model.loading() || !!model.pending() || !!model.closureCommand()"
               >
                 {{
                   kind === 'evaluations'
@@ -98,8 +192,11 @@
                   <strong>{{ item.type }}</strong>
                   <p>
                     {{ model.lesson(item.lessonId)?.name || item.lessonId }} · Máximo
-                    {{ item.maxScore }}
+                    {{ item.exactMaxScore ?? item.maxScore }}
                   </p>
+                  @if (item.applicationStatus) {
+                    <p>{{ applicationStatusLabel(item.applicationStatus) }} · {{ item.assessedOn }}</p>
+                  }
                   <p class="muted">
                     Professor: {{ model.displayName(item.teacher) }}
                     <small>{{ item.teacherId }}</small>
@@ -144,9 +241,131 @@
     </p>
   }
 </section>
+@if (model.closureOpen() && model.closure(); as intent) {
+  <app-record-modal
+    #closureEditor
+    identity="academic-offering-editor"
+    [opened]="true"
+    [title]="model.closureTitle()"
+    [context]="'Realização ' + intent.offering.cohort + ' · ' + intent.offering.calendar.year + '/' + intent.offering.calendar.calendarPeriod"
+    [fallbackFocus]="editorFallback"
+    [draftChanged]="model.closureDraftChanged()"
+    [state]="closurePresentation()"
+    [tone]="model.closureState() === 'success' ? 'success' : undefined"
+    [message]="model.closureMessage()"
+    [recoveryLabel]="model.closureState() === 'unknown' ? 'Consultar recibo' : model.closureState() === 'conflict' ? 'Consultar dados vigentes' : ''"
+    (recoveryRequested)="model.recoverClosure()"
+    (closeRequested)="model.closeClosure()"
+  >
+    @if (model.closureState() === 'loading') {
+      <p role="status">Consultando dados da realização…</p>
+    }
+    @switch (intent.kind) {
+      @case ('pending') {
+        @if (model.closureSummary(); as summary) {
+          <p>{{ summary.pendingCount }} {{ summary.pendingCount === 1 ? 'pendência' : 'pendências' }} para fechar a realização.</p>
+          @if (model.closureItems().length) {
+            <ul class="closure-items" aria-label="Pendências de fechamento">
+              @for (item of model.closureItems(); track $index) {
+                <li>{{ item.message }}<br /><small>{{ item.resourceId }}
+                  @if (item.studentId) { · {{ model.studentName(item.studentId) }} }</small></li>
+              }
+            </ul>
+          } @else {
+            <p>Os registros exigíveis estão completos.</p>
+          }
+        }
+        @if (model.manager() && intent.offering.state === 'open') {
+          <button modalActions type="button" class="primary" (click)="model.submitClosure()"
+            [disabled]="model.closureState() !== 'ready' || !model.closureSummary()?.canClose">
+            Fechar realização
+          </button>
+        }
+      }
+      @case ('history') {
+        <ul class="closure-items" aria-label="Ajustes da realização">
+          @for (event of model.closureHistory(); track event.id) {
+            <li>
+              <strong>{{ event.targetKind === 'grade' ? 'Nota' : 'Presença' }} · {{ event.targetId }}</strong>
+              <p>{{ correctionValue(event.before) }} → {{ correctionValue(event.after) }}</p>
+              <p>{{ event.reason }}</p>
+              <small>{{ event.recordedAt }} · {{ event.actorId }}</small>
+              @if (event.reversesId) { <p>Reverte {{ event.reversesId }}</p> }
+              <button type="button" (click)="model.beginConcludedReversal(event)">Reverter ajuste</button>
+            </li>
+          } @empty {
+            @if (model.closureState() === 'ready') { <li>Nenhum ajuste registrado.</li> }
+          }
+        </ul>
+      }
+      @case ('correction') {
+        @if (model.closureTarget(); as record) {
+          <form id="academic-concluded-form" [formGroup]="model.closureForm" novalidate (ngSubmit)="model.submitClosure()">
+            <fieldset [disabled]="model.closureState() !== 'ready'">
+              <p>{{ model.displayName(record.student) }} · {{ record.id }}</p>
+              @if (isGrade(record)) {
+                <p>Nota atual {{ record.exactScore ?? record.score }}</p>
+                <label class="field">Nova nota
+                  <input data-modal-initial-focus name="concludedScore" inputmode="decimal"
+                    [formControl]="model.closureForm.controls.score" />
+                </label>
+              } @else {
+                <p>Marcação atual {{ record.present ? 'Presente' : 'Ausente' }}</p>
+                <label class="field">Nova marcação
+                  <select data-modal-initial-focus name="concludedPresence" [formControl]="model.closureForm.controls.presence">
+                    <option value="">Selecione</option>
+                    <option value="present">Presente</option>
+                    <option value="absent">Ausente</option>
+                  </select>
+                </label>
+              }
+              <label class="field">Motivo
+                <textarea name="concludedReason" rows="3" maxlength="500" required
+                  [formControl]="model.closureForm.controls.reason"></textarea>
+              </label>
+            </fieldset>
+          </form>
+          <button modalActions type="submit" form="academic-concluded-form" class="primary"
+            [disabled]="model.closureState() !== 'ready'">Registrar ajuste</button>
+        }
+      }
+      @case ('reversal') {
+        @if (model.closureTarget(); as record) {
+          <form id="academic-reversal-form" [formGroup]="model.closureForm" novalidate (ngSubmit)="model.submitClosure()">
+            <fieldset [disabled]="model.closureState() !== 'ready'">
+              <p>{{ model.displayName(record.student) }} · {{ intent.event.targetId }}</p>
+              <label class="field">Valor do histórico
+                <select data-modal-initial-focus name="reversalValueSide" [formControl]="model.closureForm.controls.side">
+                  <option value="">Selecione</option>
+                  <option value="before">Anterior · {{ correctionValue(intent.event.before) }}</option>
+                  <option value="after">Posterior · {{ correctionValue(intent.event.after) }}</option>
+                </select>
+              </label>
+              <label class="field">Motivo
+                <textarea name="reversalReason" rows="3" maxlength="500" required
+                  [formControl]="model.closureForm.controls.reason"></textarea>
+              </label>
+            </fieldset>
+          </form>
+          <button modalActions type="submit" form="academic-reversal-form" class="primary"
+            [disabled]="model.closureState() !== 'ready'">Registrar reversão</button>
+        }
+      }
+    }
+    @if (model.closureState() === 'unknown' && model.closureUnconfirmed()) {
+      <button modalActions type="button" (click)="model.closureNotApplied()">Não aplicado</button>
+    }
+    @if (model.closureState() !== 'success') {
+      <button modalActions type="button" data-modal-cancel (click)="closureEditor.requestClose()">Cancelar</button>
+    }
+  </app-record-modal>
+}
 @if (model.open()) {
   <app-record-modal
+    #editor
     identity="academic-record-modal"
+    [draftChanged]="model.hasDraftChanges()"
+    [fallbackFocus]="editorFocusFallback(editorFallback)"
     [opened]="model.open()"
     [title]="modalTitle()"
     [variant]="
@@ -172,6 +391,7 @@
         <fieldset [disabled]="model.locked()">
           <div class="grid">
             @if (model.kind === 'evaluations') {
+              @if (!model.confirmingApplication()) {
               <label class="field"
                 >Aula<select
                   name="lessonId"
@@ -210,15 +430,61 @@
                   required
                   min="0"
                   step="any"
+                  [readonly]="model.linkedEvaluation() && model.mode === 'edit'"
                   [formControl]="model.evaluationForm.controls.maxScore"
               /></label>
+              } @else {
+                <p class="application-context">
+                  Aula {{ model.selectedLesson()?.name }} ·
+                  Realização {{ model.routineOffering()?.cohort || 'vinculada à aula' }}
+                </p>
+                <p class="application-context">
+                  A data e o instante informados definem se a nota é exigível na tentativa encerrada.
+                  O máximo da avaliação permanece igual.
+                </p>
+              }
+              @if (model.linkedEvaluation() && (model.mode === 'create' || model.confirmingApplication() || model.draft.applicationStatus !== 'applied')) {
+                @if (model.mode === 'create') {
+                  <label class="field">
+                    Situação da avaliação
+                    <select name="applicationStatus" [formControl]="model.evaluationForm.controls.applicationStatus">
+                      <option value="planned">Planejada</option>
+                      <option value="applied">Já aplicada</option>
+                    </select>
+                  </label>
+                }
+                <label class="field">
+                  {{ model.confirmingApplication() || model.draft.applicationStatus === 'applied' ? 'Data real da aplicação' : 'Data planejada' }}
+                  <input type="date" name="assessedOn" required
+                    [formControl]="model.evaluationForm.controls.assessedOn"
+                    [attr.aria-invalid]="model.applicationError() ? 'true' : null"
+                    [attr.aria-describedby]="model.applicationError() ? 'application-error' : null"
+                    (input)="model.applicationError.set('')"
+                  />
+                </label>
+                @if (model.confirmingApplication() || model.draft.applicationStatus === 'applied') {
+                  <label class="field application-context">
+                    Instante da aplicação
+                    <input type="text" name="appliedAt" required
+                      [formControl]="model.evaluationForm.controls.appliedAt"
+                      [attr.aria-invalid]="model.applicationError() ? 'true' : null"
+                      [attr.aria-describedby]="model.applicationError() ? 'application-help application-error' : 'application-help'"
+                      (input)="model.applicationError.set('')"
+                    />
+                    <small class="hint" id="application-help">Informe data, hora e deslocamento UTC. Exemplo 2026-11-26T09:00:00-03:00.</small>
+                  </label>
+                }
+                @if (model.applicationError()) {
+                  <p id="application-error" role="alert" class="application-context">{{ model.applicationError() }}</p>
+                }
+              }
             } @else if (model.kind === 'grades') {
               <label class="field"
                 >Avaliação<select
                   name="evaluationId"
                   required
                   [formControl]="model.gradeForm.controls.evaluationId"
-                  (change)="model.gradeForm.controls.studentId.reset()"
+                  (change)="model.selectGradeEvaluation()"
                 >
                   <option value="">Selecione a avaliação</option>
                   @for (item of model.evaluations(); track item.id) {
@@ -237,16 +503,29 @@
                   [formControl]="model.gradeForm.controls.studentId"
                 >
                   <option value="">Selecione o aluno</option>
-                  @for (id of model.students(); track id) {
-                    <option [value]="id">{{ model.studentName(id) }} · {{ id }}</option>
+                  @if (model.linkedGrade() && model.mode === 'create' && !model.historicalGrade) {
+                    @for (attempt of model.gradeAttempts(); track attempt.id) {
+                      <option [value]="attempt.studentId">{{ model.studentName(attempt.studentId) }} · {{ attempt.studentId }}</option>
+                    }
+                  } @else {
+                    @for (id of model.students(); track id) {
+                      <option [value]="id">{{ model.studentName(id) }} · {{ id }}</option>
+                    }
                   }
-                  @if (model.mode === 'edit' && !model.students().includes(model.draft.studentId)) {
+                  @if ((model.mode === 'edit' || model.historicalGrade) && !model.students().includes(model.draft.studentId)) {
                     <option [value]="model.draft.studentId">
                       {{ model.studentName(model.draft.studentId) }} · {{ model.draft.studentId }}
                     </option>
                   }
                 </select></label
               >
+              @if (model.linkedGrade()) {
+                <label class="field">
+                  Nota
+                  <input name="score" type="text" inputmode="decimal" required
+                    [formControl]="model.gradeForm.controls.linkedScore" />
+                </label>
+              } @else {
               <label class="field"
                 >Nota<input
                   name="score"
@@ -257,6 +536,7 @@
                   step="any"
                   [formControl]="model.gradeForm.controls.score"
               /></label>
+              }
               @if (model.mode === 'edit') {
                 <label class="field"
                   >Motivo da correção (opcional)<input
@@ -336,19 +616,23 @@
                 Presente</label
               >
               <p class="hint">
-                Desmarcado registra ausência deste aluno. Um Salvar opera somente o aluno
-                selecionado.
+                @if (model.mode === 'create' && model.linkedLesson(model.draft.lessonId)) {
+                  Escolha a ocorrência realizada e registre a presença na lista da Rotina.
+                } @else {
+                  Desmarcado registra ausência deste aluno. Um Salvar opera somente o aluno selecionado.
+                }
               </p>
             }
           </div>
           <div class="actions">
-            <button type="submit" class="primary">
+            <button type="submit" class="primary"
+              [disabled]="model.kind === 'attendance-occurrences' && model.mode === 'create' && model.linkedLesson(model.draft.lessonId)">
               {{
-                model.mode === 'create'
-                  ? model.kind === 'grades'
-                    ? 'Lançar nota'
-                    : 'Salvar'
-                  : 'Salvar correção'
+                model.confirmingApplication()
+                  ? 'Confirmar aplicação'
+                  : model.mode === 'create'
+                    ? model.kind === 'grades' ? 'Lançar nota' : 'Salvar'
+                    : 'Salvar correção'
               }}
             </button>
           </div>
@@ -371,14 +655,19 @@
         Confirme a inativação de {{ model.title() }}:
         {{ model.record ? actionLabel(model.kind, model.record) : '' }}.
       </p>
-      <button type="button" data-modal-cancel (click)="model.close()">Cancelar</button>
+      <button type="button" data-modal-cancel (click)="editor.requestClose()">Cancelar</button>
       <button type="button" class="danger" (click)="model.deactivate()" [disabled]="model.locked()">
         Confirmar inativação
       </button>
     }
     <div modalActions>
       @if (model.pending() && ['unknown', 'conflict', 'verified'].includes(model.state())) {
-        <button type="button" (click)="model.check()">Consultar situação vigente</button>
+        <button type="button" (click)="model.check()">
+          {{ model.pending()?.academic && !model.pending()?.refused ? 'Consultar recibo' : 'Consultar situação vigente' }}
+        </button>
+        @if (model.canStopTracking()) {
+          <button type="button" (click)="model.stopTracking()">Encerrar acompanhamento</button>
+        }
         @if (model.state() === 'verified') {
           <button type="button" (click)="model.review()">
             {{
@@ -390,7 +679,7 @@
         }
       }
       <p class="muted">Sucesso e falha permanecem nesta janela até o fechamento.</p>
-      <button type="button" (click)="model.close()">Fechar</button>
+      <button type="button" (click)="editor.requestClose()">Fechar</button>
     </div>
   </app-record-modal>
 }

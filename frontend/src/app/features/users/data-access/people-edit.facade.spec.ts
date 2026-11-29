@@ -92,7 +92,7 @@ describe('FEAT-003 PeopleEditFacade', () => {
       expect(api.patchPerson).toHaveBeenCalledTimes(1);
       expect(api.patchProfile).toHaveBeenCalledTimes(2);
     });
-    it('AC-FR-004-08: lost response confirmed by GET is not patched again', async () => {
+    it('AC-FR-004-08: a GET showing the desired state ends recovery without confirming the lost response', async () => {
       api.patchProfile.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
       api.profile.and.returnValue(of(e({ ...profile, academicTitle: 'Doutorado', version: 2 })));
       await facade.save({}, { academicTitle: 'Doutorado' });
@@ -100,7 +100,8 @@ describe('FEAT-003 PeopleEditFacade', () => {
       await facade.retry();
       expect(api.patchProfile).toHaveBeenCalledTimes(1);
       await facade.check();
-      expect(facade.state()).toBe('success');
+      expect(facade.state()).toBe('observed');
+      expect(facade.profileStatus()).toContain('pedido anterior não foi confirmado');
       expect(api.patchProfile).toHaveBeenCalledTimes(1);
     });
     it('AC-FR-004-08: lost person response is read, then profile is read before allowing only its pending patch', async () => {
@@ -137,7 +138,7 @@ describe('FEAT-003 PeopleEditFacade', () => {
     expect(facade.state()).toBe('unknown_result');
     await facade.retry();
     await facade.check();
-    expect(facade.state()).toBe('success');
+    expect(facade.state()).toBe('observed');
     expect(api.patchProfile).toHaveBeenCalledTimes(1);
   });
   describe('EDGE CASES', () => {

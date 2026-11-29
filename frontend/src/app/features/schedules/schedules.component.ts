@@ -136,6 +136,18 @@ export class SchedulesComponent implements OnInit {
             ? 'Compor aulas da grade'
             : 'Inativar grade';
   }
+  academicTitle(mode: NonNullable<ReturnType<SchedulesCoordinator['academicEditor']>>) {
+    return {
+      ingresso: 'Registrar ingresso',
+      enquadramento: 'Ajustar enquadramento',
+      inclusao: 'Incluir disciplina futura',
+      matricula: 'Criar tentativa',
+      participacao: 'Revisar participação',
+      reconhecimento: 'Registrar reconhecimento integral',
+      'revisao-reconhecimento': 'Revisar reconhecimento',
+      'nota-entrada': 'Nota de entrada parcial',
+    }[mode];
+  }
   curriculum(id: string) {
     return this.model.curriculum(id);
   }

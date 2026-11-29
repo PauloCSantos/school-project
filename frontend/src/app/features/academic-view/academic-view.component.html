@@ -100,6 +100,207 @@
   <button type="button" (click)="nextPage()" [disabled]="!next() || state() === 'loading'">
     Próxima página
   </button>
+  <section class="card journey-query" aria-labelledby="journey-result-title">
+    <h3 id="journey-result-title" #decisionFallback tabindex="-1">Resultado vigente por percurso</h3>
+    <button
+      type="button"
+      (click)="loadJourneys()"
+      [disabled]="journeysNotice().state === 'loading' || !!decisionPending()"
+    >
+      {{ journeys().length ? 'Atualizar percursos' : 'Consultar percursos' }}
+    </button>
+    <app-state-banner [state]="journeysNotice().state" [message]="journeysNotice().message" />
+    @if (journeys().length) {
+      <label>
+        Percurso acadêmico
+        <select
+          #journeySelect
+          name="academicResultJourney"
+          [value]="selectedJourney()"
+          [disabled]="!!decisionPending()"
+          (change)="selectJourney(journeySelect.value)"
+        >
+          <option value="">Selecione o percurso</option>
+          @for (journey of journeys(); track journey.id) {
+            <option [value]="journey.id">
+              {{ journey.enteredOn }} · Ordinal {{ journey.currentOrdinal }} · {{ journey.id }}
+            </option>
+          }
+        </select>
+      </label>
+      @if (journeysNext()) {
+        <button type="button" (click)="nextJourneys()">Mais percursos</button>
+      }
+    }
+    @if (selectedJourney()) {
+      <app-state-banner
+        [state]="resultsNotice().state"
+        [message]="resultsNotice().message"
+        [recoveryLabel]="
+          ['error', 'unknown', 'conflict'].includes(resultsNotice().state)
+            ? 'Consultar resultados novamente'
+            : ''
+        "
+        (recoveryRequested)="loadResults()"
+      />
+      @if (results().length) {
+        <app-record-list label="Resultados vigentes do percurso">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Disciplina</th>
+                <th scope="col">Origem</th>
+                <th scope="col">Nota regular</th>
+                <th scope="col">Recuperação</th>
+                <th scope="col">Final vigente</th>
+                <th scope="col">Frequência</th>
+                <th scope="col">Situação</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (row of results(); track row.obligationId) {
+                <tr>
+                  <th scope="row">{{ subjectLabel(row.obligationId) }}</th>
+                  <td>{{ sourceLabel[row.sourceKind] }}</td>
+                  <td>{{
+                    row.regularFinal !== null && row.regularFinal !== undefined
+                      ? row.regularFinal + ' / ' + row.ceiling
+                      : row.sourceKind === 'full_recognition'
+                        ? 'Final manual'
+                        : 'Pendente'
+                  }}</td>
+                  <td>{{ row.recoveryScore ?? '—' }}</td>
+                  <td>{{ row.currentFinal !== null ? row.currentFinal + ' / ' + row.ceiling : 'Pendente' }}</td>
+                  <td>{{ attendanceLabel(row) }}</td>
+                  <td>{{ resultLabel[row.status] }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </app-record-list>
+        @if (resultsNext()) {
+          <button type="button" (click)="nextResults()">Mais resultados</button>
+        }
+      }
+      <section class="fulfillment" aria-labelledby="fulfillment-title">
+        <h4 id="fulfillment-title">Cumprimento das obrigações</h4>
+        <app-state-banner
+          [state]="fulfillmentNotice().state"
+          [message]="fulfillmentNotice().message"
+          [recoveryLabel]="['error', 'unknown', 'conflict'].includes(fulfillmentNotice().state) ? 'Consultar cumprimento novamente' : ''"
+          (recoveryRequested)="loadFulfillment()"
+        />
+        @if (fulfillment(); as apuration) {
+          @if (apuration.scope !== 'authorized_obligations') {
+            <p><strong>Cumprimento do percurso</strong> · {{ fulfillmentLabels[apuration.status] }}</p>
+          }
+          @if (apuration.scope === 'journey' && manager()) {
+            <p><strong>Validade global</strong> · {{ conclusionLabels[apuration.conclusionState] }}</p>
+            <button type="button" class="primary" (click)="beginDecision()"
+              [disabled]="!decisionPending() && fulfillmentNotice().state !== 'ready'">
+              {{ decisionPending() ? 'Retomar conferência' : 'Conferir validade com motivo' }}
+            </button>
+            @if (decisionFeedback()) {
+              <app-state-banner state="ready" tone="success" [message]="decisionFeedback()" />
+            }
+          }
+          @if (apuration.periods.length) {
+            <app-record-list label="Cumprimento por obrigação">
+              <table>
+                <caption class="sr-only">Apuração sob os critérios históricos de cada obrigação</caption>
+                <thead>
+                  <tr><th scope="col">Período</th><th scope="col">Obrigação</th><th scope="col">Cumprimento</th></tr>
+                </thead>
+                <tbody>
+                  @for (period of apuration.periods; track period.ordinal) {
+                    @for (obligation of period.obligations; track obligation.obligationId) {
+                      <tr>
+                        <td>{{ period.ordinal }}</td>
+                        <th scope="row">{{ subjectLabel(obligation.obligationId, true) || 'Rótulo indisponível' }}</th>
+                        <td>{{ fulfillmentLabels[obligation.status] }}</td>
+                      </tr>
+                    }
+                  }
+                </tbody>
+              </table>
+            </app-record-list>
+          } @else {
+            <p>Sem obrigações no recorte autorizado.</p>
+          }
+          @if (apuration.scope === 'journey' && manager()) {
+            <details class="conclusion-history">
+              <summary>Histórico da validade global</summary>
+              <button type="button" (click)="loadConclusions()" [disabled]="conclusionNotice().state === 'loading'">Consultar histórico</button>
+              <app-state-banner [state]="conclusionNotice().state" [message]="conclusionNotice().message" />
+              <ul>
+                @for (event of conclusionHistory(); track event.id) {
+                  <li><strong>{{ conclusionLabels[event.state] }}</strong> · {{ event.reason }}<br />
+                    <small>{{ event.recordedAt }} · {{ event.actorId }}</small></li>
+                }
+              </ul>
+              @if (conclusionNext(); as cursor) {
+                <button type="button" (click)="loadConclusions(cursor)">Mais decisões</button>
+              }
+            </details>
+          }
+        }
+      </section>
+      @if (decisionOpen() && decisionSnapshot(); as snapshot) {
+        <app-record-modal
+          #decisionEditor
+          identity="academic-conclusion-editor"
+          [opened]="true"
+          [deferInitialFocus]="decisionNotice().state === 'loading' || decisionNotice().state === 'conflict'"
+          title="Conferir validade com motivo"
+          [context]="'Percurso ' + snapshot.journeyId"
+          [fallbackFocus]="decisionFallback"
+          [draftChanged]="decisionChanged()"
+          [state]="decisionNotice().state"
+          [tone]="decisionConfirmed() ? 'success' : undefined"
+          [message]="decisionNotice().message"
+          [recoveryLabel]="decisionNotice().state === 'conflict' ? 'Consultar apuração atual' : decisionNotice().state === 'unknown' ? 'Consultar recibo' : ''"
+          (recoveryRequested)="recoverDecision()"
+          (closeRequested)="closeDecision()"
+        >
+          @if (decisionNotice().state !== 'loading' && decisionNotice().state !== 'conflict') {
+            <p><strong>Apuração atual</strong> · {{ fulfillmentLabels[snapshot.status] }}</p>
+            <ul class="decision-periods">
+              @for (period of snapshot.periods; track period.ordinal) {
+                <li>
+                  Período {{ period.ordinal }} · {{ period.fulfilledCount }} de {{ period.obligationCount }} cumpridas
+                  <ul>
+                    @for (obligation of period.obligations; track obligation.obligationId) {
+                      <li>{{ subjectLabel(obligation.obligationId, true) }} · {{ fulfillmentLabels[obligation.status] }}</li>
+                    }
+                  </ul>
+                </li>
+              }
+            </ul>
+          }
+          <form id="academic-conclusion-form" [formGroup]="decisionForm" (ngSubmit)="submitDecision()" novalidate>
+            <fieldset [disabled]="decisionConfirmed() || decisionNotice().state !== 'ready'">
+              <label for="academic-conclusion-state">Decisão</label>
+              <select id="academic-conclusion-state" formControlName="state" required data-modal-initial-focus>
+                <option value="">Selecione uma decisão</option>
+                <option value="valid">Confirmar validade</option>
+                <option value="invalid">Confirmar invalidade</option>
+              </select>
+              <label for="academic-conclusion-reason">Motivo</label>
+              <textarea id="academic-conclusion-reason" formControlName="reason" rows="3" maxlength="500" required></textarea>
+            </fieldset>
+          </form>
+          @if (decisionNotice().state === 'unknown' && decisionUnconfirmed()) {
+            <button modalActions type="button" (click)="decisionNotApplied()">Não aplicado</button>
+          }
+          @if (!decisionConfirmed()) {
+            <button modalActions type="button" data-modal-cancel (click)="decisionEditor.requestClose()">Cancelar</button>
+          }
+          <button modalActions type="submit" form="academic-conclusion-form" class="primary"
+            [disabled]="decisionConfirmed() || decisionNotice().state !== 'ready'">Registrar decisão</button>
+        </app-record-modal>
+      }
+    }
+  </section>
 } @else {
   <app-state-banner
     [state]="auth.context() ? 'denied' : 'expired'"
