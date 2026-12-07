@@ -1,6 +1,7 @@
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { Type } from '@angular/core';
+import { Component, Type, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { apiErrorInterceptor } from '../../core/interceptors/api-error.interceptor';
@@ -14,6 +15,54 @@ import { EventsComponent } from '../../features/events/events.component';
 import { LessonsComponent } from '../../features/lessons/lessons.component';
 import { SchedulesComponent } from '../../features/schedules/schedules.component';
 import { PeopleComponent } from '../../features/users/pages/people/people.component';
+import { RecordModalComponent } from './record-modal/record-modal.component';
+
+@Component({
+  imports: [RecordModalComponent],
+  template: `
+    <main #destination tabindex="-1">
+      <h1>Destino</h1>
+      <button id="destination-action" type="button">Consultar destino</button>
+    </main>
+    <button id="source-opener" type="button" (click)="opened.set(true)">Editar origem</button>
+    <app-record-modal
+      identity="cleanup-editor"
+      title="Editar origem"
+      [opened]="opened()"
+      [draftChanged]="!!draft()"
+      [fallbackFocus]="destination"
+      [restoreOpenerFocus]="authorized()"
+      [state]="authorized() ? 'unknown' : 'ready'"
+      [message]="authorized() ? 'Resultado da origem pendente.' : ''"
+      [recoveryLabel]="authorized() ? 'Consultar resultado' : ''"
+      (closeRequested)="discardLocal()"
+    >
+      <input aria-label="Rascunho" data-modal-initial-focus [value]="draft()" />
+    </app-record-modal>
+    @if (authorized()) {
+      <button id="retained-recovery" type="button">Recuperar operação original</button>
+    }
+  `,
+})
+class CleanupHost {
+  readonly authorized = signal(true);
+  readonly opened = signal(false);
+  readonly draft = signal('Edição local da origem');
+
+  constructor() {
+    inject(AuthService).contextChanged.pipe(takeUntilDestroyed()).subscribe(() => this.invalidate());
+  }
+
+  discardLocal(): void {
+    this.opened.set(false);
+    this.draft.set('');
+  }
+
+  invalidate(): void {
+    this.authorized.set(false);
+    this.discardLocal();
+  }
+}
 
 describe('FEAT-010/F03 — proteção compartilhada nos consumidores existentes', () => {
   const origin = 'http://draft-consumers.test';
@@ -40,6 +89,7 @@ describe('FEAT-010/F03 — proteção compartilhada nos consumidores existentes'
     await TestBed.configureTestingModule({
       imports: [
         AcademicRecordsComponent,
+        CleanupHost,
         AcademicStructureComponent,
         EventsComponent,
         LessonsComponent,
@@ -47,7 +97,7 @@ describe('FEAT-010/F03 — proteção compartilhada nos consumidores existentes'
         PeopleComponent,
       ],
       providers: [
-        provideRouter([]),
+        provideRouter([{ path: 'login', component: CleanupHost }]),
         provideHttpClient(
           withInterceptors([baseUrlInterceptor, apiErrorInterceptor, authInterceptor]),
         ),
@@ -141,6 +191,68 @@ describe('FEAT-010/F03 — proteção compartilhada nos consumidores existentes'
     expect(draft.read()).toBe(baseline);
     http.expectNone((request) => request.method !== 'GET');
   }
+
+  describe('FEAT-017 AC-003', () => {
+    async function openDiscard(): Promise<ComponentFixture<CleanupHost>> {
+      const fixture = await mount(CleanupHost);
+      const root = fixture.nativeElement as HTMLElement;
+      const opener = root.querySelector<HTMLButtonElement>('#source-opener')!;
+      opener.focus();
+      opener.click();
+      await render(fixture);
+      button(root.querySelector('#cleanup-editor')!, 'Fechar').click();
+      expect(root.querySelector('app-discard-confirmation dialog[open]')).not.toBeNull();
+      return fixture;
+    }
+
+    for (const event of ['troca', 'saída', 'expiração', 'revogação']) {
+      it(`prioriza a limpeza por ${event} e retoma o foco no destino`, async () => {
+        const fixture = await openDiscard();
+        const root = fixture.nativeElement as HTMLElement;
+        const opener = root.querySelector<HTMLButtonElement>('#source-opener')!;
+        const restored = jasmine.createSpy('foco da origem');
+        opener.addEventListener('focus', restored);
+
+        switch (event) {
+          case 'troca':
+            auth.beginContextTransition().subscribe();
+            break;
+          case 'saída':
+            auth.logout().subscribe();
+            http.expectOne({ method: 'DELETE', url: origin + '/api/v1/auth/sessions/current' })
+              .flush(null, { status: 204, statusText: 'No Content' });
+            break;
+          case 'expiração':
+            auth.expire();
+            break;
+          case 'revogação':
+            fixture.componentInstance.invalidate();
+            break;
+        }
+        await render(fixture);
+        expect(root.querySelector('dialog[open]')).toBeNull();
+        expect(root.querySelector('#retained-recovery')).toBeNull();
+        expect(root.querySelector('app-state-banner button')).toBeNull();
+        expect(root.querySelector('input')?.value).toBe('');
+        const destination = root.querySelector('main');
+        expect(document.activeElement).toBe(destination);
+        expect(destination?.querySelector('button')).toBe(root.querySelector<HTMLButtonElement>('#destination-action'));
+        expect(restored).not.toHaveBeenCalled();
+        http.expectNone(() => true);
+      });
+    }
+
+    it('descarta a edição local e preserva a recuperação ainda autorizada', async () => {
+      const fixture = await openDiscard();
+      const root = fixture.nativeElement as HTMLElement;
+      button(root, 'Descartar edição').click();
+      await render(fixture);
+      expect(root.querySelector('dialog[open]')).toBeNull();
+      expect(root.querySelector('#retained-recovery')).not.toBeNull();
+      expect(document.activeElement).toBe(root.querySelector('#source-opener'));
+      http.expectNone(() => true);
+    });
+  });
 
   it('AC-R12-001-01/02/03 — Estrutura protege o formulário de disciplina', async () => {
     await exerciseEditor(AcademicStructureComponent, 'Criar disciplina', '#academic-editor', (page) => ({

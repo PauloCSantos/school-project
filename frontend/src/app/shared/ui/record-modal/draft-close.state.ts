@@ -12,17 +12,26 @@ export type DraftValue =
 /** Compares the complete local draft using field values normalized by its consumer. */
 export class DraftCloseState {
   private readonly baseline = signal<DraftValue>(undefined);
+  private readonly pending = signal(false);
+  readonly baselinePending = this.pending.asReadonly();
 
   captureBaseline(value: DraftValue): void {
     this.baseline.set(structuredClone(value));
+    this.pending.set(false);
   }
 
-  hasChanges(value: DraftValue): boolean {
-    return !sameValue(this.baseline(), value);
+  /** Keep the last authorized baseline until the consumer supplies the current read. */
+  markBaselinePending(): void {
+    this.pending.set(true);
+  }
+
+  hasChanges(value: DraftValue, editedAfterSubmission = false): boolean {
+    return (this.pending() && editedAfterSubmission) || !sameValue(this.baseline(), value);
   }
 
   clear(): void {
     this.baseline.set(undefined);
+    this.pending.set(false);
   }
 }
 

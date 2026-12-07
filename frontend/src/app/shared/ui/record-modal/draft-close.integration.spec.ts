@@ -7,7 +7,7 @@ import {
 import { Component, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
+import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { provideRouter } from '@angular/router';
 import { ApiError, apiErrorInterceptor } from '../../../core/interceptors/api-error.interceptor';
 import { authInterceptor } from '../../../core/interceptors/auth.interceptor';
@@ -22,6 +22,7 @@ import { RecordModalComponent } from './record-modal.component';
 const origin = 'https://escola.example.test';
 const personId = '537c7dd5-5c4e-4273-ac68-9914fc9b0000';
 const personUrl = `${origin}/api/v1/people/${personId}`;
+const otherPersonId = '537c7dd5-5c4e-4273-ac68-9914fc9b0001';
 const receiptId = '9914fc9b-62de-4e5d-a8bd-5e90103d9f80';
 const receiptPath = `/api/v1/operation-receipts/${receiptId}`;
 const requestId = 'a0db1c83-49e3-43bf-bbae-bd1d84b938a0';
@@ -75,27 +76,41 @@ function reject(
       context="Escola sintética"
       variant="wizard"
       [opened]="opened()"
-      [draftChanged]="opened() && comparison.hasChanges(value())"
+      [draftChanged]="opened() && comparison.hasChanges(value(), editedAfterSubmission())"
       [fallbackFocus]="fallback"
       [state]="state()"
       [message]="message()"
-      recoveryLabel="Consultar situação"
+      [recoveryLabel]="state() === 'unknown' || state() === 'conflict' ? 'Consultar situação' : ''"
       (recoveryRequested)="checkPerson()"
       (closeRequested)="opened.set(false)"
       (closed)="clearDraft()"
     >
       <p modalSteps>Etapa {{ step() }} de 2</p>
+      @if (comparison.baselinePending()) {
+        <p role="status">Atualização do registro pendente.</p>
+      }
       <form [formGroup]="form" (submit)="$event.preventDefault()">
         @if (step() === 1) {
           <label>Nome <input data-modal-initial-focus formControlName="name" /></label>
           <button class="next" type="button" (click)="step.set(2)">Continuar</button>
         } @else {
-          <label>Cidade <input data-modal-initial-focus formControlName="city" /></label>
+          <label>
+            Cidade
+            <input
+              data-modal-initial-focus
+              formControlName="city"
+              [attr.aria-invalid]="cityInvalid() ? 'true' : null"
+              [attr.aria-describedby]="cityInvalid() ? 'city-required' : null"
+            />
+          </label>
           @if (form.controls.city.value) {
             <label>Número <input type="number" formControlName="number" /></label>
           }
         }
       </form>
+      @if (cityInvalid()) {
+        <p modalValidation id="city-required" role="alert">Informe a cidade.</p>
+      }
       <button modalActions class="cancel-wizard" type="button" (click)="modal.requestClose()">
         Cancelar
       </button>
@@ -111,6 +126,9 @@ function reject(
     </app-record-modal>
     @if (pendingReceipt()) {
       <button class="receipt" type="button" (click)="checkReceipt()">Consultar recibo</button>
+      @if (receiptNotice()) {
+        <p class="receipt-notice" role="status">{{ receiptNotice() }}</p>
+      }
     }
   `,
 })
@@ -119,9 +137,12 @@ class DraftCloseConsumer {
   private readonly http = inject(HttpClient);
   private readonly auth = inject(AuthService);
   private current = person;
+  private flow = Symbol();
+  private submittedOperation: symbol | null = null;
+  private confirmedOperation: symbol | null = null;
   readonly form = new FormGroup({
     name: new FormControl('', { nonNullable: true }),
-    city: new FormControl('', { nonNullable: true }),
+    city: new FormControl('', { nonNullable: true, validators: Validators.required }),
     number: new FormControl<number | null>(null),
   });
   readonly comparison = new DraftCloseState();
@@ -131,8 +152,20 @@ class DraftCloseConsumer {
   readonly state = signal<PresentationState>('ready');
   readonly message = signal('');
   readonly pendingReceipt = signal<string | null>(null);
+  readonly receiptNotice = signal('');
+  readonly validated = signal(false);
+  private saved = false;
+  private readonly editRevision = signal(0);
+  private submittedRevision = 0;
 
   constructor() {
+    this.form.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
+      this.editRevision.update((revision) => revision + 1);
+      if (this.saved) {
+        this.saved = false;
+        this.message.set('');
+      }
+    });
     this.auth.contextChanged.pipe(takeUntilDestroyed()).subscribe(() => this.revokeEdit());
   }
 
@@ -148,18 +181,38 @@ class DraftCloseConsumer {
     };
   }
 
-  open(): void {
+  editedAfterSubmission(): boolean {
+    return this.editRevision() > this.submittedRevision;
+  }
+
+  resume(): void {
+    this.open(this.current, this.flow);
+  }
+
+  open(record = this.current, flow = Symbol()): void {
+    if (flow !== this.flow || record.id !== this.current.id) {
+      this.submittedOperation = null;
+      this.submittedRevision = this.editRevision();
+    }
+    this.flow = flow;
+    this.current = record;
     this.form.setValue({
       name: this.current.name.fullName,
       city: this.current.address.city,
       number: this.current.address.number,
-    });
+    }, { emitEvent: false });
     this.comparison.captureBaseline(this.confirmedValue(this.current));
     this.opened.set(true);
   }
 
+  cityInvalid(): boolean {
+    return this.validated() && this.form.controls.city.invalid;
+  }
+
   clearDraft(): void {
-    this.form.reset();
+    this.saved = false;
+    this.validated.set(false);
+    this.form.reset(undefined, { emitEvent: false });
     this.comparison.clear();
     this.step.set(1);
     this.state.set('ready');
@@ -167,15 +220,25 @@ class DraftCloseConsumer {
   }
 
   revokeEdit(): void {
+    this.submittedOperation = null;
+    this.flow = Symbol();
     this.canEdit.set(false);
     this.opened.set(false);
     this.pendingReceipt.set(null);
+    this.receiptNotice.set('');
     this.clearDraft();
   }
 
   save(): void {
+    this.validated.set(true);
+    if (this.form.invalid) return;
     const { name, address } = this.value();
     const [firstName, ...lastNames] = name.split(' ');
+    const target = this.current.id;
+    const flow = this.flow;
+    const operation = Symbol();
+    this.submittedOperation = operation;
+    this.submittedRevision = this.editRevision();
     this.state.set('loading');
     this.api
       .patchPerson(
@@ -188,12 +251,15 @@ class DraftCloseConsumer {
       )
       .subscribe({
         next: ({ data }) => {
+          if (!this.isCurrentEditor(target, flow, operation)) return;
           this.current = data;
-          this.comparison.captureBaseline(this.confirmedValue(data));
+          this.comparison.captureBaseline({ name, address });
           this.state.set('ready');
+          this.saved = !this.comparison.hasChanges(this.value());
           this.message.set('Registro salvo.');
         },
         error: (error: ApiError) => {
+          if (!this.isCurrentEditor(target, flow, operation)) return;
           const { statusCode, body } = error.envelope;
           if (statusCode === 403) {
             this.revokeEdit();
@@ -205,23 +271,55 @@ class DraftCloseConsumer {
       });
   }
 
+  private isCurrentEditor(target: string, flow: symbol, operation: symbol | null): boolean {
+    return this.opened() && target === this.current.id &&
+      flow === this.flow && operation === this.submittedOperation;
+  }
+
+  confirmOriginal(): void {
+    this.confirmedOperation = this.submittedOperation;
+    this.message.set('Operação original confirmada.');
+  }
+
   checkPerson(): void {
-    this.api.person(this.current.id).subscribe(({ data }) => {
-      this.current = data;
-      this.comparison.captureBaseline(this.confirmedValue(data));
-      this.state.set('ready');
-      this.message.set('');
+    const target = this.current.id;
+    const flow = this.flow;
+    const operation = this.submittedOperation;
+    this.api.person(target).subscribe({
+      next: ({ data }) => {
+        if (!this.isCurrentEditor(target, flow, operation)) return;
+        this.current = data;
+        const confirmed = operation !== null && this.confirmedOperation === operation;
+        if (confirmed || this.state() === 'conflict') {
+          this.comparison.captureBaseline(this.confirmedValue(data));
+          this.state.set('ready');
+          if (!confirmed) this.message.set('');
+        }
+      },
+      error: (error: ApiError) => {
+        if (!this.isCurrentEditor(target, flow, operation)) return;
+        if (error.envelope.statusCode === 403) this.revokeEdit();
+        else if (operation !== null && this.confirmedOperation === operation) {
+          this.comparison.markBaselinePending();
+        }
+      },
     });
   }
 
   checkReceipt(): void {
-    this.http.get(`/api/v1/operation-receipts/${this.pendingReceipt()}`).subscribe({
-      error: (error: ApiError) => this.message.set(error.envelope.body.message),
+    const receipt = this.pendingReceipt();
+    if (!receipt || !this.canEdit()) return;
+    this.http.get(`/api/v1/operation-receipts/${receipt}`).subscribe({
+      error: (error: ApiError) => {
+        if (this.canEdit() && this.pendingReceipt() === receipt) {
+          this.receiptNotice.set(error.envelope.body.message);
+        }
+      },
     });
   }
 }
 
-describe('FEAT-010 F01 — local draft closure on the shared Angular dialog', () => {
+describe('FEAT-017 F04 — local draft closure on the shared Angular dialog', () => {
   let fixture: ComponentFixture<DraftCloseConsumer>;
   let consumer: DraftCloseConsumer;
   let http: HttpTestingController;
@@ -286,6 +384,234 @@ describe('FEAT-010 F01 — local draft closure on the shared Angular dialog', ()
   });
 
   describe('PRD', () => {
+    it('AC-003: starts at the marked field and wraps Tab in the active dialog only', async () => {
+      const input = element('[formControlName=name]');
+      const close = element('.close-button');
+      const save = element('.save');
+      expect(document.activeElement).toBe(input);
+
+      function tabFrom(from: HTMLElement, shiftKey: boolean, expected: HTMLElement): void {
+        from.focus();
+        const event = new KeyboardEvent('keydown', {
+          key: 'Tab', shiftKey, bubbles: true, cancelable: true,
+        });
+        from.dispatchEvent(event);
+        expect(event.defaultPrevented).toBeTrue();
+        expect(document.activeElement).toBe(expected);
+      }
+
+      tabFrom(save, false, close);
+      tabFrom(close, true, save);
+      change('[formControlName=name]', 'Nome revisado');
+      await render();
+      escape('dialog.record-modal');
+      await render();
+      const keep = element('.keep-editing');
+      const discard = element('.danger');
+      expect(document.activeElement).toBe(keep);
+      tabFrom(keep, true, discard);
+      tabFrom(discard, false, keep);
+      escape('app-discard-confirmation dialog');
+      await render();
+      expect(document.activeElement).toBe(input);
+    });
+
+    it('AC-001: displays field validation and confirmed failure within the current wizard step', async () => {
+      await click('.next');
+      change('[formControlName=city]', '');
+      await click('.save');
+      const dialog = element('dialog.record-modal');
+      const city = element<HTMLInputElement>('[formControlName=city]');
+      expect(city.getAttribute('aria-invalid')).toBe('true');
+      expect(dialog.querySelector('#city-required')?.textContent).toBe('Informe a cidade.');
+      http.expectNone(personUrl);
+
+      change('[formControlName=city]', 'Recife');
+      await click('.save');
+      expect(city.getAttribute('aria-invalid')).toBeNull();
+      reject(http.expectOne({ method: 'PATCH', url: personUrl }),
+        400, 'Bad Request', 'INVALID_INPUT', 'Revise os dados enviados.');
+      await render();
+      expect(dialog.querySelector('[role=alert]')?.textContent).toContain('Revise os dados enviados.');
+      await click('.cancel-wizard');
+      await click('.keep-editing');
+      expect(consumer.step()).toBe(2);
+      expect(city.value).toBe('Recife');
+      expect(dialog.matches(':modal')).toBeTrue();
+    });
+
+    it('AC-003: keeps a confirmed success until a new edit creates a draft', async () => {
+      change('[formControlName=name]', 'Ana Martins Costa');
+      await click('.save');
+      http.expectOne({ method: 'PATCH', url: personUrl }).flush({
+        data: { ...person, name: { ...person.name, fullName: 'Ana Martins Costa' }, version: 2 },
+        meta: { version: 2 },
+      });
+      await render();
+      expect(element('dialog[open] [role=status]').textContent).toContain('Registro salvo.');
+      change('[formControlName=name]', 'Ana Martins Lima');
+      await render();
+      expect(element('dialog[open]').textContent).not.toContain('Registro salvo.');
+      await click('.close-button');
+      expect(element<HTMLDialogElement>('app-discard-confirmation dialog').open).toBeTrue();
+    });
+
+    for (const finalName of ['Nome posterior', 'Nome enviado']) {
+      it(`AC-001: compara "${finalName}" com a base confirmada do envio`, async () => {
+        change('[formControlName=name]', 'Nome enviado');
+        await click('.save');
+        const write = http.expectOne({ method: 'PATCH', url: personUrl });
+        change('[formControlName=name]', 'Nome posterior');
+        change('[formControlName=name]', finalName);
+        write.flush({ data: { ...person, name: { ...person.name, fullName: 'Nome enviado' }, version: 2 } });
+        await render();
+        expect(element<HTMLInputElement>('[formControlName=name]').value).toBe(finalName);
+        await click('.close-button');
+        const dirty = finalName !== 'Nome enviado';
+        expect(element<HTMLDialogElement>('dialog.record-modal').open).toBe(dirty);
+        expect(element<HTMLDialogElement>('app-discard-confirmation dialog').open).toBe(dirty);
+      });
+    }
+
+    it('AC-001: conserva edição posterior em base provisória e recalcula pela leitura atual', async () => {
+      change('[formControlName=name]', 'Nome enviado');
+      await click('.save');
+      const write = http.expectOne({ method: 'PATCH', url: personUrl });
+      change('[formControlName=name]', person.name.fullName);
+      write.error(new ProgressEvent('error'));
+      await render();
+      consumer.confirmOriginal();
+      await render();
+      await click('app-state-banner button');
+      reject(http.expectOne({ method: 'GET', url: personUrl }),
+        503, 'Service Unavailable', 'UNAVAILABLE', 'Consulta indisponível.');
+      await render();
+      expect(element('dialog[open]').textContent).toContain('Atualização do registro pendente.');
+      await click('.close-button');
+      expect(element<HTMLDialogElement>('app-discard-confirmation dialog').open).toBeTrue();
+      await click('.keep-editing');
+      await click('app-state-banner button');
+      http.expectOne({ method: 'GET', url: personUrl }).flush({
+        data: { ...person, version: 3 },
+        meta: { version: 3 },
+      });
+      await render();
+      expect(element('dialog[open]').textContent).not.toContain('Atualização do registro pendente.');
+      expect(element<HTMLInputElement>('[formControlName=name]').value).toBe(person.name.fullName);
+      await click('.close-button');
+      expect(element<HTMLDialogElement>('dialog.record-modal').open).toBeFalse();
+    });
+
+    it('AC-001: reabre o mesmo alvo e compara a edição posterior com a leitura corrente', async () => {
+      change('[formControlName=name]', 'Nome enviado');
+      await click('.save');
+      http.expectOne({ method: 'PATCH', url: personUrl }).error(new ProgressEvent('error'));
+      await render();
+      await click('.close-button');
+      await click('.danger');
+      consumer.resume();
+      await render();
+      change('[formControlName=name]', 'Nome autorizado atual');
+      consumer.state.set('unknown');
+      consumer.confirmOriginal();
+      await render();
+      await click('app-state-banner button');
+      http.expectOne({ method: 'GET', url: personUrl }).flush({
+        data: { ...person, name: { ...person.name, fullName: 'Nome autorizado atual' }, version: 3 },
+        meta: { version: 3 },
+      });
+      await render();
+      expect(element<HTMLInputElement>('[formControlName=name]').value).toBe('Nome autorizado atual');
+      await click('.close-button');
+      expect(element<HTMLDialogElement>('dialog.record-modal').open).toBeFalse();
+      http.expectNone((request) => request.method !== 'GET');
+    });
+
+    it('AC-001/003: perda de acesso durante releitura fecha o editor e o descarte', async () => {
+      change('[formControlName=name]', 'Edição posterior');
+      consumer.pendingReceipt.set(receiptId);
+      consumer.state.set('unknown');
+      consumer.message.set('Consultar situação da operação original.');
+      await render();
+      await click('app-state-banner button');
+      const read = http.expectOne({ method: 'GET', url: personUrl });
+      await click('.close-button');
+      expect(element('app-discard-confirmation dialog[open]')).not.toBeNull();
+      reject(read, 403, 'Forbidden', 'FORBIDDEN', 'Acesso ao alvo retirado.');
+      await render();
+      expect(element('dialog[open]')).toBeNull();
+      expect(element('.receipt')).toBeNull();
+      expect(consumer.form.controls.name.value).toBe('');
+      expect(document.activeElement).toBe(element('h1'));
+    });
+
+    for (const response of [200, 400, 403, 409]) {
+      it(`AC-001: desfecho ${response} de X preserva editor, foco e descarte de Y`, async () => {
+        change('[formControlName=name]', 'Mesmo valor B');
+        await click('.save');
+        const write = http.expectOne({ method: 'PATCH', url: personUrl });
+        await click('.close-button');
+        await click('.danger');
+        consumer.open({ ...person, id: otherPersonId });
+        await render();
+        change('[formControlName=name]', 'Mesmo valor B');
+        consumer.message.set('Feedback de Y');
+        await render();
+        escape('dialog.record-modal');
+        await render();
+        if (response === 200) {
+          write.flush({ data: { ...person, name: { ...person.name, fullName: 'Mesmo valor B' } } });
+        } else {
+          reject(write, response, 'Rejected', 'REJECTED', 'Resultado de X.');
+        }
+        await render();
+        expect(element<HTMLInputElement>('[formControlName=name]').value).toBe('Mesmo valor B');
+        expect(consumer.comparison.hasChanges(consumer.value())).toBeTrue();
+        expect(consumer.message()).toBe('Feedback de Y');
+        expect(element<HTMLDialogElement>('app-discard-confirmation dialog').open).toBeTrue();
+        expect(document.activeElement).toBe(element('.keep-editing'));
+        http.expectNone((request) => request.method !== 'GET');
+      });
+    }
+
+    it('AC-001: ignora resultado de outro fluxo ao reabrir o mesmo alvo', async () => {
+      change('[formControlName=name]', 'Mesmo valor B');
+      await click('.save');
+      const write = http.expectOne({ method: 'PATCH', url: personUrl });
+      await click('.close-button');
+      await click('.danger');
+      await click('.opener');
+      change('[formControlName=name]', 'Mesmo valor B');
+      await render();
+      write.flush({
+        data: { ...person, name: { ...person.name, fullName: 'Mesmo valor B' }, version: 2 },
+      });
+      await render();
+      expect(consumer.message()).toBe('');
+      expect(document.activeElement).toBe(element('[formControlName=name]'));
+      await click('.close-button');
+      expect(element<HTMLDialogElement>('app-discard-confirmation dialog').open).toBeTrue();
+    });
+
+    it('AC-001: informa a falha do envio anterior e só envia o valor atual mediante confirmação', async () => {
+      await click('.next');
+      change('[formControlName=city]', 'Cidade enviada');
+      await click('.save');
+      const first = http.expectOne({ method: 'PATCH', url: personUrl });
+      change('[formControlName=city]', 'Recife');
+      reject(first, 400, 'Bad Request', 'INVALID_INPUT', 'A cidade enviada foi recusada.');
+      await render();
+      expect(element('dialog[open] [role=alert]').textContent).toContain('A cidade enviada foi recusada.');
+      expect(element('[formControlName=city]').getAttribute('aria-invalid')).toBeNull();
+      expect(element<HTMLInputElement>('[formControlName=city]').value).toBe('Recife');
+      http.expectNone(personUrl);
+      await click('.save');
+      const next = http.expectOne({ method: 'PATCH', url: personUrl });
+      expect(next.request.body.address.city).toBe('Recife');
+      next.flush({ data: { ...person, address: { ...person.address, city: 'Recife' }, version: 2 } });
+      await render();
+    });
+
     it('AC-R12-001-01/02/03: guards all three close intents and preserves wizard values and focus until discard', async () => {
       change('[formControlName=name]', 'Ana Martins Costa');
       await click('.next');
@@ -404,7 +730,13 @@ describe('FEAT-010 F01 — local draft closure on the shared Angular dialog', ()
       await click('.receipt');
       const receipt = http.expectOne({ method: 'GET', url: `${origin}${receiptPath}` });
       expect(receipt.request.headers.get('Authorization')).toBe('Bearer synthetic-access');
+      consumer.open({ ...person, id: otherPersonId });
+      consumer.message.set('Feedback de Y.');
+      await render();
       reject(receipt, 404, 'Not Found', 'NOT_FOUND', 'Recibo indisponível.');
+      await render();
+      expect(consumer.receiptNotice()).toBe('Recibo indisponível.');
+      expect(element('dialog[open] app-state-banner').textContent).toContain('Feedback de Y.');
       http.expectNone(personUrl);
       expect(consumer.pendingReceipt()).toBe(receiptId);
     });
@@ -430,8 +762,13 @@ describe('FEAT-010 F01 — local draft closure on the shared Angular dialog', ()
         await render();
         expect(element<HTMLInputElement>('[formControlName=city]').value).toBe('Recife');
         expect(element<HTMLInputElement>('[formControlName=number]').value).toBe('22');
-        expect(element<HTMLButtonElement>('.save').disabled).toBeFalse();
-        expect(element('app-state-banner').textContent?.trim()).toBe('');
+        expect(element<HTMLButtonElement>('.save').disabled).toBe(response === 'unknown');
+        if (response === 'unknown') {
+          expect(consumer.state()).toBe('unknown');
+          expect(element('app-state-banner button')).not.toBeNull();
+        } else {
+          expect(element('app-state-banner').textContent?.trim()).toBe('');
+        }
         http.expectNone(personUrl);
         await click('.cancel-wizard');
         expect(element<HTMLDialogElement>('app-discard-confirmation dialog').open).toBeTrue();
@@ -495,5 +832,33 @@ describe('FEAT-010 F01 — local draft closure on the shared Angular dialog', ()
       expect(document.activeElement).toBe(element('[formControlName=city]'));
       expect(consumer.form.controls.name.value).toBe('Nome ainda em edição');
     });
+  });
+});
+
+describe('DraftCloseState — AC-001', () => {
+  it('uses the confirmed or current authorized baseline provided by the consumer', () => {
+    const draft = new DraftCloseState();
+    draft.captureBaseline({ name: 'B' });
+    expect(draft.hasChanges({ name: 'C' })).toBeTrue();
+    expect(draft.hasChanges({ name: 'B' })).toBeFalse();
+    draft.captureBaseline({ name: 'C' });
+    expect(draft.hasChanges({ name: 'C' })).toBeFalse();
+    expect(draft.hasChanges({ name: 'B' })).toBeTrue();
+  });
+
+  it('protects an edit equal to a pending baseline until it receives the authorized value', () => {
+    const draft = new DraftCloseState();
+    draft.captureBaseline('A');
+    draft.markBaselinePending();
+    expect(draft.baselinePending()).toBeTrue();
+    expect(draft.hasChanges('A')).toBeFalse();
+    expect(draft.hasChanges('A', true)).toBeTrue();
+    draft.captureBaseline('A');
+    expect(draft.baselinePending()).toBeFalse();
+    expect(draft.hasChanges('A', true)).toBeFalse();
+    draft.markBaselinePending();
+    draft.clear();
+    expect(draft.baselinePending()).toBeFalse();
+    expect(draft.hasChanges(undefined)).toBeFalse();
   });
 });
