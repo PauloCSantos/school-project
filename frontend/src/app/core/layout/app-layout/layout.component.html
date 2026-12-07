@@ -4,7 +4,7 @@
   </a>
   <p class="area-announcement" role="status" aria-atomic="true">{{ areaAnnouncement() }}</p>
   <div class="shell">
-    <app-sidebar></app-sidebar>
+    <app-sidebar (compactLinkSelected)="focusMainContent()" />
     <div>
       <app-header />
       <main #main id="main-content" class="main" aria-label="Conteúdo principal" tabindex="-1">

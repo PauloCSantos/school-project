@@ -80,6 +80,10 @@ export class AppLayoutComponent {
 
   skipToContent(event: MouseEvent): void {
     event.preventDefault();
+    this.focusMainContent();
+  }
+
+  focusMainContent(): void {
     this.main()?.nativeElement.focus();
   }
 }

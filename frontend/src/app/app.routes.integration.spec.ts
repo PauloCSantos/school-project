@@ -170,6 +170,46 @@ describe('FEAT-010/F02 actual route composition', () => {
     expect(main.ownerDocument.activeElement).toBe(main);
   });
 
+  it('FEAT-017 sends focus to the destination content after compact menu activation', async () => {
+    const matchMedia = window.matchMedia.bind(window);
+    spyOn(window, 'matchMedia').and.callFake((query) => {
+      const result = matchMedia(query);
+      if (query === '(max-width: 48rem)') Object.defineProperty(result, 'matches', { value: true });
+      return result;
+    });
+    seed();
+    const harness = await RouterTestingHarness.create('/profile');
+    loadedPeople('source');
+    harness.detectChanges();
+
+    const shell = harness.routeNativeElement!;
+    const main = shell.querySelector<HTMLElement>('main')!;
+    const toggle = shell.querySelector<HTMLButtonElement>('.side-brand')!;
+    const link = shell.querySelector<HTMLAnchorElement>('nav a[href="/users"]')!;
+
+    toggle.click();
+    harness.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+
+    link.focus();
+    link.addEventListener('click', (event) => event.preventDefault(), { once: true });
+    link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
+    harness.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(router.url).toBe('/profile');
+
+    link.click();
+    harness.detectChanges();
+    await harness.fixture.whenStable();
+    harness.detectChanges();
+    loadedPeople('source');
+    harness.detectChanges();
+
+    expect(router.url).toBe('/users');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(shell.ownerDocument.activeElement).toBe(main);
+  });
+
   it('FEAT-017 AC-002 suppresses origin presentation throughout pending confirmation and shows only the committed destination', async () => {
     seed();
     const harness = await RouterTestingHarness.create('/users');

@@ -1,5 +1,5 @@
 import { DOCUMENT } from '@angular/common';
-import { Component, DestroyRef, ElementRef, computed, inject, signal, viewChild } from '@angular/core';
+import { Component, DestroyRef, ElementRef, computed, inject, output, signal, viewChild } from '@angular/core';
 import { IsActiveMatchOptions, RouterModule } from '@angular/router';
 import { AuthService } from '../../services/auth.service';
 export const navigationLabels: Readonly<Record<string, string>> = {
@@ -24,6 +24,7 @@ const pinKey = 'schoolproject.navigation-pinned';
   styleUrl: './sidebar.component.scss',
 })
 export class SidebarComponent {
+  readonly compactLinkSelected = output<void>();
   readonly labels = navigationLabels;
   readonly pageMatch: IsActiveMatchOptions = {
     paths: 'exact',
@@ -67,6 +68,16 @@ export class SidebarComponent {
     } catch {
       // The current shell still honors its pinned state when storage is unavailable.
     }
+  }
+
+  selectCompactLink(event: MouseEvent): void {
+    if (
+      !this.compactOpen() || event.button !== 0 ||
+      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+    ) return;
+
+    this.compactOpen.set(false);
+    this.compactLinkSelected.emit();
   }
 
   closeCompactMenu(event: Event): void {
