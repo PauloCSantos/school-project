@@ -212,6 +212,8 @@ describe('FEAT-010/F03 — proteção compartilhada nos consumidores existentes'
         const opener = root.querySelector<HTMLButtonElement>('#source-opener')!;
         const restored = jasmine.createSpy('foco da origem');
         opener.addEventListener('focus', restored);
+        root.querySelector<HTMLDialogElement>('#cleanup-editor')!
+          .addEventListener('focusin', restored);
 
         switch (event) {
           case 'troca':

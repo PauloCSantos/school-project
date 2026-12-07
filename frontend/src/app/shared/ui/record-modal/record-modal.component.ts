@@ -106,8 +106,9 @@ export class RecordModalComponent implements OnDestroy {
         if (element.ownerDocument.activeElement === element.querySelector('.close-button'))
           this.focusInitialControl(element);
       } else if (!this.opened() && this.wasOpen) {
-        this.dismissConfirmation();
+        // Feche o editor antes que a confirmação possa devolver o foco para ele.
         this.closeDialog(element);
+        this.dismissConfirmation();
         this.finishClose();
       }
     });
@@ -209,11 +210,10 @@ export class RecordModalComponent implements OnDestroy {
   }
 
   ngOnDestroy(): void {
-    this.dismissConfirmation();
     const element = this.dialog()?.nativeElement;
-    if (element?.open) {
-      this.closeDialog(element);
-      this.restoreFocus();
-    }
+    const wasOpen = element?.open;
+    if (element) this.closeDialog(element);
+    this.dismissConfirmation();
+    if (wasOpen) this.restoreFocus();
   }
 }
