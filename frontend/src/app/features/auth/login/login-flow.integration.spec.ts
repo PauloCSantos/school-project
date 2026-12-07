@@ -1,3 +1,4 @@
+import { ThemeService } from '../../../core/services/theme.service';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -31,7 +32,16 @@ const error = (message: string) => ({
 
 describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () => {
   let http: HttpTestingController, auth: AuthService, harness: RouterTestingHarness;
+  let previousTheme: string | null;
+  let previousPreference: string | null;
+  const darkSystem = matchMedia('(prefers-color-scheme: dark)').matches;
+  const explicitTheme = darkSystem ? 'light' : 'dark';
+  const explicitBackground = darkSystem ? 'rgb(245, 247, 252)' : 'rgb(17, 24, 39)';
+
   beforeEach(async () => {
+    previousTheme = document.documentElement.getAttribute('data-theme');
+    previousPreference = localStorage.getItem('schoolproject.theme');
+
     TestBed.configureTestingModule({
       providers: [
         provideRouter(routes),
@@ -46,9 +56,17 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
     auth = TestBed.inject(AuthService);
     // An explicitly signed-out browser must not restore its former session.
     auth.logout().subscribe();
+    localStorage.setItem('schoolproject.theme', explicitTheme);
+    TestBed.inject(ThemeService);
     harness = await RouterTestingHarness.create();
   });
-  afterEach(() => http.verify());
+  afterEach(() => {
+    if (previousTheme === null) document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme', previousTheme);
+    if (previousPreference === null) localStorage.removeItem('schoolproject.theme');
+    else localStorage.setItem('schoolproject.theme', previousPreference);
+    http.verify();
+  });
 
   const root = () => harness.routeNativeElement!;
   const input = (selector: string, value: string) => {
@@ -63,6 +81,8 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
   };
   const start = async () => {
     const component = await harness.navigateByUrl('/login', LoginComponent);
+    expect(document.documentElement.dataset['theme']).toBe(explicitTheme);
+    expect(getComputedStyle(root()).backgroundColor).toBe(explicitBackground);
     input('#email', 'person@example.test');
     input('#password', 'Password123!');
     submit();
@@ -128,6 +148,8 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
     harness.detectChanges();
     expect(TestBed.inject(Router).url).toBe('/profile');
     expect(root().textContent).toContain('Meu perfil');
+    expect(document.documentElement.dataset['theme']).toBe(explicitTheme);
+    expect(getComputedStyle(document.body).backgroundColor).toBe(explicitBackground);
     expect(auth.context()).toEqual({ organizationId: orgB, role: 'student' });
     expect(component.credentials.controls.password.value).toBe('');
     expect(localStorage.getItem('auth.token')).toBeNull();
@@ -242,7 +264,7 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
     });
   }
 
-  it('AC-R12-003-01/02: Trocar contexto cancels the previous page requests and opens the authenticated selector', async () => {
+  it('AC-R12-003-01/02: Trocar contexto cancels the previous page requests and preserves the theme through confirmed context change', async () => {
     auth.setSession(session());
     await harness.navigateByUrl('/users');
     const pending = http.match(
@@ -261,8 +283,48 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
     expect(auth.context()).toBeNull();
     expect(auth.getToken()).toBeNull();
     expect(pending.every((request) => request.cancelled)).toBeTrue();
+    expect(document.documentElement.dataset['theme']).toBe(explicitTheme);
+    expect(getComputedStyle(document.body).backgroundColor).toBe(explicitBackground);
     http.expectOne({ method: 'GET', url: base + '/api/v1/auth/context-options' })
-      .flush({ data: [{ organizationId: orgA, roles: ['master'] }] });
+      .flush({ data: [{ organizationId: orgB, roles: ['student'] }] });
+    harness.detectChanges();
+    root().querySelector<HTMLInputElement>('input[name="destination"]')!.click();
+    harness.detectChanges();
+    Array.from(root().querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent?.trim() === 'Trocar contexto')!.click();
+
+    const transitions = base + '/api/v1/auth/context-transitions';
+    const operationId = 'synthetic-operation';
+    const destination = session('student', orgB).context;
+    const expiresAt = new Date(Date.now() + 90_000).toISOString();
+    const prepare = http.expectOne({ method: 'POST', url: transitions });
+    expect(prepare.request.body).toEqual(destination);
+    prepare.flush({
+      operationId,
+      state: 'prepared',
+      destination,
+      expiresAt,
+      authExpiresAt: expiresAt,
+      proof: 'synthetic-proof',
+    }, { status: 201, statusText: 'Created' });
+
+    const destinationPage = firstValueFrom(TestBed.inject(Router).events.pipe(
+      filter((event): event is NavigationEnd => event instanceof NavigationEnd &&
+        event.urlAfterRedirects === '/profile'),
+    ));
+    http.expectOne({ method: 'POST', url: transitions + '/' + operationId + '/confirm' }).flush({
+      operationId,
+      state: 'committed',
+      destination,
+      expiresAt,
+      committedAt: new Date().toISOString(),
+      session: { ...session('student', orgB), authExpiresAt: expiresAt },
+    });
+    harness.detectChanges();
+    await destinationPage;
+    expect(auth.context()).toEqual(destination);
+    expect(document.documentElement.dataset['theme']).toBe(explicitTheme);
+    expect(getComputedStyle(document.body).backgroundColor).toBe(explicitBackground);
     http.expectNone(base + '/api/v1/auth/sessions/current');
     http.expectNone(base + '/api/v1/auth/sessions/refresh');
   });
@@ -289,6 +351,8 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
       await harness.fixture.whenStable();
       harness.detectChanges();
       expect(TestBed.inject(Router).url).toBe('/login');
+      expect(document.documentElement.dataset['theme']).toBe(explicitTheme);
+      expect(getComputedStyle(root()).backgroundColor).toBe(explicitBackground);
       expect(root().querySelector('[role="status"]')!.textContent).toContain(
         'Não foi possível confirmar o encerramento no servidor',
       );

@@ -49,6 +49,10 @@ export class LoginComponent implements AfterViewChecked {
     student: 'Aluno',
     worker: 'Colaborador',
   };
+  private readonly navigation = this.router.currentNavigation();
+  readonly registrationComplete =
+    this.navigation?.trigger === 'imperative' &&
+    this.navigation.extras.state?.['registrationComplete'] === true;
   private creating = false;
   private preferredId: string | null = null;
   private attemptedContext: { organizationId: string; role: Role } | null = null;
@@ -86,7 +90,7 @@ export class LoginComponent implements AfterViewChecked {
         ?.roles ?? [],
   );
   constructor() {
-    const state = this.router.currentNavigation()?.extras.state ?? history.state;
+    const state = this.navigation?.extras.state ?? history.state;
     if (state?.email) this.credentials.patchValue({ email: state.email });
     this.preferredId = state?.masterId ?? null;
     this.contextForm.controls.organizationId.valueChanges
