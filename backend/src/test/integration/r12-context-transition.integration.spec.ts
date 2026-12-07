@@ -1,6 +1,8 @@
 import request from 'supertest';
 import type { Application } from 'express';
 import type MemoryTenantRepository from '@/modules/authentication-authorization-management/infrastructure/repositories/memory-repository/tenant.repository';
+import { RoleUsersEnum as Role } from '@/modules/@shared/enums/enums';
+import { PeopleReferencesService } from '@/modules/user-management/application/services/people-references.facade';
 
 const email = 'master@transition.example';
 const password = 'Password123!';
@@ -9,6 +11,8 @@ const foreignOrigin = 'https://foreign.example';
 const auth = '/api/v1/auth';
 const operations = auth + '/context-transitions';
 const proofHeader = 'X-Context-Transition-Proof';
+const slotHeader = 'X-Context-Refresh-Slot';
+const sharedCookie = '__Host-school_refresh';
 const key = 'context-operation-key-01';
 
 let createApplication: typeof import('@/main/app').createApplication;
@@ -37,29 +41,72 @@ describe('R1.2 authenticated context transitions', () => {
       .post(auth + '/sessions')
       .set('Origin', allowedOrigin)
       .send({ email, password: credential, organizationId, role: 'master' });
-  const prepare = (token: string, organizationId = second, operationKey = key) =>
+  const prepare = (
+    token: string,
+    organizationId = second,
+    operationKey = key,
+    role = 'master'
+  ) =>
     request(app)
       .post(operations)
       .auth(token, { type: 'bearer' })
       .set('Idempotency-Key', operationKey)
-      .send({ organizationId, role: 'master' });
+      .send({ organizationId, role });
   const confirm = (token: string, id: string, proof: string, origin = allowedOrigin) =>
     request(app)
       .post(`${operations}/${id}/confirm`)
       .auth(token, { type: 'bearer' })
       .set(proofHeader, proof)
       .set('Origin', origin);
-  const recover = (id: string, proof: string, origin = allowedOrigin) =>
-    request(app).get(`${operations}/${id}`).set(proofHeader, proof).set('Origin', origin);
+  const recover = (id: string, proof: string, origin?: string) => {
+    const receipt = request(app).get(`${operations}/${id}`).set(proofHeader, proof);
+    return origin ? receipt.set('Origin', origin) : receipt;
+  };
   const access = (token: string) =>
     request(app).get('/api/v1/subjects').auth(token, { type: 'bearer' });
   const cookies = (response: request.Response) => response.get('Set-Cookie') ?? [];
   const cookie = (response: request.Response) => cookies(response)[0].split(';')[0];
-  const refresh = (value: string) =>
-    request(app)
-      .post(auth + '/sessions/refresh')
-      .set('Origin', allowedOrigin)
-      .set('Cookie', value);
+  const expectPrivateReceipt = (response: request.Response) => {
+    expect(response.header['cache-control']).toBe('no-store');
+    expect(cookies(response)).toHaveLength(0);
+    expect(response.body).not.toHaveProperty('session');
+    expect(response.body).not.toHaveProperty('accessToken');
+    expect(response.body).not.toHaveProperty('refreshSlot');
+    expect(response.body).not.toHaveProperty('refreshToken');
+  };
+  const setSessionCookie = (operation: request.Test, value?: string, slot?: string) => {
+    if (value) operation.set('Cookie', value);
+    if (slot) operation.set(slotHeader, slot);
+    return operation;
+  };
+  const refresh = (value?: string, slot?: string) =>
+    setSessionCookie(request(app).post(auth + '/sessions/refresh').set('Origin', allowedOrigin), value, slot);
+  const resume = (id: string, proof: string, value?: string, slot?: string) =>
+    setSessionCookie(
+      request(app).post(`${operations}/${id}/session`).set('Origin', allowedOrigin).set(proofHeader, proof),
+      value,
+      slot
+    );
+  const revokeDestination = (id: string, proof: string) =>
+    request(app).delete(`${operations}/${id}/session`).set(proofHeader, proof);
+  const revokeCurrent = (token: string, value?: string, slot?: string) =>
+    setSessionCookie(
+      request(app).delete(auth + '/sessions/current').set('Origin', allowedOrigin).auth(token, { type: 'bearer' }),
+      value,
+      slot
+    );
+  const slotCookieWith = (slot: string, credential: request.Response) =>
+    `${sharedCookie}-${slot}=${cookie(credential).split('=')[1]}`;
+  const loseDestinationEligibility = (organizationId: string) => {
+    const membershipOptions = PeopleReferencesService.prototype.membershipOptions;
+    return jest.spyOn(PeopleReferencesService.prototype, 'membershipOptions')
+      .mockImplementationOnce(async function (this: PeopleReferencesService, identity) {
+        const options = await membershipOptions.call(this, identity);
+        return options.map(option =>
+          option.organizationId === organizationId ? { ...option, eligible: false } : option
+        );
+      });
+  };
 
   beforeEach(async () => {
     const composition = createApplication();
@@ -71,7 +118,7 @@ describe('R1.2 authenticated context transitions', () => {
   afterEach(() => jest.restoreAllMocks());
 
   describe('PRD', () => {
-    it('AC-R12-003-01/02/03: lists own contexts, prepares idempotently and returns the exact committed credentials', async () => {
+    it('AC-R12-003-01/02/03: lists own contexts, prepares idempotently and reads the committed receipt without credentials', async () => {
       const now = Date.now();
       const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
       const loginResponse = await login();
@@ -104,16 +151,20 @@ describe('R1.2 authenticated context transitions', () => {
         expiresAt,
         state: 'prepared',
       });
-      expect(cookies(pending)).toHaveLength(0);
+      expectPrivateReceipt(pending);
       expect((await access(oldToken)).status).toBe(200);
 
       clock.mockReturnValue(now + 5_000);
       const committed = await confirm(oldToken, operationId, proof);
       expect(committed.status).toBe(200);
       expect(committed.header['cache-control']).toBe('no-store');
+      const slot = committed.body.refreshSlot as string;
+      expect(slot).toMatch(/^[0-9a-f-]{36}$/);
+      expect(cookies(committed)).toHaveLength(1);
       expect(cookies(committed)[0]).toMatch(
         /; Path=\/; Max-Age=28795; HttpOnly; Secure; SameSite=Lax$/
       );
+      expect(cookie(committed)).toMatch(`${sharedCookie}-${slot}=`);
       expect(committed.body.session).toMatchObject({
         context: { organizationId: second, role: 'master' },
         authExpiresAt,
@@ -125,20 +176,64 @@ describe('R1.2 authenticated context transitions', () => {
       expect((await access(proof)).status).toBe(401);
       const foreign = await recover(operationId, proof, foreignOrigin);
       expect(foreign.status).toBe(403);
-      expect(cookies(foreign)).toHaveLength(0);
+      expectPrivateReceipt(foreign);
 
       clock.mockReturnValue(now + 10_000);
       const recovered = await recover(operationId, proof);
       expect(recovered.status).toBe(200);
-      expect(cookie(recovered)).toBe(cookie(committed));
-      expect(recovered.body.session.accessToken).toBe(committed.body.session.accessToken);
-      expect(recovered.body.session.expiresIn).toBe(committed.body.session.expiresIn - 5);
-      expect((await confirm(oldToken, operationId, proof)).body).toEqual(recovered.body);
-      expect((await refresh(cookie(recovered))).status).toBe(200);
+      expectPrivateReceipt(recovered);
+      expect(recovered.body).toEqual({
+        operationId,
+        state: 'committed',
+        destination,
+        committedAt: new Date(now + 5_000).toISOString(),
+        expiresAt,
+      });
+      expect((await recover(operationId, proof)).body).toEqual(recovered.body);
+      const repeatedConfirmation = await confirm(oldToken, operationId, proof);
+      expect(repeatedConfirmation.status).toBe(409);
+      expect(cookies(repeatedConfirmation)).toHaveLength(0);
+      const missing = await resume(operationId, proof, undefined, slot);
+      expect(missing.status).toBe(401);
+      expectPrivateReceipt(missing);
+      const wrong = await resume(operationId, proof, `${slotCookieWith(slot, loginResponse)}; ${cookie(loginResponse)}`, slot);
+      expect(wrong.status).toBe(401);
+      expectPrivateReceipt(wrong);
+      const originResume = await resume(operationId, proof, cookie(loginResponse));
+      expect(originResume.status).toBe(200);
+      expect(cookie(originResume)).toBe(cookie(committed));
+      expect(originResume.body.refreshSlot).toBe(slot);
+      expect(originResume.body.session.accessToken).toBe(committed.body.session.accessToken);
+      expect(originResume.body.session.expiresIn).toBe(committed.body.session.expiresIn - 5);
+      const destinationResume = await resume(operationId, proof, cookie(committed), slot);
+      expect(destinationResume.body).toEqual(originResume.body);
+      expect(cookie(destinationResume)).toBe(cookie(committed));
+
+      const slotAlone = await refresh(undefined, slot);
+      expect(slotAlone.status).toBe(401);
+      expectPrivateReceipt(slotAlone);
+      const wrongSlot = await refresh(`${slotCookieWith(slot, loginResponse)}; ${cookie(loginResponse)}`, slot);
+      expect(wrongSlot.status).toBe(401);
+      expectPrivateReceipt(wrongSlot);
+      const rotated = await refresh(cookie(committed), slot);
+      expect(rotated.status).toBe(200);
+      expect(rotated.body.refreshSlot).not.toBe(slot);
+      expect(rotated.body.authExpiresAt).toBe(authExpiresAt);
+      expect(cookies(rotated)).toHaveLength(1);
+      expect(cookie(rotated)).toMatch(`${sharedCookie}-${rotated.body.refreshSlot}=`);
+      const oldRotation = await refresh(cookie(committed), slot);
+      expect(oldRotation.status).toBe(401);
+      expectPrivateReceipt(oldRotation);
+      expect((await access(rotated.body.accessToken)).status).toBe(200);
+      expect((await access(committed.body.session.accessToken)).status).toBe(401);
+      const outdatedRevocation = await revokeDestination(operationId, proof);
+      expect(outdatedRevocation.status).toBe(409);
+      expectPrivateReceipt(outdatedRevocation);
+      expect((await access(rotated.body.accessToken)).status).toBe(200);
       const superseded = await recover(operationId, proof);
       expect(superseded.status).toBe(409);
       expect(superseded.body.error.code).toBe('TRANSITION_SUPERSEDED');
-      expect(cookies(superseded)).toHaveLength(0);
+      expectPrivateReceipt(superseded);
     });
 
     it('AC-R12-017: only the holder can change the password and prior sessions and receipts stop working', async () => {
@@ -148,12 +243,13 @@ describe('R1.2 authenticated context transitions', () => {
       const committed = await confirm(oldToken, operationId, proof);
       expect(committed.status).toBe(200);
       const token = committed.body.session.accessToken as string;
-      const change = (body: object) =>
-        request(app)
-          .put(auth + '/credentials/password')
-          .set('Origin', allowedOrigin)
-          .auth(token, { type: 'bearer' })
-          .send(body);
+      const slot = committed.body.refreshSlot as string;
+      const change = (body: object, value = cookie(committed), selection = slot) =>
+        setSessionCookie(
+          request(app).put(auth + '/credentials/password').set('Origin', allowedOrigin).auth(token, { type: 'bearer' }).send(body),
+          value,
+          selection
+        );
       const newPassword = 'OtherPassword123!';
       expect(
         (await change({ currentPassword: password, newPassword, email })).status
@@ -162,9 +258,16 @@ describe('R1.2 authenticated context transitions', () => {
         401
       );
       expect((await access(token)).status).toBe(200);
+      const omitted = await change({ currentPassword: password, newPassword }, cookie(committed), '');
+      expect(omitted.status).toBe(401);
+      expectPrivateReceipt(omitted);
+      const mismatch = await change({ currentPassword: password, newPassword }, slotCookieWith(slot, loginResponse));
+      expect(mismatch.status).toBe(401);
+      expectPrivateReceipt(mismatch);
       const changed = await change({ currentPassword: password, newPassword });
       expect(changed.status).toBe(204);
-      expect(cookies(changed)[0]).toContain('Max-Age=0');
+      expect(cookies(changed)).toHaveLength(1);
+      expect(cookies(changed)[0]).toContain(`${sharedCookie}-${slot}=; Path=/; Max-Age=0`);
       expect((await access(token)).status).toBe(401);
       expect((await recover(operationId, proof)).status).toBe(409);
       expect((await login(first)).status).toBe(401);
@@ -173,6 +276,165 @@ describe('R1.2 authenticated context transitions', () => {
   });
 
   describe('EDGE CASES', () => {
+    it('AC-002: treats the exact source as a reference and another eligible role as destination', async () => {
+      const tenant = (await tenants.find(first))!;
+      tenant.addTenantUserRole(email, Role.ADMINISTRATOR);
+      await tenants.update(first, tenant);
+      const token = (await login()).body.accessToken as string;
+      const source = await prepare(token, first, 'exact-origin-key-01');
+      expect(source.status).toBe(201);
+      expect((await confirm(token, source.body.operationId, source.body.proof)).status).toBe(403);
+      expect((await access(token)).status).toBe(200);
+      const prepared = await prepare(token, first, key, 'administrator');
+      expect(prepared.status).toBe(201);
+      const { operationId, proof } = prepared.body;
+      const committed = await confirm(token, operationId, proof);
+      expect(committed.status).toBe(200);
+      expect(committed.body.session.context).toEqual({
+        organizationId: first,
+        role: 'administrator',
+      });
+      const receipt = await recover(operationId, proof);
+      expect(receipt.body.destination).toEqual(committed.body.session.context);
+      expectPrivateReceipt(receipt);
+    });
+
+    it('AC-003: refuses a receipt after destination ineligibility without changing the committed session', async () => {
+      const token = (await login()).body.accessToken as string;
+      const { operationId, proof } = (await prepare(token)).body;
+      const committed = await confirm(token, operationId, proof);
+      expect(committed.status).toBe(200);
+
+      // Exercise the receipt's own revalidation independently from membership invalidation events.
+      const eligibility = loseDestinationEligibility(second);
+      const refused = await recover(operationId, proof);
+      expect(refused.status).toBe(403);
+      expect(refused.body).toEqual({
+        error: expect.objectContaining({ code: 'FORBIDDEN' }),
+      });
+      expectPrivateReceipt(refused);
+
+      eligibility.mockRestore();
+      expect((await access(committed.body.session.accessToken)).status).toBe(200);
+      const receipt = await recover(operationId, proof);
+      expect(receipt.status).toBe(200);
+      expect(receipt.body.state).toBe('committed');
+      expectPrivateReceipt(receipt);
+
+      const tenant = (await tenants.find(second))!;
+      tenant.tenantUserRolesMap.get(email)![0].deactivate();
+      await tenants.update(second, tenant);
+      const invalidated = await recover(operationId, proof);
+      expect(invalidated.status).toBe(409);
+      expect(invalidated.body.error.code).toBe('TRANSITION_SUPERSEDED');
+      expectPrivateReceipt(invalidated);
+    });
+
+    it('AC-003: revalidates eligibility again on explicit resumption after a positive receipt', async () => {
+      const origin = await login();
+      const token = origin.body.accessToken as string;
+      const { operationId, proof } = (await prepare(token)).body;
+      const committed = await confirm(token, operationId, proof);
+      expect(committed.status).toBe(200);
+      const receipt = await recover(operationId, proof);
+      expect(receipt.status).toBe(200);
+      expect(receipt.body.state).toBe('committed');
+      expectPrivateReceipt(receipt);
+
+      const eligibility = loseDestinationEligibility(second);
+      const refused = await resume(operationId, proof, cookie(committed), committed.body.refreshSlot);
+      expect(refused.status).toBe(403);
+      expectPrivateReceipt(refused);
+      eligibility.mockRestore();
+      const allowed = await resume(operationId, proof, cookie(origin));
+      expect(allowed.status).toBe(200);
+      expect(allowed.body.refreshSlot).toBe(committed.body.refreshSlot);
+      expect(allowed.body.session.accessToken).toBe(committed.body.session.accessToken);
+      expect(cookie(allowed)).toBe(cookie(committed));
+    });
+
+    it('AC-003: resumes through an isolated source slot after another authenticated switch', async () => {
+      const origin = await login();
+      const firstProof = (await prepare(origin.body.accessToken)).body;
+      const switched = await confirm(origin.body.accessToken, firstProof.operationId, firstProof.proof);
+      const token = switched.body.session.accessToken as string;
+      const nextProof = (await prepare(token, first)).body;
+      const next = await confirm(token, nextProof.operationId, nextProof.proof);
+      const originalSlot = switched.body.refreshSlot as string;
+      expect(next.status).toBe(200);
+      const noFallback = await resume(nextProof.operationId, nextProof.proof, cookie(origin));
+      expect(noFallback.status).toBe(401);
+      expectPrivateReceipt(noFallback);
+      const recovered = await resume(nextProof.operationId, nextProof.proof, cookie(switched), originalSlot);
+      expect(recovered.status).toBe(200);
+      expect(recovered.body.session.accessToken).toBe(next.body.session.accessToken);
+      expect(cookie(recovered)).toBe(cookie(next));
+      expect(recovered.body.refreshSlot).not.toBe(originalSlot);
+    });
+
+    it('AC-003: clips slot cookie and access lifetime to the original authentication deadline', async () => {
+      const now = Math.floor(Date.now() / 1000) * 1000;
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+      const origin = await login();
+      const deadline = now + 8 * 60 * 60 * 1000;
+      clock.mockReturnValue(deadline - 30_000);
+      const freshSource = await refresh(cookie(origin));
+      expect(freshSource.status).toBe(200);
+      expect(freshSource.body).not.toHaveProperty('refreshSlot');
+      const token = freshSource.body.accessToken as string;
+      const prepared = await prepare(token);
+      expect(prepared.status).toBe(201);
+      const { operationId, proof } = prepared.body;
+      const committed = await confirm(token, operationId, proof);
+      expect(committed.status).toBe(200);
+      expect(committed.body.session.expiresIn).toBe(30);
+      expect(Date.parse(committed.body.session.authExpiresAt)).toBe(deadline);
+      expect(cookies(committed)[0]).toContain('Max-Age=30');
+
+      clock.mockReturnValue(deadline - 2_000);
+      const rotated = await refresh(cookie(committed), committed.body.refreshSlot);
+      expect(rotated.status).toBe(200);
+      expect(rotated.body.expiresIn).toBe(2);
+      expect(Date.parse(rotated.body.authExpiresAt)).toBe(deadline);
+      expect(cookies(rotated)[0]).toContain('Max-Age=2');
+      clock.mockReturnValue(deadline);
+      const expired = await refresh(cookie(rotated), rotated.body.refreshSlot);
+      expect(expired.status).toBe(401);
+      expectPrivateReceipt(expired);
+    });
+
+    it('AC-003: revokes only the exact operation destination or the authenticated matching slot', async () => {
+      const origin = await login();
+      const { operationId, proof } = (await prepare(origin.body.accessToken)).body;
+      const committed = await confirm(origin.body.accessToken, operationId, proof);
+      expect(committed.status).toBe(200);
+      const token = committed.body.session.accessToken as string;
+      const slot = committed.body.refreshSlot as string;
+      const withoutSlot = await revokeCurrent(token, cookie(committed));
+      expect(withoutSlot.status).toBe(401);
+      expectPrivateReceipt(withoutSlot);
+      const mismatch = await revokeCurrent(token, slotCookieWith(slot, origin), slot);
+      expect(mismatch.status).toBe(401);
+      expectPrivateReceipt(mismatch);
+      expect((await access(token)).status).toBe(200);
+
+      const unrelated = await login();
+      const revoked = await revokeDestination(operationId, proof);
+      expect(revoked.status).toBe(204);
+      expectPrivateReceipt(revoked);
+      expect((await access(token)).status).toBe(401);
+      expect((await access(unrelated.body.accessToken)).status).toBe(200);
+      expect((await revokeDestination(operationId, proof)).status).toBe(409);
+
+      const next = (await prepare(unrelated.body.accessToken)).body;
+      const destination = await confirm(unrelated.body.accessToken, next.operationId, next.proof);
+      const logout = await revokeCurrent(destination.body.session.accessToken, cookie(destination), destination.body.refreshSlot);
+      expect(logout.status).toBe(204);
+      expect(cookies(logout)).toHaveLength(1);
+      expect(cookies(logout)[0]).toContain(`${sharedCookie}-${destination.body.refreshSlot}=; Path=/; Max-Age=0`);
+      expect((await recover(next.operationId, next.proof)).status).toBe(409);
+    });
+
     it('AC-R12-003-02/04: revalidates destination after preparation and source after logout', async () => {
       const token = (await login()).body.accessToken as string;
       const { operationId, proof } = (await prepare(token)).body;
@@ -189,6 +451,7 @@ describe('R1.2 authenticated context transitions', () => {
       const receipt = await recover(operationId, proof);
       expect(receipt.status).toBe(200);
       expect(receipt.body.state).toBe('rejected');
+      expectPrivateReceipt(receipt);
       expect(receipt.body.error).toMatchObject({ code: 'FORBIDDEN' });
       expect(receipt.body.error.requestId).toBe(receipt.header['x-request-id']);
       expect((await confirm(token, operationId, proof)).status).toBe(403);
@@ -234,7 +497,7 @@ describe('R1.2 authenticated context transitions', () => {
       clock.mockReturnValue(now + 15 * 60 * 1000);
       const expired = await recover(operationId, proof);
       expect(expired.status).toBe(401);
-      expect(cookies(expired)).toHaveLength(0);
+      expectPrivateReceipt(expired);
       expect((await login()).status).toBe(201);
       expect((await recover(operationId, proof)).status).toBe(401);
       clock.mockReturnValue(now + 8 * 60 * 60 * 1000);
@@ -291,7 +554,7 @@ describe('R1.2 authenticated context transitions', () => {
           expect.arrayContaining(headers.toLowerCase().split(','))
         );
         expect(allowedHeaders).toEqual(
-          expect.arrayContaining(['if-match', 'idempotency-key'])
+          expect.arrayContaining(['if-match', 'idempotency-key', 'x-context-refresh-slot', 'x-assisted-first-access-proof'])
         );
         expect(allowedHeaders).not.toContain('*');
         const foreign = await options(foreignOrigin);
@@ -305,7 +568,7 @@ describe('R1.2 authenticated context transitions', () => {
         .get(`${operations}/${operationId}`)
         .set('Origin', allowedOrigin);
       expect(missing.status).toBe(401);
-      expect(cookies(missing)).toHaveLength(0);
+      expectPrivateReceipt(missing);
       const confirmed = await confirm(token, operationId, proof);
       expect(confirmed.status).toBe(200);
       expect(confirmed.header['access-control-expose-headers'].split(',')).toEqual([

@@ -12,6 +12,25 @@ export type SessionResponse = {
 
 /** Coordinates Identity ports and the public People read API, without storage or crypto details. */
 export class ContextualSessionService {
+  private readonly identityLocks = new Map<string, Promise<void>>();
+
+  async withIdentityLock<T>(email: string, work: () => Promise<T>): Promise<T> {
+    // Coordinate related generations and sessions affected by an account password change.
+    const previous = this.identityLocks.get(email);
+    let release!: () => void;
+    const current = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    this.identityLocks.set(email, current);
+    await previous;
+    try {
+      return await work();
+    } finally {
+      if (this.identityLocks.get(email) === current) this.identityLocks.delete(email);
+      release();
+    }
+  }
+
   constructor(
     private readonly people: PeopleReferencesFacade,
     private readonly ports: SessionPorts,
@@ -82,7 +101,7 @@ export class ContextualSessionService {
     this.publishRefresh(session, issued.refreshToken);
     return issued;
   }
-  mint(session: Session, lifetimeSeconds = 900) {
+  mint(session: Session, lifetimeSeconds = 900, refreshSlot?: string) {
     const refreshToken = this.ports.secrets.refresh();
     const accessToken = this.ports.tokens.sign(
       {
@@ -92,6 +111,7 @@ export class ContextualSessionService {
         tenant_id: session.organizationId,
         role: session.role,
         session_id: session.id,
+        ...(refreshSlot ? { refreshSlot } : {}),
       },
       lifetimeSeconds
     );
@@ -109,10 +129,11 @@ export class ContextualSessionService {
       ),
     };
   }
-  publishRefresh(session: Session, refreshToken: string): void {
+  publishRefresh(session: Session, refreshToken: string, slot?: string): void {
     this.ports.repository.saveRefresh(this.ports.secrets.digest(refreshToken), {
       sessionId: session.id,
       consumed: false,
+      slot,
     });
   }
   async check(session: Session | undefined): Promise<Session> {
@@ -139,21 +160,56 @@ export class ContextualSessionService {
       throw new SessionError('UNAUTHORIZED', 'Sessão indisponível. Entre novamente.');
     }
   }
-  async refresh(raw: string) {
-    const reference = this.ports.repository.refresh(this.ports.secrets.digest(raw));
-    if (!reference) throw new SessionError('UNAUTHORIZED', 'Refresh inválido.');
-    const session = await this.check(this.ports.repository.find(reference.sessionId));
-    // No await between consumption and issuance: one refresh secret can rotate only once.
-    if (!session.isValid(this.ports.clock.now()))
-      throw new SessionError('UNAUTHORIZED', 'Sessão inválida ou expirada.');
-    if (reference.consumed) {
-      session.revoke();
-      throw new SessionError('UNAUTHORIZED', 'Refresh reutilizado. Entre novamente.');
-    }
-    const issued = this.mint(session);
-    reference.consumed = true;
-    this.publishRefresh(session, issued.refreshToken);
-    return issued;
+  private refreshSlot(session: Session): string | undefined {
+    const generation = this.ports.repository.refreshGeneration(session.id);
+    return generation ? this.ports.repository.refresh(generation)?.slot : undefined;
+  }
+  requireRefreshSelection(session: Session, slot?: string, raw?: string): void {
+    const { repository, secrets } = this.ports;
+    if (
+      this.refreshSlot(session) !== slot ||
+      (slot && (!raw || secrets.digest(raw) !== repository.refreshGeneration(session.id)))
+    )
+      throw new SessionError('UNAUTHORIZED', 'Seleção de sessão inválida.');
+  }
+  async refresh(raw: string, slot?: string) {
+    const { repository, secrets, clock } = this.ports;
+    const hash = secrets.digest(raw);
+    const reference = repository.refresh(hash);
+    const source = reference && repository.find(reference.sessionId);
+    if (!source || reference.slot !== slot)
+      throw new SessionError('UNAUTHORIZED', 'Refresh inválido.');
+
+    return this.withIdentityLock(source.email, async () => {
+      if (slot) this.requireRefreshSelection(source, slot, raw);
+      const session = await this.check(source);
+      if (!session.isValid(clock.now()))
+        throw new SessionError('UNAUTHORIZED', 'Sessão inválida ou expirada.');
+      if (reference.consumed) {
+        if (!slot) session.revoke();
+        throw new SessionError('UNAUTHORIZED', 'Refresh reutilizado. Entre novamente.');
+      }
+      const now = clock.now();
+      const lifetime = slot ? Math.min(900, Math.floor((session.expiresAt - now) / 1000)) : 900;
+      const expiresIn = slot ? Math.floor(lifetime - (now % 1000) / 1000) : lifetime;
+      if (expiresIn < 1) throw new SessionError('UNAUTHORIZED', 'Sessão expirada.');
+      const refreshSlot = slot ? secrets.id() : undefined;
+      const issued = this.mint(session, lifetime, refreshSlot);
+      reference.consumed = true;
+      this.publishRefresh(session, issued.refreshToken, refreshSlot);
+      return {
+        ...issued,
+        refreshSlot,
+        response: refreshSlot
+          ? {
+              ...issued.response,
+              expiresIn,
+              refreshSlot,
+              authExpiresAt: new Date(session.expiresAt).toISOString(),
+            }
+          : issued.response,
+      };
+    });
   }
   sessionFromBearer(token: string): Session {
     try {
@@ -165,7 +221,8 @@ export class ContextualSessionService {
         claims.email !== session.email ||
         claims.masterId !== session.organizationId ||
         claims.tenant_id !== session.organizationId ||
-        claims.role !== session.role
+        claims.role !== session.role ||
+        claims.refreshSlot !== this.refreshSlot(session)
       )
         throw new SessionError('UNAUTHORIZED', 'Sessão inválida.');
       return session;
@@ -186,9 +243,13 @@ export class ContextualSessionService {
       return null;
     }
   }
-  async revoke(token: string): Promise<void> {
-    const context = await this.validateAccess(token);
-    if (!context?.sessionId) throw new SessionError('UNAUTHORIZED', 'Sessão inválida.');
-    this.ports.repository.find(context.sessionId)!.revoke();
+  async revoke(token: string, slot?: string, raw?: string): Promise<void> {
+    const session = this.sessionFromBearer(token);
+    await this.withIdentityLock(session.email, async () => {
+      this.sessionFromBearer(token);
+      this.requireRefreshSelection(session, slot, raw);
+      await this.check(session);
+      session.revoke();
+    });
   }
 }
