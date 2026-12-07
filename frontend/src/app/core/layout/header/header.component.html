@@ -1,24 +1,23 @@
 <header role="banner" aria-label="Contexto e conta">
   <div class="header__left">
-    <div class="logo" aria-hidden="true"></div>
     <a class="app-name" routerLink="/">SchoolProject</a>
   </div>
 
   <div class="header__right">
     @if (authService.context(); as context) {
-      <app-context-badge [organization]="context.organizationId" [role]="context.role" />
+      <app-context-badge [organization]="context.organizationId" [role]="roleLabels[context.role]" />
     }
-    <!-- User menu (ícone) -->
     <div class="user-menu">
       <button
+        #accountToggle
         class="user-menu__btn"
         type="button"
+        aria-controls="account-actions"
         aria-haspopup="menu"
         [attr.aria-expanded]="menuOpen()"
-        aria-label="Abrir menu do usuário"
+        aria-label="Menu da conta"
         (click)="toggleMenu()"
       >
-        <!-- Ícone simples com SVG placeholder -->
         <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
           <circle cx="12" cy="8" r="4"></circle>
           <path d="M4 20c0-4 4-6 8-6s8 2 8 6"></path>
@@ -26,7 +25,7 @@
       </button>
 
       @if (menuOpen()) {
-        <ul class="user-menu__dropdown" role="menu">
+        <ul id="account-actions" class="user-menu__dropdown" role="menu">
           <li role="none">
             <button role="menuitem" type="button" (click)="goProfile()">Perfil</button>
           </li>

@@ -1,8 +1,9 @@
-import { Component, HostListener, inject, signal } from '@angular/core';
+import { Component, ElementRef, HostListener, inject, signal, viewChild } from '@angular/core';
 import { Router, RouterModule } from '@angular/router';
 import { CommonModule } from '@angular/common';
 import { ContextBadgeComponent } from '../../../shared/ui/context-badge/context-badge.component';
 import { AuthService } from '../../services/auth.service';
+import { Role } from '../../../domain/users/role.type';
 
 @Component({
   selector: 'app-header',
@@ -12,7 +13,15 @@ import { AuthService } from '../../services/auth.service';
   styleUrls: ['./header.component.scss'],
 })
 export class HeaderComponent {
-  menuOpen = signal(false);
+  readonly menuOpen = signal(false);
+  readonly roleLabels: Record<Role, string> = {
+    master: 'Master',
+    administrator: 'Administrador',
+    teacher: 'Professor',
+    student: 'Aluno',
+    worker: 'Colaborador',
+  };
+  private readonly menuToggle = viewChild<ElementRef<HTMLButtonElement>>('accountToggle');
 
   private readonly router = inject(Router);
   readonly authService = inject(AuthService);
@@ -34,9 +43,12 @@ export class HeaderComponent {
   }
 
   // Acessibilidade: tecla Esc fecha
-  @HostListener('document:keydown.escape')
-  onEsc() {
+  @HostListener('document:keydown.escape', ['$event'])
+  onEsc(event: Event) {
+    if (event.defaultPrevented || !this.menuOpen()) return;
+    event.preventDefault();
     this.closeMenu();
+    this.menuToggle()?.nativeElement.focus();
   }
 
   goProfile() {

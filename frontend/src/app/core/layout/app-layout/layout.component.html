@@ -1,7 +1,15 @@
-<div class="shell">
-  <app-sidebar></app-sidebar>
-  <div>
-    <app-header />
-    <main class="main"><router-outlet></router-outlet></main>
+@if (authorizedContext()) {
+  <a class="skip-link" href="#main-content" (click)="skipToContent($event)">
+    Ir para o conteúdo
+  </a>
+  <p class="area-announcement" role="status" aria-atomic="true">{{ areaAnnouncement() }}</p>
+  <div class="shell">
+    <app-sidebar></app-sidebar>
+    <div>
+      <app-header />
+      <main #main id="main-content" class="main" aria-label="Conteúdo principal" tabindex="-1">
+        <router-outlet></router-outlet>
+      </main>
+    </div>
   </div>
-</div>
+}
