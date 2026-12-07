@@ -2,6 +2,7 @@ import { Component, ElementRef, input, output, viewChild } from '@angular/core';
 
 @Component({
   selector: 'app-discard-confirmation',
+  host: { '(keydown)': 'wrapTab($event, dialog()?.nativeElement)' },
   template: `
     <dialog
       #dialog
@@ -46,8 +47,10 @@ export class DiscardConfirmationComponent {
   readonly context = input('');
   readonly keepEditing = output<void>();
   readonly discard = output<void>();
-  private readonly dialog = viewChild<ElementRef<HTMLDialogElement>>('dialog');
+  protected readonly dialog = viewChild<ElementRef<HTMLDialogElement>>('dialog');
   private readonly keepButton = viewChild<ElementRef<HTMLButtonElement>>('keepButton');
+
+  protected readonly wrapTab = wrapDialogTab;
 
   show(): void {
     this.dialog()?.nativeElement.showModal();
@@ -64,4 +67,38 @@ export class DiscardConfirmationComponent {
     event.stopPropagation();
     this.keepEditing.emit();
   }
+}
+
+/** Keep native tab order inside the active dialog, wrapping only at its edges. */
+export function wrapDialogTab(event: KeyboardEvent, dialog?: HTMLDialogElement): void {
+  if (
+    event.key !== 'Tab' ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.defaultPrevented ||
+    !dialog?.open
+  ) return;
+
+  const active = dialog.ownerDocument.activeElement;
+  if (active?.closest('dialog') !== dialog) return;
+
+  const controls = [...dialog.querySelectorAll<HTMLElement>(
+    'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable="true"]',
+  )].filter((control) =>
+    control.tabIndex >= 0 &&
+    control.closest('dialog') === dialog &&
+    !control.matches(':disabled') &&
+    !control.closest('[inert]') &&
+    control.getClientRects().length > 0 &&
+    getComputedStyle(control).visibility === 'visible',
+  ).sort((left, right) =>
+    (left.tabIndex || Number.MAX_SAFE_INTEGER) - (right.tabIndex || Number.MAX_SAFE_INTEGER),
+  );
+
+  const edge = event.shiftKey ? controls[0] : controls.at(-1);
+  if (edge !== active) return;
+
+  event.preventDefault();
+  (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
 }

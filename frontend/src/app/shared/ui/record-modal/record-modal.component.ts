@@ -12,7 +12,7 @@ import {
   PresentationState,
   StateBannerComponent,
 } from '../state-banner/state-banner.component';
-import { DiscardConfirmationComponent } from './discard-confirmation.component';
+import { DiscardConfirmationComponent, wrapDialogTab } from './discard-confirmation.component';
 
 export type ModalVariant = 'confirmation' | 'create' | 'edit' | 'wizard';
 export type ModalCloseOrigin = 'button' | 'escape' | 'native';
@@ -21,6 +21,7 @@ export type ModalCloseOrigin = 'button' | 'escape' | 'native';
   selector: 'app-record-modal',
   standalone: true,
   imports: [DiscardConfirmationComponent, StateBannerComponent],
+  host: { '(keydown)': 'wrapTab($event, dialog()?.nativeElement)' },
   template: `
     <dialog
       #dialog
@@ -41,8 +42,10 @@ export type ModalCloseOrigin = 'button' | 'escape' | 'native';
       }
       <ng-content select="[modalSteps]" />
       <ng-content />
+      <ng-content select="[modalValidation]" />
       <app-state-banner
         [state]="state()"
+        [recoveryDisabled]="recoveryDisabled()"
         [tone]="tone()"
         [message]="message()"
         [recoveryLabel]="recoveryLabel()"
@@ -68,16 +71,19 @@ export class RecordModalComponent implements OnDestroy {
   readonly deferInitialFocus = input(false);
   readonly draftChanged = input(false);
   readonly fallbackFocus = input<HTMLElement | null>(null);
+  readonly restoreOpenerFocus = input(true);
   readonly state = input<PresentationState>('ready');
   readonly message = input('');
   readonly tone = input<NoticeTone>();
   readonly recoveryLabel = input('');
+  readonly recoveryDisabled = input(false);
   readonly closeRequested = output<ModalCloseOrigin>();
   readonly closed = output<void>();
   readonly recoveryRequested = output<void>();
-  private readonly dialog = viewChild<ElementRef<HTMLDialogElement>>('dialog');
+  protected readonly dialog = viewChild<ElementRef<HTMLDialogElement>>('dialog');
   private readonly confirmation = viewChild(DiscardConfirmationComponent);
-  private pendingClose: ModalCloseOrigin | null = null;
+  protected readonly wrapTab = wrapDialogTab;
+  private pendingClose: { origin: ModalCloseOrigin; trigger: HTMLElement | null } | null = null;
   private opener: HTMLElement | null = null;
   private wasOpen = false;
   private initialFocusDeferred = false;
@@ -100,8 +106,9 @@ export class RecordModalComponent implements OnDestroy {
         if (element.ownerDocument.activeElement === element.querySelector('.close-button'))
           this.focusInitialControl(element);
       } else if (!this.opened() && this.wasOpen) {
+        // Feche o editor antes que a confirmação possa devolver o foco para ele.
+        this.closeDialog(element);
         this.dismissConfirmation();
-        if (element.open) element.close();
         this.finishClose();
       }
     });
@@ -110,7 +117,12 @@ export class RecordModalComponent implements OnDestroy {
   requestClose(origin: ModalCloseOrigin = 'button'): void {
     if (!this.opened() || this.pendingClose !== null) return;
     if (this.draftChanged()) {
-      this.pendingClose = origin;
+      const dialog = this.dialog()?.nativeElement;
+      const active = dialog?.ownerDocument.activeElement;
+      this.pendingClose = {
+        origin,
+        trigger: active instanceof HTMLElement && active.closest('dialog') === dialog ? active : null,
+      };
       this.confirmation()?.show();
     } else {
       this.closeRequested.emit(origin);
@@ -118,17 +130,18 @@ export class RecordModalComponent implements OnDestroy {
   }
 
   keepEditing(): void {
+    const trigger = this.pendingClose?.trigger ?? null;
     this.dismissConfirmation();
     const element = this.dialog()?.nativeElement;
-    if (element?.open && element.ownerDocument.activeElement?.closest('dialog') !== element) {
+    if (element?.open && !this.focus(trigger)) {
       this.focusInitialControl(element);
     }
   }
 
   confirmDiscard(): void {
-    const origin = this.pendingClose;
+    const origin = this.pendingClose?.origin;
     this.dismissConfirmation();
-    if (origin !== null) this.closeRequested.emit(origin);
+    if (origin !== undefined) this.closeRequested.emit(origin);
   }
 
   cancel(event: Event): void {
@@ -172,8 +185,21 @@ export class RecordModalComponent implements OnDestroy {
     }
   }
 
+  private closeDialog(element: HTMLDialogElement): void {
+    if (!element.open) return;
+    const opener = this.opener;
+    // Native close also restores focus. Keep an invalidated opener out of that focus step.
+    if (!this.restoreOpenerFocus() && opener && !opener.inert) {
+      opener.inert = true;
+      element.close();
+      opener.inert = false;
+    } else {
+      element.close();
+    }
+  }
+
   private restoreFocus(): void {
-    if (!this.focus(this.opener)) this.focus(this.fallbackFocus());
+    if (!this.restoreOpenerFocus() || !this.focus(this.opener)) this.focus(this.fallbackFocus());
     this.opener = null;
   }
 
@@ -184,11 +210,10 @@ export class RecordModalComponent implements OnDestroy {
   }
 
   ngOnDestroy(): void {
-    this.dismissConfirmation();
     const element = this.dialog()?.nativeElement;
-    if (element?.open) {
-      element.close();
-      this.restoreFocus();
-    }
+    const wasOpen = element?.open;
+    if (element) this.closeDialog(element);
+    this.dismissConfirmation();
+    if (wasOpen) this.restoreFocus();
   }
 }

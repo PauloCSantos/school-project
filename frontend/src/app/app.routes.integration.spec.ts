@@ -16,6 +16,8 @@ import { RegisterTenantComponent } from './features/auth/register-tenant/registe
 const base = 'http://localhost:3003';
 const api = base + '/api/v1';
 const authUrl = api + '/auth';
+const operations = authUrl + '/context-transitions';
+const operation = operations + '/test-operation';
 const source: SessionResponse['context'] = { organizationId: 'school-a', role: 'master' };
 const destination: SessionResponse['context'] = { organizationId: 'school-b', role: 'teacher' };
 const options = { data: [
@@ -109,8 +111,6 @@ describe('FEAT-010/F02 actual route composition', () => {
     await harness.navigateByUrl('/context-switch', ContextSwitchComponent);
     choose(harness);
     const expiresAt = new Date(Date.now() + 90_000).toISOString();
-    const operations = authUrl + '/context-transitions';
-    const operation = operations + '/test-operation';
     http.expectOne(operations).flush({
       operationId: 'test-operation', state: 'prepared', destination,
       proof: 'synthetic-proof', expiresAt, authExpiresAt: expiresAt,
@@ -121,6 +121,11 @@ describe('FEAT-010/F02 actual route composition', () => {
     await harness.navigateByUrl('/lessons', ContextSwitchComponent);
     http.expectNone(authUrl + '/sessions/refresh');
     http.expectNone(operation + '/confirm');
+    http.expectNone(operation);
+    expect(auth.context()).toBeNull();
+    expect(harness.fixture.nativeElement.querySelector(
+      'app-sidebar, app-header, .area-announcement, #main-content',
+    )).toBeNull();
     selector.transition.recover();
     http.expectOne(operation).flush({
       operationId: 'test-operation', state: 'committed', destination, expiresAt,
@@ -131,6 +136,179 @@ describe('FEAT-010/F02 actual route composition', () => {
     harness.detectChanges();
     expect(router.url).toBe('/profile');
     loadedPeople('destination');
+  });
+
+  it('FEAT-017 AC-002 marks the canonical link through aliases and announces arrival outside the menu', async () => {
+    seed();
+    const harness = await RouterTestingHarness.create('/pessoas');
+    loadedPeople('source');
+    harness.detectChanges();
+    await harness.fixture.whenStable();
+    const activeLink = () => harness.routeNativeElement!.querySelector('nav [aria-current=page]');
+    const announcement = () => harness.routeNativeElement!.querySelector('[role=status]')?.textContent;
+
+    expect(router.url).toBe('/users');
+    expect(activeLink()?.getAttribute('href')).toBe('/users');
+    expect(activeLink()?.classList.contains('active')).toBeTrue();
+    expect(announcement()).toContain('Pessoas e vínculos');
+
+    const shell = harness.routeNativeElement!;
+    const main = shell.querySelector<HTMLElement>('main')!;
+    shell.querySelector<HTMLAnchorElement>('a[href="#main-content"]')!.click();
+    expect(main.ownerDocument.activeElement).toBe(main);
+    expect(router.url).toBe('/users');
+
+    await harness.navigateByUrl('/perfil?source=alias');
+    loadedPeople('source');
+    harness.detectChanges();
+    await harness.fixture.whenStable();
+
+    expect(router.url).toBe('/profile?source=alias');
+    expect(activeLink()?.getAttribute('href')).toBe('/profile');
+    expect(harness.routeNativeElement!.querySelectorAll('nav [aria-current]')).toHaveSize(1);
+    expect(announcement()).toContain('Meu perfil');
+    expect(main.ownerDocument.activeElement).toBe(main);
+  });
+
+  it('FEAT-017 sends focus to the destination content after compact menu activation', async () => {
+    const matchMedia = window.matchMedia.bind(window);
+    spyOn(window, 'matchMedia').and.callFake((query) => {
+      const result = matchMedia(query);
+      if (query === '(max-width: 48rem)') Object.defineProperty(result, 'matches', { value: true });
+      return result;
+    });
+    seed();
+    const harness = await RouterTestingHarness.create('/profile');
+    loadedPeople('source');
+    harness.detectChanges();
+
+    const shell = harness.routeNativeElement!;
+    const main = shell.querySelector<HTMLElement>('main')!;
+    const toggle = shell.querySelector<HTMLButtonElement>('.side-brand')!;
+    const link = shell.querySelector<HTMLAnchorElement>('nav a[href="/users"]')!;
+
+    toggle.click();
+    harness.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+
+    link.focus();
+    link.addEventListener('click', (event) => event.preventDefault(), { once: true });
+    link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
+    harness.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(router.url).toBe('/profile');
+
+    link.click();
+    harness.detectChanges();
+    await harness.fixture.whenStable();
+    harness.detectChanges();
+    loadedPeople('source');
+    harness.detectChanges();
+
+    expect(router.url).toBe('/users');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(shell.ownerDocument.activeElement).toBe(main);
+  });
+
+  it('FEAT-017 AC-002 suppresses origin presentation throughout pending confirmation and shows only the committed destination', async () => {
+    seed();
+    const harness = await RouterTestingHarness.create('/users');
+    loadedPeople('source');
+    harness.detectChanges();
+    const root = harness.fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('app-context-badge')?.textContent).toContain('school-a');
+    const selector = await harness.navigateByUrl('/context-switch', ContextSwitchComponent);
+    choose(harness);
+
+    const expiresAt = new Date(Date.now() + 90_000).toISOString();
+    http.expectOne(operations).flush({
+      operationId: 'test-operation', state: 'prepared', destination,
+      proof: 'synthetic-proof', expiresAt, authExpiresAt: expiresAt,
+    });
+    const confirm = http.expectOne(operation + '/confirm');
+    expect(confirm.request.method).toBe('POST');
+    expect(confirm.request.body).toBeNull();
+    expect(confirm.request.headers.get('Authorization')).toBe('Bearer source');
+    expect(confirm.request.headers.get('X-Context-Transition-Proof')).toBe('synthetic-proof');
+    expect(selector.transition.phase()).toBe('submitting');
+    await harness.navigateByUrl('/perfil', ContextSwitchComponent);
+    expect(auth.context()).toBeNull();
+    expect(root.querySelector('app-sidebar, app-header, .area-announcement, #main-content')).toBeNull();
+    http.expectNone(operation);
+
+    confirm.flush({
+      operationId: 'test-operation', state: 'committed', destination, expiresAt,
+      session: { accessToken: 'destination', expiresIn: 70, context: destination, authExpiresAt: expiresAt },
+    });
+    harness.detectChanges();
+    await harness.fixture.whenStable();
+    harness.detectChanges();
+    loadedPeople('destination');
+    harness.detectChanges();
+    await harness.fixture.whenStable();
+    expect(router.url).toBe('/profile');
+    expect(root.querySelector('app-context-badge')?.textContent).toContain('school-b · Professor');
+    expect(root.querySelector('nav a[href="/users"]')).toBeNull();
+    expect(root.querySelector('nav [aria-current=page]')?.getAttribute('href')).toBe('/profile');
+    http.expectNone(operation);
+  });
+
+  it('FEAT-017 AC-002 shows the origin again only after a refused change is revalidated', async () => {
+    seed();
+    const harness = await RouterTestingHarness.create('/pessoas');
+    loadedPeople('source');
+    const selector = await harness.navigateByUrl('/context-switch', ContextSwitchComponent);
+    choose(harness);
+    http.expectOne(operations).flush({
+      statusCode: 403, code: 'CONTEXT_UNAVAILABLE', message: 'Destino não autorizado.',
+    }, { status: 403, statusText: 'Forbidden' });
+    http.expectOne(authUrl + '/context-options').flush({ data: [options.data[0]] });
+    expect(auth.context()).toBeNull();
+    expect(harness.fixture.nativeElement.querySelector('app-layout')).toBeNull();
+
+    selector.transition.cancel();
+    const revalidate = http.expectOne(authUrl + '/context-options');
+    expect(auth.context()).toBeNull();
+    revalidate.flush({ data: [options.data[0]] });
+    harness.detectChanges();
+    await harness.fixture.whenStable();
+    harness.detectChanges();
+    loadedPeople('source');
+    expect(router.url).toBe('/users');
+    expect(harness.routeNativeElement!.querySelector('app-context-badge')?.textContent).toContain('school-a');
+  });
+
+  it('FEAT-017 AC-002 removes expired shell, then a fresh login rebuilds the menu for another role', async () => {
+    seed();
+    const harness = await RouterTestingHarness.create('/pessoas');
+    loadedPeople('source');
+    const root = harness.fixture.nativeElement as HTMLElement;
+    root.querySelector<HTMLAnchorElement>('nav a[href="/users"]')!.focus();
+    auth.expire();
+    harness.detectChanges();
+    await harness.fixture.whenStable();
+    harness.detectChanges();
+    expect(router.url).toBe('/login');
+    expect(root.querySelector('app-sidebar, app-header, .area-announcement, #main-content')).toBeNull();
+    expect(auth.context()).toBeNull();
+
+    const login = harness.routeDebugElement!.componentInstance as LoginComponent;
+    login.credentials.setValue({ email: 'teacher@example.test', password: 'synthetic-password' });
+    login.discover();
+    http.expectOne(authUrl + '/context-options').flush({ data: [options.data[1]] });
+    http.expectOne(authUrl + '/sessions').flush({
+      accessToken: 'destination', expiresIn: 900, context: destination,
+    });
+    harness.detectChanges();
+    await harness.fixture.whenStable();
+    harness.detectChanges();
+    loadedPeople('destination');
+    await harness.navigateByUrl('/perfil');
+    expect(router.url).toBe('/profile');
+    expect(root.querySelector('nav a[href="/users"]')).toBeNull();
+    expect(root.querySelector('nav a[href="/eventos"]')).not.toBeNull();
+    expect(root.querySelector('nav [aria-current=page]')?.getAttribute('href')).toBe('/profile');
+    expect(root.querySelector('app-context-badge')?.textContent).toContain('school-b · Professor');
   });
 
   it('public onboarding entry and its explicit login destination preserve the authenticated context', async () => {

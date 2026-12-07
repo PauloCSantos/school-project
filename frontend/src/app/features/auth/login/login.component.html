@@ -33,6 +33,9 @@
         @if (auth.message()) {
           <app-state-banner [message]="auth.message() ?? ''" />
         }
+        @if (registrationComplete) {
+          <app-state-banner tone="success" message="Instituição cadastrada. Entre para continuar." />
+        }
         <app-state-banner [state]="feedbackState()" [message]="feedbackMessage()" />
         @if (outcomeUnknown()) {
           <button type="button" (click)="checkSession()" [disabled]="loading()">
