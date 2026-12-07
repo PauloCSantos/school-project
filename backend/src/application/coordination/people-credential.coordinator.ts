@@ -5,6 +5,7 @@ import type { IdentityMaintenanceFacade } from '@/modules/authentication-authori
 import {
   PeopleError,
   validatePerson,
+  registrationPath,
   type PeopleMaintenanceFacade,
 } from '@/modules/user-management/application/public';
 
@@ -49,25 +50,24 @@ export class PeopleCredentialCoordinator {
   resolveAuthenticatedPerson(raw: string) {
     return this.read(raw, token => this.people.resolveAuthenticatedPerson(token));
   }
-  register(
-    raw: string,
-    value: unknown,
-    key: unknown,
-    route = '/api/v1/people/registrations'
-  ) {
+  register(raw: string, value: unknown, key: unknown, route = registrationPath) {
     return this.write(raw, async token => {
       this.people.requireManager(token);
-      const request = this.people.registrationRequest(token, value, key, route);
+      const request = this.people.registrationRequest(value, key, route);
       const { email, initialPassword } = request.input.credential;
-      await this.people.authorizeRegistration(token, email);
-      const replay = await this.people.replayRegistration(
-        token,
-        request.replayKey,
-        request.digest
-      );
+      const hasLocalMembership = await this.people.authorizeRegistration(token, email);
+      const replay = await this.people.replayRegistration(token, request);
       if (replay) return replay;
-      const existing = await this.identity.lookup(email);
-      const result = await this.people.register(token, request, Boolean(existing));
+      const existing =
+        !request.localOnly || hasLocalMembership
+          ? await this.identity.lookup(email)
+          : null;
+      const result = await this.people.register(
+        token,
+        request,
+        Boolean(existing),
+        hasLocalMembership
+      );
       if (!existing && initialPassword !== undefined) {
         const candidate = await this.identity.prepareNew({
           email,
@@ -76,6 +76,20 @@ export class PeopleCredentialCoordinator {
         await this.identity.publish(candidate);
       }
       return result;
+    });
+  }
+  recoverRegistration(raw: string, value: unknown, key: unknown) {
+    return this.read(raw, async token => {
+      this.people.requireManager(token);
+      const registration = this.people.registrationRequest(value, key, registrationPath);
+      const receipt = await this.people.replayRegistration(token, registration);
+      if (!receipt)
+        throw new PeopleError(
+          ErrorKindEnum.NOT_FOUND,
+          'NOT_FOUND',
+          'Recurso não encontrado.'
+        );
+      return receipt;
     });
   }
   getPerson(raw: string, id: string) {

@@ -1,3 +1,4 @@
+import { provisionLegacyRole } from '../support/onboarding';
 import { randomUUID } from 'crypto';
 import request from 'supertest';
 import { MemoryAcademicJourneyRepository } from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/academic-journey.repository';
@@ -82,31 +83,37 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
   };
   const person = async (name: string, role: 'student' | 'teacher' | 'administrator') => {
     const email = name + '@journey.example.test';
-    const response = await publish(base + '/people/registrations', {
-      mode: 'complete',
-      role,
-      credential: { email, initialPassword: password },
-      person: {
-        name: { firstName: name, lastName: 'Martins' },
-        address: {
-          street: 'Rua Escola',
-          avenue: 'Centro',
-          city: 'São Paulo',
-          zip: '01001000',
-          number: 12,
-          state: 'SP',
+    const response = await provisionLegacyRole(
+      http(),
+      bearer,
+      {
+        mode: 'complete',
+        role,
+        credential: { email, initialPassword: password },
+        person: {
+          name: { firstName: name, lastName: 'Martins' },
+          address: {
+            street: 'Rua Escola',
+            avenue: 'Centro',
+            city: 'São Paulo',
+            zip: '01001000',
+            number: 12,
+            state: 'SP',
+          },
+          birthday: '1990-01-30',
         },
-        birthday: '1990-01-30',
+        profile:
+          role === 'student'
+            ? { paymentYear: 1200 }
+            : {
+                graduation: 'Matemática',
+                ...(role === 'teacher' ? { academicTitle: 'Mestrado' } : {}),
+                salary: { amount: 5000 },
+              },
       },
-      profile:
-        role === 'student'
-          ? { paymentYear: 1200 }
-          : {
-              graduation: 'Matemática',
-              ...(role === 'teacher' ? { academicTitle: 'Mestrado' } : {}),
-              salary: { amount: 5000 },
-            },
-    }).expect(201);
+      randomUUID()
+    );
+    expect(response.status).toBe(201);
     return {
       id: response.body.data.profileId as string,
       membershipId: response.body.data.membershipId as string,

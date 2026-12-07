@@ -1,3 +1,4 @@
+import { provisionLegacyRole } from '../support/onboarding';
 import { randomUUID } from 'crypto';
 import request from 'supertest';
 import type { AcademicRecoveryMode } from '@/modules/evaluation-note-attendance-management/application/public';
@@ -67,8 +68,10 @@ export async function academicRoutineFixture(
       .set('Content-Type', 'application/merge-patch+json');
   const person = async (name: string, role: 'teacher' | 'student' | 'worker') => {
     const email = name.toLowerCase() + '@grading.example.test';
-    const response = await post(api + '/people/registrations')
-      .send({
+    const response = await provisionLegacyRole(
+      http(),
+      master,
+      {
         mode: 'complete',
         credential: { email, initialPassword: password },
         person: {
@@ -94,8 +97,10 @@ export async function academicRoutineFixture(
             : role === 'student'
               ? { paymentYear: 1200 }
               : { salary: { amount: 3200 } },
-      })
-      .expect(201);
+      },
+      randomUUID()
+    );
+    expect(response.status).toBe(201);
     return {
       id: response.body.data.profileId as string,
       token: await login(email, role),

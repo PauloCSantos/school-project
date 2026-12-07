@@ -1,3 +1,4 @@
+import { provisionLegacyRole } from '../support/onboarding';
 import { randomUUID } from 'crypto';
 import request from 'supertest';
 import { MemoryAcademicStateRepository } from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/academic-state.repository';
@@ -49,11 +50,10 @@ describe('R1.2 academic structure and historical offerings', () => {
   };
   const teacher = async () => {
     const email = 'teacher@structure.example.test';
-    const result = await http()
-      .post(base + '/people/registrations')
-      .auth(bearer, { type: 'bearer' })
-      .set('Idempotency-Key', randomUUID())
-      .send({
+    const result = await provisionLegacyRole(
+      http(),
+      bearer,
+      {
         mode: 'complete',
         role: 'teacher',
         credential: { email, initialPassword: password },
@@ -74,8 +74,10 @@ describe('R1.2 academic structure and historical offerings', () => {
           academicTitle: 'Mestrado',
           salary: { amount: 5000 },
         },
-      })
-      .expect(201);
+      },
+      randomUUID()
+    );
+    expect(result.status).toBe(201);
     return {
       id: result.body.data.profileId as string,
       access: await login(email, 'teacher', organizationId),

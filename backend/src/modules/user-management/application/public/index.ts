@@ -107,11 +107,13 @@ export type PeopleMaintenanceFacade = Pick<
 export type {
   RegistrationInput,
   RegistrationView,
+  RegistrationResult,
   PersonRegistrationData,
   PersonInput,
   ProfileInput,
   Envelope,
 } from '../dto/people.dto';
+export { registrationPath } from '../dto/people.dto';
 export {
   validateRegistration,
   validatePerson,
@@ -147,6 +149,11 @@ export type PeopleOperations = {
     value: unknown,
     key: unknown,
     route?: string
+  ): Promise<RegistrationResult>;
+  recoverRegistration(
+    raw: string,
+    value: unknown,
+    key: unknown
   ): Promise<RegistrationResult>;
   patchPerson(
     raw: string,

@@ -173,9 +173,10 @@ export class ExpressAdapter implements HttpServer {
   post(
     path: string,
     handler: Parameters<HttpServer['post']>[1],
-    middlewares: Parameters<HttpServer['post']>[2]
+    middlewares: Parameters<HttpServer['post']>[2],
+    options?: Parameters<HttpServer['post']>[3]
   ): void {
-    this.app.post(path, this.handleRequest(handler, middlewares));
+    this.app.post(path, this.handleRequest(handler, middlewares, options?.transaction));
   }
 
   put(

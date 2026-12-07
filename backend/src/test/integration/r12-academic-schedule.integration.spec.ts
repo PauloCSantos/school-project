@@ -1,3 +1,4 @@
+import { provisionLegacyRole } from '../support/onboarding';
 import { randomUUID } from 'crypto';
 import request from 'supertest';
 import { MemoryAcademicStateRepository } from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/academic-state.repository';
@@ -89,31 +90,37 @@ describe('R1.2 meeting options and coordinated schedules through application HTT
     ).body.masterId;
   const addPerson = async (name: string, role: 'teacher' | 'student') => {
     const email = name + '@schedule.example.test';
-    const registration = await post(base + '/people/registrations', {
-      mode: 'complete',
-      role,
-      credential: { email, initialPassword: password },
-      person: {
-        name: { firstName: name, lastName: 'Martins' },
-        address: {
-          street: 'Rua Escola',
-          avenue: 'Centro',
-          city: 'São Paulo',
-          zip: '01001000',
-          number: 12,
-          state: 'SP',
+    const registration = await provisionLegacyRole(
+      http(),
+      admin,
+      {
+        mode: 'complete',
+        role,
+        credential: { email, initialPassword: password },
+        person: {
+          name: { firstName: name, lastName: 'Martins' },
+          address: {
+            street: 'Rua Escola',
+            avenue: 'Centro',
+            city: 'São Paulo',
+            zip: '01001000',
+            number: 12,
+            state: 'SP',
+          },
+          birthday: '1990-01-30',
         },
-        birthday: '1990-01-30',
+        profile:
+          role === 'teacher'
+            ? {
+                graduation: 'Matemática',
+                academicTitle: 'Mestrado',
+                salary: { amount: 5000 },
+              }
+            : { paymentYear: 1200 },
       },
-      profile:
-        role === 'teacher'
-          ? {
-              graduation: 'Matemática',
-              academicTitle: 'Mestrado',
-              salary: { amount: 5000 },
-            }
-          : { paymentYear: 1200 },
-    }).expect(201);
+      randomUUID()
+    );
+    expect(registration.status).toBe(201);
     return {
       id: registration.body.data.profileId as string,
       access: await login(email, role),

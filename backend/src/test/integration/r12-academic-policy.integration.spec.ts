@@ -1,3 +1,4 @@
+import { provisionLegacyRole } from '../support/onboarding';
 import { randomUUID } from 'crypto';
 import request from 'supertest';
 
@@ -61,11 +62,10 @@ describe('R1.2 historical school academic policy', () => {
     organization: string
   ) => {
     const email = role + '@policy.example.test';
-    await http()
-      .post(base + '/people/registrations')
-      .auth(master, { type: 'bearer' })
-      .set('Idempotency-Key', randomUUID())
-      .send({
+    const registration = await provisionLegacyRole(
+      http(),
+      master,
+      {
         mode: 'complete',
         role,
         credential: { email, initialPassword: password },
@@ -75,8 +75,10 @@ describe('R1.2 historical school academic policy', () => {
           salary: { amount: 5000 },
           ...(role === 'teacher' ? { academicTitle: 'Mestrado' } : {}),
         },
-      })
-      .expect(201);
+      },
+      randomUUID()
+    );
+    expect(registration.status).toBe(201);
     return login(email, role, organization);
   };
   const create = (body: object, bearer = master, key = randomUUID() as string) =>

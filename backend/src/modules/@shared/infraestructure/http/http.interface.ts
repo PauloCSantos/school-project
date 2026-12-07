@@ -40,7 +40,8 @@ export interface HttpServer {
   post(
     path: string,
     handler: (req: HttpRequest<any, any, any, any>) => Promise<HttpResponseData>,
-    middlewares: HttpMiddleware<any, any, any, any>[]
+    middlewares: HttpMiddleware<any, any, any, any>[],
+    options?: { transaction: 'read' }
   ): void;
   patch(
     path: string,

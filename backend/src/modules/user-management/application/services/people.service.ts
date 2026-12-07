@@ -46,6 +46,7 @@ import type {
   StoredPersonData,
   Envelope,
 } from '../dto/people.dto';
+import { registrationPath } from '../dto/people.dto';
 export type {
   PersonInput,
   ProfileInput,
@@ -228,17 +229,18 @@ export class PeopleService {
     const name = this.store.person(id)?.name?.fullName;
     return { id, displayName: typeof name === 'string' && name.trim() ? name : null };
   }
-  private identity(email: string): string {
+  private existingPersonId(email: string): string | undefined {
     const key = normalize(email);
     const person = this.store
       .allPeople()
-      .find(p => p.email != null && normalize(p.email) === key);
-    if (person?.id) {
-      this.store.saveIdentity(key, person.id);
-      return person.id;
-    }
-    if (!this.store.identity(key)) this.store.saveIdentity(key, randomUUID());
-    return this.store.identity(key)!;
+      .find(candidate => candidate.email != null && normalize(candidate.email) === key);
+    return person?.id ?? this.store.identity(key);
+  }
+  private identity(email: string): string {
+    const key = normalize(email);
+    const id = this.existingPersonId(key) ?? randomUUID();
+    if (this.store.identity(key) !== id) this.store.saveIdentity(key, id);
+    return id;
   }
   async verifyContext(token: TokenData): Promise<TokenData> {
     const tenant = await this.tenants.find(token.masterId);
@@ -268,12 +270,32 @@ export class PeopleService {
   async authorizeRegistration(token: TokenData, email: string) {
     const context = await this.verifyContext(token);
     this.requireManager(context);
-    await this.protectMasterEmail(context, email);
+    const organization = await this.tenants.find(context.masterId);
+    const hasLocalMembership = Boolean(
+      organization?.tenantUserRolesMap.get(email)?.length
+    );
+    if (hasLocalMembership) await this.protectSharedMaster(context, email);
+    return hasLocalMembership;
   }
-  private async protectMasterEmail(context: TokenData, email: string) {
-    if (context.role !== 'administrator') return;
-    const roles = (await this.tenants.find(context.masterId))?.tenantUserRolesMap;
-    if (roles?.get(normalize(email))?.some(member => member.role === 'master'))
+  private localRegistrationUnavailable(): never {
+    return fail(
+      ErrorKindEnum.CONFLICT,
+      'LOCAL_MEMBERSHIP_UNAVAILABLE',
+      'Nenhum vínculo local autorizado está disponível para este cadastro.'
+    );
+  }
+  private async hasMasterMembership(email: string): Promise<boolean> {
+    const address = normalize(email);
+    const organizations = await this.tenants.findByEmail(address);
+    return organizations.some(
+      organization =>
+        organization.tenantUserRolesMap
+          .get(address)
+          ?.some(member => member.role === 'master')
+    );
+  }
+  private async protectSharedMaster(token: TokenData, email: string) {
+    if (token.role === 'administrator' && (await this.hasMasterMembership(email)))
       fail(ErrorKindEnum.FORBIDDEN, 'FORBIDDEN', 'Cadastro master protegido.');
   }
   private async members(token: TokenData): Promise<MembershipRecord[]> {
@@ -320,8 +342,10 @@ export class PeopleService {
   async authorizePerson(id: string, token: TokenData) {
     const members = await this.members(token);
     this.protectMaster(token, members, id);
-    if (!members.some(m => m.personId === id && this.visible(m, token)))
-      fail(ErrorKindEnum.NOT_FOUND, 'NOT_FOUND', 'Recurso não encontrado.');
+    const member = members.find(m => m.personId === id && this.visible(m, token));
+    if (!member)
+      return fail(ErrorKindEnum.NOT_FOUND, 'NOT_FOUND', 'Recurso não encontrado.');
+    return member;
   }
   private personView(id: string): PersonView {
     return (
@@ -512,7 +536,8 @@ export class PeopleService {
         : {}),
     };
   }
-  registrationRequest(token: TokenData, value: unknown, key: unknown, route: string) {
+  registrationRequest(value: unknown, key: unknown, route: string) {
+    const localOnly = route === registrationPath;
     let input: RegistrationInput;
     try {
       const raw = object(value, ['mode', 'role', 'credential', 'person', 'profile']);
@@ -526,7 +551,10 @@ export class PeopleService {
         );
       const normalized = {
         ...raw,
-        credential: trimFields(raw.credential, ['email', 'initialPassword']),
+        credential: trimFields(
+          raw.credential,
+          localOnly ? ['email'] : ['email', 'initialPassword']
+        ),
         person: {
           ...base,
           name: trimFields(base.name, ['firstName', 'middleName', 'lastName']),
@@ -557,31 +585,43 @@ export class PeopleService {
         'INVALID_REQUEST',
         'Idempotency-Key obrigatório (16–128 caracteres).'
       );
-    const replayKey = JSON.stringify([
-      token.masterId,
-      token.email,
-      token.role,
-      route,
-      key,
-    ]);
     const digest = createHmac('sha256', this.replaySecret)
       .update(canonical(input))
       .digest('hex');
-    return { input, replayKey, digest };
+    return { input, key, route, digest, localOnly };
   }
-  async replayRegistration(token: TokenData, replayKey: string, digest: string) {
-    const replay = this.store.replay(replayKey);
+  private registrationReplayKey(
+    token: TokenData,
+    request: ReturnType<PeopleService['registrationRequest']>
+  ): string | undefined {
+    const actor = request.localOnly ? this.existingPersonId(token.email) : token.email;
+    if (!actor) return;
+    return JSON.stringify([
+      token.masterId,
+      actor,
+      token.role,
+      request.route,
+      request.key,
+    ]);
+  }
+  async replayRegistration(
+    token: TokenData,
+    request: ReturnType<PeopleService['registrationRequest']>
+  ) {
+    const { digest, localOnly } = request;
+    const replayKey = this.registrationReplayKey(token, request);
+    const replay = replayKey === undefined ? undefined : this.store.replay(replayKey);
     if (!replay || replay.expiresAt <= Date.now()) return undefined;
-    const member = this.store
-      .allMemberships()
-      .find(
-        record =>
-          record.organizationId === token.masterId &&
-          record.id === replay.response.result.data.membershipId
-      );
-    if (!member)
+    const membershipId = replay.response.result.data.membershipId;
+    const member = await this.currentLocalMembership(token, membershipId);
+    if (
+      !member ||
+      (localOnly &&
+        token.role === 'administrator' &&
+        (await this.hasMasterMembership(member.email)))
+    )
       return fail(ErrorKindEnum.NOT_FOUND, 'NOT_FOUND', 'Recurso não encontrado.');
-    await this.protectMasterEmail(token, member.email);
+    if (!localOnly) await this.protectSharedMaster(token, member.email);
     if (replay.digest !== digest)
       fail(
         ErrorKindEnum.CONFLICT,
@@ -593,12 +633,19 @@ export class PeopleService {
   async register(
     token: TokenData,
     request: ReturnType<PeopleService['registrationRequest']>,
-    existing: boolean
+    existing: boolean,
+    hasLocalMembership: boolean
   ): Promise<RegistrationResult> {
-    const { input, replayKey, digest } = request;
+    const { input, digest, localOnly } = request;
     return this.unitOfWork.write(async () => {
       const email = input.credential.email;
-      await this.authorizeRegistration(token, email);
+      if (localOnly && !existing) return this.localRegistrationUnavailable();
+      if (!localOnly && token.role === 'administrator' && !hasLocalMembership) {
+        const available = existing
+          ? !(await this.hasMasterMembership(email))
+          : input.credential.initialPassword !== undefined;
+        if (!available) return this.localRegistrationUnavailable();
+      }
       const members = await this.members(token);
       for (const [key, replay] of this.store.allReplays())
         if (replay.expiresAt <= Date.now()) this.store.removeReplay(key);
@@ -642,6 +689,19 @@ export class PeopleService {
         if (error instanceof ValidationError)
           return fail(ErrorKindEnum.BAD_REQUEST, 'INVALID_REQUEST', error.message);
         throw error;
+      }
+      if (localOnly && input.mode === 'partial') {
+        const base = this.store.person(personId);
+        if (
+          !base?.email ||
+          normalize(base.email) !== email ||
+          !this.isCompletePerson(this.storedPersonData(base), personId, email)
+        )
+          return fail(
+            ErrorKindEnum.CONFLICT,
+            'SHARED_PERSON_DATA_MISMATCH',
+            'Um cadastro parcial exige pessoa-base local completa.'
+          );
       }
       this.persistSharedPerson(personId, email, input.person, candidatePerson);
       const profileKey = token.masterId + ':' + personId + ':' + input.role;
@@ -714,6 +774,9 @@ export class PeopleService {
         updated.version
       );
       const response = { created: !existed, result };
+      const replayKey = this.registrationReplayKey(token, request);
+      if (!replayKey)
+        return fail(ErrorKindEnum.INTERNAL, 'INTERNAL_SERVER_ERROR', 'Erro interno.');
       this.store.saveReplay(replayKey, {
         digest,
         response: structuredClone(response),
@@ -724,7 +787,8 @@ export class PeopleService {
   }
   async getPerson(token: TokenData, id: string) {
     const t = await this.verifyContext(token);
-    await this.authorizePerson(id, t);
+    const member = await this.authorizePerson(id, t);
+    await this.protectSharedMaster(t, member.email);
     const p = this.personView(id);
     return this.envelope(p, p.version);
   }
@@ -752,15 +816,25 @@ export class PeopleService {
     if (!m) return fail(ErrorKindEnum.NOT_FOUND, 'NOT_FOUND', 'Recurso não encontrado.');
     return this.envelope(this.membershipView(m), m.version);
   }
+  private async currentLocalMembership(
+    token: TokenData,
+    id: string
+  ): Promise<MembershipRecord | undefined> {
+    const member = this.store
+      .allMemberships()
+      .find(record => record.organizationId === token.masterId && record.id === id);
+    if (!member) return;
+    const organization = await this.tenants.find(token.masterId);
+    const roles = organization?.tenantUserRolesMap.get(normalize(member.email));
+    return roles?.some(role => role.role === member.role) ? member : undefined;
+  }
   async getMembershipRegistrationData(token: TokenData, id: string) {
     const context = await this.verifyContext(token);
     this.requireManager(context);
-    const member = this.store
-      .allMemberships()
-      .find(record => record.organizationId === context.masterId && record.id === id);
+    const member = await this.currentLocalMembership(context, id);
     if (!member)
       return fail(ErrorKindEnum.NOT_FOUND, 'NOT_FOUND', 'Recurso não encontrado.');
-    await this.protectMasterEmail(context, member.email);
+    await this.protectSharedMaster(context, member.email);
     const target = {
       personId: member.personId,
       membershipId: member.id,
@@ -856,11 +930,20 @@ export class PeopleService {
     const members = (await this.members(t)).filter(m => this.visible(m, t));
     let data: Array<PersonView | ProfileView | MembershipView>;
     if (kind === 'memberships') data = members.map(m => this.membershipView(m));
-    else if (kind === 'people')
-      data = [...new Set(members.map(m => m.personId))]
-        .map(id => this.publicPerson(id))
-        .filter((person): person is PersonView => person !== undefined);
-    else
+    else if (kind === 'people') {
+      const byPerson = new Map(members.map(member => [member.personId, member]));
+      const people = await Promise.all(
+        [...byPerson.values()].map(async member => {
+          if (
+            t.role === 'administrator' &&
+            (await this.hasMasterMembership(member.email))
+          )
+            return;
+          return this.publicPerson(member.personId);
+        })
+      );
+      data = people.filter((person): person is PersonView => person !== undefined);
+    } else
       data = this.store
         .allProfiles(role!, t.masterId)
         .filter(p => members.some(m => m.personId === p.userId && m.role === role))
@@ -961,16 +1044,21 @@ export class PeopleService {
   async credentialTarget(token: TokenData, email: string, maintenance = true) {
     const context = await this.verifyContext(token);
     if (maintenance) this.requireManager(context);
-    const allMembers = await this.members(context);
-    const members = allMembers.filter(m => normalize(m.email) === email);
-    if (!members.length)
-      return fail(ErrorKindEnum.NOT_FOUND, 'NOT_FOUND', 'Recurso não encontrado.');
-    if (maintenance) this.protectMaster(context, allMembers, members[0].personId);
+    const members = await this.localCredentialMemberships(context, email);
+    if (maintenance) await this.protectSharedMaster(context, email);
     if (
       !['master', 'administrator'].includes(token.role) &&
       normalize(token.email) !== email
     )
       fail(ErrorKindEnum.FORBIDDEN, 'FORBIDDEN', 'Ação não autorizada.');
+    return members;
+  }
+  private async localCredentialMemberships(token: TokenData, email: string) {
+    const members = (await this.members(token)).filter(
+      member => normalize(member.email) === email
+    );
+    if (!members.length)
+      return fail(ErrorKindEnum.NOT_FOUND, 'NOT_FOUND', 'Recurso não encontrado.');
     return members;
   }
   async deactivateLegacyMembership(token: TokenData, emailValue: string, role?: unknown) {
@@ -979,7 +1067,8 @@ export class PeopleService {
     return this.unitOfWork.write(async () => {
       await this.verifyContext(token);
       this.requireManager(token);
-      const members = await this.credentialTarget(token, normalize(emailValue));
+      const members = await this.localCredentialMemberships(token, normalize(emailValue));
+      this.protectMaster(token, members, members[0].personId);
       if (members.some(m => m.role === 'master'))
         fail(ErrorKindEnum.FORBIDDEN, 'FORBIDDEN', 'Vínculo master protegido.');
       if (role === undefined && members.length !== 1)
@@ -1011,7 +1100,8 @@ export class PeopleService {
     return this.unitOfWork.write(async () => {
       const t = await this.verifyContext(token);
       this.requireManager(t);
-      await this.authorizePerson(id, t);
+      const member = await this.authorizePerson(id, t);
+      await this.protectSharedMaster(t, member.email);
       const native = this.store.person(id);
       if (!native)
         return fail(ErrorKindEnum.NOT_FOUND, 'NOT_FOUND', 'Pessoa não encontrada.');
@@ -1060,10 +1150,7 @@ export class PeopleService {
       const t = await this.verifyContext(token);
       this.requireManager(t);
       const { data: current } = await this.getProfile(token, role, id);
-      this.protectMaster(t, await this.members(t), current.personId);
       this.checkVersion(expectedVersion, current.version);
-      if (t.role === 'administrator' && role === 'master')
-        fail(ErrorKindEnum.FORBIDDEN, 'FORBIDDEN', 'Cadastro master protegido.');
       const existing = this.store.profile(role, t.masterId, id)!;
       // Project only the role fields; metadata never enters the repository.
       const input = { ...(value as ProfileInput) };
