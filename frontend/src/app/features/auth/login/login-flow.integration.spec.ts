@@ -140,11 +140,16 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
       password: 'Password123!',
       organizationId: orgB,
       role: 'student',
+      sessionMode: 'slot',
     });
     const entered = firstValueFrom(
       TestBed.inject(Router).events.pipe(filter((event) => event instanceof NavigationEnd)),
     );
-    creation.flush(session('student', orgB), { status: 201, statusText: 'Created' });
+    creation.flush({
+      ...session('student', orgB),
+      refreshSlot: 'aabbccdd-1122-4333-8444-556677889900',
+      authExpiresAt: new Date(Date.now() + 900_000).toISOString(),
+    }, { status: 201, statusText: 'Created' });
     await entered;
     harness.detectChanges();
     pageData();

@@ -10,7 +10,7 @@ import {
 import { CommonModule } from '@angular/common';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import { finalize, takeUntil } from 'rxjs';
+import { finalize, takeUntil, tap } from 'rxjs';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { LoginService } from './login.service';
 import { TenantOption } from './login.response';
@@ -186,19 +186,17 @@ export class LoginComponent implements AfterViewChecked {
     this.loading.set(true);
     this.error.set(null);
     this.service
-      .createSession({ ...this.credentials.getRawValue(), organizationId, role })
+      .createSession({ ...this.credentials.getRawValue(), organizationId, role, sessionMode: 'slot' })
       .pipe(
         takeUntilDestroyed(this.destroy),
         takeUntil(this.auth.contextChanged),
+        tap((session) => this.enter(session)),
         finalize(() => {
           this.creating = false;
           this.loading.set(false);
         }),
       )
       .subscribe({
-        next: (session) => {
-          this.enter(session);
-        },
         error: (error: unknown) => {
           const status = error instanceof ApiError ? error.envelope.statusCode : 0;
           this.outcomeUnknown.set(status < 400 || status === 408 || status >= 500);

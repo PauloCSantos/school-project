@@ -22,7 +22,8 @@ export class LoginService {
       context: new HttpContext().set(SKIP_AUTH, true),
       withCredentials: true,
     }).pipe(map((session) => {
-      if (!session?.accessToken ||
+      if (!session?.accessToken || !session.refreshSlot ||
+        !(Date.parse(session.authExpiresAt ?? '') > Date.now()) ||
         session.context?.organizationId !== payload.organizationId ||
         session.context?.role !== payload.role) {
         throw new Error('A resposta de sessão não corresponde ao vínculo solicitado.');

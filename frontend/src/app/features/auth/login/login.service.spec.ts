@@ -18,6 +18,8 @@ const requestId = 'b431ed2b-c952-4564-a908-e63948fb9020';
 const session = {
   accessToken: 'session-a',
   expiresIn: 900,
+  refreshSlot: 'aabbccdd-1122-4333-8444-556677889900',
+  authExpiresAt: new Date(Date.now() + 900_000).toISOString(),
   context: { organizationId: orgA, role: 'master' as const },
 };
 describe('FEAT-002 real login transport / D-031', () => {
@@ -114,6 +116,22 @@ describe('FEAT-002 real login transport / D-031', () => {
     const login = routes.find((route) => route.path === 'login')!;
     expect(login.component).toBeUndefined();
     expect(login.loadComponent).toBeDefined();
+  });
+  it('AC-002: a reply for an outdated browser selection does not replace the current selection', () => {
+    const request = discoverSingle();
+    const selectionKey = 'schoolproject.session:' + new URL(base).href;
+    const currentSelection = JSON.stringify({
+      revision: 1,
+      family: 'aabbccdd-1122-4333-8444-556677889901',
+      refreshSlot: 'aabbccdd-1122-4333-8444-556677889902',
+    });
+    localStorage.setItem(selectionKey, currentSelection);
+    request.flush(session, { status: 201, statusText: 'Created' });
+    expect(localStorage.getItem(selectionKey)).toBe(currentSelection);
+    expect(component.outcomeUnknown()).toBeTrue();
+    expect(auth.getToken()).toBeNull();
+    expect(TestBed.inject(Router).navigate).not.toHaveBeenCalled();
+    http.expectNone(base + '/api/v1/auth/sessions/refresh');
   });
   it('AC-002: response for an unexpected context cannot adopt a session', () => {
     discoverSingle().flush({ ...session, context: { organizationId: orgB, role: 'teacher' } });
