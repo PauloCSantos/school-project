@@ -405,7 +405,15 @@ export class AuthService {
     return this.renew(redirectOnFailure, false);
   }
 
-  private renew(redirectOnFailure: boolean, retry: boolean): Observable<SessionResponse> {
+  refreshForContextReturn(): Observable<SessionResponse> {
+    return this.renew(true, false, true);
+  }
+
+  private renew(
+    redirectOnFailure: boolean,
+    retry: boolean,
+    keepContextOnUnavailable = false,
+  ): Observable<SessionResponse> {
     if (!this.restoreAllowed || (this.transitioning() && (!retry || this.restoration()?.kind !== 'retry')))
       return throwError(() => new Error('A sessão não pode ser renovada agora.'));
     if (this.refreshFlight) return this.refreshFlight;
@@ -456,6 +464,9 @@ export class AuthService {
         takeUntil(this.sessionInvalidated),
         catchError((error: unknown) => {
           if (selection.version !== this.sessionVersion) return EMPTY;
+          if (keepContextOnUnavailable && error instanceof HttpErrorResponse &&
+              (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500) &&
+              this.isCurrent(selection)) return throwError(() => error);
           if (error instanceof SuspendedSessionError ||
               (error instanceof HttpErrorResponse && error.status === 503 && this.isCurrent(selection))) {
             if (!(error instanceof SuspendedSessionError)) this.suspendRestoration({ kind: 'retry' });

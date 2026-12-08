@@ -80,16 +80,21 @@ export class ContextReturnService {
 
   verify(path: string, context: Destination): Observable<ReturnDecision> {
     this.active.set(true);
-    const ready = this.auth.isAuthenticated()
-      ? of(true)
-      : this.auth.refresh().pipe(map(() => true), catchError(() => of(false)));
-    return ready.pipe(switchMap((authenticated): Observable<ReturnDecision> => {
-      const token = this.auth.getToken();
-      const current = this.auth.context();
-      if (!authenticated || !token || current?.organizationId !== context.organizationId ||
-          current.role !== context.role) return of({ kind: 'sign-in' });
-      return this.probe(path, context, token);
-    }));
+    const ready: Observable<SessionResponse | null> = this.auth.isAuthenticated()
+      ? of(null)
+      : this.auth.refreshForContextReturn();
+    return ready.pipe(
+      switchMap((): Observable<ReturnDecision> => {
+        const token = this.auth.getToken();
+        const current = this.auth.context();
+        if (!token || current?.organizationId !== context.organizationId ||
+            current.role !== context.role) return of({ kind: 'sign-in' });
+        return this.probe(path, context, token);
+      }),
+      catchError((error: unknown) => of<ReturnDecision>(
+        error instanceof HttpErrorResponse ? this.failure(error) : { kind: 'sign-in' },
+      )),
+    );
   }
 
   private probe(path: string, context: Destination, token: string): Observable<ReturnDecision> {

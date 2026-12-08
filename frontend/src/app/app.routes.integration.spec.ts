@@ -495,6 +495,19 @@ describe('FEAT-010/F02 actual route composition', () => {
     expect(firstProbe.cancelled).toBeTrue();
     http.expectNone(api + '/auth/sessions/refresh');
     clock.and.returnValue(now + 75_000);
+    for (const status of [0, 429, 500, 503]) {
+      selector.verifyRoute();
+      const unavailable = http.expectOne(authUrl + '/sessions/refresh');
+      expect(unavailable.request.headers.get('X-Context-Refresh-Slot')).toBe(destinationSlot);
+      if (status === 0) unavailable.error(new ProgressEvent('error'));
+      else unavailable.flush({}, { status, statusText: 'Unavailable' });
+      harness.detectChanges();
+      expect(router.url).toBe('/context-switch');
+      expect(selector.routeState()).toBe('retry');
+      expect(auth.context()).toEqual(destination);
+      expect(harness.routeNativeElement?.querySelector('app-sidebar, app-header')).toBeNull();
+      http.expectNone(authUrl + '/context-options');
+    }
     const rotated = '6c7bcaf5-c646-404b-bd09-75f732c7a3c1';
     selector.verifyRoute();
     const refresh = http.expectOne(authUrl + '/sessions/refresh');
@@ -636,8 +649,11 @@ describe('FEAT-010/F02 actual route composition', () => {
     login.credentials.setValue({ email: 'teacher@example.test', password: 'synthetic-password' });
     login.discover();
     http.expectOne(authUrl + '/context-options').flush({ data: [options.data[1]] });
-    http.expectOne(authUrl + '/sessions').flush({
+    const creation = http.expectOne(authUrl + '/sessions');
+    expect(creation.request.body.sessionMode).toBe('slot');
+    creation.flush({
       accessToken: 'destination', expiresIn: 900, context: destination,
+      refreshSlot: destinationSlot, authExpiresAt: new Date(Date.now() + 900_000).toISOString(),
     });
     harness.detectChanges();
     await harness.fixture.whenStable();
