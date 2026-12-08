@@ -2,11 +2,11 @@ import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { Component, EnvironmentInjector, runInInjectionContext } from '@angular/core';
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { authInterceptor } from '../interceptors/auth.interceptor';
 import { API_BASE_URL } from '../tokens/api-base-url.token';
-import { AuthService, SessionResponse } from './auth.service';
+import { AuthService, ContextOptions, SessionResponse } from './auth.service';
 import { ContextTransitionService } from './context-transition.service';
 import { clearBrowserSessionFixture, synchronousSessionLocks } from './session-lock.testing';
 
@@ -17,7 +17,7 @@ const operation = transitions + '/synthetic-operation';
 const source: SessionResponse['context'] = { organizationId: 'school-a', role: 'master' };
 const destination: SessionResponse['context'] = { organizationId: 'school-b', role: 'teacher' };
 const session: SessionResponse = { accessToken: 'source', expiresIn: 900, context: source };
-const options = { data: [
+const options: ContextOptions = { data: [
   { organizationId: source.organizationId, roles: [source.role, 'worker'] },
   { organizationId: destination.organizationId, roles: [destination.role] },
 ] };
@@ -108,7 +108,7 @@ describe('FEAT-018/F02 contextual session HTTP integration', () => {
     const renewal = firstValueFrom(auth.refresh());
     const refresh = http.expectOne({ method: 'POST', url: api + '/sessions/refresh' });
     expect(refresh.request.withCredentials).toBeTrue();
-    expect(refresh.request.body).toEqual({});
+    expect(refresh.request.body).toEqual({ sessionMode: 'slot' });
     expect(refresh.request.headers.has('Authorization')).toBeFalse();
     expect(refresh.request.headers.has(header)).toBeFalse();
     const opening = openSelector('fresh-source');
@@ -201,6 +201,99 @@ describe('FEAT-018/F02 contextual session HTTP integration', () => {
     http.expectOne({ method: 'GET', url: api + '/context-options' }).flush(options);
     expect(transition.phase()).toBe('selecting');
     expect(transition.message()).toContain('não foi enviada');
+  });
+
+  it('AC-002/003: discards a superseded preparation and chooses another binding through the same slot', async () => {
+    const selectedSlot = '4d4dfb44-2c4d-4ee5-8f51-0e7fd9d12a6e';
+    const slotRequest = (method: string, url: string) => {
+      const req = http.expectOne({ method, url });
+      expect(req.request.headers.get('X-Context-Refresh-Slot')).toBe(selectedSlot);
+      expect(req.request.headers.get('Authorization')).toBeNull();
+      expect(req.request.withCredentials).toBeTrue();
+      return req;
+    };
+    auth.setSession({ ...session, refreshSlot: selectedSlot, authExpiresAt: expiry() });
+    expect(await firstValueFrom(transition.enter())).toBeTrue();
+    transition.loadOptions();
+    slotRequest('GET', api + '/context-options').flush({ ...options, originStatus: 'eligible' });
+    transition.select(destination);
+    const prior = slotRequest('POST', transitions);
+    const priorKey = prior.request.headers.get('Idempotency-Key');
+    prior.flush(preparation());
+    slotRequest('POST', operation + '/confirm').flush({
+      error: { code: 'TRANSITION_SUPERSEDED' },
+    }, { status: 409, statusText: 'Conflict' });
+    expect(transition.origin()).toBeNull();
+    expect(transition.phase()).toBe('revalidating');
+    http.expectNone(operation);
+    transition.retryRevalidation();
+    slotRequest('GET', api + '/context-options').flush({
+      originStatus: 'ineligible',
+      data: [options.data[1]],
+    });
+    expect(transition.origin()).toBeNull();
+    expect(auth.getToken()).toBeNull();
+    transition.select(destination);
+    const replacement = slotRequest('POST', transitions);
+    expect(replacement.request.headers.get('Idempotency-Key')).not.toBe(priorKey);
+    replacement.flush(preparation());
+    slotRequest('POST', operation + '/confirm').flush(committed());
+    expect(auth.context()).toEqual(destination);
+    expect(auth.getToken()).toBe('destination');
+  });
+
+  it('AC-002: opens selection after legacy migration without bearer or origin', async () => {
+    auth.refresh(false).subscribe({ error: () => {} });
+    const migration = http.expectOne(api + '/sessions/refresh');
+    expect(migration.request.body).toEqual({ sessionMode: 'slot' });
+    const authExpiresAt = expiry();
+    migration.flush({ originStatus: 'ineligible', refreshSlot: slot, authExpiresAt });
+    expect(await firstValueFrom(transition.enter())).toBeTrue();
+    transition.loadOptions();
+    const lookup = http.expectOne(api + '/context-options');
+    expect(lookup.request.headers.get('X-Context-Refresh-Slot')).toBe(slot);
+    expect(lookup.request.headers.has('Authorization')).toBeFalse();
+    expect(lookup.request.withCredentials).toBeTrue();
+    lookup.flush({ data: [], originStatus: 'ineligible' });
+    expect(transition.phase()).toBe('selecting');
+    expect(transition.origin()).toBeNull();
+    expect(transition.options()).toEqual([]);
+    expect(auth.context()).toBeNull();
+    expect(auth.contextRestoration()).toEqual({ kind: 'selection', expiresAt: Date.parse(authExpiresAt) });
+  });
+
+  it('AC-002: keeps the selector after a concurrent refresh returns restricted authority', async () => {
+    auth.setSession({ ...session, refreshSlot: slot, authExpiresAt: expiry() });
+    auth.refresh(false).subscribe({ error: () => {} });
+    const opening = firstValueFrom(transition.enter());
+    const invalid = { status: 401, statusText: 'Unauthorized' };
+    http.expectOne(api + '/sessions/refresh').flush({}, invalid);
+    http.expectOne(api + '/context-options').flush({
+      originStatus: 'ineligible',
+      data: [options.data[1]],
+    });
+    expect(await opening).toBeTrue();
+    transition.loadOptions();
+    expect(transition.phase()).toBe('selecting');
+    expect(transition.origin()).toBeNull();
+    expect(transition.options()).toEqual([options.data[1]]);
+    expect(auth.context()).toBeNull();
+  });
+
+  it('AC-002: directs to entry when the temporarily unavailable slot becomes invalid on retry', async () => {
+    const navigate = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    auth.setSession({ ...session, refreshSlot: slot, authExpiresAt: expiry() });
+    auth.refresh(false).subscribe({ error: () => {} });
+    http.expectOne(api + '/sessions/refresh').flush({}, { status: 503, statusText: 'Unavailable' });
+    expect(await firstValueFrom(transition.enter())).toBeTrue();
+    transition.loadOptions();
+    expect(transition.phase()).toBe('revalidating');
+    transition.retryRevalidation();
+    const invalid = { status: 401, statusText: 'Unauthorized' };
+    http.expectOne(api + '/sessions/refresh').flush({}, invalid);
+    http.expectOne(api + '/context-options').flush({}, invalid);
+    expect(navigate).toHaveBeenCalledWith(['/login'], { replaceUrl: true });
+    expect(auth.context()).toBeNull();
   });
 
   it('AC-003: a late receipt cannot adopt or renew another browser identity', async () => {
