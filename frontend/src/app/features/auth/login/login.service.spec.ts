@@ -86,21 +86,22 @@ describe('FEAT-002 real login transport / D-031', () => {
     expect(component.outcomeUnknown()).toBeFalse();
     expect(component.error()).toBe('Vínculo indisponível.');
   });
-  for (const status of [0, 503])
-    it(`AC-FR-002-01/03: uncertain creation ${status} requires explicit matching session verification`, () => {
+  for (const status of [0, 408, 503])
+    it(`AC-002: uncertain creation ${status} requires an explicit new entry without renewing`, () => {
       const request = discoverSingle();
       if (status === 0) request.error(new ProgressEvent('error'));
-      else request.flush({}, { status: 503, statusText: 'Unavailable' });
+      else request.flush({}, { status, statusText: 'Unavailable' });
       expect(component.outcomeUnknown()).toBeTrue();
+      expect(component.credentials.controls.password.value).toBe('');
       component.discover();
       http.expectNone(base + '/api/v1/auth/sessions');
-      component.checkSession();
-      const refresh = http.expectOne(base + '/api/v1/auth/sessions/refresh');
-      expect(refresh.request.withCredentials).toBeTrue();
-      refresh.flush(session);
-      expect(auth.getToken()).toBe('session-a');
+      component.restartSignIn();
       expect(component.outcomeUnknown()).toBeFalse();
-      http.expectNone(base + '/api/v1/auth/sessions');
+      expect(component.step()).toBe('credentials');
+      expect(auth.getToken()).toBeNull();
+      http.expectNone(base + '/api/v1/auth/context-options');
+      http.expectNone(base + '/api/v1/auth/sessions/refresh');
+      http.expectNone(base + '/api/v1/auth/sessions/current');
     });
   it('AC-FR-003-01/03: context invalidation cancels old login responses', () => {
     const old = discoverSingle();
@@ -114,44 +115,12 @@ describe('FEAT-002 real login transport / D-031', () => {
     expect(login.component).toBeUndefined();
     expect(login.loadComponent).toBeDefined();
   });
-  it('AC-FR-002-03: uncertain verification stays blocked until a confirmed absence permits retry', () => {
-    discoverSingle().error(new ProgressEvent('error'));
-    component.checkSession();
-    http
-      .expectOne(base + '/api/v1/auth/sessions/refresh')
-      .flush({}, { status: 503, statusText: 'Unavailable' });
+  it('AC-002: response for an unexpected context cannot adopt a session', () => {
+    discoverSingle().flush({ ...session, context: { organizationId: orgB, role: 'teacher' } });
     expect(component.outcomeUnknown()).toBeTrue();
-    component.checkSession();
-    http
-      .expectOne(base + '/api/v1/auth/sessions/refresh')
-      .flush(
-        { error: { code: 'UNAUTHORIZED', message: 'Sessão ausente', requestId } },
-        { status: 401, statusText: 'Unauthorized' },
-      );
-    expect(component.outcomeUnknown()).toBeFalse();
-    expect(auth.context()).toBeNull();
-    expect(component.error()).toContain('Nenhuma sessão ativa');
-  });
-  it('AC-FR-002-02/03: verification never accepts a different context', () => {
-    discoverSingle().error(new ProgressEvent('error'));
-    component.checkSession();
-    http
-      .expectOne(base + '/api/v1/auth/sessions/refresh')
-      .flush({ ...session, context: { organizationId: orgB, role: 'teacher' } });
     expect(auth.getToken()).toBeNull();
-    http
-      .expectOne(base + '/api/v1/auth/sessions/current')
-      .flush(null, { status: 204, statusText: 'No Content' });
-    expect(component.outcomeUnknown()).toBeFalse();
     expect(TestBed.inject(Router).navigate).not.toHaveBeenCalled();
-  });
-  it('AC-FR-003-01/03: an obsolete verification is cancelled without reopening its context', () => {
-    discoverSingle().error(new ProgressEvent('error'));
-    component.checkSession();
-    const old = http.expectOne(base + '/api/v1/auth/sessions/refresh');
-    auth.setSession({ ...session, accessToken: 'new-token' });
-    expect(old.cancelled).toBeTrue();
-    expect(auth.getToken()).toBe('new-token');
-    expect(TestBed.inject(Router).navigate).not.toHaveBeenCalled();
+    http.expectNone(base + '/api/v1/auth/sessions/refresh');
+    http.expectNone(base + '/api/v1/auth/sessions/current');
   });
 });

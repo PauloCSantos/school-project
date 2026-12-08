@@ -27,7 +27,7 @@
       <app-state-banner [state]="feedbackState()" [message]="feedbackMessage()" />
       <fieldset
         class="auth-fields"
-        [disabled]="loading()"
+        [disabled]="loading() || outcomeUnknown()"
         aria-label="Dados da instituição e do acesso master"
       >
         <label class="field" for="cnpj"
@@ -113,7 +113,10 @@
           {{ loading() ? 'Cadastrando...' : 'Criar instituição' }}
         </button>
       </div>
-      <p class="auth-cta">Sua instituição já está cadastrada? <a routerLink="/login">Entrar</a></p>
+      <p class="auth-cta">
+        @if (!outcomeUnknown()) { Sua instituição já está cadastrada? }
+        <a routerLink="/login" [state]="loginState">Entrar</a>
+      </p>
     </form>
     <div class="auth-visual">
       <img src="assets/cadastro.png" alt="" width="1254" height="1254" />

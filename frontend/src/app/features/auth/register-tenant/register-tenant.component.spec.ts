@@ -242,11 +242,12 @@ describe('Public organization registration integration', () => {
       expect(document.activeElement?.id).toBe('confirmPassword');
     });
 
-    for (const status of [0, 500]) {
-      it(`keeps outcome unknown after ${status} and prevents resubmission while preserving login recovery`, () => {
+    for (const status of [0, 408, 500]) {
+      it(`keeps outcome unknown after ${status} and returns explicitly to public login without renewal`, async () => {
         fill();
         submit();
         const req = request();
+        expect(req.request.credentials).toBe('omit');
         if (status === 0) req.error(new ProgressEvent('error'));
         else
           req.flush(
@@ -261,6 +262,8 @@ describe('Public organization registration integration', () => {
         expect(banner().dataset['state']).toBe('unknown');
         expect(banner().textContent).toContain('entre para conferir seus vínculos');
         expect(component.loading()).toBeFalse();
+        expect(component.f.password.value).toBe('');
+        expect(component.f.confirmPassword.value).toBe('');
         expect(
           harness.routeNativeElement!.querySelector<HTMLButtonElement>('button[type="submit"]')!
             .disabled,
@@ -268,7 +271,15 @@ describe('Public organization registration integration', () => {
         submit();
         http.expectNone(base + '/registerTenant');
         expect(router.url).toBe('/register');
-        expect(harness.routeNativeElement!.querySelector('a')!.getAttribute('href')).toBe('/login');
+        const signIn = harness.routeNativeElement!.querySelector('a')!;
+        expect(signIn.getAttribute('href')).toBe('/login');
+        signIn.click();
+        await harness.fixture.whenStable();
+        expect(router.url).toBe('/login');
+        expect(router.lastSuccessfulNavigation?.extras.state).toEqual(
+          jasmine.objectContaining({ registrationUnknown: true, email: 'master@example.com' }),
+        );
+        http.expectNone(base + '/api/v1/auth/sessions/refresh');
       });
     }
 

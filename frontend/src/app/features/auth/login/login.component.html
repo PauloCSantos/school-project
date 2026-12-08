@@ -36,10 +36,13 @@
         @if (registrationComplete) {
           <app-state-banner tone="success" message="Instituição cadastrada. Entre para continuar." />
         }
+        @if (registrationUnknown) {
+          <app-state-banner message="O cadastro segue inconclusivo. Entre para ver os vínculos disponíveis." />
+        }
         <app-state-banner [state]="feedbackState()" [message]="feedbackMessage()" />
         @if (outcomeUnknown()) {
-          <button type="button" (click)="checkSession()" [disabled]="loading()">
-            Conferir sessão
+          <button type="button" (click)="restartSignIn()" [disabled]="loading()">
+            Iniciar nova entrada
           </button>
         }
         <fieldset
@@ -108,8 +111,8 @@
     >
       <app-state-banner [state]="feedbackState()" [message]="feedbackMessage()" />
       @if (outcomeUnknown()) {
-        <button type="button" (click)="checkSession()" [disabled]="loading()">
-          Conferir sessão
+        <button type="button" (click)="restartSignIn()" [disabled]="loading()">
+          Iniciar nova entrada
         </button>
       }
       <fieldset [disabled]="loading() || outcomeUnknown()">

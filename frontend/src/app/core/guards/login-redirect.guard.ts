@@ -5,10 +5,12 @@ import { AuthService } from '../services/auth.service';
 export const loginRedirectGuard: CanActivateFn = (route) => {
   const auth = inject(AuthService),
     router = inject(Router);
-  // Onboarding and its success destination stay public even with an existing session.
+  const state = router.currentNavigation()?.extras.state;
+  // Registration and its return to sign-in stay public regardless of stored credentials.
   if (
     route.data['publicRegistration'] ||
-    router.currentNavigation()?.extras.state?.['registrationComplete']
+    state?.['registrationComplete'] ||
+    state?.['registrationUnknown']
   )
     return true;
   if (auth.transitioning()) return router.createUrlTree(['/context-switch']);

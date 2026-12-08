@@ -390,13 +390,6 @@ export class AuthService {
     return flight;
   }
 
-  // Explicit recovery after an unconfirmed session creation is a user action.
-  checkSession(): Observable<SessionResponse> {
-    if (this.transitioning()) return throwError(() => new Error('Troca de contexto em curso.'));
-    this.restoreAllowed = true;
-    return this.refresh(false);
-  }
-
   ensureSession(): Observable<boolean> {
     if (this.transitioning()) return of(false);
     if (this.isAuthenticated()) return of(true);

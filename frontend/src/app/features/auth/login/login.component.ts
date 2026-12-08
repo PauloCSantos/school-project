@@ -53,9 +53,10 @@ export class LoginComponent implements AfterViewChecked {
   readonly registrationComplete =
     this.navigation?.trigger === 'imperative' &&
     this.navigation.extras.state?.['registrationComplete'] === true;
+  readonly registrationUnknown =
+    (this.navigation?.extras.state ?? history.state)?.['registrationUnknown'] === true;
   private creating = false;
   private preferredId: string | null = null;
-  private attemptedContext: { organizationId: string; role: Role } | null = null;
   readonly feedbackState = computed<PresentationState>(() =>
     this.loading()
       ? 'loading'
@@ -111,7 +112,6 @@ export class LoginComponent implements AfterViewChecked {
     this.step.set('credentials');
     this.error.set(null);
     this.outcomeUnknown.set(false);
-    this.attemptedContext = null;
     this.preferredId = null;
     this.pendingFocus = '#email';
   }
@@ -146,6 +146,7 @@ export class LoginComponent implements AfterViewChecked {
           const options = result.data.filter((x) => x.roles.length > 0);
           this.options.set(options);
           if (!options.length) {
+            this.credentials.controls.password.reset();
             this.error.set('Nenhum vínculo ativo disponível para esta conta.');
             return;
           }
@@ -159,13 +160,16 @@ export class LoginComponent implements AfterViewChecked {
           this.pendingFocus = '#organization';
           this.contextForm.patchValue({ organizationId: selected.organizationId });
         },
-        error: (error: unknown) =>
-          this.error.set(
-            this.errorMessage(
-              error,
-              'Não foi possível entrar. Confira e-mail e senha e tente novamente.',
-            ),
-          ),
+        error: (error: unknown) => {
+          const status = error instanceof ApiError ? error.envelope.statusCode : 0;
+          if (status < 400 || status === 408 || status >= 500) {
+            this.credentials.controls.password.reset();
+            this.pendingFocus = '#password';
+            this.error.set('Não foi possível consultar os vínculos. Informe a senha e tente novamente.');
+          } else {
+            this.error.set(this.errorMessage(error, 'Confira o e-mail e a senha.'));
+          }
+        },
       });
   }
   confirm(): void {
@@ -178,7 +182,6 @@ export class LoginComponent implements AfterViewChecked {
       this.create(organizationId, role);
   }
   private create(organizationId: string, role: Role): void {
-    this.attemptedContext = { organizationId, role };
     this.creating = true;
     this.loading.set(true);
     this.error.set(null);
@@ -198,10 +201,11 @@ export class LoginComponent implements AfterViewChecked {
         },
         error: (error: unknown) => {
           const status = error instanceof ApiError ? error.envelope.statusCode : 0;
-          this.outcomeUnknown.set(status < 400 || status >= 500);
+          this.outcomeUnknown.set(status < 400 || status === 408 || status >= 500);
+          if (this.outcomeUnknown()) this.credentials.controls.password.reset();
           this.error.set(
             this.outcomeUnknown()
-              ? 'Não foi possível confirmar a entrada. Confira a sessão antes de tentar novamente.'
+              ? 'A entrada ficou inconclusiva. Inicie uma nova entrada para continuar.'
               : this.errorMessage(
                   error,
                   'Não foi possível iniciar a sessão nesse contexto. Volte e confira seus vínculos.',
@@ -221,54 +225,12 @@ export class LoginComponent implements AfterViewChecked {
       { replaceUrl: true },
     );
   }
-  checkSession(): void {
-    if (this.loading() || !this.outcomeUnknown() || !this.attemptedContext) return;
-    const expectedContext = this.attemptedContext;
-    this.loading.set(true);
-    this.auth
-      .checkSession()
-      .pipe(
-        takeUntilDestroyed(this.destroy),
-        finalize(() => this.loading.set(false)),
-      )
-      .subscribe({
-        next: (session) => {
-          if (
-            session.context.organizationId !== expectedContext.organizationId ||
-            session.context.role !== expectedContext.role
-          ) {
-            const logout = this.auth.logout();
-            this.error.set(
-              'A sessão encontrada pertence a outro contexto. Encerre o acesso antes de tentar novamente.',
-            );
-            this.attemptedContext = expectedContext;
-            this.outcomeUnknown.set(true);
-            const generation = this.auth.generation;
-            logout.pipe(takeUntilDestroyed(this.destroy)).subscribe((confirmed) => {
-              if (generation !== this.auth.generation) return;
-              if (confirmed) {
-                this.outcomeUnknown.set(false);
-                this.error.set(
-                  'O contexto anterior foi encerrado. Confirme novamente a entrada desejada.',
-                );
-              }
-            });
-            return;
-          }
-          this.enter(session);
-        },
-        error: (error: unknown) => {
-          if (error instanceof ApiError && error.envelope.statusCode === 401) {
-            this.outcomeUnknown.set(false);
-            this.error.set('Nenhuma sessão ativa confirmada. Você pode tentar entrar novamente.');
-          } else {
-            // A failed refresh may clear local state, but cannot prove that creation failed remotely.
-            this.attemptedContext = expectedContext;
-            this.outcomeUnknown.set(true);
-            this.error.set('A conferência falhou. Confira novamente antes de repetir a entrada.');
-          }
-        },
-      });
+  restartSignIn(): void {
+    if (this.loading() || !this.outcomeUnknown()) return;
+    const email = this.credentials.controls.email.value;
+    this.clearDraft();
+    this.credentials.controls.email.setValue(email);
+    this.pendingFocus = '#password';
   }
   back(): void {
     if (this.loading() || this.outcomeUnknown()) return;
