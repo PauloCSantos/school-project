@@ -1,5 +1,6 @@
 import type { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import type {
+  AssistedFirstAccessAttempt,
   AssistedProfile,
   AssistedReceipt,
   AssistedRegistrationStore,
@@ -12,6 +13,7 @@ export class MemoryAssistedRegistrationStore implements AssistedRegistrationStor
     this.preparationRecords();
     this.profileRecords();
     this.receiptRecords();
+    this.attemptRecords();
   }
 
   private preparationRecords() {
@@ -33,6 +35,27 @@ export class MemoryAssistedRegistrationStore implements AssistedRegistrationStor
       'assistedRegistrationReceipts',
       () => new Map<string, AssistedReceipt>()
     );
+  }
+
+  private attemptRecords() {
+    return this.database.collection(
+      'assistedFirstAccessAttempts',
+      () => new Map<string, AssistedFirstAccessAttempt>()
+    );
+  }
+
+  attempt(id: string) {
+    return this.attemptRecords().get(id);
+  }
+
+  saveAttempt(attempt: AssistedFirstAccessAttempt) {
+    this.attemptRecords().set(attempt.id, attempt);
+  }
+
+  purgeAttempts(now: number) {
+    const records = this.attemptRecords();
+    for (const [id, attempt] of records)
+      if (attempt.expiresAt <= now) records.delete(id);
   }
 
   private receiptKey(origin: PreparationOrigin, key: string) {

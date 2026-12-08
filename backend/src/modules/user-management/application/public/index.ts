@@ -86,6 +86,8 @@ export type PeopleMaintenanceFacade = Pick<
   | 'resolveAuthenticatedPerson'
   | 'authorizeRegistration'
   | 'membershipContexts'
+  | 'publishAssistedMembership'
+  | 'assistedMembershipEligible'
   | 'requireManager'
   | 'authorizePerson'
   | 'registrationRequest'
@@ -183,6 +185,8 @@ export type {
 import type {
   AssistedCommandResult,
   AssistedDetails,
+  AssistedFirstAccessAttempt,
+  AssistedProfileInput,
   AssistedListItem,
   AssistedReceiptResult,
   AssistedStateResult,
@@ -200,6 +204,33 @@ export interface AssistedRegistrationReservations {
     nextEmail: string,
     contexts: readonly { organizationId: string; role: RoleUsers }[]
   ): void;
+}
+
+export type {
+  AssistedFirstAccessAttempt,
+  AssistedProfileInput,
+  AssistedRole,
+} from '../gateway/assisted-registration-store.gateway';
+
+export interface AssistedFirstAccessProfiles {
+  attempt(id: string): AssistedFirstAccessAttempt | undefined;
+  openAttempt(attempt: AssistedFirstAccessAttempt, now: number): void;
+  saveAttempt(attempt: AssistedFirstAccessAttempt): void;
+  markActivated(
+    attempt: AssistedFirstAccessAttempt,
+    membership: { personId: string; membershipId: string },
+    now: number
+  ): void;
+  boundProfile(
+    attempt: AssistedFirstAccessAttempt,
+    now: number
+  ):
+    | {
+        id: string;
+        organizationId: string;
+        submitted: AssistedProfileInput;
+      }
+    | undefined;
 }
 
 export interface AssistedRegistrationOperations extends PersonPreRegistrationOperations {
@@ -228,6 +259,7 @@ export interface AssistedRegistrationOperations extends PersonPreRegistrationOpe
     key: string
   ): Promise<AssistedCommandResult>;
   recover(access: string, key: string): Promise<AssistedReceiptResult>;
+  handover(access: string, id: string, version: number, value: unknown): Promise<void>;
 }
 
 export interface PersonPreRegistrationOperations {

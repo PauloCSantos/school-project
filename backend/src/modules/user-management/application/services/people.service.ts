@@ -1,6 +1,6 @@
 import { InstitutionalMembership } from '../../domain/entity/institutional-membership.entity';
 import { ErrorKindEnum } from '@/modules/@shared/enums/enums';
-import type { DisplayReference } from '../public';
+import type { AssistedProfileInput, DisplayReference } from '../public';
 import type { PeopleStore } from '../gateway/people-store.gateway';
 import type { UnitOfWork } from '@/modules/@shared/application/unit-of-work';
 import { AppError } from '@/modules/@shared/errors/errors';
@@ -307,7 +307,7 @@ export class PeopleService {
     if (token.role === 'administrator' && (await this.hasMasterMembership(email)))
       fail(ErrorKindEnum.FORBIDDEN, 'FORBIDDEN', 'Cadastro master protegido.');
   }
-  private async members(token: TokenData): Promise<MembershipRecord[]> {
+  private async members(token: Pick<TokenData, 'masterId'>): Promise<MembershipRecord[]> {
     const tenant = await this.tenants.find(token.masterId);
     if (!tenant)
       return fail(ErrorKindEnum.NOT_FOUND, 'NOT_FOUND', 'Recurso não encontrado.');
@@ -655,134 +655,14 @@ export class PeopleService {
           : input.credential.initialPassword !== undefined;
         if (!available) return this.localRegistrationUnavailable();
       }
-      const members = await this.members(token);
+      const response = await this.publishRegistration(
+        token.masterId,
+        input,
+        existing,
+        localOnly
+      );
       for (const [key, replay] of this.store.allReplays())
         if (replay.expiresAt <= Date.now()) this.store.removeReplay(key);
-      const personId = this.identity(email);
-      let membership = members.find(
-        m => m.personId === personId && m.role === input.role
-      );
-      if (membership?.state === 'active')
-        fail(
-          ErrorKindEnum.CONFLICT,
-          'REGISTRATION_ALREADY_ACTIVE',
-          'Vínculo já está ativo.'
-        );
-      const existed = Boolean(membership);
-      const participation = InstitutionalMembership.registration(
-        {
-          id: membership?.id ?? randomUUID(),
-          personId,
-          organizationId: token.masterId,
-          role: input.role,
-        },
-        membership?.state as States | undefined
-      );
-      if (existing && input.credential.initialPassword !== undefined)
-        fail(
-          ErrorKindEnum.VALIDATION,
-          'INITIAL_PASSWORD_FORBIDDEN',
-          'Credencial existente: remova a senha inicial.'
-        );
-      if (!existing && input.credential.initialPassword === undefined)
-        fail(
-          ErrorKindEnum.VALIDATION,
-          'INITIAL_PASSWORD_REQUIRED',
-          'Informe a senha inicial para uma nova credencial.'
-        );
-      let candidatePerson: ReturnType<PeopleService['inputPerson']>;
-      try {
-        // Incoming fields must independently be valid, even if the base already exists.
-        candidatePerson = this.inputPerson(input.person, personId, email);
-      } catch (error) {
-        if (error instanceof ValidationError)
-          return fail(ErrorKindEnum.BAD_REQUEST, 'INVALID_REQUEST', error.message);
-        throw error;
-      }
-      if (localOnly && input.mode === 'partial') {
-        const base = this.store.person(personId);
-        if (
-          !base?.email ||
-          normalize(base.email) !== email ||
-          !this.isCompletePerson(this.storedPersonData(base), personId, email)
-        )
-          return fail(
-            ErrorKindEnum.CONFLICT,
-            'SHARED_PERSON_DATA_MISMATCH',
-            'Um cadastro parcial exige pessoa-base local completa.'
-          );
-      }
-      this.persistSharedPerson(personId, email, input.person, candidatePerson);
-      const profileKey = token.masterId + ':' + personId + ':' + input.role;
-      let profile =
-        this.store.profile(
-          input.role,
-          token.masterId,
-          this.store.profileIdentity(profileKey) ?? ''
-        ) ??
-        this.store
-          .allProfiles(input.role, token.masterId)
-          .find(p => p.userId === personId);
-      if (profile) this.store.saveProfileIdentity(profileKey, profile.id);
-      if (input.mode === 'complete') {
-        const candidateProfile = this.nativeProfile(
-          input.profile,
-          profile?.id ?? randomUUID(),
-          personId
-        );
-        try {
-          this.validateNativeProfile(input.role, candidateProfile);
-        } catch (error) {
-          if (error instanceof ValidationError)
-            return fail(ErrorKindEnum.BAD_REQUEST, 'INVALID_REQUEST', error.message);
-          throw error;
-        }
-        participation.complete(candidateProfile, input.role);
-        profile = candidateProfile;
-        this.store.saveProfile(input.role, token.masterId, profile.id, profile);
-        this.store.saveProfileIdentity(profileKey, profile.id);
-      }
-      const tenant = (await this.tenants.find(token.masterId))!;
-      const roleMap = new Map(tenant.tenantUserRolesMap);
-      const associations = roleMap.get(email) ?? [];
-      const state = participation.state;
-      // Persist the participation's identity before projecting the role into the legacy organization map.
-      if (!membership) {
-        membership = {
-          id: participation.identity.id,
-          organizationId: token.masterId,
-          personId,
-          email,
-          role: input.role,
-          state,
-          effectiveAt: new Date().toISOString(),
-          endedAt: null,
-          version: 1,
-          profileId: participation.profileId ?? profile?.id ?? null,
-        };
-        this.store.saveMembership(participation.key, membership);
-      } else membership.profileId = profile?.id ?? membership.profileId ?? null;
-      roleMap.set(email, [
-        ...associations.filter(m => m.role !== input.role),
-        new TenantUserRole({ email, role: input.role, state: state as States }),
-      ]);
-      const updatedTenant = new Tenant({ id: tenant.id, cnpj: tenant.cnpj });
-      updatedTenant.setRoles(roleMap);
-      await this.tenants.update(tenant.id, updatedTenant);
-      const updated = (await this.members(token)).find(
-        m => m.personId === personId && m.role === input.role
-      )!;
-      const result = this.envelope<RegistrationView>(
-        {
-          personId,
-          membershipId: updated.id,
-          profileId: profile?.id ?? null,
-          role: input.role,
-          state,
-        },
-        updated.version
-      );
-      const response = { created: !existed, result };
       const replayKey = this.registrationReplayKey(token, request);
       if (!replayKey)
         return fail(ErrorKindEnum.INTERNAL, 'INTERNAL_SERVER_ERROR', 'Erro interno.');
@@ -794,6 +674,194 @@ export class PeopleService {
       return response;
     });
   }
+
+  /** The caller has verified the holder and current enrollment in its outer write. */
+  async publishAssistedMembership(
+    organizationId: string,
+    submitted: AssistedProfileInput,
+    initialPassword?: string
+  ): Promise<RegistrationView> {
+    const tenant = await this.tenants.find(organizationId);
+    if (
+      !tenant ||
+      tenant.tenantUserRolesMap
+        .get(submitted.email)
+        ?.some(member => member.role === submitted.role)
+    )
+      return fail(
+        ErrorKindEnum.CONFLICT,
+        'REGISTRATION_CONFLICT',
+        'O cadastro não pode mais ser ativado.'
+      );
+    const input: RegistrationInput = {
+      mode: 'complete',
+      role: submitted.role,
+      credential: {
+        email: submitted.email,
+        ...(initialPassword === undefined ? {} : { initialPassword }),
+      },
+      person: submitted.person,
+      profile: submitted.profile,
+    };
+    const publication = await this.publishRegistration(
+      organizationId,
+      input,
+      initialPassword === undefined,
+      false
+    );
+    return publication.result.data;
+  }
+
+  async assistedMembershipEligible(
+    organizationId: string,
+    email: string,
+    role: RoleUsers,
+    membershipId: string
+  ): Promise<boolean> {
+    const personId = this.existingPersonId(email);
+    if (!personId) return false;
+    const current = this.store.membership(organizationId + ':' + personId + ':' + role);
+    if (current?.id !== membershipId || current.state !== 'active') return false;
+    const tenant = await this.tenants.find(organizationId);
+    return Boolean(
+      tenant?.tenantUserRolesMap
+        .get(email)
+        ?.some(member => member.role === role && member.isActive && !member.isPending)
+    );
+  }
+
+  private async publishRegistration(
+    organizationId: string,
+    input: RegistrationInput,
+    existing: boolean,
+    localOnly: boolean
+  ): Promise<RegistrationResult> {
+    const email = input.credential.email;
+    const scope = { masterId: organizationId };
+    const members = await this.members(scope);
+    const personId = this.identity(email);
+    let membership = members.find(m => m.personId === personId && m.role === input.role);
+    if (membership?.state === 'active')
+      fail(
+        ErrorKindEnum.CONFLICT,
+        'REGISTRATION_ALREADY_ACTIVE',
+        'Vínculo já está ativo.'
+      );
+    const existed = Boolean(membership);
+    const participation = InstitutionalMembership.registration(
+      {
+        id: membership?.id ?? randomUUID(),
+        personId,
+        organizationId: organizationId,
+        role: input.role,
+      },
+      membership?.state as States | undefined
+    );
+    if (existing && input.credential.initialPassword !== undefined)
+      fail(
+        ErrorKindEnum.VALIDATION,
+        'INITIAL_PASSWORD_FORBIDDEN',
+        'Credencial existente: remova a senha inicial.'
+      );
+    if (!existing && input.credential.initialPassword === undefined)
+      fail(
+        ErrorKindEnum.VALIDATION,
+        'INITIAL_PASSWORD_REQUIRED',
+        'Informe a senha inicial para uma nova credencial.'
+      );
+    let candidatePerson: ReturnType<PeopleService['inputPerson']>;
+    try {
+      // Incoming fields must independently be valid, even if the base already exists.
+      candidatePerson = this.inputPerson(input.person, personId, email);
+    } catch (error) {
+      if (error instanceof ValidationError)
+        return fail(ErrorKindEnum.BAD_REQUEST, 'INVALID_REQUEST', error.message);
+      throw error;
+    }
+    if (localOnly && input.mode === 'partial') {
+      const base = this.store.person(personId);
+      if (
+        !base?.email ||
+        normalize(base.email) !== email ||
+        !this.isCompletePerson(this.storedPersonData(base), personId, email)
+      )
+        return fail(
+          ErrorKindEnum.CONFLICT,
+          'SHARED_PERSON_DATA_MISMATCH',
+          'Um cadastro parcial exige pessoa-base local completa.'
+        );
+    }
+    this.persistSharedPerson(personId, email, input.person, candidatePerson);
+    const profileKey = organizationId + ':' + personId + ':' + input.role;
+    let profile =
+      this.store.profile(
+        input.role,
+        organizationId,
+        this.store.profileIdentity(profileKey) ?? ''
+      ) ??
+      this.store.allProfiles(input.role, organizationId).find(p => p.userId === personId);
+    if (profile) this.store.saveProfileIdentity(profileKey, profile.id);
+    if (input.mode === 'complete') {
+      const candidateProfile = this.nativeProfile(
+        input.profile,
+        profile?.id ?? randomUUID(),
+        personId
+      );
+      try {
+        this.validateNativeProfile(input.role, candidateProfile);
+      } catch (error) {
+        if (error instanceof ValidationError)
+          return fail(ErrorKindEnum.BAD_REQUEST, 'INVALID_REQUEST', error.message);
+        throw error;
+      }
+      participation.complete(candidateProfile, input.role);
+      profile = candidateProfile;
+      this.store.saveProfile(input.role, organizationId, profile.id, profile);
+      this.store.saveProfileIdentity(profileKey, profile.id);
+    }
+    const tenant = (await this.tenants.find(organizationId))!;
+    const roleMap = new Map(tenant.tenantUserRolesMap);
+    const associations = roleMap.get(email) ?? [];
+    const state = participation.state;
+    // Persist the participation's identity before projecting the role into the legacy organization map.
+    if (!membership) {
+      membership = {
+        id: participation.identity.id,
+        organizationId: organizationId,
+        personId,
+        email,
+        role: input.role,
+        state,
+        effectiveAt: new Date().toISOString(),
+        endedAt: null,
+        version: 1,
+        profileId: participation.profileId ?? profile?.id ?? null,
+      };
+      this.store.saveMembership(participation.key, membership);
+    } else membership.profileId = profile?.id ?? membership.profileId ?? null;
+    roleMap.set(email, [
+      ...associations.filter(m => m.role !== input.role),
+      new TenantUserRole({ email, role: input.role, state: state as States }),
+    ]);
+    const updatedTenant = new Tenant({ id: tenant.id, cnpj: tenant.cnpj });
+    updatedTenant.setRoles(roleMap);
+    await this.tenants.update(tenant.id, updatedTenant);
+    const updated = (await this.members(scope)).find(
+      m => m.personId === personId && m.role === input.role
+    )!;
+    const result = this.envelope<RegistrationView>(
+      {
+        personId,
+        membershipId: updated.id,
+        profileId: profile?.id ?? null,
+        role: input.role,
+        state,
+      },
+      updated.version
+    );
+    return { created: !existed, result };
+  }
+
   async getPerson(token: TokenData, id: string) {
     const t = await this.verifyContext(token);
     const member = await this.authorizePerson(id, t);

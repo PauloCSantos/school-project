@@ -5,6 +5,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type {
   AssistedCommandResult,
   AssistedDetails,
+  AssistedFirstAccessAttempt,
   AssistedReceiptResult,
   AssistedProfile,
   AssistedProfileInput,
@@ -19,6 +20,7 @@ import type {
 } from '../gateway/assisted-registration-store.gateway';
 import type {
   AssistedRegistrationOperations,
+  AssistedFirstAccessProfiles,
   AssistedRegistrationReservations,
   PeopleMaintenanceFacade,
 } from '../public';
@@ -169,7 +171,10 @@ function sameOrigin(origin: PreparationOrigin, other: PreparationOrigin): boolea
 }
 
 export class AssistedRegistrationService
-  implements AssistedRegistrationOperations, AssistedRegistrationReservations
+  implements
+    AssistedRegistrationOperations,
+    AssistedRegistrationReservations,
+    AssistedFirstAccessProfiles
 {
   constructor(
     private readonly store: AssistedRegistrationStore,
@@ -330,7 +335,7 @@ export class AssistedRegistrationService
       hash: createHash('sha256').update(temporaryPassword).digest('base64url'),
       expiresAt,
       version: profile.version,
-      handedOver: false,
+      attemptId: null,
     };
     const state = this.state(profile);
     return {
@@ -401,6 +406,120 @@ export class AssistedRegistrationService
       );
       if (preparation) this.store.removePreparation(preparation.id);
       return { status: 201, body };
+    });
+  }
+
+  attempt(id: string) {
+    return this.store.attempt(id);
+  }
+
+  openAttempt(attempt: AssistedFirstAccessAttempt, now: number): void {
+    this.store.purgeAttempts(now);
+    this.store.saveAttempt(attempt);
+  }
+
+  saveAttempt(attempt: AssistedFirstAccessAttempt): void {
+    this.store.saveAttempt(attempt);
+  }
+
+  private activeIssuance(profile: AssistedProfile, now: number) {
+    const issuance = profile.issuance;
+    if (
+      profile.status === 'awaiting-first-access' &&
+      issuance &&
+      issuance.version === profile.version &&
+      Date.parse(issuance.expiresAt) > now
+    )
+      return issuance;
+    return undefined;
+  }
+
+  handover(access: string, id: string, version: number, value: unknown): Promise<void> {
+    return this.unitOfWork.write(async () => {
+      const session = await this.authenticate(access);
+      const origin = await this.originFor(session, true);
+      const profile = await this.visibleProfile(id, origin, session);
+      this.checkVersion(profile.version, version);
+      const input = checkedFields(value, {
+        confirmed: confirmed => confirmed === true,
+        attemptId: matches(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+        ),
+      });
+      if (input.confirmed !== true || typeof input.attemptId !== 'string')
+        throw invalidPreparation();
+      const now = this.clock().getTime();
+      const issuance = this.activeIssuance(profile, now);
+      const attempt = this.store.attempt(input.attemptId);
+      if (!issuance || !attempt || attempt.expiresAt <= now) throw unavailable();
+      if (
+        issuance.attemptId === attempt.id &&
+        attempt.binding?.registrationId === id &&
+        attempt.binding.issuanceHash === issuance.hash
+      )
+        return;
+      if (issuance.attemptId || attempt.binding)
+        throw new PeopleError(
+          ErrorKindEnum.CONFLICT,
+          'HANDOVER_ALREADY_BOUND',
+          'A tentativa ou a emissão já está vinculada.'
+        );
+      this.store.saveProfile({
+        ...profile,
+        issuance: { ...issuance, attemptId: attempt.id },
+      });
+      this.store.saveAttempt({
+        ...attempt,
+        binding: { registrationId: id, version, issuanceHash: issuance.hash },
+      });
+    });
+  }
+
+  boundProfile(attempt: AssistedFirstAccessAttempt, now: number) {
+    if (!attempt.binding || attempt.expiresAt <= now) return undefined;
+    const profile = this.store.profile(attempt.binding.registrationId);
+    const issuance = profile && this.activeIssuance(profile, now);
+    if (
+      !profile ||
+      !issuance ||
+      issuance.attemptId !== attempt.id ||
+      issuance.hash !== attempt.binding.issuanceHash ||
+      profile.version !== attempt.binding.version
+    )
+      return undefined;
+    return {
+      id: profile.id,
+      organizationId: profile.organizationId,
+      submitted: profile.submitted,
+    };
+  }
+
+  markActivated(
+    attempt: AssistedFirstAccessAttempt,
+    membership: { personId: string; membershipId: string },
+    now: number
+  ): void {
+    const target = this.boundProfile(attempt, now);
+    if (!target) throw unavailable();
+    const profile = this.store.profile(target.id);
+    if (!profile) throw unavailable();
+    this.store.saveProfile({
+      ...profile,
+      status: 'activated',
+      activatedMembership: {
+        personId: membership.personId,
+        membershipId: membership.membershipId,
+      },
+      issuance: null,
+      version: profile.version + 1,
+      history: [
+        ...profile.history,
+        {
+          status: 'activated',
+          at: new Date(now).toISOString(),
+          reason: 'Confirmação do titular.',
+        },
+      ],
     });
   }
 

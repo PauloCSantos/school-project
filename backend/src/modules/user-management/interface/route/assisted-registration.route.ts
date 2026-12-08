@@ -102,6 +102,19 @@ export class AssistedRegistrationRoute {
       []
     );
     this.server.post(
+      item + '/handover',
+      this.respond(async (request, access) => {
+        await this.registrations.handover(
+          access,
+          request.params.registrationId,
+          this.version(request),
+          request.body
+        );
+        return { statusCode: 204, body: undefined };
+      }),
+      []
+    );
+    this.server.post(
       item + '/temporary-password-reissues',
       this.respond(async (request, access) => {
         const result = await this.registrations.reissue(

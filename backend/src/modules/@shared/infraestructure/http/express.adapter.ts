@@ -17,6 +17,7 @@ const corsOptions: CorsOptions = {
     'Authorization',
     'If-Match',
     'Idempotency-Key',
+    'Idempotency-Mode',
     'X-Context-Transition-Proof',
     'X-Context-Refresh-Slot',
     'X-Assisted-First-Access-Proof',
@@ -127,7 +128,7 @@ export class ExpressAdapter implements HttpServer {
       (req.method === 'DELETE' && path === '/api/v1/auth/sessions/current') ||
       (req.method === 'PUT' && path === '/api/v1/auth/credentials/password') ||
       (req.method === 'GET' && path === '/api/v1/auth/context-options') ||
-      /^\/api\/v1\/auth\/context-transitions(?:\/|$)/.test(path)
+      /^\/api\/v1\/auth\/(?:context-transitions|assisted-first-access)(?:\/|$)/.test(path)
     );
   }
 
@@ -208,7 +209,7 @@ export class ExpressAdapter implements HttpServer {
   private handleRequest(
     handler: Parameters<HttpServer['post']>[1],
     middlewares: Parameters<HttpServer['post']>[2],
-    transaction?: 'read'
+    transaction?: 'read' | 'explicit'
   ) {
     return (req: Request, res: Response): void => {
       let parserInput = this.parserInput.get(req);
@@ -219,6 +220,7 @@ export class ExpressAdapter implements HttpServer {
         query: req.query,
         body: req.body,
         headers: req.headers,
+        clientAddress: req.ip,
         get jsonNumberLexemes() {
           if (parserInput) {
             const { buffer, encoding } = parserInput;
@@ -284,10 +286,10 @@ export class ExpressAdapter implements HttpServer {
   private runInTransaction(
     runner: () => Promise<HttpResponseData>,
     publicRegistration: boolean,
-    transaction?: 'read'
+    transaction?: 'read' | 'explicit'
   ): Promise<HttpResponseData> {
     if (publicRegistration) return this.options.publicRegistration?.(runner) ?? runner();
-    if (!this.unitOfWork) return runner();
+    if (!this.unitOfWork || transaction === 'explicit') return runner();
     if (transaction === 'read') return this.unitOfWork.read(runner);
     return this.unitOfWork
       .write(async () => {

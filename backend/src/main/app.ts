@@ -88,6 +88,8 @@ import { MemoryAcademicStateRepository } from '@/modules/subject-curriculum-mana
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import { PeopleService } from '@/modules/user-management/application/services/people.service';
 import { PeopleRoute } from '@/modules/user-management/interface/route/people.route';
+import { AssistedFirstAccessCoordinator } from '@/application/coordination/assisted-first-access.coordinator';
+import { AssistedFirstAccessRoute } from '@/modules/authentication-authorization-management/interface/route/assisted-first-access.route';
 import { AssistedRegistrationRoute } from '@/modules/user-management/interface/route/assisted-registration.route';
 import { AssistedRegistrationService } from '@/modules/user-management/application/services/assisted-registration.service';
 import { MemoryAssistedRegistrationStore } from '@/modules/user-management/infrastructure/repositories/memory-repository/assisted-registration-store.repository';
@@ -252,6 +254,16 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     assistedRegistration
   );
   new AssistedRegistrationRoute(expressHttp, assistedRegistration).routes();
+  new AssistedFirstAccessRoute(
+    expressHttp,
+    new AssistedFirstAccessCoordinator(
+      assistedRegistration,
+      identityCredentials,
+      people,
+      unitOfWork,
+      options.clock
+    )
+  ).routes();
   new PeopleRoute(expressHttp, people).routes();
   initializeUserMaster(
     expressHttp,

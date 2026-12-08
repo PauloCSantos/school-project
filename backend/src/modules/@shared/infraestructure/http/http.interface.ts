@@ -6,6 +6,7 @@ export interface HttpRequest<P = any, Q = any, B = any, H = any> {
   body: B;
   headers: H;
   tokenData?: TokenData;
+  readonly clientAddress?: string;
   readonly jsonNumberLexemes?: ReadonlyMap<string, string>;
 }
 
@@ -41,7 +42,7 @@ export interface HttpServer {
     path: string,
     handler: (req: HttpRequest<any, any, any, any>) => Promise<HttpResponseData>,
     middlewares: HttpMiddleware<any, any, any, any>[],
-    options?: { transaction: 'read' }
+    options?: { transaction: 'read' | 'explicit' }
   ): void;
   patch(
     path: string,

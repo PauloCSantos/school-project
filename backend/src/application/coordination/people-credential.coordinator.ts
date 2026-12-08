@@ -7,6 +7,7 @@ import {
   validatePerson,
   registrationPath,
   type AssistedRegistrationReservations,
+  type AssistedProfileInput,
   type PeopleMaintenanceFacade,
 } from '@/modules/user-management/application/public';
 
@@ -93,6 +94,32 @@ export class PeopleCredentialCoordinator {
       return result;
     });
   }
+  publishAssisted(
+    organizationId: string,
+    submitted: AssistedProfileInput,
+    password?: string
+  ) {
+    return this.unitOfWork.write(async () => {
+      const candidate =
+        password === undefined
+          ? undefined
+          : await this.identity.prepareNew({ email: submitted.email, password });
+      const membership = await this.people.publishAssistedMembership(
+        organizationId,
+        submitted,
+        password
+      );
+      if (candidate) await this.identity.publish(candidate);
+      return membership;
+    });
+  }
+
+  assistedMembershipEligible(
+    ...address: Parameters<PeopleMaintenanceFacade['assistedMembershipEligible']>
+  ) {
+    return this.people.assistedMembershipEligible(...address);
+  }
+
   recoverRegistration(raw: string, value: unknown, key: unknown) {
     return this.read(raw, async token => {
       this.people.requireManager(token);

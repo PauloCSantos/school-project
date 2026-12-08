@@ -80,10 +80,10 @@ export type AssistedProfile = {
     hash: string;
     expiresAt: string;
     version: number;
-    handedOver: boolean;
+    attemptId: string | null;
   } | null;
   history: { status: AssistedStatus; at: string; reason: string }[];
-  personId?: string;
+  activatedMembership?: { personId: string; membershipId: string };
 };
 export type AssistedReceipt = {
   origin: PreparationOrigin;
@@ -94,7 +94,38 @@ export type AssistedReceipt = {
   result: AssistedStateResult;
 };
 
+export type AssistedAttemptBinding = {
+  registrationId: string;
+  version: number;
+  issuanceHash: string;
+};
+export type AssistedReview = {
+  proofHash: string;
+  expiresAt: number;
+  credential: string | null;
+  submittedDigest: string;
+};
+export type AssistedFirstAccessAttempt = {
+  id: string;
+  proofHash: string;
+  expiresAt: number;
+  binding?: AssistedAttemptBinding;
+  review?: AssistedReview;
+  result?: {
+    key: string;
+    digest: string;
+    membershipId: string;
+    organizationId: string;
+    email: string;
+    role: AssistedRole;
+    credential: string;
+  };
+};
+
 export interface AssistedRegistrationStore {
+  attempt(id: string): AssistedFirstAccessAttempt | undefined;
+  saveAttempt(attempt: AssistedFirstAccessAttempt): void;
+  purgeAttempts(now: number): void;
   profile(id: string): AssistedProfile | undefined;
   profiles(): AssistedProfile[];
   saveProfile(profile: AssistedProfile): void;
