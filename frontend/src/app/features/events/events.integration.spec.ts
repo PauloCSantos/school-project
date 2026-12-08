@@ -10,6 +10,7 @@ import { RouterTestingHarness } from '@angular/router/testing';
 import { EventsComponent } from './events.component';
 import { weekday } from './events-api.service';
 import { AuthService } from '../../core/services/auth.service';
+import { clearBrowserSessionFixture, synchronousSessionLocks } from '../../core/services/session-lock.testing';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
 import { authInterceptor } from '../../core/interceptors/auth.interceptor';
 import { apiErrorInterceptor } from '../../core/interceptors/api-error.interceptor';
@@ -38,6 +39,7 @@ const envelope = (data = event()) => ({ data, meta: { version: data.version } })
 describe('FEAT-009 integration: real component, services, session and HTTP', () => {
   let http: HttpTestingController, auth: AuthService, token: string;
   beforeEach(async () => {
+    clearBrowserSessionFixture('');
     await TestBed.configureTestingModule({
       imports: [EventsComponent],
       providers: [
@@ -47,12 +49,14 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
         ),
         provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: '' },
+        synchronousSessionLocks,
       ],
     }).compileComponents();
     http = TestBed.inject(HttpTestingController);
     auth = TestBed.inject(AuthService);
     session();
   });
+  afterEach(() => clearBrowserSessionFixture(''));
   afterEach(() => http.verify());
   function session(role: Role = 'master', organizationId = id(99)) {
     token = 'synthetic.' + btoa(JSON.stringify({ email: 'own@events.test' })) + '.signature';

@@ -87,6 +87,8 @@ svg {
 .brand {
   display: inline-flex;
   align-items: center;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
   gap: 0.65rem;
   font-size: 1.15rem;
   font-weight: var(--weight-bold);
@@ -94,6 +96,7 @@ svg {
 }
 .brand-mark {
   display: inline-grid;
+  flex: none;
   place-items: center;
   width: 38px;
   height: 38px;
@@ -199,6 +202,7 @@ svg {
 }
 .visual-caption .visual-tag {
   font-size: 0.68rem;
+  overflow-wrap: anywhere;
   letter-spacing: 0.14em;
   font-weight: 700;
   color: #2855d9;

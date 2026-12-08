@@ -3,6 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, provideRouter } from '@angular/router';
 import { AuthService } from '../../../core/services/auth.service';
+import { clearBrowserSessionFixture, synchronousSessionLocks } from '../../../core/services/session-lock.testing';
 import { API_BASE_URL } from '../../../core/tokens/api-base-url.token';
 import { authInterceptor } from '../../../core/interceptors/auth.interceptor';
 import { apiErrorInterceptor } from '../../../core/interceptors/api-error.interceptor';
@@ -64,6 +65,7 @@ describe('FEAT-010/F02 registration-base integration', () => {
   let auth: AuthService;
   let routeData: { own: boolean };
   beforeEach(async () => {
+    clearBrowserSessionFixture(base);
     routeData = { own: false };
     await TestBed.configureTestingModule({
       imports: [PeopleComponent],
@@ -72,6 +74,7 @@ describe('FEAT-010/F02 registration-base integration', () => {
         provideHttpClient(withInterceptors([apiErrorInterceptor, authInterceptor])),
         provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: base },
+        synchronousSessionLocks,
         { provide: ActivatedRoute, useValue: { snapshot: { data: routeData } } },
       ],
     }).compileComponents();
@@ -79,7 +82,10 @@ describe('FEAT-010/F02 registration-base integration', () => {
     auth = TestBed.inject(AuthService);
     auth.setSession({ accessToken: bearer, expiresIn: 900, context: manager });
   });
-  afterEach(() => http.verify());
+  afterEach(() => {
+    http.verify();
+    clearBrowserSessionFixture(base);
+  });
 
   function flushList(path: string, data: object[]): void {
     http.expectOne((request) => request.method === 'GET' && request.url === api + '/' + path)
@@ -256,30 +262,37 @@ describe('FEAT-010/F02 registration-base integration', () => {
   });
 
   describe('REGRESSION — explicit credential action and draft lifetime', () => {
-    it('nonmanager remains consultive and sends current/new passwords only, without refresh on wrong password', async () => {
-      routeData.own = true;
-      auth.setSession({ accessToken: bearer, expiresIn: 900, context: { ...manager, role: 'worker' } });
-      const fixture = await load([member]);
-      const c = fixture.componentInstance;
-      expect(c.availableActions(member)).toEqual([]);
-      c.passwordFields.setValue({
-        current: 'Synthetic-current1', password: 'Synthetic-new2', confirmation: 'Synthetic-new2',
+    for (const mode of ['legacy', 'slot']) {
+      it(`nonmanager sends current/new passwords without refreshing a wrong password (${mode})`, async () => {
+        routeData.own = true;
+        const refreshSlot = mode === 'slot' ? 'b98b8f6d-45a9-43de-bf16-447eaa042580' : undefined;
+        auth.setSession({
+          accessToken: bearer, expiresIn: 900, context: { ...manager, role: 'worker' },
+          refreshSlot, authExpiresAt: new Date(Date.now() + 900_000).toISOString(),
+        });
+        const fixture = await load([member]);
+        const c = fixture.componentInstance;
+        expect(c.availableActions(member)).toEqual([]);
+        c.passwordFields.setValue({
+          current: 'Synthetic-current1', password: 'Synthetic-new2', confirmation: 'Synthetic-new2',
+        });
+        const changing = c.changeOwnPassword(fixture.nativeElement.querySelector('#password-title + p + form'));
+        const request = http.expectOne({ method: 'PUT', url: api + '/auth/credentials/password' });
+        expect(request.request.withCredentials).toBeTrue();
+        expect(request.request.headers.get('Authorization')).toBe('Bearer ' + bearer);
+        expect(request.request.headers.get('X-Context-Refresh-Slot')).toBe(refreshSlot ?? null);
+        expect(request.request.body).toEqual({
+          currentPassword: 'Synthetic-current1', newPassword: 'Synthetic-new2',
+        });
+        request.flush({ error: { code: 'UNAUTHORIZED', message: 'Senha atual inválida.' } },
+          { status: 401, statusText: 'Unauthorized' });
+        await changing;
+        expect(c.passwordError()).toContain('Senha atual inválida');
+        expect(auth.isAuthenticated()).toBeTrue();
+        expect(c.passwordFields.getRawValue()).toEqual({ current: '', password: '', confirmation: '' });
+        http.expectNone(api + '/auth/sessions/refresh');
       });
-      const changing = c.changeOwnPassword(fixture.nativeElement.querySelector('#password-title + p + form'));
-      const request = http.expectOne({ method: 'PUT', url: api + '/auth/credentials/password' });
-      expect(request.request.withCredentials).toBeTrue();
-      expect(request.request.headers.get('Authorization')).toBe('Bearer ' + bearer);
-      expect(request.request.body).toEqual({
-        currentPassword: 'Synthetic-current1', newPassword: 'Synthetic-new2',
-      });
-      request.flush({ error: { code: 'UNAUTHORIZED', message: 'Senha atual inválida.' } },
-        { status: 401, statusText: 'Unauthorized' });
-      await changing;
-      expect(c.passwordError()).toContain('Senha atual inválida');
-      expect(auth.isAuthenticated()).toBeTrue();
-      expect(c.passwordFields.getRawValue()).toEqual({ current: '', password: '', confirmation: '' });
-      http.expectNone(api + '/auth/sessions/refresh');
-    });
+    }
 
     it('cancelling native discard retains the entire partial draft and step; accepting restores opener focus', async () => {
       const fixture = await load();

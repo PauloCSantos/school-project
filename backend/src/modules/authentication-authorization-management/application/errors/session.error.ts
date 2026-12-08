@@ -6,3 +6,11 @@ export class SessionError extends AppError {
     super(ErrorKindEnum[kind], kind, message);
   }
 }
+
+export class ContextRevalidationUnavailable extends Error {
+  readonly code = 'CONTEXT_REVALIDATION_UNAVAILABLE';
+
+  constructor() {
+    super('Não foi possível revalidar o contexto. Tente novamente.');
+  }
+}
