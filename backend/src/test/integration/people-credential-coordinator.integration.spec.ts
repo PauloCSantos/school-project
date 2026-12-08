@@ -151,6 +151,83 @@ describe('FEAT-003 — coordinated Identity/People publication', () => {
     expect((await get('memberships')).body).toEqual(before.body);
   });
 
+  it('R1.3: undisclosed external reservations and existing credentials give the same rename refusal', async () => {
+    const existing = 'existing@example.test';
+    const reserved = 'reserved@example.test';
+    const shared = 'shared@example.test';
+    const otherSchool = await request(server()).post('/registerTenant').send({
+      email: existing,
+      password,
+      role: 'master',
+      cnpj: '12345678000122',
+    });
+    expect(otherSchool.status).toBe(201);
+    const otherSession = await request(server())
+      .post('/api/v1/auth/sessions')
+      .set('Origin', 'http://localhost:4200')
+      .send({
+        email: existing,
+        password,
+        role: 'master',
+        organizationId: otherSchool.body.masterId,
+      });
+    expect(otherSession.status).toBe(201);
+    const registered = await register(shared);
+    expect(registered.status).toBe(201);
+    const inOtherSchool = await provisionLegacyRole(
+      request(server()),
+      otherSession.body.accessToken,
+      {
+        mode: 'complete',
+        role: 'student',
+        credential: { email: shared },
+        person,
+        profile: { paymentYear: 1200 },
+      },
+      randomUUID()
+    );
+    expect(inOtherSchool.status).toBe(201);
+    const reservation = await request(server())
+      .post('/api/v1/people/assisted-registrations')
+      .set('Authorization', 'Bearer ' + otherSession.body.accessToken)
+      .set('Idempotency-Key', randomUUID())
+      .send({ role: 'student', email: reserved, person, profile: { paymentYear: 1000 } });
+    expect(reservation.status).toBe(201);
+
+    const path = 'people/' + registered.body.data.personId;
+    const initial = await get(path);
+    const credential = await application.authUserRepository.find(shared);
+    const update = (email: string) =>
+      request(server())
+        .patch('/api/v1/' + path)
+        .set('Authorization', 'Bearer ' + token)
+        .set('Content-Type', 'application/merge-patch+json')
+        .set('If-Match', initial.headers.etag)
+        .send({ email });
+    const occupied = await update(existing);
+    const claimed = await update(reserved);
+    expect(occupied.status).toBe(409);
+    expect(claimed.status).toBe(409);
+    expect(claimed.body).toEqual({
+      error: { ...occupied.body.error, requestId: claimed.headers['x-request-id'] },
+    });
+    expect((await get(path)).body).toEqual(initial.body);
+    expect(await application.authUserRepository.find(shared)).toEqual(credential);
+
+    const changed = await update('free@example.test');
+    expect(changed.status).toBe(200);
+    expect(changed.body.data).toMatchObject({
+      id: registered.body.data.personId,
+      email: 'free@example.test',
+    });
+    expect(
+      (await application.authUserRepository.find('free@example.test'))?.password
+    ).toBe(credential?.password);
+    expect((await get('profiles/student/' + registered.body.data.profileId)).status).toBe(
+      200
+    );
+  });
+
   it('R1.3: recupera o 201 e o 200 originais sem nova publicação nem prorrogação', async () => {
     const email = 'known@example.test';
     expect((await register(email)).status).toBe(201);

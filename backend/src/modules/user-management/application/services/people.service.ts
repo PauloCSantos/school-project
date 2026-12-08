@@ -277,6 +277,15 @@ export class PeopleService {
     if (hasLocalMembership) await this.protectSharedMaster(context, email);
     return hasLocalMembership;
   }
+  async membershipContexts(email: string) {
+    const address = normalize(email);
+    return (await this.tenants.findByEmail(address)).flatMap(organization =>
+      (organization.tenantUserRolesMap.get(address) ?? []).map(member => ({
+        organizationId: organization.id,
+        role: member.role,
+      }))
+    );
+  }
   private localRegistrationUnavailable(): never {
     return fail(
       ErrorKindEnum.CONFLICT,

@@ -45,7 +45,7 @@ import initializeEvaluation from './setups/evaluation-note-attendance-management
 import { LegacyEvaluationCommands } from '@/modules/evaluation-note-attendance-management/application/services/legacy-evaluation.commands';
 import { AcademicGradingQueryService, AcademicRoutineService } from '@/modules/evaluation-note-attendance-management/application/services/academic-routine.facade';
 import { MemoryRecordsState } from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/records-state.repository';
-import { PeopleCredentialCoordinator } from '@/application/coordination/people-credential.coordinator';
+import { authenticatePeople, PeopleCredentialCoordinator } from '@/application/coordination/people-credential.coordinator';
 import { IdentityCredentials } from '@/modules/authentication-authorization-management/application/services/identity-credentials.facade';
 import { MemoryPeopleStore } from '@/modules/user-management/infrastructure/repositories/memory-repository/people-store.repository';
 import { PeopleReferencesService } from '@/modules/user-management/application/services/people-references.facade';
@@ -88,6 +88,9 @@ import { MemoryAcademicStateRepository } from '@/modules/subject-curriculum-mana
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import { PeopleService } from '@/modules/user-management/application/services/people.service';
 import { PeopleRoute } from '@/modules/user-management/interface/route/people.route';
+import { AssistedRegistrationRoute } from '@/modules/user-management/interface/route/assisted-registration.route';
+import { AssistedRegistrationService } from '@/modules/user-management/application/services/assisted-registration.service';
+import { MemoryAssistedRegistrationStore } from '@/modules/user-management/infrastructure/repositories/memory-repository/assisted-registration-store.repository';
 import { ContextualAuthorizationService } from '@/modules/@shared/application/services/contextual-authorization.service';
 import { config, isProd } from '@/main/config/env';
 import { ExpressAdapter } from '@/modules/@shared/infraestructure/http/express.adapter';
@@ -232,12 +235,23 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     userService
   );
 
+  const peopleData = new PeopleService(peopleStore, tenantRepository, unitOfWork);
+  const assistedRegistration = new AssistedRegistrationService(
+    new MemoryAssistedRegistrationStore(database),
+    unitOfWork,
+    access => authenticatePeople(access, peopleData, tokenService),
+    activePersonId,
+    peopleData,
+    options.clock
+  );
   const people = new PeopleCredentialCoordinator(
-    new PeopleService(peopleStore, tenantRepository, unitOfWork),
+    peopleData,
     identityCredentials,
     tokenService,
-    unitOfWork
+    unitOfWork,
+    assistedRegistration
   );
+  new AssistedRegistrationRoute(expressHttp, assistedRegistration).routes();
   new PeopleRoute(expressHttp, people).routes();
   initializeUserMaster(
     expressHttp,

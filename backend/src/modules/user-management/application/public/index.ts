@@ -5,7 +5,7 @@ import type {
   ProfileView,
   RegistrationResult,
 } from '../dto/people.dto';
-import { TokenData } from '@/modules/@shared/type/sharedTypes';
+import { RoleUsers, TokenData } from '@/modules/@shared/type/sharedTypes';
 
 export type AuthenticatedPerson = { token: TokenData; personId: string };
 /** Resolves session authority server-side; no tenant/role from request data is trusted. */
@@ -85,6 +85,7 @@ export type PeopleMaintenanceFacade = Pick<
   | 'verifyContext'
   | 'resolveAuthenticatedPerson'
   | 'authorizeRegistration'
+  | 'membershipContexts'
   | 'requireManager'
   | 'authorizePerson'
   | 'registrationRequest'
@@ -174,3 +175,76 @@ export type PeopleOperations = {
     value: unknown
   ): Promise<{ email: string; role: TokenData['role'] }>;
 };
+
+export type {
+  PersonPreRegistration,
+  PersonPreRegistrationInput,
+} from '../gateway/assisted-registration-store.gateway';
+import type {
+  AssistedCommandResult,
+  AssistedDetails,
+  AssistedListItem,
+  AssistedReceiptResult,
+  AssistedStateResult,
+  AssistedRole,
+  PersonPreRegistration,
+} from '../gateway/assisted-registration-store.gateway';
+
+export interface AssistedRegistrationReservations {
+  assertOrdinaryRegistrationAvailable(
+    organizationId: string,
+    role: AssistedRole,
+    email: string
+  ): void;
+  assertIdentityRenameAvailable(
+    nextEmail: string,
+    contexts: readonly { organizationId: string; role: RoleUsers }[]
+  ): void;
+}
+
+export interface AssistedRegistrationOperations extends PersonPreRegistrationOperations {
+  publish(access: string, value: unknown, key: string): Promise<AssistedCommandResult>;
+  listProfiles(
+    access: string,
+    size: number,
+    cursor?: string,
+    email?: string
+  ): Promise<{
+    data: AssistedListItem[];
+    meta: { next: string | null };
+  }>;
+  getProfile(access: string, id: string): Promise<AssistedDetails>;
+  updateProfile(
+    access: string,
+    id: string,
+    version: number,
+    value: unknown
+  ): Promise<AssistedStateResult>;
+  reissue(
+    access: string,
+    id: string,
+    version: number,
+    value: unknown,
+    key: string
+  ): Promise<AssistedCommandResult>;
+  recover(access: string, key: string): Promise<AssistedReceiptResult>;
+}
+
+export interface PersonPreRegistrationOperations {
+  list(
+    access: string,
+    size: number,
+    cursor?: string
+  ): Promise<{
+    data: PersonPreRegistration[];
+    page: { next: string | null };
+  }>;
+  create(access: string, value: unknown, key: string): Promise<PersonPreRegistration>;
+  get(access: string, id: string): Promise<PersonPreRegistration>;
+  replace(
+    access: string,
+    id: string,
+    value: unknown,
+    version: number
+  ): Promise<PersonPreRegistration>;
+}

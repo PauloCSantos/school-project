@@ -6,12 +6,28 @@ import {
   PeopleError,
   validatePerson,
   registrationPath,
+  type AssistedRegistrationReservations,
   type PeopleMaintenanceFacade,
 } from '@/modules/user-management/application/public';
 
 export interface PeopleAccessTokens {
   validateToken(raw: string): Promise<TokenData | null>;
 }
+export async function authenticatePeople(
+  raw: string,
+  people: Pick<PeopleMaintenanceFacade, 'verifyContext'>,
+  tokens: PeopleAccessTokens
+): Promise<TokenData> {
+  const token = await tokens.validateToken(raw);
+  if (!token)
+    throw new PeopleError(
+      ErrorKindEnum.UNAUTHORIZED,
+      'UNAUTHORIZED',
+      'Sessão inválida. Entre novamente.'
+    );
+  return people.verifyContext(token);
+}
+
 const normalize = (email: string) => email.trim().toLowerCase();
 const object = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -29,17 +45,11 @@ export class PeopleCredentialCoordinator {
     private readonly people: PeopleMaintenanceFacade,
     private readonly identity: IdentityMaintenanceFacade,
     private readonly tokens: PeopleAccessTokens,
-    private readonly unitOfWork: UnitOfWork
+    private readonly unitOfWork: UnitOfWork,
+    private readonly assistedRegistrations?: AssistedRegistrationReservations
   ) {}
-  async authenticate(raw: string): Promise<TokenData> {
-    const token = await this.tokens.validateToken(raw);
-    if (!token)
-      throw new PeopleError(
-        ErrorKindEnum.UNAUTHORIZED,
-        'UNAUTHORIZED',
-        'Sessão inválida. Entre novamente.'
-      );
-    return this.people.verifyContext(token);
+  authenticate(raw: string) {
+    return authenticatePeople(raw, this.people, this.tokens);
   }
   private read<T>(raw: string, work: (token: TokenData) => Promise<T>) {
     return this.unitOfWork.read(async () => work(await this.authenticate(raw)));
@@ -58,6 +68,11 @@ export class PeopleCredentialCoordinator {
       const hasLocalMembership = await this.people.authorizeRegistration(token, email);
       const replay = await this.people.replayRegistration(token, request);
       if (replay) return replay;
+      this.assistedRegistrations?.assertOrdinaryRegistrationAvailable(
+        token.masterId,
+        request.input.role,
+        email
+      );
       const existing =
         !request.localOnly || hasLocalMembership
           ? await this.identity.lookup(email)
@@ -130,8 +145,14 @@ export class PeopleCredentialCoordinator {
       value,
       expectedVersion
     );
-    if (normalize(previousEmail) !== normalize(result.data.email))
+    if (normalize(previousEmail) !== normalize(result.data.email)) {
+      if (this.assistedRegistrations)
+        this.assistedRegistrations.assertIdentityRenameAvailable(
+          normalize(result.data.email),
+          await this.people.membershipContexts(result.data.email)
+        );
       await this.identity.rename(previousEmail, result.data.email);
+    }
     return result;
   }
   updateLegacyProfile(
@@ -258,6 +279,11 @@ export class PeopleCredentialCoordinator {
       }
       if (patch.email !== undefined) {
         const next = normalize(patch.email as string);
+        if (next !== email && this.assistedRegistrations)
+          this.assistedRegistrations.assertIdentityRenameAvailable(
+            next,
+            await this.people.membershipContexts(email)
+          );
         await this.people.renameIdentity(members[0].personId, email, next);
         await this.identity.rename(email, next);
       }
