@@ -478,6 +478,34 @@ describe('FEAT-010/F02 actual route composition', () => {
     });
   }
 
+  it('FEAT-018 opens restricted selection after the access token expires while the slot is valid', async () => {
+    const now = Date.now();
+    const clock = spyOn(Date, 'now').and.returnValue(now);
+    const sourceSlot = '5cea7bae-a755-46cf-aa89-2d7b19fec535';
+    auth.setSession({
+      accessToken: 'source', expiresIn: 60, context: source, refreshSlot: sourceSlot,
+      authExpiresAt: new Date(now + 900_000).toISOString(),
+    });
+    const harness = await RouterTestingHarness.create('/eventos');
+    eventRequest(null).flush(page);
+    http.expectOne((request) => request.url === api + '/memberships').flush(page);
+    clock.and.returnValue(now + 75_000);
+
+    const selector = await openSelectorFrom(harness);
+    const lookup = http.expectOne(authUrl + '/context-options');
+    expect(lookup.request.headers.get('X-Context-Refresh-Slot')).toBe(sourceSlot);
+    expect(lookup.request.headers.has('Authorization')).toBeFalse();
+    lookup.flush({ ...options, originStatus: 'eligible' });
+    harness.detectChanges();
+
+    expect(router.url).toBe('/context-switch');
+    expect(selector.transition.phase()).toBe('selecting');
+    expect(selector.transition.origin()).toEqual(source);
+    expect(harness.routeNativeElement?.querySelector('input[name=destination]')).not.toBeNull();
+    expect(harness.fixture.nativeElement.querySelector('app-sidebar, app-header')).toBeNull();
+    http.expectNone(authUrl + '/sessions/refresh');
+  });
+
   it('FEAT-018 renews an expired access token before retrying a confirmed route', async () => {
     const now = Date.now();
     const clock = spyOn(Date, 'now').and.returnValue(now);

@@ -168,8 +168,16 @@ export class AuthService {
   }
 
   beginContextTransition(): Observable<boolean> {
-    if (!this.isAuthenticated()) return of(false);
-    const flight = this.refreshFlight;
+    if (!this.transitionSource()) {
+      const selection = this.sessionSelection();
+      if (selection.refreshSlot || !this.token || !this.sessionContext || !this.isCurrent(selection))
+        return of(false);
+      return this.suspendContextTransition(this.refresh(false));
+    }
+    return this.suspendContextTransition();
+  }
+
+  private suspendContextTransition(flight = this.refreshFlight): Observable<boolean> {
     this.transitionActive.set(true);
     this.rememberSuspension(true);
     this.clearContext();
@@ -179,9 +187,13 @@ export class AuthService {
   }
 
   contextTransitionSource() {
+    return this.transitioning() ? this.transitionSource() : null;
+  }
+
+  private transitionSource() {
     const selection = this.sessionSelection();
     const expiresAt = selection.refreshSlot ? this.authDeadline : this.expiresAt;
-    if (!this.transitioning() || !this.token || !this.sessionContext ||
+    if (!this.token || !this.sessionContext ||
       expiresAt <= Date.now() || !this.isCurrent(selection)) return null;
     return { token: this.token, context: this.sessionContext, expiresAt, selection };
   }

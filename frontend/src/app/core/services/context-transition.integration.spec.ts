@@ -124,6 +124,31 @@ describe('FEAT-018/F02 contextual session HTTP integration', () => {
     expect(auth.getToken()).toBe('destination');
   });
 
+  it('AC-002: suspends the origin while migrating an open legacy session with an expired token', async () => {
+    const now = Date.now();
+    const clock = spyOn(Date, 'now').and.returnValue(now);
+    auth.setSession({ ...session, expiresIn: 60 });
+    clock.and.returnValue(now + 75_000);
+
+    const opening = firstValueFrom(transition.enter());
+    const refresh = http.expectOne({ method: 'POST', url: api + '/sessions/refresh' });
+    expect(refresh.request.body).toEqual({ sessionMode: 'slot' });
+    expect(auth.transitioning()).toBeTrue();
+    expect(auth.context()).toBeNull();
+    expect(auth.getToken()).toBeNull();
+    http.expectNone(api + '/context-options');
+
+    refresh.flush({ ...session, refreshSlot: slot, authExpiresAt: expiry() });
+    expect(await opening).toBeTrue();
+    transition.loadOptions();
+    const lookup = http.expectOne({ method: 'GET', url: api + '/context-options' });
+    expect(lookup.request.headers.get('X-Context-Refresh-Slot')).toBe(slot);
+    expect(lookup.request.headers.has('Authorization')).toBeFalse();
+    lookup.flush({ ...options, originStatus: 'eligible' });
+    expect(transition.phase()).toBe('selecting');
+    expect(auth.context()).toBeNull();
+  });
+
   it('AC-R12-003-03: network loss keeps the same proof, blocks data and requires each explicit receipt query', async () => {
     await openSelector();
     confirm().error(new ProgressEvent('error'));

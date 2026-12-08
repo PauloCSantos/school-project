@@ -69,13 +69,9 @@ export class ContextTransitionService {
 
   enter(): Observable<boolean> {
     if (this.auth.transitioning()) return of(!!this.originSelection || this.openSelector());
-    if (!this.auth.isAuthenticated()) {
-      this.auth.closeLocalSession(inconclusive + ' Entre novamente.');
-      return of(false);
-    }
     return this.auth.beginContextTransition().pipe(map((started) => {
       if ((started || this.auth.contextRestoration()) && this.openSelector()) return true;
-      this.auth.closeLocalSession('Entre novamente para trocar o contexto.');
+      this.auth.closeLocalSession(inconclusive + ' Entre novamente.');
       return false;
     }));
   }
