@@ -70,12 +70,13 @@ export class MemorySessionRepository implements SessionRepository {
       if (now >= reference.authExpiresAt) this.expiredTransitions.delete(id);
   }
   invalidate(organizationId: string, email: string, role?: RoleUsers): void {
-    for (const session of this.sessions.values())
+    for (const session of this.sessions.values()) {
       if (
-        session.organizationId === organizationId &&
         session.email === email &&
+        session.organizationId === organizationId &&
         (role === undefined || role === session.role)
       )
-        session.revoke();
+        session.invalidateOrigin();
+    }
   }
 }

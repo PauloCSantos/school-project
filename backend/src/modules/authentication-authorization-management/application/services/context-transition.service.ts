@@ -10,6 +10,10 @@ import { SessionError } from '../errors/session.error';
 import type { SessionPorts } from '../ports/contextual-session.ports';
 import type { ContextualSessionService } from './contextual-session.service';
 
+type TransitionAuthentication =
+  | { mode: 'bearer'; bearer: string }
+  | { mode: 'slot'; slot: string; cookie: string | undefined };
+
 const proofLifetimeMs = 15 * 60 * 1000;
 
 export class ContextTransitionService {
@@ -18,20 +22,60 @@ export class ContextTransitionService {
     private readonly ports: SessionPorts
   ) {}
 
-  async prepare(bearer: string, destination: TransitionDestination, key: string) {
-    const { repository, clock, secrets } = this.ports;
-    const source = this.sessions.sessionFromBearer(bearer);
-    const generation = this.generation(source);
-    await this.sessions.check(source);
-    await this.sessions.eligible(
-      source.email,
-      destination.organizationId,
-      destination.role
+  private source(auth: TransitionAuthentication) {
+    return auth.mode === 'slot'
+      ? this.sessions.sessionFromSlot(auth.slot, auth.cookie)
+      : this.sessions.sessionFromBearer(auth.bearer);
+  }
+
+  async prepare(
+    auth: TransitionAuthentication,
+    destination: TransitionDestination,
+    key: string
+  ) {
+    const source = this.source(auth);
+    return this.sessions.withIdentityLock(source.email, () =>
+      this.prepareSource(this.source(auth), auth.mode, destination, key)
     );
+  }
+
+  private async prepareSource(
+    source: Session,
+    mode: TransitionAuthentication['mode'],
+    destination: TransitionDestination,
+    key: string
+  ) {
+    const { repository, clock, secrets } = this.ports;
+    const generation = this.generation(source);
+    const { originStatus, options } = await this.sessions.selectionAuthority(
+      source,
+      mode === 'slot'
+    );
+    if (originStatus === 'ineligible' && mode === 'bearer')
+      throw new SessionError('UNAUTHORIZED', 'Vínculo indisponível.');
     const now = clock.now();
     this.requireGeneration(source, generation, now);
     repository.prune(now);
     let operation = repository.findPreparation(source.id, generation, key);
+    if (
+      operation &&
+      (operation.sourceOriginStatus !== originStatus || operation.sourceMode !== mode)
+    )
+      throw this.superseded();
+    if (
+      originStatus === 'ineligible' &&
+      destination.organizationId === source.organizationId &&
+      destination.role === source.role
+    )
+      throw new SessionError(
+        'FORBIDDEN',
+        'O contexto de origem não é um destino de troca.'
+      );
+    this.sessions.destinationMembership(
+      options,
+      destination.organizationId,
+      destination.role
+    );
     if (operation) {
       if (
         operation.destination.organizationId !== destination.organizationId ||
@@ -52,7 +96,9 @@ export class ContextTransitionService {
         destination,
         secrets.refresh(),
         Math.min(now + proofLifetimeMs, source.expiresAt),
-        source.expiresAt
+        source.expiresAt,
+        mode,
+        originStatus
       );
       repository.saveTransition(operation);
     }
@@ -63,39 +109,56 @@ export class ContextTransitionService {
     };
   }
 
-  async confirm(bearer: string, id: string, proof: string) {
-    const source = this.sessions.sessionFromBearer(bearer);
+  async confirm(auth: TransitionAuthentication, id: string, proof: string) {
+    const source = this.source(auth);
     return this.sessions.withIdentityLock(source.email, () =>
-      this.confirmSource(this.sessions.sessionFromBearer(bearer), id, proof)
+      this.confirmSource(source, auth, id, proof)
     );
   }
 
-  private async confirmSource(source: Session, id: string, proof: string) {
+  private async confirmSource(
+    source: Session,
+    auth: TransitionAuthentication,
+    id: string,
+    proof: string
+  ) {
     const operation = this.find(id, proof, source);
+    if (operation.sourceMode !== auth.mode) throw this.superseded();
     this.requireGeneration(source, operation.sourceGeneration, this.ports.clock.now());
-    await this.sessions.check(source);
+    this.source(auth);
+    // The HTTP adapter holds the same write transaction used by membership
+    // mutations through the read, decision and synchronous session publication.
+    const { credential, originStatus, options } = await this.sessions.selectionAuthority(
+      source,
+      true
+    );
+    if (originStatus !== operation.sourceOriginStatus) throw this.superseded();
     const destination = operation.destination;
-    const eligibility = await this.sessions
-      .eligible(source.email, destination.organizationId, destination.role)
-      .catch((error: unknown) => {
-        const now = this.ports.clock.now();
-        this.requireProofLifetime(operation, now);
-        this.requireGeneration(source, operation.sourceGeneration, now);
-        if (error instanceof SessionError && error.code === 'FORBIDDEN')
-          operation.reject({ code: error.code, message: error.message });
-        throw error;
-      });
     const now = this.ports.clock.now();
     this.requireProofLifetime(operation, now);
     this.requireGeneration(source, operation.sourceGeneration, now);
     const rejection = operation.rejection();
     if (rejection) throw new SessionError('FORBIDDEN', rejection.message);
-    if (destination.organizationId === source.organizationId && destination.role === source.role) {
+    if (
+      destination.organizationId === source.organizationId &&
+      destination.role === source.role
+    ) {
       const message = 'O contexto de origem não é um destino de troca.';
       operation.reject({ code: 'FORBIDDEN', message });
       throw new SessionError('FORBIDDEN', message);
     }
-    const { credential, membership } = eligibility;
+    let membership: string;
+    try {
+      membership = this.sessions.destinationMembership(
+        options,
+        destination.organizationId,
+        destination.role
+      );
+    } catch (error) {
+      if (error instanceof SessionError && error.code === 'FORBIDDEN')
+        operation.reject({ code: error.code, message: error.message });
+      throw error;
+    }
     const lifetime = Math.min(900, this.secondsUntil(operation.authExpiresAt, now));
     if (lifetime < 1) throw new SessionError('UNAUTHORIZED', 'Sessão expirada.');
     const session = new Session(
@@ -148,9 +211,14 @@ export class ContextTransitionService {
     const source = this.ports.repository.find(operation.sourceSessionId);
     if (!source || source.email !== operation.email) throw this.superseded();
     this.requireGeneration(source, operation.sourceGeneration, this.ports.clock.now());
-    await this.checkReceiptMembership(source);
-    await this.sessions.eligible(
-      operation.email,
+    const { originStatus, options } = await this.sessions.selectionAuthority(
+      source,
+      true,
+      false
+    );
+    if (originStatus !== operation.sourceOriginStatus) throw this.superseded();
+    this.sessions.destinationMembership(
+      options,
       operation.destination.organizationId,
       operation.destination.role
     );
@@ -171,15 +239,24 @@ export class ContextTransitionService {
     const operation = this.find(id, proof);
     return this.sessions.withIdentityLock(operation.email, async () => {
       const current = this.find(id, proof);
-      const { session, committed, generation, refreshSlot } = this.committedDestination(current);
+      const { session, committed, generation, refreshSlot } =
+        this.committedDestination(current);
       const { repository, secrets, clock } = this.ports;
       const presentedGeneration = secrets.digest(raw);
       const reference = repository.refresh(presentedGeneration);
-      const fromSource = presentedGeneration === current.sourceGeneration &&
+      const fromSource =
+        presentedGeneration === current.sourceGeneration &&
         reference?.sessionId === current.sourceSessionId;
-      const fromDestination = presentedGeneration === generation &&
-        reference?.sessionId === session.id && slot === refreshSlot;
-      if (!reference || reference.consumed || reference.slot !== slot || (!fromSource && !fromDestination))
+      const fromDestination =
+        presentedGeneration === generation &&
+        reference?.sessionId === session.id &&
+        slot === refreshSlot;
+      if (
+        !reference ||
+        reference.consumed ||
+        reference.slot !== slot ||
+        (!fromSource && !fromDestination)
+      )
         throw new SessionError('UNAUTHORIZED', 'Credencial de retomada inválida.');
       await this.checkReceiptMembership(session);
       const now = clock.now();
@@ -222,12 +299,14 @@ export class ContextTransitionService {
 
   // The receipt only reads authority. The normal session check can revoke a session.
   private async checkReceiptMembership(session: Session) {
-    const { credential, membership } = await this.sessions.eligible(
-      session.email,
-      session.organizationId,
-      session.role
+    if (session.originStatus === 'ineligible') throw this.superseded();
+    const { originStatus, options } = await this.sessions.selectionAuthority(
+      session,
+      true,
+      false
     );
-    if (!session.matches(credential.fingerprint, membership))
+    this.sessions.destinationMembership(options, session.organizationId, session.role);
+    if (originStatus === 'ineligible')
       throw new SessionError('UNAUTHORIZED', 'Vínculo alterado.');
   }
 
