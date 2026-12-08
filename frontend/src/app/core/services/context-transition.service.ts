@@ -366,8 +366,12 @@ export class ContextTransitionService {
     if (!this.auth.isCurrent(selection)) return this.invalidateProof(selection);
     if (this.operation) {
       if (error instanceof HttpErrorResponse && error.status === 403) {
-        // An authorization error alone does not prove the result of the confirmation.
-        this.unknown('Consulte o resultado da confirmação ou saia.');
+        const code = error.error?.error?.code;
+        if (code === 'FORBIDDEN') {
+          this.returnToSelection('O destino ficou indisponível. Confira os vínculos para escolher novamente.');
+        } else {
+          this.unknown('Consulte o resultado da confirmação ou saia.');
+        }
       } else if (this.permanentProofFailure(error)) {
         this.invalidateProof(selection);
       } else {

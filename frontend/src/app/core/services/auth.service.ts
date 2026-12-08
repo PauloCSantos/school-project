@@ -377,10 +377,14 @@ export class AuthService {
     });
   }
 
-  markOriginIneligible(selection: SessionSelection): void {
+  markOriginIneligible(selection: SessionSelection, options?: ContextOptions): void {
     this.requireCurrent(selection);
     if (!selection.refreshSlot) return;
-    this.suspendRestoration({ kind: 'selection', expiresAt: this.authDeadline });
+    this.suspendRestoration({
+      kind: 'selection',
+      expiresAt: this.authDeadline,
+      ...(options ? { options } : {}),
+    });
   }
 
   private suspendRestoration(restoration: Restoration): void {

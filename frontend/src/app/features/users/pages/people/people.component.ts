@@ -321,7 +321,7 @@ export class PeopleComponent implements OnInit {
     });
   }
   changeContext() {
-    void this.router.navigate(['/context-switch']);
+    void this.router.navigate(['/context-switch'], { info: { originUrl: this.router.url } });
   }
   logout() {
     this.auth.logout().subscribe();

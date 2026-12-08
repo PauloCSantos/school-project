@@ -58,7 +58,7 @@ export class HeaderComponent {
 
   changeContext() {
     this.closeMenu();
-    void this.router.navigate(['/context-switch']);
+    void this.router.navigate(['/context-switch'], { info: { originUrl: this.router.url } });
   }
 
   logout() {

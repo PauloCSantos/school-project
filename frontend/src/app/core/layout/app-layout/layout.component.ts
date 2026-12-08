@@ -59,19 +59,25 @@ export class AppLayoutComponent {
   private readonly router = inject(Router);
   protected readonly authorizedContext = inject(AuthService).context;
   private readonly main = viewChild<ElementRef<HTMLElement>>('main');
-  private readonly canonicalUrl = toSignal(
+  private readonly arrival = toSignal(
     this.router.events.pipe(
       filter((event): event is NavigationEnd => event instanceof NavigationEnd),
-      map((event) => event.urlAfterRedirects),
+      map((event) => ({
+        url: event.urlAfterRedirects,
+        outsideScope: (this.router.currentNavigation()?.extras.info as { outsideScope?: boolean })?.outsideScope,
+      })),
     ),
-    { initialValue: this.router.url },
+    { initialValue: { url: this.router.url, outsideScope: false } },
   );
 
   readonly areaAnnouncement = computed(() => {
-    const primary = this.router.parseUrl(this.canonicalUrl()).root.children[PRIMARY_OUTLET];
+    const { url, outsideScope } = this.arrival();
+    const primary = this.router.parseUrl(url).root.children[PRIMARY_OUTLET];
     const path = primary?.segments.map((segment) => segment.path).join('/');
     const label = path && navigationLabels[path];
-    return label ? 'Área atual: ' + label : '';
+    if (!label) return '';
+    const notice = outsideScope ? 'A área anterior está fora do escopo deste vínculo. ' : '';
+    return notice + 'Área atual: ' + label;
   });
 
   constructor() {

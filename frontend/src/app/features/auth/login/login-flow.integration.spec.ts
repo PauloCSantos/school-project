@@ -295,9 +295,9 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
     });
   }
 
-  it('AC-R12-003-01/02: Trocar contexto cancels the previous page requests and preserves the theme through confirmed context change', async () => {
+  it('AC-R12-003-01/02: Trocar contexto cancels requests from the Pessoas alias and preserves the theme in the authorized destination', async () => {
     auth.setSession(session());
-    await harness.navigateByUrl('/users');
+    await harness.navigateByUrl('/pessoas');
     const pending = http.match(
       (req) => req.url === base + '/api/v1/people' || req.url === base + '/api/v1/memberships',
     );
@@ -353,6 +353,9 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
       session: { ...session('student', orgB), authExpiresAt: expiresAt },
     });
     harness.detectChanges();
+    const lookup = http.expectOne({ method: 'GET', url: base + '/api/v1/auth/context-options' });
+    expect(lookup.request.headers.get('X-Context-Refresh-Slot')).toBeTruthy();
+    lookup.flush({ originStatus: 'eligible', data: [{ organizationId: orgB, roles: ['student'] }] });
     await destinationPage;
     expect(auth.context()).toEqual(destination);
     expect(document.documentElement.dataset['theme']).toBe(explicitTheme);
