@@ -8,6 +8,7 @@ import { apiErrorInterceptor } from '../../core/interceptors/api-error.intercept
 import { authInterceptor } from '../../core/interceptors/auth.interceptor';
 import { baseUrlInterceptor } from '../../core/interceptors/base-url.interceptor';
 import { AuthService } from '../../core/services/auth.service';
+import { clearBrowserSessionFixture, synchronousSessionLocks } from '../../core/services/session-lock.testing';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
 import { AcademicRecordsComponent } from '../../features/academic-records/academic-records.component';
 import { AcademicStructureComponent } from '../../features/academic-structure/academic-structure.component';
@@ -86,6 +87,7 @@ describe('FEAT-010/F03 — proteção compartilhada nos consumidores existentes'
   let auth: AuthService;
 
   beforeEach(async () => {
+    clearBrowserSessionFixture(origin);
     await TestBed.configureTestingModule({
       imports: [
         AcademicRecordsComponent,
@@ -103,6 +105,7 @@ describe('FEAT-010/F03 — proteção compartilhada nos consumidores existentes'
         ),
         provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: origin },
+        synchronousSessionLocks,
       ],
     }).compileComponents();
     http = TestBed.inject(HttpTestingController);
@@ -110,6 +113,7 @@ describe('FEAT-010/F03 — proteção compartilhada nos consumidores existentes'
     auth.setSession({ accessToken, expiresIn: 900, context: { organizationId: schoolId, role: 'master' } });
   });
 
+  afterEach(() => clearBrowserSessionFixture(origin));
   afterEach(() => http.verify());
 
   function flushReads(): void {

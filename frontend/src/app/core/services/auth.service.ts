@@ -1,10 +1,12 @@
-import { Injectable, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, InjectionToken, inject, signal } from '@angular/core';
 import { HttpBackend, HttpClient, HttpErrorResponse } from '@angular/common/http';
 import {
   Observable,
   EMPTY,
   Subject,
+  Subscription,
   catchError,
+  defer,
   finalize,
   map,
   of,
@@ -19,11 +21,40 @@ import { Router } from '@angular/router';
 import { ApiError } from '../interceptors/api-error.interceptor';
 import { mapHttpError } from '../mappers/http-error.mapper';
 import { Role } from '../../domain/users/role.type';
+
 export type SessionResponse = {
   accessToken: string;
   expiresIn: number;
   context: { organizationId: string; role: Role };
+  refreshSlot?: string;
+  authExpiresAt?: string;
 };
+
+type BrowserSession = { revision: number; family: string | null; refreshSlot?: string };
+export type SessionSelection = { version: number; browser: BrowserSession | null; refreshSlot?: string };
+export const CONTEXT_REFRESH_SLOT = 'X-Context-Refresh-Slot';
+export type SessionLocks = {
+  run(name: string, signal: AbortSignal, operation: () => Promise<void>): Promise<void>;
+};
+export const SESSION_LOCKS = new InjectionToken<SessionLocks | undefined>('Cross-tab auth session locks', {
+  providedIn: 'root',
+  factory: () => {
+    const locks = navigator.locks;
+    return locks && {
+      run: async (name, abortSignal, operation) => {
+        await locks.request(name, { signal: abortSignal }, operation);
+      },
+    };
+  },
+});
+const coordinationMessage = 'Não foi possível coordenar a sessão entre abas. Entre novamente.';
+const slotPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+class SessionSelectionError extends Error {
+  constructor() {
+    super(coordinationMessage);
+  }
+}
 
 @Injectable({ providedIn: 'root' })
 export class AuthService {
@@ -31,6 +62,12 @@ export class AuthService {
   private readonly http = new HttpClient(inject(HttpBackend));
   private readonly base = inject(API_BASE_URL);
   private readonly router = inject(Router);
+  private readonly locks = inject(SESSION_LOCKS);
+  private readonly storageKey = `schoolproject.session:${new URL(this.base, location.origin).href}`;
+  private readonly suspendedKey = `${this.storageKey}:suspended`;
+  private browserSession: BrowserSession | null = null;
+  private loginSelection?: SessionSelection;
+  private refreshSlot?: string;
   private token: string | null = null;
   private expiresAt = 0;
   private sessionContext: SessionResponse['context'] | null = null;
@@ -43,107 +80,302 @@ export class AuthService {
   readonly context = signal<SessionResponse['context'] | null>(null);
   readonly message = signal<string | null>(null);
   readonly contextChanged = new Subject<void>();
+  readonly browserSelectionChanged = new Subject<void>();
   generation = 0;
+
   constructor() {
-    localStorage.removeItem('auth.token');
+    try {
+      localStorage.removeItem('auth.token');
+      this.browserSession = this.readBrowserSession();
+      if (sessionStorage.getItem(this.suspendedKey) === '1') {
+        this.restoreAllowed = false;
+        this.message.set('A troca ficou inconclusiva. Entre novamente.');
+      }
+    } catch {
+      // Protected operations verify coordination before sending credentials.
+    }
+    const changed = (event: StorageEvent) => {
+      if (event.key !== this.storageKey && event.key !== null) return;
+      this.browserSelectionChanged.next();
+      if (!this.transitioning() && this.token && !this.isCurrent(this.sessionSelection()))
+        this.expire(coordinationMessage);
+    };
+    window.addEventListener('storage', changed);
+    inject(DestroyRef).onDestroy(() => window.removeEventListener('storage', changed));
   }
 
   setSession(session: SessionResponse): void {
+    const login = this.loginSelection;
+    if (login) {
+      this.publishSelection(login, crypto.randomUUID(), session.refreshSlot);
+      this.loginSelection = undefined;
+    }
     this.clearLocal();
+    this.rememberSuspension(false);
     this.restoreAllowed = true;
     this.apply(session);
     this.message.set(null);
   }
+
   private apply(session: SessionResponse): void {
     this.token = session.accessToken;
-    const absoluteDeadline = 'authExpiresAt' in session
-      ? Date.parse(String(session.authExpiresAt))
-      : Infinity;
+    const absoluteDeadline = session.authExpiresAt ? Date.parse(session.authExpiresAt) : Infinity;
+    this.refreshSlot = session.refreshSlot;
     this.expiresAt = Math.min(Date.now() + session.expiresIn * 1000, absoluteDeadline);
     this.sessionContext = session.context;
     if (!this.transitioning()) this.context.set(session.context);
   }
+
   getToken(): string | null {
-    return this.transitioning() ? null : this.token;
+    return this.transitioning() || !this.isCurrent(this.sessionSelection()) ? null : this.token;
   }
+
   isAuthenticated(): boolean {
     return !!this.getToken() && this.expiresAt > Date.now();
   }
+
   needsRefresh(): boolean {
-    return !this.token || this.expiresAt <= Date.now() + 15_000;
+    return !this.getToken() || this.expiresAt <= Date.now() + 15_000;
   }
+
   private clearLocal(): void {
     this.sessionVersion++;
     this.refreshFlight = undefined;
     this.token = null;
+    this.refreshSlot = undefined;
     this.expiresAt = 0;
     this.sessionContext = null;
     this.transitionActive.set(false);
     this.sessionInvalidated.next();
     this.clearContext();
   }
+
   private clearContext(): void {
     this.generation++;
     this.context.set(null);
     this.contextChanged.next();
   }
+
   beginContextTransition(): Observable<boolean> {
     if (!this.isAuthenticated()) return of(false);
     const flight = this.refreshFlight;
     this.transitionActive.set(true);
+    this.rememberSuspension(true);
     this.clearContext();
     return flight
       ? flight.pipe(map(() => this.contextTransitionSource() !== null), catchError(() => of(false)))
       : of(true);
   }
+
   contextTransitionSource() {
-    if (!this.transitioning() || !this.token || !this.sessionContext || this.expiresAt <= Date.now())
-      return null;
-    return { token: this.token, context: this.sessionContext, expiresAt: this.expiresAt };
+    const selection = this.sessionSelection();
+    if (!this.transitioning() || !this.token || !this.sessionContext ||
+      this.expiresAt <= Date.now() || !this.isCurrent(selection)) return null;
+    return { token: this.token, context: this.sessionContext, expiresAt: this.expiresAt, selection };
   }
+
   resumeContextTransition(): boolean {
     const source = this.contextTransitionSource();
     if (!source) return false;
     this.transitionActive.set(false);
+    this.rememberSuspension(false);
     this.context.set(source.context);
     return true;
   }
+
   clearToken(): void {
     this.clearLocal();
   }
+
   expire(message = 'Sua sessão terminou. Entre novamente.'): void {
+    this.closeLocalSession(message);
+    void this.router.navigate(['/login'], { replaceUrl: true });
+  }
+
+  closeLocalSession(message: string | null = null): void {
     this.clearLocal();
     this.restoreAllowed = false;
     this.message.set(message);
-    void this.router.navigate(['/login'], { replaceUrl: true });
   }
+
+  private rememberSuspension(suspend: boolean): void {
+    try {
+      if (suspend) sessionStorage.setItem(this.suspendedKey, '1');
+      else sessionStorage.removeItem(this.suspendedKey);
+    } catch {
+      // A reloaded selector also refuses to renew without its in-memory source.
+    }
+  }
+
+  sessionSelection(): SessionSelection {
+    return {
+      version: this.sessionVersion,
+      browser: this.browserSession,
+      refreshSlot: this.refreshSlot ?? this.browserSession?.refreshSlot,
+    };
+  }
+
+  private readBrowserSession(): BrowserSession | null {
+    const encoded = localStorage.getItem(this.storageKey);
+    if (encoded === null) return null;
+    const value = JSON.parse(encoded) as BrowserSession | null;
+    if (
+      !value || !Number.isSafeInteger(value.revision) || value.revision < 1 ||
+      (value.family !== null && (typeof value.family !== 'string' || !slotPattern.test(value.family))) ||
+      (value.refreshSlot !== undefined &&
+        (typeof value.refreshSlot !== 'string' || !slotPattern.test(value.refreshSlot))) ||
+      (value.family === null && value.refreshSlot !== undefined)
+    ) throw new SessionSelectionError();
+    return value;
+  }
+
+  isCurrent(selection: SessionSelection): boolean {
+    if (selection.version !== this.sessionVersion) return false;
+    try {
+      const current = this.readBrowserSession();
+      return current?.revision === selection.browser?.revision &&
+        current?.family === selection.browser?.family &&
+        current?.refreshSlot === selection.browser?.refreshSlot;
+    } catch {
+      return false;
+    }
+  }
+
+  private requireCurrent(selection: SessionSelection): void {
+    if (!this.isCurrent(selection)) throw new SessionSelectionError();
+  }
+
+  private publishSelection(selection: SessionSelection, family: string | null, refreshSlot?: string): void {
+    this.requireCurrent(selection);
+    if (refreshSlot !== undefined && !slotPattern.test(refreshSlot)) throw new SessionSelectionError();
+    const current = { revision: (selection.browser?.revision ?? 0) + 1, family, refreshSlot };
+    try {
+      localStorage.setItem(this.storageKey, JSON.stringify(current));
+    } catch {
+      throw new SessionSelectionError();
+    }
+    this.browserSession = current;
+  }
+
+  private requireEntry(): void {
+    this.clearLocal();
+    this.restoreAllowed = false;
+    this.message.set(coordinationMessage);
+  }
+
+  coordinateSession<T>(selection: SessionSelection, operation: () => Observable<T>): Observable<T> {
+    return this.withSessionLock(() => {
+      this.requireCurrent(selection);
+      return operation();
+    });
+  }
+
+  private withSessionLock<T>(operation: () => Observable<T>): Observable<T> {
+    return new Observable<T>((observer) => {
+      if (!this.locks) {
+        observer.error(new SessionSelectionError());
+        return;
+      }
+      const waiting = new AbortController();
+      let request: Subscription | undefined;
+      let unlock: (() => void) | undefined;
+      void this.locks.run(this.storageKey, waiting.signal, () => new Promise<void>((done) => {
+        if (observer.closed) {
+          done();
+          return;
+        }
+        unlock = done;
+        request = defer(operation).pipe(finalize(done)).subscribe(observer);
+      })).catch(() => {
+        if (!observer.closed) observer.error(new SessionSelectionError());
+      });
+      return () => {
+        if (!unlock) waiting.abort();
+        else {
+          request?.unsubscribe();
+          unlock();
+        }
+      };
+    });
+  }
+
+  coordinateLogin<T>(operation: () => Observable<T>): Observable<T> {
+    return defer(() => {
+      const version = this.sessionVersion;
+      return this.withSessionLock(() => {
+        // A deliberate login can replace the browser's latest selection once the previous writer finishes.
+        if (version !== this.sessionVersion) throw new SessionSelectionError();
+        this.loginSelection = { version, browser: this.readBrowserSession() };
+        return operation().pipe(finalize(() => { this.loginSelection = undefined; }));
+      });
+    });
+  }
+
+  adoptContextSession(selection: SessionSelection, session: SessionResponse): void {
+    if (!session.refreshSlot ||
+      session.refreshSlot === selection.refreshSlot || !(Date.parse(session.authExpiresAt ?? '') > Date.now()))
+      throw new SessionSelectionError();
+    this.publishSelection(selection, selection.browser?.family ?? crypto.randomUUID(), session.refreshSlot);
+    this.setSession(session);
+  }
+
+  canResumeFromAnotherTab(origin: SessionSelection): boolean {
+    try {
+      const current = this.readBrowserSession();
+      return origin.version === this.sessionVersion && !!origin.browser?.family &&
+        current?.family === origin.browser.family && current.revision > origin.browser.revision;
+    } catch {
+      return false;
+    }
+  }
+
+  resumeFromAnotherTab(origin: SessionSelection): Observable<SessionResponse> {
+    return this.withSessionLock(() => {
+      if (!this.canResumeFromAnotherTab(origin)) throw new SessionSelectionError();
+      const browser = this.readBrowserSession();
+      const selection = { version: origin.version, browser, refreshSlot: browser?.refreshSlot };
+      return this.http.post<SessionResponse>(this.base + '/api/v1/auth/sessions/refresh', {}, {
+        withCredentials: true,
+        headers: this.slotHeaders(selection),
+      }).pipe(tap((session) => {
+        if (selection.refreshSlot && (!session.refreshSlot || selection.refreshSlot === session.refreshSlot))
+          throw new SessionSelectionError();
+        this.publishSelection(selection, browser!.family, session.refreshSlot);
+        this.setSession(session);
+      }));
+    });
+  }
+
+  slotHeaders(selection: SessionSelection): Record<string, string> {
+    return selection.refreshSlot ? { [CONTEXT_REFRESH_SLOT]: selection.refreshSlot } : {};
+  }
+
   refresh(redirectOnFailure = true): Observable<SessionResponse> {
     if (!this.restoreAllowed || this.transitioning())
       return throwError(() => new Error('A sessão não pode ser renovada agora.'));
     if (this.refreshFlight) return this.refreshFlight;
-    const version = this.sessionVersion;
-    const flight = this.http
-      .post<SessionResponse>(
-        this.base + '/api/v1/auth/sessions/refresh',
-        {},
-        { withCredentials: true },
-      )
+    const selection = this.sessionSelection();
+    if (selection.browser?.family === null) return throwError(() => new SessionSelectionError());
+    const flight = this.coordinateSession(selection, () => this.http
+      .post<SessionResponse>(this.base + '/api/v1/auth/sessions/refresh', {}, {
+        withCredentials: true, headers: this.slotHeaders(selection),
+      }).pipe(tap((session) => {
+        if (selection.refreshSlot && (!session.refreshSlot || selection.refreshSlot === session.refreshSlot))
+          throw new SessionSelectionError();
+        this.publishSelection(selection, selection.browser?.family ?? crypto.randomUUID(), session.refreshSlot);
+        this.apply(session);
+      })))
       .pipe(
         takeUntil(this.sessionInvalidated),
-        tap((session) => {
-          if (version !== this.sessionVersion) throw new Error('Contexto encerrado.');
-          this.apply(session);
-        }),
-        catchError((error) => {
-          // Obsolete requests must not update even their callers' UI state.
-          if (version !== this.sessionVersion) return EMPTY;
-          if (version === this.sessionVersion) {
-            if (redirectOnFailure) this.expire();
-            else {
-              // Route guards decide navigation when an anonymous visit has no session.
-              this.clearLocal();
-              this.restoreAllowed = false;
-            }
+        catchError((error: unknown) => {
+          if (selection.version !== this.sessionVersion) return EMPTY;
+          if (error instanceof SessionSelectionError) {
+            if (redirectOnFailure) this.expire(coordinationMessage);
+            else this.requireEntry();
+          } else if (redirectOnFailure) this.expire();
+          else {
+            this.clearLocal();
+            this.restoreAllowed = false;
           }
           return throwError(() =>
             error instanceof HttpErrorResponse ? new ApiError(mapHttpError(error)) : error,
@@ -157,12 +389,14 @@ export class AuthService {
     this.refreshFlight = flight;
     return flight;
   }
+
   // Explicit recovery after an unconfirmed session creation is a user action.
   checkSession(): Observable<SessionResponse> {
     if (this.transitioning()) return throwError(() => new Error('Troca de contexto em curso.'));
     this.restoreAllowed = true;
     return this.refresh(false);
   }
+
   ensureSession(): Observable<boolean> {
     if (this.transitioning()) return of(false);
     if (this.isAuthenticated()) return of(true);
@@ -171,35 +405,61 @@ export class AuthService {
       catchError(() => of(false)),
     );
   }
-  logout(resolveCommittedBearer?: () => Observable<string | null>): Observable<boolean> {
+
+  changeOwnPassword(currentPassword: string, newPassword: string): Observable<void> {
+    return this.ensureSession().pipe(
+      switchMap((active) => {
+        const bearer = this.getToken();
+        if (!active || !bearer) return throwError(() => new Error('Entre novamente para alterar a senha.'));
+        const selection = this.sessionSelection();
+        return this.coordinateSession(selection, () => this.http.put<void>(
+          this.base + '/api/v1/auth/credentials/password', { currentPassword, newPassword }, {
+            withCredentials: true,
+            headers: { Authorization: `Bearer ${bearer}`, ...this.slotHeaders(selection) },
+          },
+        ).pipe(
+          tap(() => {
+            this.publishSelection(selection, null);
+            this.expire('Senha alterada. Entre novamente com a nova senha.');
+          }),
+          catchError((error: unknown) => {
+            if (this.isCurrent(selection) && error instanceof HttpErrorResponse &&
+              (error.status === 0 || error.status === 408 || error.status >= 500)) {
+              this.expire('Não foi possível confirmar a alteração de senha. Entre novamente.');
+            }
+            return throwError(() => error);
+          }),
+        ));
+      }),
+      catchError((error: unknown) => throwError(() =>
+        error instanceof HttpErrorResponse ? new ApiError(mapHttpError(error)) : error)),
+    );
+  }
+
+  logout(): Observable<boolean> {
     const token = this.token;
-    this.restoreAllowed = false;
-    this.clearLocal();
-    const generation = this.generation;
+    const previousSlot = this.sessionSelection().refreshSlot;
+    this.closeLocalSession();
+    const selection = { ...this.sessionSelection(), refreshSlot: previousSlot };
     this.message.set(null);
+    if (!token) return of(true);
     const revoke = (bearer: string) =>
       this.http.delete(this.base + '/api/v1/auth/sessions/current', {
         withCredentials: true,
-        headers: { Authorization: `Bearer ${bearer}` },
+        headers: { Authorization: `Bearer ${bearer}`, ...this.slotHeaders(selection) },
       });
-    if (!token) return of(true);
-    return revoke(token).pipe(
-        catchError((error) => {
-          if (!resolveCommittedBearer || !(error instanceof HttpErrorResponse) || error.status !== 401)
-            return throwError(() => error);
-          return resolveCommittedBearer().pipe(
-            switchMap((bearer) => bearer ? revoke(bearer) : throwError(() => error)),
+    return this.coordinateSession(selection, () => revoke(token).pipe(
+      tap(() => this.publishSelection(selection, null)),
+    )).pipe(
+      takeUntil(this.contextChanged),
+      map(() => true),
+      catchError(() => {
+        if (selection.version === this.sessionVersion)
+          this.message.set(
+            'O acesso local foi encerrado. Não foi possível confirmar o encerramento no servidor.',
           );
-        }),
-        takeUntil(this.contextChanged),
-        map(() => true),
-        catchError(() => {
-          if (generation === this.generation)
-            this.message.set(
-              'O acesso local foi encerrado. Não foi possível confirmar o encerramento no servidor.',
-            );
-          return of(false);
-        }),
-      );
+        return of(false);
+      }),
+    );
   }
 }

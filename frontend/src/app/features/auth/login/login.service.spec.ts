@@ -4,6 +4,7 @@ import { provideHttpClientTesting, HttpTestingController } from '@angular/common
 import { provideRouter, Router } from '@angular/router';
 import { LoginComponent } from './login.component';
 import { AuthService } from '../../../core/services/auth.service';
+import { clearBrowserSessionFixture, synchronousSessionLocks } from '../../../core/services/session-lock.testing';
 import { API_BASE_URL } from '../../../core/tokens/api-base-url.token';
 import { baseUrlInterceptor } from '../../../core/interceptors/base-url.interceptor';
 import { apiErrorInterceptor } from '../../../core/interceptors/api-error.interceptor';
@@ -22,6 +23,7 @@ const session = {
 describe('FEAT-002 real login transport / D-031', () => {
   let component: LoginComponent, http: HttpTestingController, auth: AuthService;
   beforeEach(() => {
+    clearBrowserSessionFixture(base);
     TestBed.configureTestingModule({
       imports: [LoginComponent],
       providers: [
@@ -31,6 +33,7 @@ describe('FEAT-002 real login transport / D-031', () => {
         ),
         provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: base },
+        synchronousSessionLocks,
       ],
     });
     component = TestBed.createComponent(LoginComponent).componentInstance;
@@ -39,6 +42,7 @@ describe('FEAT-002 real login transport / D-031', () => {
     spyOn(TestBed.inject(Router), 'navigate').and.returnValue(Promise.resolve(true));
     component.credentials.setValue({ email: 'person@example.test', password: 'Password123!' });
   });
+  afterEach(() => clearBrowserSessionFixture(base));
   afterEach(() => http.verify({ ignoreCancelled: true }));
   const discoverSingle = () => {
     component.discover();
