@@ -1,10 +1,15 @@
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
-import { provideHttpClient } from '@angular/common/http';
+import { HttpClient, provideHttpClient } from '@angular/common/http';
+import { EnvironmentInjector, runInInjectionContext } from '@angular/core';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { AuthService, SessionResponse } from './auth.service';
+import { AuthService, SESSION_LOCKS, SessionResponse } from './auth.service';
 import { API_BASE_URL } from '../tokens/api-base-url.token';
+import { clearBrowserSessionFixture } from './session-lock.testing';
 const base = 'http://localhost:3003';
+const storageKey = 'schoolproject.session:' + new URL(base).href;
+const testLocks = { run: (_name: string, _signal: AbortSignal, operation: () => Promise<void>) => operation() };
+
 const session: SessionResponse = {
   accessToken: 'access-a',
   expiresIn: 900,
@@ -13,18 +18,20 @@ const session: SessionResponse = {
 describe('FEAT-002 AuthService', () => {
   let auth: AuthService, http: HttpTestingController;
   beforeEach(() => {
+    clearBrowserSessionFixture(base);
     localStorage.setItem('auth.token', 'old-token');
     TestBed.configureTestingModule({
       providers: [
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: base },
+        { provide: SESSION_LOCKS, useValue: testLocks },
       ],
     });
     auth = TestBed.inject(AuthService);
     http = TestBed.inject(HttpTestingController);
   });
-  afterEach(() => http.verify());
+  afterEach(() => { http.verify(); clearBrowserSessionFixture(base); });
   describe('PRD', () => {
     it('D-031 / NFR-004: access remains in memory and removes the legacy token', () => {
       auth.setSession(session);
@@ -106,17 +113,19 @@ describe('FEAT-002 AuthService', () => {
 describe('REGRESSION — FEAT-002 context lifecycle / D-031', () => {
   let auth: AuthService, http: HttpTestingController;
   beforeEach(() => {
+    clearBrowserSessionFixture(base);
     TestBed.configureTestingModule({
       providers: [
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: base },
+        { provide: SESSION_LOCKS, useValue: testLocks },
       ],
     });
     auth = TestBed.inject(AuthService);
     http = TestBed.inject(HttpTestingController);
   });
-  afterEach(() => http.verify());
+  afterEach(() => { http.verify(); clearBrowserSessionFixture(base); });
   it('AC-FR-003-01/03: observers see cleared access and context', () => {
     auth.setSession(session);
     let token: string | null = 'stale';
@@ -181,5 +190,131 @@ describe('REGRESSION — FEAT-002 context lifecycle / D-031', () => {
     expect(logout.cancelled).toBeTrue();
     expect(auth.message()).toBeNull();
     expect(auth.getToken()).toBe('access-b');
+  });
+});
+
+describe('FEAT-018 session selection', () => {
+  const firstSlot = '17cfc17e-30ac-4abe-b665-ccb7a48c0f76';
+  const nextSlot = '27cfc17e-30ac-4abe-b665-ccb7a48c0f76';
+  const family = '37cfc17e-30ac-4abe-b665-ccb7a48c0f76';
+  const end = 'http://localhost:3003/api/v1/auth';
+  const newSession = { ...session, authExpiresAt: '2099-01-01T00:00:00.000Z' };
+  let active = false;
+
+  function setup(locks: typeof testLocks | null = testLocks) {
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: API_BASE_URL, useValue: base },
+        { provide: SESSION_LOCKS, useValue: locks ?? undefined },
+      ],
+    });
+    return { auth: TestBed.inject(AuthService), http: TestBed.inject(HttpTestingController) };
+  }
+
+  beforeEach(() => localStorage.setItem(storageKey, JSON.stringify({ revision: 1, family, refreshSlot: firstSlot })));
+  afterEach(() => clearBrowserSessionFixture(base));
+
+  it('adopts a rotated slot inside the lock and uses the selector on the next request', async () => {
+    const { auth, http } = setup({ run: async (_name, _signal, operation) => {
+      active = true;
+      try { await operation(); } finally { active = false; }
+    } });
+    auth.setSession({ ...newSession, refreshSlot: firstSlot });
+    auth.refresh().subscribe(() => {
+      expect(active).toBeTrue();
+      expect(auth.getToken()).toBe('rotated');
+      expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({
+        revision: 2, family, refreshSlot: nextSlot,
+      });
+    });
+    const refreshing = http.expectOne(end + '/sessions/refresh');
+    expect(refreshing.request.headers.get('X-Context-Refresh-Slot')).toBe(firstSlot);
+    refreshing.flush({ ...newSession, refreshSlot: nextSlot, accessToken: 'rotated' });
+    await Promise.resolve();
+    expect(active).toBeFalse();
+    auth.logout().subscribe();
+    const logout = http.expectOne(end + '/sessions/current');
+    expect(logout.request.headers.get('X-Context-Refresh-Slot')).toBe(nextSlot);
+    logout.flush(null);
+    http.verify();
+  });
+
+  it('keeps a queued login in another client behind deferred HTTP and refresh adoption', async () => {
+    let tail = Promise.resolve();
+    const { auth, http } = setup({ run: (_name, signal, operation) => {
+      const next = tail.then(() => signal.aborted ? undefined : operation());
+      tail = next.catch(() => undefined);
+      return next;
+    } });
+    const other = runInInjectionContext(TestBed.inject(EnvironmentInjector), () => new AuthService());
+    const client = TestBed.inject(HttpClient);
+    auth.setSession({ ...newSession, refreshSlot: firstSlot });
+    let adopted = false;
+    auth.refresh().subscribe(() => { adopted = true; });
+    other.coordinateLogin(() => client.post<SessionResponse>(end + '/sessions', {})).subscribe((login) => other.setSession(login));
+    http.expectNone(end + '/sessions/refresh');
+    http.expectNone(end + '/sessions');
+
+    await Promise.resolve();
+    const pending = http.expectOne(end + '/sessions/refresh');
+    http.expectNone(end + '/sessions');
+    pending.flush({ ...newSession, refreshSlot: nextSlot, accessToken: 'rotated' });
+    expect(adopted).toBeTrue();
+    expect(auth.getToken()).toBe('rotated');
+    expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}').revision).toBe(2);
+
+    await new Promise<void>((done) => setTimeout(done));
+    const login = http.expectOne(end + '/sessions');
+    login.flush({ ...session, accessToken: 'second-client' });
+    expect(other.getToken()).toBe('second-client');
+    expect(auth.getToken()).toBeNull();
+    const current = JSON.parse(localStorage.getItem(storageKey) ?? '{}');
+    expect(current.revision).toBe(3);
+    expect(current.family).not.toBe(family);
+    expect(current.refreshSlot).toBeUndefined();
+    http.verify();
+  });
+
+  it('discards a response after a competing revision without sending a fallback refresh', () => {
+    const { auth, http } = setup();
+    auth.setSession({ ...newSession, refreshSlot: firstSlot });
+    let adopted = false;
+    auth.refresh(false).subscribe({ next: () => { adopted = true; }, error: () => {} });
+    const renewing = http.expectOne(end + '/sessions/refresh');
+    const competing = { revision: 8, family: crypto.randomUUID() };
+    localStorage.setItem(storageKey, JSON.stringify(competing));
+    renewing.flush({ ...newSession, refreshSlot: nextSlot, accessToken: 'obsolete' });
+    expect(adopted).toBeFalse();
+    expect(auth.getToken()).toBeNull();
+    expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual(competing);
+    http.expectNone(end + '/sessions/refresh');
+    http.verify();
+  });
+
+  it('does not send an automatic refresh if cross-tab coordination is unavailable', () => {
+    const { auth, http } = setup(null);
+    let restored = true;
+    auth.ensureSession().subscribe((value) => { restored = value; });
+    expect(restored).toBeFalse();
+    expect(auth.context()).toBeNull();
+    expect(auth.message()).toContain('Entre novamente');
+    http.expectNone(end + '/sessions/refresh');
+    http.verify();
+  });
+
+  it('uses the selected cookie on own-password writes without retrying a wrong password', () => {
+    const { auth, http } = setup();
+    auth.setSession({ ...newSession, refreshSlot: firstSlot });
+    auth.changeOwnPassword('incorrect', 'new-password').subscribe({ error: () => {} });
+    const password = http.expectOne(end + '/credentials/password');
+    expect(password.request.headers.get('X-Context-Refresh-Slot')).toBe(firstSlot);
+    expect(password.request.headers.get('Authorization')).toBe('Bearer access-a');
+    expect(password.request.withCredentials).toBeTrue();
+    password.flush({ error: { code: 'UNAUTHORIZED', message: 'Senha atual inválida.' } }, { status: 401, statusText: 'Unauthorized' });
+    expect(auth.getToken()).toBe('access-a');
+    http.expectNone(end + '/sessions/refresh');
+    http.verify();
   });
 });

@@ -14,6 +14,7 @@ import { RoleUsersEnum } from '@/modules/@shared/enums/enums';
 import { validEmail, validId } from '@/modules/@shared/utils/validations';
 export const REFRESH_COOKIE = '__Host-school_refresh';
 const cookiePath = '/';
+const refreshSlotHeader = 'x-context-refresh-slot';
 
 export class SessionRoute {
   constructor(
@@ -64,38 +65,33 @@ export class SessionRoute {
       path + '/sessions/refresh',
       this.safe(async req => {
         this.origin(req);
-        const raw = String(req.headers.cookie ?? '')
-          .split(';')
-          .map(v => v.trim())
-          .find(v => v.startsWith(REFRESH_COOKIE + '='))
-          ?.slice(REFRESH_COOKIE.length + 1);
+        const slot = this.refreshSlot(req);
+        const raw = this.refreshCookie(req, slot);
         if (!raw) throw new SessionError('UNAUTHORIZED', 'Refresh ausente.');
-        const result = await this.service.refresh(raw);
+        const result = await this.service.refresh(raw, slot);
         return {
           statusCode: 200,
           body: result.response,
           headers: {
             ...this.privateHeaders(),
-            'Set-Cookie': this.cookie(result.refreshToken, result.maxAge),
+            'Set-Cookie': this.cookie(result.refreshToken, result.maxAge, result.refreshSlot),
           },
         };
-      }),
+      }, req => req.headers[refreshSlotHeader] === undefined),
       []
     );
     this.server.delete(
       path + '/sessions/current',
       this.safe(async req => {
         this.origin(req);
-        const authorization = String(req.headers.authorization ?? '');
-        if (!authorization.startsWith('Bearer '))
-          throw new SessionError('UNAUTHORIZED', 'Sessão ausente.');
-        await this.service.revoke(authorization.slice(7));
+        const slot = this.refreshSlot(req);
+        await this.service.revoke(this.bearer(req), slot, this.refreshCookie(req, slot));
         return {
           statusCode: 204,
           body: null,
-          headers: { ...this.privateHeaders(), 'Set-Cookie': this.cookie('', 0) },
+          headers: { ...this.privateHeaders(), 'Set-Cookie': this.cookie('', 0, slot) },
         };
-      }),
+      }, false),
       []
     );
   }
@@ -158,13 +154,34 @@ export class SessionRoute {
     this.server.get(
       operations + '/:operationId',
       this.safe(async (req, requestId) => {
-        const result = await this.transitions.recover(
+        if (req.headers.origin !== undefined) this.origin(req);
+        const body = await this.transitions.receipt(
           this.operationId(req),
           this.proof(req),
           requestId
         );
-        if ('refreshToken' in result) this.origin(req);
+        return { statusCode: 200, body, headers: this.privateHeaders() };
+      }, false),
+      []
+    );
+    this.server.post(
+      operations + '/:operationId/session',
+      this.safe(async req => {
+        this.origin(req);
+        const slot = this.refreshSlot(req);
+        const raw = this.refreshCookie(req, slot);
+        if (!raw) throw new SessionError('UNAUTHORIZED', 'Credencial de retomada ausente.');
+        const result = await this.transitions.resume(this.operationId(req), this.proof(req), raw, slot);
         return this.transitionResponse(result);
+      }, false),
+      []
+    );
+    this.server.delete(
+      operations + '/:operationId/session',
+      this.safe(async req => {
+        if (req.headers.origin !== undefined) this.origin(req);
+        await this.transitions.revokeDestination(this.operationId(req), this.proof(req));
+        return { statusCode: 204, body: null, headers: this.privateHeaders() };
       }, false),
       []
     );
@@ -172,9 +189,10 @@ export class SessionRoute {
       path + '/credentials/password',
       this.safe(async req => {
         this.origin(req);
-        const source = await this.service.check(
-          this.service.sessionFromBearer(this.bearer(req))
-        );
+        const bearer = this.bearer(req);
+        const source = this.service.sessionFromBearer(bearer);
+        const slot = this.refreshSlot(req);
+        const raw = this.refreshCookie(req, slot);
         const { currentPassword, newPassword } = this.fields(
           req.body,
           'currentPassword',
@@ -185,17 +203,20 @@ export class SessionRoute {
           !this.validPasswordLength(newPassword, 8)
         )
           throw new SessionError('BAD_REQUEST', 'Senha inválida.');
-        await this.identity.changeAuthenticatedPassword(
-          source.email,
-          currentPassword,
-          newPassword,
-          () => this.service.check(source)
-        );
-        source.revoke();
+        await this.service.withIdentityLock(source.email, async () => {
+          const revalidate = async () => {
+            this.service.sessionFromBearer(bearer);
+            this.service.requireRefreshSelection(source, slot, raw);
+            await this.service.check(source);
+          };
+          await revalidate();
+          await this.identity.changeAuthenticatedPassword(source.email, currentPassword, newPassword, revalidate);
+          source.revoke();
+        });
         return {
           statusCode: 204,
           body: null,
-          headers: { ...this.privateHeaders(), 'Set-Cookie': this.cookie('', 0) },
+          headers: { ...this.privateHeaders(), 'Set-Cookie': this.cookie('', 0, slot) },
         };
       }, false),
       []
@@ -204,17 +225,16 @@ export class SessionRoute {
 
   private transitionResponse(result: {
     body: unknown;
-    refreshToken?: string;
-    maxAge?: number;
+    refreshToken: string;
+    refreshSlot: string;
+    maxAge: number;
   }) {
     return {
       statusCode: 200,
       body: result.body,
       headers: {
         ...this.privateHeaders(),
-        ...(result.refreshToken !== undefined && result.maxAge !== undefined
-          ? { 'Set-Cookie': this.cookie(result.refreshToken, result.maxAge) }
-          : {}),
+        'Set-Cookie': this.cookie(result.refreshToken, result.maxAge, result.refreshSlot),
       },
     };
   }
@@ -250,8 +270,26 @@ export class SessionRoute {
   private privateHeaders() {
     return { 'Cache-Control': 'no-store', Pragma: 'no-cache' };
   }
-  private cookie(value: string, seconds: number) {
-    return `${REFRESH_COOKIE}=${value}; Path=${cookiePath}; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Lax`;
+  private refreshSlot(req: HttpRequest): string | undefined {
+    const slot: unknown = req.headers[refreshSlotHeader];
+    if (slot === undefined) return undefined;
+    if (typeof slot !== 'string' || !validId(slot))
+      throw new SessionError('UNAUTHORIZED', 'Seletor de renovação inválido.');
+    return slot;
+  }
+  private cookieName(slot?: string): string {
+    return slot ? `${REFRESH_COOKIE}-${slot}` : REFRESH_COOKIE;
+  }
+  private refreshCookie(req: HttpRequest, slot?: string): string | undefined {
+    const prefix = this.cookieName(slot) + '=';
+    const values = String(req.headers.cookie ?? '')
+      .split(';')
+      .map(value => value.trim())
+      .filter(value => value.startsWith(prefix));
+    return values.length === 1 ? values[0].slice(prefix.length) : undefined;
+  }
+  private cookie(value: string, seconds: number, slot?: string) {
+    return `${this.cookieName(slot)}=${value}; Path=${cookiePath}; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Lax`;
   }
   private origin(req: HttpRequest) {
     if (!this.allowedOrigins.includes(String(req.headers.origin ?? '')))
@@ -292,7 +330,7 @@ export class SessionRoute {
 
   private safe(
     handler: (req: HttpRequest, requestId: string) => Promise<HttpResponseData>,
-    clearOnUnauthorized = true
+    clearOnUnauthorized: boolean | ((req: HttpRequest) => boolean) = true
   ) {
     return async (req: HttpRequest): Promise<HttpResponseData> => {
       const requestId = randomUUID();
@@ -305,6 +343,9 @@ export class SessionRoute {
       } catch (e) {
         const failure = mapErrorToHttp(e);
         const status = failure.statusCode;
+        const clearCookie = status === 401 && (typeof clearOnUnauthorized === 'boolean'
+          ? clearOnUnauthorized
+          : clearOnUnauthorized(req));
         return {
           statusCode: status,
           body: {
@@ -317,9 +358,7 @@ export class SessionRoute {
           headers: {
             ...this.privateHeaders(),
             'X-Request-Id': requestId,
-            ...(status === 401 && clearOnUnauthorized
-              ? { 'Set-Cookie': this.cookie('', 0) }
-              : {}),
+            ...(clearCookie ? { 'Set-Cookie': this.cookie('', 0) } : {}),
           },
         };
       }

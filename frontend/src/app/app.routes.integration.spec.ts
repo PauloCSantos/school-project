@@ -8,6 +8,7 @@ import { apiErrorInterceptor } from './core/interceptors/api-error.interceptor';
 import { authInterceptor } from './core/interceptors/auth.interceptor';
 import { baseUrlInterceptor } from './core/interceptors/base-url.interceptor';
 import { AuthService, SessionResponse } from './core/services/auth.service';
+import { clearBrowserSessionFixture, synchronousSessionLocks } from './core/services/session-lock.testing';
 import { API_BASE_URL } from './core/tokens/api-base-url.token';
 import { ContextSwitchComponent } from './features/auth/context-switch/context-switch.component';
 import { LoginComponent } from './features/auth/login/login.component';
@@ -18,6 +19,7 @@ const api = base + '/api/v1';
 const authUrl = api + '/auth';
 const operations = authUrl + '/context-transitions';
 const operation = operations + '/test-operation';
+const destinationSlot = '17cfc17e-30ac-4abe-b665-ccb7a48c0f76';
 const source: SessionResponse['context'] = { organizationId: 'school-a', role: 'master' };
 const destination: SessionResponse['context'] = { organizationId: 'school-b', role: 'teacher' };
 const options = { data: [
@@ -31,16 +33,19 @@ describe('FEAT-010/F02 actual route composition', () => {
   let router: Router;
   let http: HttpTestingController;
   beforeEach(() => {
+    clearBrowserSessionFixture(base);
     TestBed.configureTestingModule({ providers: [
       provideRouter(routes),
       provideHttpClient(withInterceptors([baseUrlInterceptor, apiErrorInterceptor, authInterceptor])),
       provideHttpClientTesting(),
       { provide: API_BASE_URL, useValue: base },
+      synchronousSessionLocks,
     ] });
     auth = TestBed.inject(AuthService);
     router = TestBed.inject(Router);
     http = TestBed.inject(HttpTestingController);
   });
+  afterEach(() => clearBrowserSessionFixture(base));
   afterEach(() => http.verify());
   function seed() {
     auth.setSession({ accessToken: 'source', expiresIn: 900, context: source });
@@ -100,7 +105,10 @@ describe('FEAT-010/F02 actual route composition', () => {
     selector.transition.cancel();
     http.expectOne(authUrl + '/context-options').flush({ data: [options.data[1]] });
     await harness.fixture.whenStable();
-    expect(router.url).toBe('/login');
+    expect(router.url).toBe('/context-switch');
+    expect(selector.transition.phase()).toBe('selecting');
+    expect(selector.transition.options()).toEqual([options.data[1]]);
+    expect(selector.transition.origin()).toBeNull();
     expect(auth.getToken()).toBeNull();
     http.expectNone(authUrl + '/sessions/refresh');
   });
@@ -129,6 +137,15 @@ describe('FEAT-010/F02 actual route composition', () => {
     selector.transition.recover();
     http.expectOne(operation).flush({
       operationId: 'test-operation', state: 'committed', destination, expiresAt,
+      committedAt: new Date().toISOString(),
+    });
+    expect(selector.transition.phase()).toBe('committed');
+    expect(auth.getToken()).toBeNull();
+    http.expectNone(operation + '/session');
+    selector.transition.resume();
+    http.expectOne({ method: 'POST', url: operation + '/session' }).flush({
+      operationId: 'test-operation', state: 'committed', destination, expiresAt,
+      committedAt: new Date().toISOString(), refreshSlot: destinationSlot,
       session: { accessToken: 'destination', expiresIn: 70, context: destination, authExpiresAt: expiresAt },
     });
     harness.detectChanges();
@@ -238,6 +255,7 @@ describe('FEAT-010/F02 actual route composition', () => {
 
     confirm.flush({
       operationId: 'test-operation', state: 'committed', destination, expiresAt,
+      committedAt: new Date().toISOString(), refreshSlot: destinationSlot,
       session: { accessToken: 'destination', expiresIn: 70, context: destination, authExpiresAt: expiresAt },
     });
     harness.detectChanges();

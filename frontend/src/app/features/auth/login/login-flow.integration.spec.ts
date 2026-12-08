@@ -6,6 +6,7 @@ import { NavigationEnd, Router, provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { routes } from '../../../app.routes';
 import { AuthService, SessionResponse } from '../../../core/services/auth.service';
+import { clearBrowserSessionFixture, synchronousSessionLocks } from '../../../core/services/session-lock.testing';
 import { API_BASE_URL } from '../../../core/tokens/api-base-url.token';
 import { baseUrlInterceptor } from '../../../core/interceptors/base-url.interceptor';
 import { apiErrorInterceptor } from '../../../core/interceptors/api-error.interceptor';
@@ -39,6 +40,7 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
   const explicitBackground = darkSystem ? 'rgb(245, 247, 252)' : 'rgb(17, 24, 39)';
 
   beforeEach(async () => {
+    clearBrowserSessionFixture(base);
     previousTheme = document.documentElement.getAttribute('data-theme');
     previousPreference = localStorage.getItem('schoolproject.theme');
 
@@ -50,6 +52,7 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
         ),
         provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: base },
+        synchronousSessionLocks,
       ],
     });
     http = TestBed.inject(HttpTestingController);
@@ -60,6 +63,7 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
     TestBed.inject(ThemeService);
     harness = await RouterTestingHarness.create();
   });
+  afterEach(() => clearBrowserSessionFixture(base));
   afterEach(() => {
     if (previousTheme === null) document.documentElement.removeAttribute('data-theme');
     else document.documentElement.setAttribute('data-theme', previousTheme);
@@ -318,6 +322,7 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
       destination,
       expiresAt,
       committedAt: new Date().toISOString(),
+      refreshSlot: '17cfc17e-30ac-4abe-b665-ccb7a48c0f76',
       session: { ...session('student', orgB), authExpiresAt: expiresAt },
     });
     harness.detectChanges();

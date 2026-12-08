@@ -22,12 +22,13 @@ export type SessionClaims = {
   tenant_id: string;
   role: RoleUsers;
   session_id: string;
+  refreshSlot?: string;
 };
 export interface SessionTokens {
   sign(claims: SessionClaims, lifetimeSeconds: number): string;
   verify(token: string): SessionClaims;
 }
-export type RefreshReference = { sessionId: string; consumed: boolean };
+export type RefreshReference = { sessionId: string; consumed: boolean; slot?: string };
 export type ExpiredTransitionReference = Pick<
   ContextTransition,
   'email' | 'sourceSessionId' | 'authExpiresAt'

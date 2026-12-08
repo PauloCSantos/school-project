@@ -10,6 +10,7 @@ import { RouterTestingHarness } from '@angular/router/testing';
 import { AcademicViewComponent } from './academic-view.component';
 import { AcademicRow } from './academic-view-api.service';
 import { AuthService } from '../../core/services/auth.service';
+import { clearBrowserSessionFixture, synchronousSessionLocks } from '../../core/services/session-lock.testing';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
 import { authInterceptor } from '../../core/interceptors/auth.interceptor';
 import { apiErrorInterceptor } from '../../core/interceptors/api-error.interceptor';
@@ -40,6 +41,7 @@ const page = (data: AcademicRow[] = [row()], next: string | null = null) => ({
 describe('FEAT-008 integration: real component, form, API, auth and HTTP boundary', () => {
   let http: HttpTestingController, auth: AuthService;
   beforeEach(async () => {
+    clearBrowserSessionFixture('');
     await TestBed.configureTestingModule({
       imports: [AcademicViewComponent],
       providers: [
@@ -49,12 +51,14 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
         ),
         provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: '' },
+        synchronousSessionLocks,
       ],
     }).compileComponents();
     http = TestBed.inject(HttpTestingController);
     auth = TestBed.inject(AuthService);
     session();
   });
+  afterEach(() => clearBrowserSessionFixture(''));
   afterEach(() => http.verify());
   function session(
     role: 'master' | 'administrator' | 'teacher' | 'student' | 'worker' = 'master',

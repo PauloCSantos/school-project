@@ -1,13 +1,14 @@
 import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { Component } from '@angular/core';
+import { Component, EnvironmentInjector, runInInjectionContext } from '@angular/core';
 import { provideRouter } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { authInterceptor } from '../interceptors/auth.interceptor';
 import { API_BASE_URL } from '../tokens/api-base-url.token';
 import { AuthService, SessionResponse } from './auth.service';
 import { ContextTransitionService } from './context-transition.service';
+import { clearBrowserSessionFixture, synchronousSessionLocks } from './session-lock.testing';
 
 const base = 'http://localhost:3003';
 const api = base + '/api/v1/auth';
@@ -21,6 +22,8 @@ const options = { data: [
   { organizationId: destination.organizationId, roles: [destination.role] },
 ] };
 const proof = 'synthetic-proof';
+const slot = '17cfc17e-30ac-4abe-b665-ccb7a48c0f76';
+const storageKey = 'schoolproject.session:' + new URL(base).href;
 const expiry = () => new Date(Date.now() + 90_000).toISOString();
 const preparation = () => ({
   operationId: 'synthetic-operation',
@@ -30,35 +33,41 @@ const preparation = () => ({
   authExpiresAt: expiry(),
   proof,
 });
-const committed = () => ({
+const committedReceipt = () => ({
   operationId: 'synthetic-operation',
   state: 'committed',
   destination,
   expiresAt: expiry(),
   committedAt: new Date().toISOString(),
+});
+const committed = () => ({
+  ...committedReceipt(),
+  refreshSlot: slot,
   session: { accessToken: 'destination', expiresIn: 80, context: destination, authExpiresAt: expiry() },
 });
 const header = 'X-Context-Transition-Proof';
 @Component({ template: '' })
 class LoginDestination {}
 
-describe('FEAT-010/F02 contextual session HTTP integration', () => {
+describe('FEAT-018/F02 contextual session HTTP integration', () => {
   let http: HttpTestingController;
   let auth: AuthService;
   let transition: ContextTransitionService;
   beforeEach(() => {
+    clearBrowserSessionFixture(base);
     TestBed.configureTestingModule({ providers: [
       provideHttpClient(withInterceptors([authInterceptor])),
       provideHttpClientTesting(),
       provideRouter([{ path: 'login', component: LoginDestination }]),
       { provide: API_BASE_URL, useValue: base },
+      synchronousSessionLocks,
     ] });
     http = TestBed.inject(HttpTestingController);
     auth = TestBed.inject(AuthService);
     transition = TestBed.inject(ContextTransitionService);
     auth.setSession(session);
   });
-  afterEach(() => http.verify());
+  afterEach(() => { http.verify(); clearBrowserSessionFixture(base); });
 
   async function openSelector(token = 'source') {
     expect(await firstValueFrom(transition.enter())).toBeTrue();
@@ -89,7 +98,9 @@ describe('FEAT-010/F02 contextual session HTTP integration', () => {
     const request = http.expectOne({ method: 'GET', url: operation });
     expect(request.request.headers.has('Authorization')).toBeFalse();
     expect(request.request.headers.get(header)).toBe(proof);
-    expect(request.request.withCredentials).toBeTrue();
+    expect(request.request.withCredentials).toBeFalse();
+    expect(request.request.credentials).toBe('omit');
+    expect(request.request.headers.has('X-Context-Refresh-Slot')).toBeFalse();
     return request;
   }
 
@@ -131,7 +142,16 @@ describe('FEAT-010/F02 contextual session HTTP integration', () => {
     expect(auth.context()).toBeNull();
     http.expectNone(operation + '/confirm');
     transition.recover();
-    receipt().flush(committed());
+    receipt().flush(committedReceipt());
+    expect(transition.phase()).toBe('committed');
+    expect(auth.getToken()).toBeNull();
+    http.expectNone(operation + '/session');
+    transition.resume();
+    const resume = http.expectOne({ method: 'POST', url: operation + '/session' });
+    expect(resume.request.withCredentials).toBeTrue();
+    expect(resume.request.headers.get(header)).toBe(proof);
+    expect(resume.request.headers.has('Authorization')).toBeFalse();
+    resume.flush(committed());
     expect(auth.getToken()).toBe('destination');
     const data = firstValueFrom(TestBed.inject(HttpClient).get(academicUrl));
     const academic = http.expectOne(academicUrl);
@@ -141,22 +161,18 @@ describe('FEAT-010/F02 contextual session HTTP integration', () => {
     await data;
   });
 
-  it('AC-R12-003-04: logout during unknown revokes the committed bearer without exposing context', async () => {
+  it('AC-003: logout revokes only the destination recorded for this proof', async () => {
     await openSelector();
     confirm().error(new ProgressEvent('error'));
     const logout = firstValueFrom(transition.logout());
     expect(auth.context()).toBeNull();
     expect(transition.phase()).toBe('idle');
-    const path = api + '/sessions/current';
-    const stale = http.expectOne({ method: 'DELETE', url: path });
-    expect(stale.request.headers.get('Authorization')).toBe('Bearer source');
-    expect(stale.request.withCredentials).toBeTrue();
-    expect(stale.request.headers.has(header)).toBeFalse();
-    stale.flush({ error: { code: 'UNAUTHORIZED' } }, { status: 401, statusText: 'Unauthorized' });
-    receipt().flush(committed());
-    const revoke = http.expectOne({ method: 'DELETE', url: path });
-    expect(revoke.request.headers.get('Authorization')).toBe('Bearer destination');
-    expect(revoke.request.headers.has(header)).toBeFalse();
+    const revoke = http.expectOne({ method: 'DELETE', url: operation + '/session' });
+    expect(revoke.request.headers.has('Authorization')).toBeFalse();
+    expect(revoke.request.headers.get(header)).toBe(proof);
+    expect(revoke.request.credentials).toBe('omit');
+    http.expectNone(operation);
+    http.expectNone(api + '/sessions/current');
     revoke.flush(null, { status: 204, statusText: 'No Content' });
     expect(await logout).toBeTrue();
     expect(auth.getToken()).toBeNull();
@@ -164,14 +180,88 @@ describe('FEAT-010/F02 contextual session HTTP integration', () => {
     http.expectNone(api + '/sessions/refresh');
   });
 
-  it('AC-R12-003-04: refused proof clears the suspended session and prevents any automatic refresh', async () => {
+  it('AC-003: proof refusal stays inconclusive and requires revalidation', async () => {
     await openSelector();
     confirm().error(new ProgressEvent('error'));
     transition.recover();
     receipt().flush({ error: { code: 'UNAUTHORIZED' } }, { status: 401, statusText: 'Unauthorized' });
-    expect(transition.phase()).toBe('idle');
-    expect(auth.transitioning()).toBeFalse();
+    expect(transition.phase()).toBe('revalidating');
+    expect(auth.transitioning()).toBeTrue();
+    expect(transition.origin()).toBeNull();
     expect(await firstValueFrom(auth.ensureSession())).toBeFalse();
     http.expectNone(api + '/sessions/refresh');
+  });
+
+  it('AC-003: losing preparation revalidates options without sending confirmation', async () => {
+    await openSelector();
+    transition.select(destination);
+    http.expectOne({ method: 'POST', url: transitions }).error(new ProgressEvent('error'));
+    http.expectNone(operation + '/confirm');
+    expect(transition.phase()).toBe('loading');
+    http.expectOne({ method: 'GET', url: api + '/context-options' }).flush(options);
+    expect(transition.phase()).toBe('selecting');
+    expect(transition.message()).toContain('não foi enviada');
+  });
+
+  it('AC-003: a late receipt cannot adopt or renew another browser identity', async () => {
+    await openSelector();
+    confirm().error(new ProgressEvent('error'));
+    transition.recover();
+    const reading = receipt();
+    const other = { revision: 4, family: crypto.randomUUID(), refreshSlot: slot };
+    localStorage.setItem(storageKey, JSON.stringify(other));
+    reading.flush(committedReceipt());
+    expect(auth.getToken()).toBeNull();
+    expect(transition.phase()).toBe('idle');
+    expect(auth.message()).toContain('inconclusiva');
+    expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual(other);
+    http.expectNone(operation + '/session');
+    http.expectNone(api + '/sessions/refresh');
+  });
+
+  it('AC-003: unconfirmed revocation reports uncertainty after closing local access', async () => {
+    await openSelector();
+    confirm().error(new ProgressEvent('error'));
+    const logout = firstValueFrom(transition.logout());
+    http.expectOne({ method: 'DELETE', url: operation + '/session' }).error(new ProgressEvent('error'));
+    expect(await logout).toBeFalse();
+    expect(auth.message()).toContain('Não foi possível confirmar');
+    expect(await firstValueFrom(auth.ensureSession())).toBeFalse();
+    http.expectNone(operation);
+  });
+
+  it('AC-003: a reloaded selector never restores cookies after losing its local proof', async () => {
+    await openSelector();
+    confirm().error(new ProgressEvent('error'));
+    const restarted = runInInjectionContext(TestBed.inject(EnvironmentInjector), () => new AuthService());
+    expect(await firstValueFrom(restarted.ensureSession())).toBeFalse();
+    expect(restarted.message()).toContain('inconclusiva');
+    http.expectNone(api + '/sessions/refresh');
+    http.expectNone(operation);
+  });
+
+  it('AC-003: only explicit revalidation may adopt a newer selection in the same browser family', async () => {
+    const renewed = firstValueFrom(auth.refresh(false));
+    http.expectOne(api + '/sessions/refresh').flush(session);
+    await renewed;
+    await openSelector();
+    confirm().error(new ProgressEvent('error'));
+    transition.recover();
+    const reading = receipt();
+    const browser = JSON.parse(localStorage.getItem(storageKey) ?? '{}');
+    localStorage.setItem(storageKey, JSON.stringify({
+      ...browser, revision: browser.revision + 1, refreshSlot: slot,
+    }));
+    reading.flush(committedReceipt());
+    expect(transition.phase()).toBe('another-tab');
+    expect(auth.getToken()).toBeNull();
+    http.expectNone(api + '/sessions/refresh');
+    transition.resumeAnotherTab();
+    const refresh = http.expectOne(api + '/sessions/refresh');
+    expect(refresh.request.headers.get('X-Context-Refresh-Slot')).toBe(slot);
+    refresh.flush({
+      ...session, context: destination, refreshSlot: '27cfc17e-30ac-4abe-b665-ccb7a48c0f76',
+    });
+    expect(auth.context()).toEqual(destination);
   });
 });

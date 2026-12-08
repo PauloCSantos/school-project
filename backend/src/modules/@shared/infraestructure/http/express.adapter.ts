@@ -18,6 +18,8 @@ const corsOptions: CorsOptions = {
     'If-Match',
     'Idempotency-Key',
     'X-Context-Transition-Proof',
+    'X-Context-Refresh-Slot',
+    'X-Assisted-First-Access-Proof',
   ],
   exposedHeaders,
   credentials: true,
