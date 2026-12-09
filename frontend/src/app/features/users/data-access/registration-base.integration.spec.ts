@@ -2,7 +2,7 @@ import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, provideRouter } from '@angular/router';
-import { AuthService } from '../../../core/services/auth.service';
+import { AuthService, SESSION_LOCKS } from '../../../core/services/auth.service';
 import { API_BASE_URL } from '../../../core/tokens/api-base-url.token';
 import { authInterceptor } from '../../../core/interceptors/auth.interceptor';
 import { apiErrorInterceptor } from '../../../core/interceptors/api-error.interceptor';
@@ -72,6 +72,7 @@ describe('FEAT-010/F02 registration-base integration', () => {
         provideHttpClient(withInterceptors([apiErrorInterceptor, authInterceptor])),
         provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: base },
+        { provide: SESSION_LOCKS, useValue: { run: (_: string, _s: AbortSignal, op: () => Promise<void>) => op() } },
         { provide: ActivatedRoute, useValue: { snapshot: { data: routeData } } },
       ],
     }).compileComponents();
@@ -119,18 +120,16 @@ describe('FEAT-010/F02 registration-base integration', () => {
   describe('PRD — four role profiles and both registration modes', () => {
     for (const role of Object.keys(profiles) as (keyof ProfileByRole)[]) {
       for (const mode of ['partial', 'complete'] as const) {
-        for (const credentialMode of ['new', 'existing'] as const) {
-          it(`${role} / ${mode} / ${credentialMode}: sends a full base and only the permitted credential/profile fields`, async () => {
-            const known = credentialMode === 'existing';
+        for (const known of [false, true]) {
+          it(`${role} / ${mode} / ${known ? 'local' : 'absent'}: restricts ordinary registration to authorized local memberships`, async () => {
             const sourceRole = role === 'worker' ? 'student' : 'worker';
             const selected = { ...member, role: sourceRole } as const;
             const source: PersonRegistrationData = { ...complete, role: sourceRole };
             const fixture = await load(known ? [selected] : []);
             const c = fixture.componentInstance;
             c.create();
-            const password = 'Synthetic-1234!';
             c.patchDraft({
-              mode, role, credentialMode, email, initialPassword: password,
+              mode, role, email,
               graduation: 'Letras', academicTitle: 'Mestrado', salaryAmount: salary.amount,
               paymentYear: 1000,
             });
@@ -144,15 +143,19 @@ describe('FEAT-010/F02 registration-base integration', () => {
               expect(c.draft.firstName).toBe(person.name.firstName);
             } else c.patchDraft(draftBase);
             const saving = c.submit();
-            if (known) {
-              flushSource(selected, source);
-              await tick();
+            if (!known) {
+              await saving;
+              expect(c.error()).toContain('Vínculo local indisponível');
+              http.expectNone({ method: 'POST', url: api + '/people/registrations' });
+              return;
             }
+            flushSource(selected, source);
+            await tick();
             const request = http.expectOne({ method: 'POST', url: api + '/people/registrations' });
             expect(request.request.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/);
             expect(request.request.body).toEqual({
               mode, role,
-              credential: { email, ...(known ? {} : { initialPassword: password }) },
+              credential: { email },
               person,
               ...(mode === 'complete' ? { profile: profiles[role] } : {}),
             });
@@ -249,7 +252,7 @@ describe('FEAT-010/F02 registration-base integration', () => {
         { status: 403, statusText: 'Forbidden' },
       );
       await editing;
-      expect(c.availableActions(member)).toEqual([]);
+      expect(c.availableActions(member).map(({ kind }) => kind)).toEqual(['edit']);
       expect(c.open()).toBeFalse();
       http.expectNone((request) => request.method === 'PATCH');
     });
@@ -291,16 +294,21 @@ describe('FEAT-010/F02 registration-base integration', () => {
       c.patchDraft({ mode: 'partial', firstName: 'Pessoa preservada', city: 'Local preservado' });
       c.step.set(3);
       fixture.detectChanges();
-      const confirm = spyOn(window, 'confirm').and.returnValue(false);
       const dialog = root.querySelector<HTMLDialogElement>('dialog')!;
       dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
       expect(c.open()).toBeTrue();
       expect(c.step()).toBe(3);
       expect(c.draft.firstName).toBe('Pessoa preservada');
       expect(c.draft.city).toBe('Local preservado');
-      confirm.and.returnValue(true);
+      const discard = root.querySelector<HTMLDialogElement>('dialog[data-variant="confirmation"][open]')!;
+      expect(document.activeElement?.textContent).toContain('Continuar editando');
+      discard.dispatchEvent(new Event('cancel', { cancelable: true }));
+      expect(discard.open).toBeFalse();
+      expect(c.step()).toBe(3);
       c.close();
+      discard.querySelector<HTMLButtonElement>('button.danger')!.click();
       fixture.detectChanges();
+      await fixture.whenStable();
       expect(c.open()).toBeFalse();
       expect(document.activeElement).toBe(add);
       http.expectNone({ method: 'POST', url: api + '/people/registrations' });

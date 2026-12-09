@@ -415,16 +415,21 @@ export class AuthService {
         return this.coordinateSession(selection, () => this.http.put<void>(
           this.base + '/api/v1/auth/credentials/password', { currentPassword, newPassword }, {
             withCredentials: true,
+            observe: 'response',
             headers: { Authorization: `Bearer ${bearer}`, ...this.slotHeaders(selection) },
           },
         ).pipe(
-          tap(() => {
+          tap((response) => {
+            if (response.status !== 204)
+              throw new HttpErrorResponse({ status: response.status, error: 'Confirmação de senha inválida.' });
             this.publishSelection(selection, null);
             this.expire('Senha alterada. Entre novamente com a nova senha.');
           }),
+          map(() => undefined),
           catchError((error: unknown) => {
             if (this.isCurrent(selection) && error instanceof HttpErrorResponse &&
-              (error.status === 0 || error.status === 408 || error.status >= 500)) {
+              (error.status === 0 || error.status === 408 || error.status >= 500 ||
+                (error.status >= 200 && error.status < 300))) {
               this.expire('Não foi possível confirmar a alteração de senha. Entre novamente.');
             }
             return throwError(() => error);

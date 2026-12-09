@@ -73,7 +73,7 @@ export type ProfileByRole = {
   student: { paymentYear: number };
   worker: { salary: Salary };
 };
-type CredentialInput = { email: string; initialPassword?: string };
+type CredentialInput = { email: string };
 export type RegistrationInput =
   | {
       mode: 'partial';

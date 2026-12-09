@@ -1,15 +1,5 @@
 <header class="top">
-  <div>
-    <span class="context-pill"
-      >{{ auth.context()?.organizationId }} · {{ labels[auth.context()?.role || 'student'] }}</span
-    >
-    <h2 #peopleHeading tabindex="-1">{{ own ? 'Meu perfil' : 'Pessoas e vínculos' }}</h2>
-    <div class="muted">
-      {{ own ? 'Consultar meu cadastro' : 'Administrar participantes' }}
-    </div>
-  </div>
-  <button type="button" (click)="changeContext()">Trocar contexto</button
-  ><button type="button" (click)="logout()">Sair</button>
+  <h2 #peopleHeading tabindex="-1">{{ own ? 'Meu perfil' : 'Pessoas e vínculos' }}</h2>
 </header>
 @if (notice() && !open()) {
   <app-state-banner tone="success" [message]="notice()" />
@@ -32,8 +22,26 @@
   @if (hasPendingWrite() && (writeState() === 'unknown' || writeState() === 'conflict')) {
     <button type="button" (click)="checkWrite()" [disabled]="busy()">Consultar resultado</button>
   }
-  @if (writeState() === 'verified') {
-    <button type="button" (click)="retryWrite()" [disabled]="busy()">Retomar operação conferida</button>
+
+}
+@if (!open() && !action()) {
+  @for (row of detachedWrites(); track row.operation) {
+    <app-state-banner
+      [state]="row.state === 'unknown' ? 'unknown' : row.state === 'saving' ? 'loading' : 'ready'"
+      [tone]="row.state === 'success' ? 'success' : row.state === 'refused' ? 'error' : undefined"
+      [message]="row.message"
+      [recoveryLabel]="row.state === 'unknown' ? 'Consultar resultado anterior' : ''"
+      (recoveryRequested)="recoverDetached(row)"
+    />
+  }
+  @for (row of detachedEdits(); track row.edit) {
+    <app-state-banner
+      [state]="editNeedsRecovery(row.edit) ? 'unknown' : row.edit.state() === 'saving' ? 'loading' : 'ready'"
+      [tone]="row.edit.state() === 'success' ? 'success' : undefined"
+      [message]="displayName(row.member) + ' · ' + row.edit.message()"
+      [recoveryLabel]="editNeedsRecovery(row.edit) ? 'Conferir edição anterior' : ''"
+      (recoveryRequested)="recoverDetachedEdit(row)"
+    />
   }
 }
 @if (loading()) {
@@ -45,62 +53,65 @@
     message="Acesso negado. Use Meu perfil para consultar seu cadastro."
   />
 } @else {
-  <section class="card">
-    <div class="list-head">
-      <h3>{{ own ? 'Meu perfil' : 'Participantes e vínculos' }}</h3>
-      @if (!own) {
-        <button
-          type="button"
-          class="primary"
-          (click)="create()"
-          [disabled]="pendingRecovery() || busy()"
-        >
-          Adicionar
-        </button>
-      }
-    </div>
+  <app-record-list
+    class="card"
+    [label]="own ? 'Dados do meu vínculo' : 'Participantes e vínculos'"
+    [state]="loading() ? 'loading' : error() ? 'error' : items().length ? 'ready' : 'empty'"
+  >
     @if (!own) {
-      <div class="toolbar">
-        <label class="field"
-          >Buscar<input
-            type="search"
-            placeholder="Buscar no contexto"
-            [formControl]="searchControl" /></label
-        ><label class="field"
-          >Papel<select [formControl]="roleFilterControl">
-            <option value="">Todos</option>
-            @for (role of commonRoles; track role) {
-              <option [value]="role">{{ labels[role] }}</option>
-            }
-          </select></label
-        >
+      <div listHeader>
+        <div class="list-head">
+          <h3>Participantes e vínculos</h3>
+          <button type="button" class="primary" (click)="create()" [disabled]="busy()">
+            Adicionar
+          </button>
+        </div>
+        <div class="toolbar">
+          <label class="field">
+            Buscar
+            <input type="search" placeholder="Buscar no contexto" [formControl]="searchControl" />
+          </label>
+          <label class="field">
+            Papel
+            <select [formControl]="roleFilterControl">
+              <option value="">Todos</option>
+              @for (role of commonRoles; track role) {
+                <option [value]="role">{{ labels[role] }}</option>
+              }
+            </select>
+          </label>
+        </div>
       </div>
     }
-    @if (!loading() && !error() && !items().length) {
-      <p class="muted">
-        {{
-          own
-            ? 'Seu cadastro pessoal ainda não foi concluído. O acesso pelo vínculo master inicial permanece disponível.'
-            : 'Nenhum participante encontrado neste contexto.'
-        }}
-      </p>
-    }
+    <div listState>
+      @if (!loading() && !error() && !items().length) {
+        @if (!own) {
+          Nenhum participante encontrado neste contexto.
+        } @else {
+          Não há dados de perfil disponíveis para o vínculo atual.
+        }
+      }
+    </div>
     @for (member of items(); track member.id) {
       <div class="item">
         <div>
           <strong>{{ displayName(member) }}</strong>
           <p class="muted">
-            {{ labels[member.role] }} ·
-            {{
-              member.state === 'active'
-                ? 'ativo'
-                : member.state === 'pending'
-                  ? 'pendente'
-                  : 'inativo'
-            }}
+            {{ labels[member.role] }} · {{ memberState(member) }}
           </p>
-          <small>{{ member.email }}</small>
-          <small class="record-id muted">ID: {{ member.personId }}</small>
+          @if (member.email) {
+            <small>{{ member.email }}</small>
+          }
+          @if (own) {
+            @if (person(member.personId); as profilePerson) {
+              <dl class="profile-data">
+                <div><dt>Nascimento</dt><dd>{{ profilePerson.birthday }}</dd></div>
+                <div><dt>Endereço</dt><dd>{{ profilePerson.address.street }}, {{ profilePerson.address.number }} · {{ profilePerson.address.city }} ({{ profilePerson.address.state }})</dd></div>
+              </dl>
+            }
+          } @else {
+            <small class="record-id muted">ID: {{ member.personId }}</small>
+          }
         </div>
         <app-record-actions
           [identity]="'actions-' + member.id"
@@ -110,7 +121,7 @@
         />
       </div>
     }
-  </section>
+  </app-record-list>
   @if (!own) {
     <p class="hint">Master é protegido. Vínculos pendentes e inativos não entram.</p>
   }
@@ -169,7 +180,7 @@
       [formGroup]="form"
       (submit)="$event.preventDefault(); step() === steps().length - 1 && submit()"
     >
-      <fieldset [disabled]="locked()">
+      <fieldset [disabled]="prevalidating()">
         <legend>{{ steps()[step()] }}</legend>
         @switch (steps()[step()]) {
           @case ('Papel e modalidade') {
@@ -179,6 +190,7 @@
               <label class="field"
               >Papel<select
                 name="role"
+                [attr.disabled]="pendingRecovery() ? true : null"
                 data-modal-initial-focus
                 formControlName="role"
                 (change)="roleOrModeChanged()"
@@ -192,6 +204,7 @@
             <label class="field"
               >Modalidade<select
                 name="mode"
+                [attr.disabled]="pendingRecovery() ? true : null"
                 data-modal-initial-focus
                 formControlName="mode"
                 (change)="roleOrModeChanged()"
@@ -207,20 +220,6 @@
                 Papel fixo: {{ labels[draft.role] }}. Reutilize a credencial deste vínculo. A
                 ativação ocorre somente após concluir os dados válidos.
               </p>
-            } @else {
-              <label class="field"
-                >Uso da credencial<select
-                  name="credentialMode"
-                  data-modal-initial-focus
-                  formControlName="credentialMode"
-                  required
-                  (change)="credentialChanged()"
-                >
-                  <option value="" disabled>Selecione como usar a credencial</option>
-                  <option value="new">Criar nova credencial</option>
-                  <option value="existing">Reutilizar credencial existente</option>
-                </select></label
-              >
             }
             <label class="field"
               >E-mail<input
@@ -230,25 +229,9 @@
                 maxlength="254"
                 data-modal-initial-focus
                 formControlName="email"
-                [readOnly]="!!completing() || !!changing()"
+                [readOnly]="!!completing() || !!changing() || pendingRecovery()"
             /></label>
-            @if (draft.credentialMode === 'new') {
-              <label class="field"
-                >Senha inicial<input
-                  name="initialPassword"
-                  type="password"
-                  required
-                  minlength="8"
-                  maxlength="128"
-                  autocomplete="new-password"
-                  data-modal-initial-focus
-                  formControlName="initialPassword"
-              /></label>
-            } @else if (draft.credentialMode === 'existing') {
-              <p class="hint">
-                A credencial existente será reutilizada e nenhuma senha será pedida ou alterada.
-              </p>
-            }
+            <p class="hint">O cadastro local usa o vínculo autorizado e preserva a senha da conta.</p>
           }
           @case ('Dados pessoais') {
             @if (origin()?.data?.person) {
@@ -383,14 +366,14 @@
       <div class="wizard-actions">
         <button type="button" data-modal-cancel (click)="close()">Cancelar</button>
         @if (step() > 0) {
-          <button type="button" (click)="previous()" [disabled]="locked()">Voltar</button>
+          <button type="button" (click)="previous()" [disabled]="prevalidating()">Voltar</button>
         }
         @if (step() < steps().length - 1) {
           <button
             type="button"
             class="primary"
             (click)="nextStep(editorForm)"
-            [disabled]="locked()"
+            [disabled]="prevalidating()"
           >
             Próxima etapa
           </button>
@@ -419,9 +402,7 @@
             Conferir cadastro
           </button>
         }
-        @if (writeState() === 'verified') {
-          <button type="button" (click)="retryWrite()">Retomar operação conferida</button>
-        }
+
       </section>
     }
     @if (editing()) {
@@ -466,16 +447,25 @@
     <section class="card own-editor" aria-labelledby="modal-title" aria-describedby="modal-context" tabindex="-1"
       (keydown.escape)="close()">
       <ng-container *ngTemplateOutlet="editorContent" />
+      <app-discard-confirmation
+        #ownDiscard
+        identity="own-profile-discard"
+        [context]="editorContext()"
+        (keepEditing)="keepOwnEditing()"
+        (discard)="closeConfirmed()"
+      />
     </section>
   } @else {
     <app-record-modal
+      #editorModal
       identity="people-editor"
       variant="wizard"
       [opened]="true"
       [title]="editorTitle()"
       [context]="editorContext()"
       [fallbackFocus]="peopleHeading"
-      (closeRequested)="close()"
+      [draftChanged]="editorDraftChanged()"
+      (closeRequested)="closeConfirmed()"
     >
       <ng-container *ngTemplateOutlet="editorContent" />
     </app-record-modal>
@@ -484,6 +474,7 @@
 
 @if (action(); as member) {
   <app-record-modal
+    #actionModal
     identity="people-action"
     variant="confirmation"
     [opened]="true"
@@ -491,7 +482,8 @@
       actionKind() === 'reactivate' ? 'Reativar como pendente' : 'Adicionar papel'"
     [context]="actionLabel(member) + ' · ' + auth.context()?.organizationId"
     [fallbackFocus]="peopleHeading"
-    (closeRequested)="closeAction()"
+    [draftChanged]="actionDraftChanged()"
+    (closeRequested)="closeActionConfirmed()"
   >
     <p>
       <strong>{{ displayName(member) }}</strong> · ID: {{ member.personId }} ·
@@ -530,9 +522,7 @@
       @if (writeState() === 'unknown' || writeState() === 'conflict') {
         <button type="button" (click)="checkWrite()" [disabled]="busy()">Conferir cadastro</button>
       }
-      @if (writeState() === 'verified') {
-        <button type="button" (click)="retryWrite()">Retomar operação conferida</button>
-      }
+
     }
     <div class="row">
       <button

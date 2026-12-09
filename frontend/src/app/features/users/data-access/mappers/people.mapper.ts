@@ -56,10 +56,7 @@ export function profileFromDraft(draft: Draft): ProfileInput {
 export function registrationFromDraft(
   draft: Draft & { role: Exclude<Draft['role'], 'master'> },
 ): RegistrationInput {
-  const credential = {
-    email: draft.email.trim().toLowerCase(),
-    ...(draft.credentialMode === 'new' ? { initialPassword: draft.initialPassword } : {}),
-  };
+  const credential = { email: draft.email.trim().toLowerCase() };
   if (draft.mode === 'partial')
     return { mode: 'partial', role: draft.role, credential, person: personFromDraft(draft) };
   const common = { mode: 'complete' as const, credential, person: personFromDraft(draft) };

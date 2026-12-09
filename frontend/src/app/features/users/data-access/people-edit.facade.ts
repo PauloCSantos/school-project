@@ -18,6 +18,13 @@ export type EditState =
 type Resource = 'person' | 'profile';
 type ExistingBase = Exclude<PersonRegistrationData, { baseState: 'absent' }>;
 type EditedResource = Person | ExistingBase | Profile;
+export class UnavailableEditTarget extends Error {
+  readonly status = 404;
+
+  constructor() {
+    super('O cadastro selecionado não está mais disponível.');
+  }
+}
 const identity = (resource: EditedResource) => 'membershipId' in resource
   ? { id: resource.personId, version: resource.personVersion }
   : { id: resource.id, version: resource.version };
@@ -33,7 +40,7 @@ export function errorStatus(error: unknown): number {
 }
 export const isAccessLoss = (error: unknown) => [401, 403, 404].includes(errorStatus(error));
 export const uncertainResult = (status: number) =>
-  status === 0 || status >= 500 || (status >= 200 && status < 300);
+  status === 0 || status === 408 || status >= 500 || (status >= 200 && status < 300);
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Não foi possível concluir. Tente novamente.';
 }
@@ -97,17 +104,24 @@ export class PeopleEditFacade {
   profile: Profile | null = null;
   personPatch: PersonPatch = {};
   profilePatch: ProfileInput = {};
+  readonly currentBaseRead = signal(false);
   private generation = 0;
+  private uncertain = false;
   private current: Resource | null = null;
   private confirmed = new Set<Resource>();
   private original: EditedResource | null = null;
-  constructor() {
-    this.auth.contextChanged
-      .pipe(takeUntilDestroyed(inject(DestroyRef)))
-      .subscribe(() => this.clear());
+  private readonly contextChanges = this.auth.contextChanged
+    .pipe(takeUntilDestroyed(inject(DestroyRef)))
+    .subscribe(() => this.clear());
+
+  dispose(): void {
+    this.contextChanges.unsubscribe();
+    this.clear();
   }
   clear() {
     this.generation++;
+    this.uncertain = false;
+    this.currentBaseRead.set(false);
     this.person = null;
     this.personSource = null;
     this.profile = null;
@@ -135,6 +149,13 @@ export class PeopleEditFacade {
     this.clear();
     this.profile = structuredClone(profile);
   }
+  beginDraft(): void {
+    if (this.state() !== 'success') return;
+    this.state.set('ready');
+    this.message.set('Revise as novas alterações antes de salvar.');
+    this.personStatus.set('Sem alterações enviadas neste rascunho');
+    this.profileStatus.set('Sem alterações enviadas neste rascunho');
+  }
   async save(person: PersonPatch, profile: ProfileInput): Promise<void> {
     if (!['ready', 'success'].includes(this.state())) return;
     this.personPatch = this.personSource
@@ -142,6 +163,8 @@ export class PeopleEditFacade {
       : this.person ? personDiff(this.person, person) : {};
     this.profilePatch = this.profile ? profileDiff(this.profile, profile) : {};
     this.confirmed.clear();
+    this.uncertain = false;
+    this.currentBaseRead.set(false);
     if (!Object.keys(this.personPatch).length)
       this.personStatus.set('Intacto; nenhum pedido enviado');
     if (!Object.keys(this.profilePatch).length)
@@ -233,6 +256,15 @@ export class PeopleEditFacade {
         throw error;
       }
       const status = errorStatus(error);
+      const separate = !this.profile || (!this.person && !this.personSource);
+      this.uncertain = separate && uncertainResult(status);
+      const fieldRefusal = status === 409 && errorCode(error) === 'EMAIL_CONFLICT';
+      if (separate && !this.uncertain && (status !== 409 || fieldRefusal)) {
+        this.state.set('ready');
+        this.status(resource, 'Pedido recusado; rascunho preservado');
+        this.message.set('O envio anterior foi recusado. ' + errorMessage(error));
+        return;
+      }
       this.state.set(
         status === 409
           ? 'conflict'
@@ -264,14 +296,28 @@ export class PeopleEditFacade {
   private async readResource(resource: Resource): Promise<EditedResource> {
     if (resource === 'profile') {
       const profile = this.profile!;
-      return (await firstValueFrom(this.api.profile(profile.role, profile.id))).data;
+      const { data, meta } = await firstValueFrom(this.api.profile(profile.role, profile.id));
+      if (data.id !== profile.id || data.personId !== profile.personId || data.role !== profile.role)
+        throw new UnavailableEditTarget();
+      if (!Number.isInteger(data.version) || meta?.version !== data.version)
+        throw new Error('Resposta de leitura sem versão válida.');
+      return data;
     }
     const source = this.personSource;
-    if (!source) return (await firstValueFrom(this.api.person(this.person!.id))).data;
-    const { data } = await firstValueFrom(this.api.registrationData(source.membershipId));
+    if (!source) {
+      const person = this.person!;
+      const { data, meta } = await firstValueFrom(this.api.person(person.id));
+      if (data.id !== person.id) throw new UnavailableEditTarget();
+      if (!Number.isInteger(data.version) || meta?.version !== data.version)
+        throw new Error('Resposta de leitura sem versão válida.');
+      return data;
+    }
+    const { data, meta } = await firstValueFrom(this.api.registrationData(source.membershipId));
     if (data.baseState === 'absent' || data.personId !== source.personId ||
       data.membershipId !== source.membershipId || data.role !== source.role)
-      throw new Error('A pessoa-base selecionada não está mais disponível.');
+      throw new UnavailableEditTarget();
+    if (!Number.isInteger(data.personVersion) || !Number.isInteger(meta?.version))
+      throw new Error('Resposta de leitura sem versão válida.');
     return data;
   }
   async check(): Promise<void> {
@@ -289,6 +335,14 @@ export class PeopleEditFacade {
     try {
       const current = await this.readResource(resource);
       if (generation !== this.generation) return;
+      if (this.uncertain) {
+        this.updateBase(resource, current);
+        this.currentBaseRead.set(true);
+        this.state.set('unknown_result');
+        this.status(resource, 'Estado atual consultado; pedido anterior inconclusivo');
+        this.message.set('A leitura atual não confirma o pedido anterior. A escrita permanece bloqueada.');
+        return;
+      }
       const diff =
         resource === 'person'
           ? ('membershipId' in current
@@ -338,6 +392,7 @@ export class PeopleEditFacade {
         this.clear();
         throw error;
       }
+      this.currentBaseRead.set(false);
       this.state.set('unknown_result');
       this.message.set(
         'A conferência falhou. O resultado continua sem confirmação; tente conferir novamente.',
@@ -351,6 +406,6 @@ export class PeopleEditFacade {
     this.message.set('Revise o rascunho contra a base atual antes de enviar.');
   }
   async retry() {
-    if (this.state() === 'partial_success' && this.verified()) await this.advance();
+    if (!this.uncertain && this.state() === 'partial_success' && this.verified()) await this.advance();
   }
 }
