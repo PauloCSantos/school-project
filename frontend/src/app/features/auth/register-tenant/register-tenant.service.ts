@@ -11,6 +11,7 @@ export class TenantService {
   registerTenant(payload: RegisterTenantRequest): Observable<RegisterTenantResponse> {
     return this.http.post<RegisterTenantResponse>(`/registerTenant`, payload, {
       context: new HttpContext().set(SKIP_AUTH, true),
+      credentials: 'omit',
     });
   }
 }

@@ -37,7 +37,7 @@ export type {
 @Injectable({ providedIn: 'root' })
 export class PeopleApi {
   private readonly http = inject(HttpClient);
-  private readonly passwordAuth = inject(AuthService);
+  private readonly auth = inject(AuthService);
   private readonly origin = inject(API_BASE_URL);
   private readonly base = this.origin + '/api/v1';
   private all<T>(path: string): Observable<T[]> {
@@ -109,7 +109,7 @@ export class PeopleApi {
     return this.http.post<{ id: string }>(this.origin + '/user-master', input);
   }
   changePassword(currentPassword: string, newPassword: string) {
-    return this.passwordAuth.changeOwnPassword(currentPassword, newPassword);
+    return this.auth.changeOwnPassword(currentPassword, newPassword);
   }
   private headers(version: number) {
     return {

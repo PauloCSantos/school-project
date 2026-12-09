@@ -80,6 +80,75 @@ describe('FEAT-002 AuthService', () => {
       expect(auth.message()).toContain('Entre novamente');
     });
   });
+  describe('Seleção após perda do vínculo de origem', () => {
+    const slot = 'b4fe5769-3526-42a6-8d43-04d06c8eeecb';
+    const otherSlot = 'f91cb2c9-17c6-419c-8711-01af03620201';
+    const authExpiresAt = '2099-01-01T00:00:00Z';
+    const endpoint = base + '/api/v1/auth';
+
+    it('migra a credencial legada sem ativar um contexto e permite sair pelo slot', () => {
+      auth.ensureSession().subscribe(restored => expect(restored).toBeFalse());
+      const migration = http.expectOne(endpoint + '/sessions/refresh');
+      expect(migration.request.body).toEqual({ sessionMode: 'slot' });
+      migration.flush({ originStatus: 'ineligible', refreshSlot: slot, authExpiresAt });
+      expect(auth.contextRestoration()?.kind).toBe('selection');
+      expect(auth.transitioning()).toBeTrue();
+      expect(auth.getToken()).toBeNull();
+      expect(auth.context()).toBeNull();
+
+      auth.logout().subscribe(revoked => expect(revoked).toBeTrue());
+      const logout = http.expectOne(endpoint + '/sessions/current');
+      expect(logout.request.headers.get('X-Context-Refresh-Slot')).toBe(slot);
+      expect(logout.request.headers.get('Authorization')).toBeNull();
+      logout.flush(null, { status: 204, statusText: 'No Content' });
+      expect(auth.contextRestoration()).toBeNull();
+    });
+
+    it('busca opções vazias pelo mesmo slot quando a renovação recusa apenas a origem', () => {
+      auth.setSession({ ...session, refreshSlot: slot, authExpiresAt });
+      auth.refresh(false).subscribe({ error: () => {} });
+      const renewal = http.expectOne(endpoint + '/sessions/refresh');
+      expect(renewal.request.headers.get('X-Context-Refresh-Slot')).toBe(slot);
+      renewal.flush({}, { status: 401, statusText: 'Unauthorized' });
+      const options = http.expectOne(endpoint + '/context-options');
+      expect(options.request.headers.get('X-Context-Refresh-Slot')).toBe(slot);
+      expect(options.request.headers.get('Authorization')).toBeNull();
+      expect(options.request.withCredentials).toBeTrue();
+      options.flush({ originStatus: 'ineligible', data: [] });
+      expect(auth.contextRestoration()).toEqual({
+        kind: 'selection',
+        expiresAt: Date.parse(authExpiresAt),
+        options: { originStatus: 'ineligible', data: [] },
+      });
+      expect(auth.context()).toBeNull();
+    });
+
+    it('mantém o slot suspenso durante indisponibilidade e só renova por tentativa explícita', () => {
+      auth.setSession({ ...session, refreshSlot: slot, authExpiresAt });
+      auth.refresh(false).subscribe({ error: () => {} });
+      http.expectOne(endpoint + '/sessions/refresh').flush({}, { status: 503, statusText: 'Unavailable' });
+      expect(auth.contextRestoration()).toEqual({ kind: 'retry' });
+      expect(auth.getToken()).toBeNull();
+      http.expectNone(endpoint + '/sessions/refresh');
+      auth.retryContextRestoration().subscribe(restored => expect(restored).toBeTrue());
+      const retry = http.expectOne(endpoint + '/sessions/refresh');
+      expect(retry.request.headers.get('X-Context-Refresh-Slot')).toBe(slot);
+      retry.flush({ ...session, refreshSlot: otherSlot, authExpiresAt });
+      expect(auth.contextRestoration()).toBeNull();
+      expect(auth.context()).toEqual(session.context);
+    });
+
+    it('exige nova entrada se o mesmo slot não autentica a consulta de opções', () => {
+      auth.setSession({ ...session, refreshSlot: slot, authExpiresAt });
+      auth.refresh().subscribe({ error: () => {} });
+      const invalid = { status: 401, statusText: 'Unauthorized' };
+      http.expectOne(endpoint + '/sessions/refresh').flush({}, invalid);
+      http.expectOne(endpoint + '/context-options').flush({}, invalid);
+      expect(auth.contextRestoration()).toBeNull();
+      expect(auth.context()).toBeNull();
+      expect(auth.message()).toContain('Entre novamente');
+    });
+  });
   describe('REGRESSION', () => {
     it('anonymous session restoration does not redirect away from a public route', () => {
       const navigate = spyOn(TestBed.inject(Router), 'navigate').and.returnValue(

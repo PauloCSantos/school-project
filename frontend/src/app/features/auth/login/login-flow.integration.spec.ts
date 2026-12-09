@@ -146,11 +146,16 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
       password: 'Password123!',
       organizationId: orgB,
       role: 'student',
+      sessionMode: 'slot',
     });
     const entered = firstValueFrom(
       TestBed.inject(Router).events.pipe(filter((event) => event instanceof NavigationEnd)),
     );
-    creation.flush(session('student', orgB), { status: 201, statusText: 'Created' });
+    creation.flush({
+      ...session('student', orgB),
+      refreshSlot: 'aabbccdd-1122-4333-8444-556677889900',
+      authExpiresAt: new Date(Date.now() + 900_000).toISOString(),
+    }, { status: 201, statusText: 'Created' });
     await entered;
     harness.detectChanges();
     pageData();
@@ -212,40 +217,67 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
     });
   }
 
-  it('PRD AC-FR-002-01/03: shared feedback keeps an uncertain creation blocked through failed verification without replay', async () => {
+  it('AC-002: lost direct entry stays suspended until the person explicitly starts a new entry', async () => {
     const { component, request } = await start();
     request.flush({ data: [{ organizationId: orgA, roles: ['master'] }] });
     http.expectOne(base + '/api/v1/auth/sessions').error(new ProgressEvent('error'));
     harness.detectChanges();
-    const feedback = () => root().querySelector('app-state-banner [data-state="unknown"]')!;
-    expect(feedback().getAttribute('role')).toBe('status');
-    expect(feedback().getAttribute('aria-live')).toBe('polite');
+    const feedback = root().querySelector('app-state-banner [data-state="unknown"]')!;
+    expect(feedback.getAttribute('role')).toBe('status');
+    expect(feedback.getAttribute('aria-live')).toBe('polite');
+    expect(feedback.textContent).toContain('A entrada ficou inconclusiva');
     expect(root().querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBeTrue();
-    Array.from(root().querySelectorAll<HTMLButtonElement>('button'))
-      .find((button) => button.textContent?.trim() === 'Conferir sessão')!
-      .click();
-    const refresh = http.expectOne(base + '/api/v1/auth/sessions/refresh');
-    expect(refresh.request.method).toBe('POST');
-    expect(refresh.request.body).toEqual({});
-    expect(refresh.request.withCredentials).toBeTrue();
-    expect(refresh.request.headers.has('Authorization')).toBeFalse();
-    refresh.flush({}, { status: 503, statusText: 'Unavailable' });
-    harness.detectChanges();
-    expect(feedback().textContent).toContain('A conferência falhou');
     expect(component.credentials.controls.password.value).toBe('');
-    expect(component.outcomeUnknown()).toBeTrue();
     component.discover();
     http.expectNone(base + '/api/v1/auth/context-options');
-    http.expectNone(base + '/api/v1/auth/sessions');
-    component.checkSession();
-    http.expectOne(base + '/api/v1/auth/sessions/refresh').flush(error('Sessão ausente.'), {
-      status: 401,
-      statusText: 'Unauthorized',
-    });
+    Array.from(root().querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent?.trim() === 'Iniciar nova entrada')!
+      .click();
     harness.detectChanges();
+    expect(document.activeElement).toBe(root().querySelector('#password'));
     expect(component.outcomeUnknown()).toBeFalse();
-    expect(root().querySelector('[role="alert"]')!.textContent).toContain('Nenhuma sessão ativa');
+    expect(auth.getToken()).toBeNull();
+    http.expectNone(base + '/api/v1/auth/sessions/refresh');
+    http.expectNone(base + '/api/v1/auth/sessions/current');
+    http.expectNone(base + '/api/v1/auth/sessions');
   });
+
+  for (const identity of ['same-account', 'other-account']) {
+    it(`AC-001/002: lost discovery and lost explicit creation preserve the existing ${identity} session`, async () => {
+      const existingToken = 'synthetic-existing-' + identity;
+      auth.setSession({ ...session(), accessToken: existingToken });
+      const router = TestBed.inject(Router);
+      await router.navigate(['/login'], { state: { registrationUnknown: true } });
+      harness.detectChanges();
+      expect(root().textContent).toContain('O cadastro segue inconclusivo');
+      input('#email', 'person@example.test');
+      input('#password', 'Password123!');
+      submit();
+      http.expectOne(base + '/api/v1/auth/context-options').error(new ProgressEvent('error'));
+      harness.detectChanges();
+      expect(root().textContent).toContain('Não foi possível consultar os vínculos');
+      expect(root().querySelector<HTMLInputElement>('#password')?.value).toBe('');
+      http.expectNone(base + '/api/v1/auth/sessions');
+      expect(auth.getToken()).toBe(existingToken);
+
+      input('#password', 'Password123!');
+      submit();
+      http.expectOne(base + '/api/v1/auth/context-options').flush({
+        data: [{ organizationId: orgA, roles: ['master', 'teacher'] }],
+      });
+      harness.detectChanges();
+      http.expectNone(base + '/api/v1/auth/sessions');
+      submit();
+      http.expectOne(base + '/api/v1/auth/sessions').error(new ProgressEvent('error'));
+      harness.detectChanges();
+      expect(root().textContent).toContain('A entrada ficou inconclusiva');
+      expect(auth.getToken()).toBe(existingToken);
+      expect(router.url).toBe('/login');
+      http.expectNone(base + '/api/v1/auth/sessions/refresh');
+      http.expectNone(base + '/api/v1/auth/sessions/current');
+      http.expectNone(base + '/registerTenant');
+    });
+  }
 
   for (const status of [400, 401, 429]) {
     it(`D-031 / AC-FR-002-03: discovery HTTP ${status} displays the canonical error without session restoration`, async () => {
@@ -274,9 +306,9 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
     });
   }
 
-  it('AC-R12-003-01/02: Trocar contexto cancels the previous page requests and preserves the theme through confirmed context change', async () => {
+  it('AC-R12-003-01/02: Trocar contexto cancels requests from the Pessoas alias and preserves the theme in the authorized destination', async () => {
     auth.setSession(session());
-    await harness.navigateByUrl('/users');
+    await harness.navigateByUrl('/pessoas');
     const pending = http.match(
       (req) => req.url === base + '/api/v1/people' || req.url === base + '/api/v1/memberships',
     );
@@ -331,6 +363,9 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
       session: { ...session('student', orgB), authExpiresAt: expiresAt },
     });
     harness.detectChanges();
+    const lookup = http.expectOne({ method: 'GET', url: base + '/api/v1/auth/context-options' });
+    expect(lookup.request.headers.get('X-Context-Refresh-Slot')).toBeTruthy();
+    lookup.flush({ originStatus: 'eligible', data: [{ organizationId: orgB, roles: ['student'] }] });
     await destinationPage;
     expect(auth.context()).toEqual(destination);
     expect(document.documentElement.dataset['theme']).toBe(explicitTheme);

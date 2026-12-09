@@ -4,9 +4,15 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Observable, catchError, map, of, switchMap, takeUntil, tap, throwError } from 'rxjs';
 import { Role } from '../../domain/users/role.type';
 import { API_BASE_URL } from '../tokens/api-base-url.token';
-import { AuthService, SessionResponse, SessionSelection } from './auth.service';
+import { AuthService, ContextOptions, SessionResponse, SessionSelection } from './auth.service';
 
 type Destination = SessionResponse['context'];
+type SelectorSource = {
+  context: Destination | null;
+  token?: string;
+  expiresAt: number;
+  selection: SessionSelection;
+};
 type ContextOption = { organizationId: string; roles: Role[] };
 type ReceiptIdentity = { operationId: string; destination: Destination; expiresAt: string };
 type Preparation = ReceiptIdentity & { state: 'prepared'; proof: string; authExpiresAt: string };
@@ -62,40 +68,32 @@ export class ContextTransitionService {
   }
 
   enter(): Observable<boolean> {
-    if (this.auth.transitioning()) return of(!!this.originSelection);
-    if (!this.auth.isAuthenticated()) {
-      this.auth.closeLocalSession(inconclusive + ' Entre novamente.');
-      return of(false);
-    }
+    if (this.auth.transitioning()) return of(!!this.originSelection || this.openSelector());
     return this.auth.beginContextTransition().pipe(map((started) => {
-      const source = this.auth.contextTransitionSource();
-      if (!started || !source) {
-        this.auth.closeLocalSession('Entre novamente para trocar o contexto.');
-        return false;
-      }
-      this.originSelection = source.selection;
-      this.visibleOrigin.set(source.context);
-      this.originTimer = this.schedule(source.expiresAt, () => {
-        this.visibleOrigin.set(null);
-        if (!this.operation && this.phase() !== 'another-tab') this.auth.expire();
-      });
-      return true;
+      if ((started || this.auth.contextRestoration()) && this.openSelector()) return true;
+      this.auth.closeLocalSession(inconclusive + ' Entre novamente.');
+      return false;
     }));
   }
 
   loadOptions(): void {
     if (!['idle', 'selecting', 'revalidating'].includes(this.phase())) return;
-    const source = this.auth.contextTransitionSource();
-    if (!source) {
-      this.sourceUnavailable();
+    const restoration = this.auth.contextRestoration();
+    if (restoration?.kind === 'retry') {
+      this.currentPhase.set('revalidating');
+      this.currentMessage.set('Não foi possível revalidar os vínculos. Tente novamente ou saia.');
       return;
     }
+    const source = this.source();
+    if (!source) return this.sourceUnavailable();
+    const cached = this.phase() === 'idle' && restoration?.kind === 'selection'
+      ? restoration.options : undefined;
     this.currentPhase.set('loading');
-    this.getOptions(source.token).pipe(takeUntil(this.auth.contextChanged)).subscribe({
-      next: ({ data }) => {
+    const options = cached ? of(cached) : this.auth.contextOptions(source.selection, source.token);
+    options.pipe(takeUntil(this.auth.contextChanged)).subscribe({
+      next: (result) => {
         if (!this.auth.isCurrent(source.selection)) return this.invalidateProof(source.selection);
-        this.visibleOptions.set(data);
-        this.currentPhase.set('selecting');
+        this.updateOptions(source, result);
       },
       error: (error: unknown) => this.optionFailure(error, source.selection),
     });
@@ -103,14 +101,15 @@ export class ContextTransitionService {
 
   select(destination: Destination): void {
     if (this.phase() !== 'selecting' || !this.matches(this.options(), destination)) return;
-    const source = this.auth.contextTransitionSource();
+    const source = this.source();
     if (!source) return this.sourceUnavailable();
-    if (this.sameDestination(source.context, destination)) return;
+    if (source.context && this.sameDestination(source.context, destination)) return;
 
     this.currentMessage.set('');
     this.currentPhase.set('submitting');
     this.http.post<Preparation>(this.operations, destination, {
-      headers: { ...this.bearer(source.token), 'Idempotency-Key': crypto.randomUUID() },
+      headers: { ...this.selectionHeaders(source), 'Idempotency-Key': crypto.randomUUID() },
+      withCredentials: !!source.selection.refreshSlot,
     }).pipe(
       switchMap((preparation) => {
         if (!this.sameDestination(preparation.destination, destination) ||
@@ -118,14 +117,15 @@ export class ContextTransitionService {
           return throwError(() => new Error('A preparação não corresponde ao destino.'));
         }
         return this.auth.coordinateSession(source.selection, () => {
-          if (!this.auth.contextTransitionSource()) {
+          if (!this.source()) {
             return throwError(() => new Error('A autorização de origem terminou.'));
           }
           const operation = { preparation, selection: source.selection };
           this.operation = operation;
+          this.auth.retainProofSuspension();
           this.expiryTimer = this.schedule(this.proofExpiry(preparation), () => this.invalidateProof(source.selection));
           return this.http.post<Committed>(this.operationUrl(preparation) + '/confirm', null, {
-            headers: { ...this.bearer(source.token), ...this.proofHeader(preparation) },
+            headers: { ...this.selectionHeaders(source), ...this.proofHeader(preparation) },
             withCredentials: true,
           }).pipe(tap((result) => this.applyCommit(result, operation)));
         });
@@ -204,17 +204,16 @@ export class ContextTransitionService {
 
   cancel(): void {
     if (this.phase() !== 'selecting' && !(this.phase() === 'revalidating' && this.returning)) return;
-    const source = this.auth.contextTransitionSource();
+    const source = this.source();
     if (!source) return this.sourceUnavailable();
+    if (!source.context) return;
     this.returning = true;
     this.currentPhase.set('loading');
-    this.getOptions(source.token).pipe(takeUntil(this.auth.contextChanged)).subscribe({
-      next: ({ data }) => {
+    this.auth.contextOptions(source.selection, source.token).pipe(takeUntil(this.auth.contextChanged)).subscribe({
+      next: (result) => {
         if (!this.auth.isCurrent(source.selection)) return this.invalidateProof(source.selection);
-        if (!this.matches(data, source.context)) {
-          this.visibleOrigin.set(null);
-          this.visibleOptions.set(data);
-          this.currentPhase.set('selecting');
+        const originAvailable = this.updateOptions(source, result);
+        if (!originAvailable) {
           this.currentMessage.set('O vínculo de origem ficou indisponível. Escolha outro vínculo.');
           this.returning = false;
         } else if (this.auth.resumeContextTransition()) this.reset();
@@ -225,7 +224,17 @@ export class ContextTransitionService {
   }
 
   retryRevalidation(): void {
-    if (this.returning) this.cancel();
+    if (this.auth.contextRestoration()?.kind === 'retry') {
+      if (this.phase() !== 'revalidating') return;
+      this.currentPhase.set('loading');
+      this.auth.retryContextRestoration().pipe(takeUntil(this.auth.contextChanged)).subscribe((restored) => {
+        if (restored) return this.reset();
+        if (!this.auth.contextRestoration()) return this.auth.expire();
+        if (!this.openSelector()) return this.sourceUnavailable();
+        this.currentPhase.set('idle');
+        this.loadOptions();
+      });
+    } else if (this.returning) this.cancel();
     else this.loadOptions();
   }
 
@@ -248,10 +257,41 @@ export class ContextTransitionService {
     );
   }
 
-  private getOptions(token: string): Observable<{ data: ContextOption[] }> {
-    return this.http.get<{ data: ContextOption[] }>(this.base + '/context-options', {
-      headers: this.bearer(token),
+  private source(): SelectorSource | null {
+    const restoration = this.auth.contextRestoration();
+    if (!restoration) return this.auth.contextTransitionSource();
+    const selection = this.auth.sessionSelection();
+    const expiresAt = restoration.kind === 'selection' ? restoration.expiresAt : Infinity;
+    if (!this.auth.isCurrent(selection) || expiresAt <= Date.now()) return null;
+    return { context: null, expiresAt, selection };
+  }
+
+  private openSelector(): boolean {
+    const source = this.source();
+    if (!source) return false;
+    this.originSelection = source.selection;
+    this.visibleOrigin.set(source.context);
+    clearTimeout(this.originTimer);
+    if (Number.isFinite(source.expiresAt)) this.originTimer = this.schedule(source.expiresAt, () => {
+      this.visibleOrigin.set(null);
+      if (!this.operation && this.phase() !== 'another-tab') this.auth.expire();
     });
+    return true;
+  }
+
+  private updateOptions(source: SelectorSource, options: ContextOptions): boolean {
+    const originAvailable = options.originStatus !== 'ineligible' && !!source.context &&
+      this.matches(options.data, source.context);
+    if (options.originStatus === 'ineligible') this.auth.markOriginIneligible(source.selection);
+    this.visibleOrigin.set(originAvailable ? source.context : null);
+    this.visibleOptions.set(options.data);
+    this.currentPhase.set('selecting');
+    return originAvailable;
+  }
+
+  private selectionHeaders(source: SelectorSource): Record<string, string> {
+    return source.selection.refreshSlot ? this.auth.slotHeaders(source.selection) :
+      source.token ? { Authorization: `Bearer ${source.token}` } : {};
   }
 
   private operationUrl(preparation: Preparation): string {
@@ -260,10 +300,6 @@ export class ContextTransitionService {
 
   private proofHeader(preparation: Preparation) {
     return { 'X-Context-Transition-Proof': preparation.proof };
-  }
-
-  private bearer(token: string) {
-    return { Authorization: `Bearer ${token}` };
   }
 
   private matches(options: ContextOption[], destination: Destination): boolean {
@@ -309,7 +345,7 @@ export class ContextTransitionService {
     this.currentMessage.set(inconclusive);
     if (this.auth.canResumeFromAnotherTab(selection)) {
       this.currentPhase.set('another-tab');
-    } else if (this.auth.contextTransitionSource()) {
+    } else if (this.source()) {
       this.returning = false;
       this.currentPhase.set('revalidating');
     } else {
@@ -326,8 +362,12 @@ export class ContextTransitionService {
     if (!this.auth.isCurrent(selection)) return this.invalidateProof(selection);
     if (this.operation) {
       if (error instanceof HttpErrorResponse && error.status === 403) {
-        // An authorization error alone does not prove the result of the confirmation.
-        this.unknown('Consulte o resultado da confirmação ou saia.');
+        const code = error.error?.error?.code;
+        if (code === 'FORBIDDEN') {
+          this.returnToSelection('O destino ficou indisponível. Confira os vínculos para escolher novamente.');
+        } else {
+          this.unknown('Consulte o resultado da confirmação ou saia.');
+        }
       } else if (this.permanentProofFailure(error)) {
         this.invalidateProof(selection);
       } else {
