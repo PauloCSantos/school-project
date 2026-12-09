@@ -73,6 +73,12 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
   });
 
   const root = () => harness.routeNativeElement!;
+  const accountAction = (label: string) => {
+    root().querySelector<HTMLButtonElement>('button[aria-label="Menu da conta"]')!.click();
+    harness.detectChanges();
+    Array.from(root().querySelectorAll<HTMLButtonElement>('#account-actions [role="menuitem"]'))
+      .find((button) => button.textContent?.trim() === label)!.click();
+  };
   const input = (selector: string, value: string) => {
     const field = root().querySelector<HTMLInputElement>(selector)!;
     field.value = value;
@@ -280,8 +286,7 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
         event.urlAfterRedirects === '/context-switch'),
     ));
     harness.detectChanges();
-    Array.from(root().querySelectorAll<HTMLButtonElement>('button'))
-      .find((button) => button.textContent?.trim() === 'Trocar contexto')!.click();
+    accountAction('Trocar contexto');
     await entering;
     harness.detectChanges();
     expect(auth.context()).toBeNull();
@@ -342,9 +347,7 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
       );
       expect(pending.length).toBe(2);
       harness.detectChanges();
-      Array.from(root().querySelectorAll<HTMLButtonElement>('button'))
-        .find((button) => button.textContent?.trim() === 'Sair')!
-        .click();
+      accountAction('Sair');
       expect(auth.context()).toBeNull();
       expect(auth.getToken()).toBeNull();
       expect(pending.every((request) => request.cancelled)).toBeTrue();
