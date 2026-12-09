@@ -14,6 +14,7 @@ import {
   type AcademicAttempt,
   type Participation,
 } from '../../core/services/academic-participation-api.service';
+import type { AcademicResult as JourneyResult } from '../../shared/academic-result';
 import { academicDecimal, academicDecimalCents, formatAcademicCents, previewProportionalGrade } from '../../shared/academic-decimal';
 import { AcademicRecognitionApi, type EntryScore, type FullRecognition } from './academic-recognition-api.service';
 import {
@@ -36,6 +37,7 @@ import {
   ScheduleWrite,
   EligibleLesson,
   EligiblePage,
+  type Envelope,
   AcademicJourney,
   AcademicPlacement,
   JourneyObligation,
@@ -96,6 +98,15 @@ type ExpectedAcademicResult = {
   published?: Record<string, string>;
   absent?: readonly string[];
 };
+type CatalogScope = { journeyId: string; year: number; period: 1 | 2 };
+type CatalogPosition = { scope: CatalogScope; cursors: (string | undefined)[]; index: number };
+type Enrollment = {
+  command: AcademicCommand;
+  journey: AcademicJourney;
+  candidate: JourneyOfferingLesson;
+  position: CatalogPosition;
+  outcome: 'unknown' | 'confirmed' | 'refused';
+};
 type AcademicPending = {
   command: AcademicCommand;
   operationId: string;
@@ -126,6 +137,7 @@ export class SchedulesCoordinator {
   readonly lessons = signal<Lesson[]>([]);
   readonly profiles = signal<Profile[]>([]);
   readonly catalogError = signal(false);
+  private readonly observedAbsentLesson = signal<string | null>(null);
   readonly members = signal<Membership[]>([]);
   readonly loading = signal(false);
   readonly modalLoading = signal(false);
@@ -149,6 +161,26 @@ export class SchedulesCoordinator {
   readonly placements = signal<AcademicPlacement[]>([]);
   readonly attempts = signal<AcademicAttempt[]>([]);
   readonly academicCatalog = signal<JourneyOfferingLesson[]>([]);
+  private readonly journeyLessons = signal<Lesson[]>([]);
+  readonly journeyResults = signal<JourneyResult[]>([]);
+  readonly journeyCatalogOpen = signal(false);
+  readonly journeyCatalogBusy = signal(false);
+  readonly journeyCatalogError = signal('');
+  readonly journeyCatalogPosition = signal<CatalogPosition | null>(null);
+  readonly journeyCatalogHasNext = computed(() => {
+    const position = this.journeyCatalogPosition();
+    return !!position?.cursors[position.index + 1];
+  });
+  readonly activeJourneyLessons = computed(() => {
+    const ids = new Set(this.attempts().filter((row) => row.state === 'active').map((row) => row.lessonId));
+    return this.journeyLessons().filter((row) => ids.has(row.id));
+  });
+  readonly enrollment = signal<Enrollment | null>(null);
+  readonly enrollmentBusy = signal(false);
+  readonly enrollmentMessage = signal('');
+  readonly enrollmentOrigin = signal<AcademicJourney | null>(null);
+  private journeySelection = 0;
+  private journeyCatalogRequest = 0;
   readonly academicYear = new FormControl(new Date().getFullYear(), { nonNullable: true });
   readonly academicPeriod = new FormControl<'1' | '2'>('1', { nonNullable: true });
   readonly academicLoaded = signal(false);
@@ -190,6 +222,9 @@ export class SchedulesCoordinator {
       ['saving', 'unknown', 'conflict', 'checking', 'verified'].includes(this.state()) ||
       (this.mode !== 'enroll' && this.state() === 'success'),
   );
+  readonly canPageLegacy = computed(() => !this.locked() ||
+    (!this.modalLoading() && this.observedAbsentLesson() !== null &&
+      (this.state() === 'unknown' || this.state() === 'verified')));
   readonly days: Record<string, string> = {
     monday: 'Segunda-feira',
     tuesday: 'Terça-feira',
@@ -220,7 +255,7 @@ export class SchedulesCoordinator {
     this.auth.contextChanged.pipe(takeUntilDestroyed(destroy)).subscribe(() => this.clear());
     merge(this.academicYear.valueChanges, this.academicPeriod.valueChanges)
       .pipe(takeUntilDestroyed(destroy))
-      .subscribe(() => this.academicCatalog.set([]));
+      .subscribe(() => this.resetJourneyCatalog());
     destroy.onDestroy(() => {
       this.generation++;
     });
@@ -235,6 +270,7 @@ export class SchedulesCoordinator {
     this.open.set(false);
     this.pending.set(null);
     this.canStopTracking.set(false);
+    this.observedAbsentLesson.set(null);
     this.record = null;
     this.schedules.set([]);
     this.curricula.set([]);
@@ -258,6 +294,7 @@ export class SchedulesCoordinator {
 
   private clearAcademic() {
     this.academicEpoch++;
+    this.journeySelection++;
     this.academicLoaded.set(false);
     this.academicBusy.set(false);
     this.academicMessage.set('');
@@ -274,7 +311,13 @@ export class SchedulesCoordinator {
     this.recognitionDetail.set(null);
     this.recognitionRevisions.set(null);
     this.entryScoreHistory.set(null);
-    this.academicCatalog.set([]);
+    this.journeyLessons.set([]);
+    this.journeyResults.set([]);
+    this.enrollment.set(null);
+    this.enrollmentBusy.set(false);
+    this.enrollmentMessage.set('');
+    this.enrollmentOrigin.set(null);
+    this.closeJourneyCatalog();
   }
 
   async loadJourneys() {
@@ -294,6 +337,13 @@ export class SchedulesCoordinator {
       );
       if (!this.academicCurrent(generation, epoch)) return;
       this.journeys.set(data.journeys);
+      const displayed = this.journey();
+      const recovering = this.enrollmentOrigin();
+      const visibleIds = new Set(data.journeys.map((row) => row.id));
+      const previouslyVisible = new Set([displayed?.id, recovering?.id]);
+      for (const id of previouslyVisible) {
+        if (id && !visibleIds.has(id)) this.clearJourneyAccess(id);
+      }
       this.readyCurricula.set(data.curricula);
     } catch (error) {
       if (this.academicCurrent(generation, epoch)) this.handleAcademicError(error);
@@ -309,6 +359,7 @@ export class SchedulesCoordinator {
       (id && !this.journeys().some((row) => row.id === id))
     )
       return;
+    this.journeySelection++;
     const epoch = ++this.academicEpoch,
       generation = this.generation;
     this.academicBusy.set(true);
@@ -322,30 +373,61 @@ export class SchedulesCoordinator {
     this.recognitionDetail.set(null);
     this.recognitionRevisions.set(null);
     this.entryScoreHistory.set(null);
-    this.academicCatalog.set([]);
+    this.journeyLessons.set([]);
+    this.journeyResults.set([]);
+    this.closeJourneyCatalog();
     if (!id) {
       this.academicBusy.set(false);
       return;
     }
     try {
-      const data = await firstValueFrom(
-        forkJoin({
-          journey: this.api.journey(id),
-          obligations: this.api.obligations(id),
-          attempts: this.participation.attempts({ journeyId: id }),
-          placements: this.manager() ? this.api.adjustments(id) : of([] as AcademicPlacement[]),
-        }),
-      );
-      if (!this.academicCurrent(generation, epoch)) return;
-      this.journey.set(data.journey.data);
-      this.obligations.set(data.obligations);
-      this.attempts.set(data.attempts);
-      this.placements.set(data.placements);
+      const selected = this.journeys().find((row) => row.id === id)!;
+      const projection = await this.readJourney(selected);
+      if (this.academicCurrent(generation, epoch)) this.publishJourney(projection);
     } catch (error) {
-      if (this.academicCurrent(generation, epoch)) this.handleAcademicError(error);
+      if (this.academicCurrent(generation, epoch)) {
+        if (this.status(error) === 404) this.clearJourneyAccess(id);
+        else this.handleAcademicError(error);
+      }
     } finally {
       if (this.academicCurrent(generation, epoch)) this.academicBusy.set(false);
     }
+  }
+
+  private async readJourney(selected: AcademicJourney) {
+    const id = selected.id;
+    const data = await firstValueFrom(
+      forkJoin({
+        journey: this.api.journey(id),
+        obligations: this.api.obligations(id),
+        attempts: this.participation.attempts({ journeyId: id }),
+        placements: this.manager() ? this.api.adjustments(id) : of([] as AcademicPlacement[]),
+        results: this.student() ? this.api.journeyResults(id) : of([]),
+        lessons: this.student() ? this.lessonsApi.all() : of([] as Lesson[]),
+      }),
+    );
+    const journey = data.journey.data;
+    if (
+      journey?.id !== id ||
+      journey.studentId !== selected.studentId ||
+      journey.curriculumId !== selected.curriculumId ||
+      !Number.isSafeInteger(journey.version) || journey.version < 1 ||
+      journey.version !== data.journey.meta?.version ||
+      data.attempts.some((row) => row.journeyId !== id || row.studentId !== journey.studentId ||
+        (this.student() && !data.obligations.some((obligation) => obligation.id === row.obligationId))) ||
+      data.results.some((row) => row.journeyId !== id ||
+        !data.obligations.some((obligation) => obligation.id === row.obligationId))
+    ) throw new Error('O percurso retornado não corresponde à seleção.');
+    return { ...data, journey };
+  }
+
+  private publishJourney(data: Awaited<ReturnType<SchedulesCoordinator['readJourney']>>) {
+    this.journey.set(data.journey);
+    this.obligations.set(data.obligations);
+    this.attempts.set(data.attempts);
+    this.placements.set(data.placements);
+    this.journeyResults.set(data.results);
+    this.journeyLessons.set(data.lessons);
   }
 
   async loadRecognitions(append = false) {
@@ -438,6 +520,11 @@ export class SchedulesCoordinator {
     return this.obligations().find((row) => row.id === id)?.subjectName ?? 'Obrigação do percurso';
   }
 
+  fullRecognition(obligationId: string) {
+    return this.journeyResults().find((row) =>
+      row.obligationId === obligationId && row.sourceKind === 'full_recognition' && !row.attemptId);
+  }
+
   recognitionCeiling() {
     const id = this.recognitionForm.controls.obligationId.value;
     return this.obligations().find((row) => row.id === id)?.gradeCeiling;
@@ -461,6 +548,96 @@ export class SchedulesCoordinator {
     return previewProportionalGrade(score, maximum, formatAcademicCents(sum));
   }
 
+  async openJourneyCatalog() {
+    if (!this.student() || this.journey()?.status !== 'ongoing' || this.open()) return;
+    this.journeyCatalogOpen.set(true);
+    await this.loadJourneyCatalog();
+  }
+
+  closeJourneyCatalog() {
+    this.journeyCatalogOpen.set(false);
+    this.resetJourneyCatalog();
+  }
+
+  private resetJourneyCatalog() {
+    this.journeyCatalogRequest++;
+    this.journeyCatalogBusy.set(false);
+    this.journeyCatalogPosition.set(null);
+    this.journeyCatalogError.set('');
+    this.academicCatalog.set([]);
+  }
+
+  async pageJourneyCatalog(delta: -1 | 1) {
+    const current = this.journeyCatalogPosition();
+    if (!current || this.enrollmentBusy() || !this.journeyCatalogOpen()) return;
+    const index = current.index + delta;
+    if (index < 0 || (index > 0 && !current.cursors[index])) return;
+    await this.showJourneyCatalog({ ...current, index });
+  }
+
+  private async readJourneyCatalog(position: CatalogPosition, current: () => boolean) {
+    const { scope } = position;
+    let { cursors, index } = position;
+    while (current()) {
+      const cursor = cursors[index];
+      try {
+        const page = await firstValueFrom(this.api.journeyCatalogPage(
+          scope.journeyId, scope.year, scope.period, cursor,
+        ));
+        if (!current()) return;
+        if (page.data.length || index === 0) {
+          const history = cursors.slice(0, index + 1);
+          if (page.page.next) history.push(page.page.next);
+          return { data: page.data, position: { scope, index, cursors: history } };
+        }
+        index--;
+      } catch (error) {
+        if (!cursor || this.status(error) !== 409 || this.errorCode(error) !== 'CURSOR_STALE')
+          throw error;
+        cursors = [undefined];
+        index = 0;
+      }
+    }
+    return undefined;
+  }
+
+  private async showJourneyCatalog(position: CatalogPosition) {
+    const generation = this.generation;
+    const request = ++this.journeyCatalogRequest;
+    const current = () => generation === this.generation && request === this.journeyCatalogRequest;
+    this.journeyCatalogBusy.set(true);
+    this.journeyCatalogError.set('');
+    try {
+      const page = await this.readJourneyCatalog(position, current);
+      if (!page || !current()) return false;
+      this.academicCatalog.set(page.data);
+      this.journeyCatalogPosition.set(page.position);
+      return true;
+    } catch (error) {
+      if (!current()) return false;
+      if ([401, 403, 404].includes(this.status(error))) this.clearJourneyAccess(position.scope.journeyId);
+      else this.journeyCatalogError.set('Não foi possível consultar as aulas. ' + this.errorText(error));
+      return false;
+    } finally {
+      if (current()) this.journeyCatalogBusy.set(false);
+    }
+  }
+
+  private errorCode(error: unknown) {
+    return error instanceof ApiError ? error.envelope.body.code : undefined;
+  }
+
+  private clearJourneyAccess(id: string) {
+    this.journeys.update((rows) => rows.filter((row) => row.id !== id));
+    const original = this.enrollmentOrigin()?.id === id;
+    if (this.enrollment()?.journey.id === id) this.enrollment.set(null);
+    if (original) this.enrollmentOrigin.set(null);
+    if (this.journey()?.id === id) void this.selectJourney('');
+    const message = 'O percurso não está disponível no contexto atual.';
+    if (original) this.enrollmentMessage.set(message);
+    else this.academicMessage.set(message);
+  }
+
   async loadJourneyCatalog() {
     const journey = this.journey();
     const year = this.academicYear.value,
@@ -468,8 +645,17 @@ export class SchedulesCoordinator {
     if (!journey || journey.status !== 'ongoing' || this.academicBusy() || this.academicPending())
       return false;
     if (!Number.isInteger(year) || year < 1 || year > 9999 || (period !== 1 && period !== 2)) {
-      this.academicMessage.set('Informe ano e período válidos.');
+      if (this.student()) this.journeyCatalogError.set('Informe ano e período válidos.');
+      else this.academicMessage.set('Informe ano e período válidos.');
       return false;
+    }
+    if (this.student()) {
+      if (!this.journeyCatalogOpen()) return false;
+      return this.showJourneyCatalog({
+        scope: { journeyId: journey.id, year, period },
+        cursors: [undefined],
+        index: 0,
+      });
     }
     const epoch = ++this.academicEpoch,
       generation = this.generation;
@@ -632,19 +818,150 @@ export class SchedulesCoordinator {
       await this.openJourneyEditor('matricula', candidate);
       return;
     }
-    if (!this.student()) return;
-    await this.sendAcademic(
-      'createAcademicAttempt',
-      this.participation.createAttempt({
-        journeyId: journey.id,
-        journeyVersion: journey.version,
-        offeringId: candidate.offeringId,
-        lessonId: candidate.lessonId,
-        lessonVersion: candidate.lessonVersion,
-      }),
-      this.attemptResult(journey, candidate),
-      journey.id,
-    );
+    const position = this.journeyCatalogPosition();
+    if (
+      !this.student() || !this.journeyCatalogOpen() || !position ||
+      position.scope.journeyId !== journey.id || this.journeyCatalogBusy() || this.journeyCatalogError() ||
+      this.enrollmentBusy() || this.enrollment()
+    ) return;
+    const prepared = this.participation.createAttempt({
+      journeyId: journey.id,
+      journeyVersion: journey.version,
+      offeringId: candidate.offeringId,
+      lessonId: candidate.lessonId,
+      lessonVersion: candidate.lessonVersion,
+    });
+    const operation: Enrollment = {
+      command: prepared.command, journey, candidate, position, outcome: 'unknown',
+    };
+    const generation = this.generation;
+    this.enrollment.set(operation);
+    this.enrollmentOrigin.set(journey);
+    this.enrollmentBusy.set(true);
+    this.enrollmentMessage.set('Matriculando…');
+    try {
+      const response = await firstValueFrom(prepared.response);
+      if (generation !== this.generation || this.enrollment() !== operation) return;
+      if (
+        response.status !== 201 || response.body?.meta.version !== 1 ||
+        response.headers.get('ETag') !== '"1"' || !operation.command.receiptId ||
+        !this.matchesEnrollment(operation, response.body.data)
+      ) throw new Error('Resposta sem confirmação válida.');
+      await this.refreshEnrollment(operation, 'confirmed', generation);
+    } catch (error) {
+      if (generation !== this.generation || this.enrollment() !== operation) return;
+      const status = this.status(error);
+      if (status === 401 || status === 403) this.clearJourneyAccess(journey.id);
+      else if (status >= 400 && status < 500 && this.errorCode(error) !== 'OPERATION_PENDING')
+        await this.refreshEnrollment(operation, 'refused', generation);
+      else this.enrollmentMessage.set('Resultado desconhecido. Consulte o recibo da matrícula.');
+    } finally {
+      if (generation === this.generation) this.enrollmentBusy.set(false);
+    }
+  }
+
+  async checkEnrollment() {
+    const pending = this.enrollment();
+    if (!pending || this.enrollmentBusy() || !this.student()) return;
+    const generation = this.generation;
+    const current = () => generation === this.generation && this.enrollment() === pending;
+    this.enrollmentBusy.set(true);
+    this.enrollmentMessage.set(pending.outcome === 'unknown'
+      ? 'Consultando recibo da matrícula…' : 'Atualizando a grade…');
+    try {
+      if (pending.outcome !== 'unknown') {
+        await this.refreshEnrollment(pending, pending.outcome, generation);
+        return;
+      }
+      const receipt = await firstValueFrom(this.receipts.lookup<AcademicResult>(pending.command));
+      if (!current()) return;
+      if (
+        receipt.operationId !== 'createAcademicAttempt' ||
+        !this.matchesEnrollment(pending, receipt.result) ||
+        ![receipt.result.id, pending.journey.id, pending.candidate.offeringId, pending.candidate.lessonId]
+          .every((id) => receipt.resourceIds.includes(id))
+      ) throw new Error('Recibo incompatível.');
+      await this.refreshEnrollment(pending, 'confirmed', generation);
+    } catch (error) {
+      if (!current()) return;
+      const status = this.status(error);
+      const code = this.errorCode(error);
+      if (status === 401 || status === 403 || (status === 404 && code === 'NOT_FOUND'))
+        this.clearJourneyAccess(pending.journey.id);
+      else if (status === 409 && code === 'OPERATION_PENDING')
+        this.enrollmentMessage.set('A matrícula ainda está em processamento.');
+      else {
+        try {
+          if (status === 404 && code === 'RECEIPT_UNAVAILABLE') {
+            const { data } = await firstValueFrom(this.api.journey(pending.journey.id));
+            if (!current()) return;
+            if (data?.id !== pending.journey.id || data.studentId !== pending.journey.studentId)
+              throw new Error('Percurso incompatível.');
+          }
+        } catch (authorizationError) {
+          if (!current()) return;
+          if ([401, 403, 404].includes(this.status(authorizationError))) {
+            this.clearJourneyAccess(pending.journey.id);
+            return;
+          }
+        }
+        this.enrollmentMessage.set('Recibo indisponível. O resultado da matrícula segue desconhecido.');
+      }
+    } finally {
+      if (generation === this.generation) this.enrollmentBusy.set(false);
+    }
+  }
+
+  private matchesEnrollment(operation: Enrollment, result?: AcademicResult) {
+    const expected = this.attemptResult(operation.journey, operation.candidate);
+    return !!result?.id && result.version === expected.version &&
+      Object.entries(expected.fields).every(([field, value]) => result[field] === value);
+  }
+
+  private async refreshEnrollment(
+    operation: Enrollment,
+    outcome: 'confirmed' | 'refused',
+    generation: number,
+  ) {
+    const updated = { ...operation, outcome };
+    this.enrollment.set(updated);
+    const request = this.journeyCatalogRequest;
+    const selection = this.journeySelection;
+    const current = () => generation === this.generation && this.enrollment() === updated;
+    try {
+      const [projection, page] = await Promise.all([
+        this.readJourney(operation.journey),
+        this.readJourneyCatalog(operation.position, current),
+      ]);
+      if (!page || !current()) return;
+      if (selection === this.journeySelection && this.journey()?.id === projection.journey.id)
+        this.publishJourney(projection);
+      const { scope } = operation.position;
+      if (this.journeyCatalogOpen() && this.journey()?.id === scope.journeyId &&
+        this.academicYear.value === scope.year && Number(this.academicPeriod.value) === scope.period) {
+        if (request === this.journeyCatalogRequest) {
+          this.academicCatalog.set(page.data);
+          this.journeyCatalogPosition.set(page.position);
+          this.journeyCatalogError.set('');
+        } else {
+          const visible = this.journeyCatalogPosition() ?? { scope, index: 0, cursors: [undefined] };
+          const refreshed = await this.showJourneyCatalog(visible);
+          if (!current()) return;
+          if (!refreshed && this.journeyCatalogError())
+            throw new Error('Catálogo visível aguardando atualização.');
+        }
+      }
+      this.enrollment.set(null);
+      this.enrollmentMessage.set(outcome === 'confirmed'
+        ? 'Matrícula confirmada. Grade e catálogo atualizados.'
+        : 'A matrícula foi recusada. Consulte a lista atualizada.');
+    } catch (error) {
+      if (!current()) return;
+      if ([401, 403, 404].includes(this.status(error))) this.clearJourneyAccess(operation.journey.id);
+      else this.enrollmentMessage.set(outcome === 'confirmed'
+        ? 'Matrícula confirmada. Atualização da grade pendente.'
+        : 'Matrícula recusada. Atualização da grade pendente.');
+    }
   }
 
   async submitAcademicEditor() {
@@ -940,21 +1257,7 @@ export class SchedulesCoordinator {
             },
           });
         }
-        if (
-          this.student() &&
-          p.operationId === 'createAcademicAttempt' &&
-          p.journeyId &&
-          (status === 404 || status === 409)
-        ) {
-          this.academicBusy.set(false);
-          await this.selectJourney(p.journeyId);
-          if (generation !== this.generation || !this.journey()) return;
-          const refreshed = await this.loadJourneyCatalog();
-          if (refreshed && generation === this.generation)
-            this.academicMessage.set('A opção mudou. Consulte a lista atualizada.');
-        } else {
-          this.handleAcademicError(error);
-        }
+        this.handleAcademicError(error);
       }
     } finally {
       if (generation === this.generation) this.academicBusy.set(false);
@@ -1400,14 +1703,16 @@ export class SchedulesCoordinator {
     try {
       const response = await firstValueFrom(this.api.get(record.id));
       if (generation !== this.generation || modal !== this.modalVersion) return;
-      if (!this.valid(response?.data, record.id)) throw new Error('Consulta sem grade válida.');
+      if (!this.valid(response?.data, record.id) ||
+        (mode === 'enroll' && !this.isCurrentLegacyGrade(response, record)))
+        throw new Error('Consulta sem grade válida.');
       this.record = response.data;
       this.fill(response.data);
       this.localDraft.captureBaseline(this.draftValue());
       if (mode === 'enroll') await this.catalog(0);
     } catch (e) {
       if (generation === this.generation && modal === this.modalVersion) {
-        if (this.rejectAuthority(e, true)) return;
+        if (this.rejectAuthority(e, true, record?.id)) return;
         this.state.set('conflict');
         this.say(this.errorText(e));
       }
@@ -1439,7 +1744,7 @@ export class SchedulesCoordinator {
   }
 
   async catalog(index: number) {
-    if (!this.record || !this.student() || !this.open()) return;
+    if (!this.record || !this.student() || !this.open()) return false;
     const generation = this.generation,
       modal = this.modalVersion,
       request = ++this.catalogVersion,
@@ -1458,24 +1763,27 @@ export class SchedulesCoordinator {
         modal !== this.modalVersion ||
         request !== this.catalogVersion
       )
-        return;
+        return false;
       this.options.set(page.data);
       this.period.set(page.period);
       this.next.set(page.page.next);
       this.pageIndex.set(target);
       this.cursors = this.cursors.slice(0, target + 1);
       if (page.page.next) this.cursors[target + 1] = page.page.next;
+      return true;
     } catch (e) {
       if (
         generation === this.generation &&
         modal === this.modalVersion &&
         request === this.catalogVersion
       ) {
+        if (this.rejectAuthority(e, true)) return false;
         this.options.set([]);
         this.next.set(null);
         this.catalogError.set(true);
         this.say('Não foi possível consultar as aulas. ' + this.errorText(e), 'error');
       }
+      return false;
     } finally {
       if (
         generation === this.generation &&
@@ -1486,8 +1794,9 @@ export class SchedulesCoordinator {
     }
   }
   async page(delta: number) {
-    if (!this.locked() && (delta < 0 ? this.pageIndex() > 0 : !!this.next()))
-      await this.catalog(this.pageIndex() + delta);
+    if (!this.canPageLegacy() || !(delta < 0 ? this.pageIndex() > 0 : this.next())) return;
+    const updated = await this.catalog(this.pageIndex() + delta);
+    if (this.observedAbsentLesson() && this.pending()) this.updateLegacyRetry(updated);
   }
   async submit() {
     this.form.markAllAsTouched();
@@ -1526,6 +1835,7 @@ export class SchedulesCoordinator {
       !this.student() ||
       this.locked() ||
       !this.record ||
+      (this.pending()?.target === lesson.id) ||
       !this.options().some((x) => x.id === lesson.id)
     )
       return;
@@ -1561,6 +1871,7 @@ export class SchedulesCoordinator {
   }
   private async write(p: Pending) {
     this.canStopTracking.set(false);
+    this.observedAbsentLesson.set(null);
     p = { ...p, acknowledged: false };
     const generation = this.generation,
       modal = this.modalVersion;
@@ -1634,6 +1945,7 @@ export class SchedulesCoordinator {
     if (generation !== this.generation) return;
     if (
       !this.valid(result?.data, p.createdId || p.record?.id) ||
+      (p.mode === 'enroll' && !this.isCurrentLegacyGrade(result, p.record!)) ||
       !(await this.satisfied(p, result.data))
     )
       throw new Error('A consulta não confirmou a operação.');
@@ -1683,6 +1995,7 @@ export class SchedulesCoordinator {
     const generation = this.generation,
       modal = this.modalVersion;
     this.canStopTracking.set(false);
+    this.observedAbsentLesson.set(null);
     this.state.set('checking');
     this.say('Consultando a situação vigente…');
     try {
@@ -1696,23 +2009,21 @@ export class SchedulesCoordinator {
       }
       const result = await firstValueFrom(this.api.get(p.createdId || p.record!.id));
       if (generation !== this.generation) return;
-      if (!this.valid(result?.data, p.createdId || p.record?.id))
+      if (!this.valid(result?.data, p.createdId || p.record?.id) ||
+        (p.mode === 'enroll' && !this.isCurrentLegacyGrade(result, p.record!)))
         throw new Error('Consulta sem grade válida.');
       let applied = false;
       try {
         applied = await this.satisfied(p, result.data);
       } catch (e) {
-        // An unregistered student cannot read that lesson. Safe 404 plus absent association permits review.
-        if (
-          !(
-            p.mode === 'enroll' &&
-            this.status(e) === 404 &&
-            !result.data.lessonIds.includes(p.target!)
-          )
-        )
-          throw e;
+        // A safe detail 404 leaves participation unknown. The authorized grade still informs recovery.
+        if (p.mode !== 'enroll' || this.status(e) !== 404) throw e;
       }
       if (generation !== this.generation) return;
+      if (p.mode === 'enroll') {
+        await this.finishLegacyObservation(p, result.data, applied, generation, modal);
+        return;
+      }
       if (applied) {
         if (p.acknowledged) this.success(result.data, modal);
         else this.reportUnconfirmedObservation();
@@ -1725,13 +2036,6 @@ export class SchedulesCoordinator {
         );
       }
       await this.load();
-      if (
-        generation === this.generation &&
-        modal === this.modalVersion &&
-        this.mode === 'enroll' &&
-        this.open()
-      )
-        await this.catalog(this.pageIndex());
     } catch (e) {
       if (generation === this.generation) {
         if (this.rejectAuthority(e, p.mode !== 'create' || !!p.createdId)) return;
@@ -1740,9 +2044,60 @@ export class SchedulesCoordinator {
       }
     }
   }
+  private async finishLegacyObservation(
+    pending: Pending,
+    current: Schedule,
+    applied: boolean,
+    generation: number,
+    modal: number,
+  ) {
+    const present = current.lessonIds.includes(pending.target!);
+    this.pending.set({ ...pending, record: current });
+    this.schedules.update((rows) => rows.map((row) => row.id === current.id ? current : row));
+    if (this.open() && modal === this.modalVersion) this.record = current;
+    const catalogUpdated = await this.catalog(this.pageIndex());
+    if (generation !== this.generation || !this.pending()) return;
+    if (!catalogUpdated || modal !== this.modalVersion) {
+      this.state.set('unknown');
+      this.say('Consulta pendente. Não foi possível atualizar as aulas disponíveis.');
+      return;
+    }
+    if (present) {
+      this.options.update((rows) => rows.filter((row) => row.id !== pending.target));
+      if (applied && pending.acknowledged) {
+        this.success(current, modal);
+      } else {
+        this.canStopTracking.set(true);
+        this.state.set('unknown');
+        this.say(applied
+          ? 'Matrícula vigente. O resultado do pedido segue sem confirmação.'
+          : 'A aula permanece na grade. A participação atual e o envio seguem sem confirmação.', 'info');
+      }
+      return;
+    }
+    this.observedAbsentLesson.set(pending.target!);
+    this.updateLegacyRetry(true);
+  }
+
+  private updateLegacyRetry(updated: boolean) {
+    const target = this.observedAbsentLesson();
+    if (!updated) {
+      this.state.set('unknown');
+      this.say('Consulta pendente. Não foi possível atualizar as aulas disponíveis.');
+    } else if (this.options().some((row) => row.id === target)) {
+      this.state.set('verified');
+      this.say('A aula está disponível na grade atual. Revise e confirme um novo pedido.');
+    } else {
+      this.state.set('unknown');
+      this.say('A aula está ausente da grade e não consta nesta página de opções.');
+    }
+  }
+
   async review() {
     const p = this.pending();
     if (!p || this.state() !== 'verified') return;
+    if (p.mode === 'enroll' && (!this.open() || this.modalLoading() || !this.student() ||
+      !this.options().some((row) => row.id === p.target))) return;
     if (
       p.mode === 'create' ||
       p.mode === 'enroll' ||
@@ -1780,6 +2135,7 @@ export class SchedulesCoordinator {
       this.form.controls.curriculumId.setValue(p.body.curriculumId);
     }
     this.open.set(true);
+    if (p.mode === 'enroll' && this.state() === 'verified') void this.check();
   }
   close() {
     this.open.set(false);
@@ -1790,6 +2146,11 @@ export class SchedulesCoordinator {
     this.record = null;
     this.form.reset();
     this.options.set([]);
+    this.observedAbsentLesson.set(null);
+    if (this.mode === 'enroll' && this.canStopTracking()) {
+      this.pending.set(null);
+      this.canStopTracking.set(false);
+    }
     if (!this.pending()) {
       this.message.set('');
       this.state.set('ready');
@@ -1818,6 +2179,11 @@ export class SchedulesCoordinator {
       data.version > 0
     );
   }
+  private isCurrentLegacyGrade(response: Envelope<Schedule>, expected: Schedule): boolean {
+    return response.data.studentId === expected.studentId &&
+      response.data.state === 'active' && response.data.version === response.meta?.version;
+  }
+
   stopTracking(): void {
     if (!this.canStopTracking() || this.state() !== 'unknown') return;
     this.pending.set(null);
@@ -1825,12 +2191,20 @@ export class SchedulesCoordinator {
     this.close();
   }
 
-  private rejectAuthority(error: unknown, readingResource = false): boolean {
+  private rejectAuthority(error: unknown, readingResource = false, target?: string): boolean {
     const status = this.status(error);
-    if (status !== 403 && (status !== 404 || !readingResource)) return false;
-    this.pending.set(null);
-    this.canStopTracking.set(false);
-    this.close();
+    if (status !== 401 && status !== 403 && (status !== 404 || !readingResource)) return false;
+    const id = target ?? this.record?.id ?? this.pending()?.record?.id;
+    this.loadVersion++;
+    this.loading.set(false);
+    if (status === 401) {
+      this.clear();
+    } else {
+      if (id) this.schedules.update((rows) => rows.filter((row) => row.id !== id));
+      this.pending.set(null);
+      this.canStopTracking.set(false);
+      this.close();
+    }
     this.error.set('A edição não está autorizada no contexto atual.');
     return true;
   }
