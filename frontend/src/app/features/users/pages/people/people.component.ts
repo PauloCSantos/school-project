@@ -14,7 +14,6 @@ import type {
   AssistedRegistrationIssuance,
   AssistedRegistrationListItem,
   AssistedRegistrationUpdate,
-  PreparationDraft,
   RegistrationPreparation,
 } from '../../data-access/dto/assisted-registration.dto';
 import {
@@ -187,7 +186,8 @@ export class PeopleComponent implements OnInit {
   readonly handoverReference = new FormControl('', { nonNullable: true });
   readonly assistedReason = new FormControl('', { nonNullable: true });
   readonly assistedAction = signal<AssistedAction | null>(null);
-  private preparationAttempt: { draft: PreparationDraft; key: string } | null = null;
+  private preparationListRequest = 0;
+  private readonly pendingAssistedUpdates = new Set<string>();
   readonly assistedOperations = signal<AssistedOperation[]>([]);
   readonly assistedPublication = computed(() => {
     const details = this.assistedDetails();
@@ -221,6 +221,11 @@ export class PeopleComponent implements OnInit {
     'ready' | 'saving' | 'unknown' | 'checking' | 'conflict' | 'observed' | 'success'
   >('ready');
   readonly writeMessage = signal('');
+  readonly assistedActionsBlocked = computed(() => this.busy() || !!this.assistedPublication() ||
+    ['unknown', 'conflict'].includes(this.writeState()));
+  readonly preparationReadRequired = computed(() =>
+    this.assisted() && this.writeState() === 'unknown' &&
+    !this.assistedDetails() && !this.assistedPublication());
   readonly masterCompletion = signal(false);
   readonly pendingRecovery = computed(
     () =>
@@ -414,6 +419,7 @@ export class PeopleComponent implements OnInit {
       this.preparationError.set('');
       this.assistedProfileError.set('');
       this.assistedOperations.set([]);
+      this.pendingAssistedUpdates.clear();
       this.clearAssistedEditor();
       this.open.set(false);
       this.action.set(null);
@@ -622,25 +628,29 @@ export class PeopleComponent implements OnInit {
     this.assistedListOpen.set(true);
     await Promise.all([this.loadPreparations(), this.loadAssistedProfiles()]);
   }
-  async loadPreparations(cursor?: string): Promise<void> {
-    if (!this.manager() || this.own || this.loadingPreparations()) return;
+  async loadPreparations(cursor?: string, refresh = false): Promise<void> {
+    if (!this.manager() || this.own || (this.loadingPreparations() && !refresh)) return;
     const generation = this.requestGeneration;
+    const editor = this.editorRevision;
+    const request = ++this.preparationListRequest;
+    const active = () => generation === this.requestGeneration && request === this.preparationListRequest;
     this.loadingPreparations.set(true);
     this.preparationError.set('');
     try {
       const page = await firstValueFrom(this.assistedApi.listPreparations(cursor));
-      if (generation !== this.requestGeneration) return;
+      if (!active()) return;
       this.preparations.set(page.data);
       this.nextPreparation.set(page.page.next);
     } catch (error) {
-      if (generation !== this.requestGeneration) return;
+      if (!active()) return;
       if (isAccessLoss(error)) {
         this.preparations.set([]);
         this.nextPreparation.set(null);
+        if (editor === this.editorRevision && this.preparationReadRequired()) this.clearEditor();
       }
       this.preparationError.set(errorMessage(error));
     } finally {
-      if (generation === this.requestGeneration) this.loadingPreparations.set(false);
+      if (active()) this.loadingPreparations.set(false);
     }
   }
   async loadAssistedProfiles(cursor?: string): Promise<void> {
@@ -680,6 +690,7 @@ export class PeopleComponent implements OnInit {
       this.patchDraft(draftFromPreparation(preparation.draft));
       this.preparation.set(preparation);
       this.captureDraft();
+      this.editBaseline = this.normalizedDraft();
     } catch (error) {
       if (generation !== this.requestGeneration) return;
       if (isAccessLoss(error)) this.preparations.update((rows) => rows.filter((row) => row.id !== id));
@@ -693,42 +704,81 @@ export class PeopleComponent implements OnInit {
     if (!this.assisted() || !this.manager() || this.locked() || draft.role === 'master') return;
     const preparation = this.preparation();
     const input = preparationFromDraft({ ...draft, role: draft.role });
-    const attempt = this.preparationAttempt ?? { draft: input, key: crypto.randomUUID() };
-    if (!preparation && JSON.stringify(attempt.draft) !== JSON.stringify(input)) {
-      this.error.set('Confira o rascunho anterior antes de salvar dados diferentes.');
-      return;
-    }
     const generation = this.requestGeneration;
+    const editor = this.editorRevision;
+    const active = () => generation === this.requestGeneration && editor === this.editorRevision;
     this.busy.set(true);
     this.error.set('');
     try {
-      if (!preparation) this.preparationAttempt = attempt;
       const saved = await firstValueFrom(preparation
         ? this.assistedApi.updatePreparation(preparation, input)
-        : this.assistedApi.createPreparation(attempt.draft, attempt.key));
-      if (generation !== this.requestGeneration) return;
+        : this.assistedApi.createPreparation(input, crypto.randomUUID()));
+      if (!active()) return;
       if (!saved.id || saved.state !== 'draft' || !Number.isSafeInteger(saved.version) ||
         (preparation && (saved.id !== preparation.id || saved.version <= preparation.version)))
         throw new Error('O servidor não confirmou o rascunho.');
-      this.preparationAttempt = null;
       this.preparation.set(saved);
       this.draftClose.captureBaseline(draft);
+      this.editBaseline = draft;
       this.writeMessage.set('Rascunho salvo.');
       if (this.assistedListOpen()) await this.loadPreparations();
     } catch (error) {
-      if (generation !== this.requestGeneration) return;
-      if (isAccessLoss(error)) this.clearEditor();
-      if (!uncertainResult(errorStatus(error))) this.preparationAttempt = null;
+      if (!active()) return;
+      if (uncertainResult(errorStatus(error))) {
+        this.writeState.set('unknown');
+        if (preparation) {
+          this.submittedDraft.set(draft);
+          this.draftClose.markBaselinePending();
+          this.writeMessage.set('O salvamento permanece inconclusivo. Consulte o rascunho atual antes de salvar novamente.');
+        } else {
+          this.writeMessage.set('O salvamento permanece inconclusivo. Consulte a lista para retomar um rascunho disponível.');
+          this.assistedListOpen.set(true);
+          await this.loadPreparations(undefined, true);
+        }
+      } else {
+        if (isAccessLoss(error)) this.clearEditor();
+        this.error.set(errorMessage(error));
+      }
+    } finally {
+      if (active()) this.busy.set(false);
+    }
+  }
+  private async reloadPreparation(preparation: RegistrationPreparation): Promise<void> {
+    const generation = this.requestGeneration;
+    const editor = this.editorRevision;
+    const active = () => generation === this.requestGeneration && editor === this.editorRevision;
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      const current = await firstValueFrom(this.assistedApi.getPreparation(preparation.id));
+      if (!active()) return;
+      if (current.id !== preparation.id || current.state !== 'draft' || !Number.isSafeInteger(current.version))
+        throw new Error('O servidor não confirmou o rascunho atual.');
+      const draft = this.normalizedDraft();
+      const changes = this.editBaseline ? this.draftChanges(this.editBaseline, draft) : {};
+      this.draft = { ...blank(), ...draftFromPreparation(current.draft) };
+      this.editBaseline = this.normalizedDraft();
+      this.captureDraft();
+      this.patchDraft(changes);
+      this.submittedDraft.set(null);
+      this.preparation.set(current);
+      this.writeState.set('ready');
+      this.writeMessage.set('Rascunho atual consultado. O salvamento anterior permanece inconclusivo.');
+    } catch (error) {
+      if (!active()) return;
+      if (isAccessLoss(error)) {
+        this.preparations.update((rows) => rows.filter((row) => row.id !== preparation.id));
+        this.clearEditor();
+      }
       this.error.set(errorMessage(error));
     } finally {
-      if (generation === this.requestGeneration) this.busy.set(false);
+      if (active()) this.busy.set(false);
     }
   }
   private clearAssistedEditor(): void {
     this.assisted.set(false);
     this.assistedDetails.set(null);
     this.preparation.set(null);
-    this.preparationAttempt = null;
     this.assistedAction.set(null);
     this.assistedReason.reset();
     this.closeIssuance();
@@ -760,7 +810,9 @@ export class PeopleComponent implements OnInit {
     try {
       const profile = await this.readAssistedProfile(id);
       if (generation !== this.requestGeneration || !this.manager()) return;
+      const observed = this.pendingAssistedUpdates.delete(id);
       if (profile.data.state.status === 'activated') {
+        if (observed) this.notice.set('Cadastro ativo na lista de Pessoas. O envio anterior permanece inconclusivo.');
         this.assistedProfiles.update((rows) => rows.filter((row) => row.state.id !== id));
         await this.load();
         return;
@@ -773,9 +825,13 @@ export class PeopleComponent implements OnInit {
       this.captureDraft();
       this.editBaseline = this.normalizedDraft();
       this.step.set(this.steps().length - 1);
+      if (observed) this.showObservedAssistedProfile();
     } catch (error) {
       if (generation !== this.requestGeneration) return;
-      if (isAccessLoss(error)) this.assistedProfiles.update((rows) => rows.filter((row) => row.state.id !== id));
+      if (isAccessLoss(error)) {
+        this.pendingAssistedUpdates.delete(id);
+        this.assistedProfiles.update((rows) => rows.filter((row) => row.state.id !== id));
+      }
       this.assistedProfileError.set(errorMessage(error));
     } finally {
       if (generation === this.requestGeneration) this.busy.set(false);
@@ -888,7 +944,7 @@ export class PeopleComponent implements OnInit {
           const currentDraft = this.normalizedDraft();
           const beforeRead = sent ?? this.editBaseline ?? currentDraft;
           const edited = this.draftChanges(beforeRead, currentDraft);
-          this.patchDraft(draftFromPreparation(profile.data.submitted));
+          this.draft = { ...blank(), ...draftFromPreparation(profile.data.submitted) };
           this.captureDraft();
           this.editBaseline = this.normalizedDraft();
           this.patchDraft(edited);
@@ -919,8 +975,7 @@ export class PeopleComponent implements OnInit {
   }
   chooseAssistedAction(action: AssistedAction): void {
     const profile = this.assistedDetails();
-    if (!profile || !this.manager() || this.busy() || this.assistedPublication() ||
-      this.writeState() === 'conflict') return;
+    if (!profile || !this.manager() || this.assistedActionsBlocked()) return;
     const inactive = profile.data.state.status === 'inactive';
     if ((action === 'reactivate') !== inactive) return;
     this.assistedReason.reset();
@@ -934,7 +989,7 @@ export class PeopleComponent implements OnInit {
   async confirmAssistedAction(): Promise<void> {
     const profile = this.assistedDetails();
     const action = this.assistedAction();
-    if (!profile || !action || !this.manager() || this.busy() || this.assistedPublication()) return;
+    if (!profile || !action || !this.manager() || this.assistedActionsBlocked()) return;
     if (action === 'reissue') {
       await this.reissueAssisted(profile);
       return;
@@ -984,7 +1039,20 @@ export class PeopleComponent implements OnInit {
       if (this.assistedListOpen()) await this.loadAssistedProfiles();
     } catch (error) {
       if (generation !== this.requestGeneration) return;
-      this.assistedFailure(error, id);
+      if (uncertainResult(errorStatus(error))) {
+        this.pendingAssistedUpdates.add(id);
+        this.closeIssuance();
+        this.assistedAction.set(null);
+        this.assistedReason.reset();
+        if (sent) {
+          this.submittedDraft.set(sent);
+          this.draftClose.markBaselinePending();
+        }
+        this.writeState.set('unknown');
+        this.writeMessage.set('A alteração permanece inconclusiva. Consulte o cadastro atual antes de revisar outra operação.');
+      } else {
+        this.assistedFailure(error, id);
+      }
     } finally {
       if (generation === this.requestGeneration) this.busy.set(false);
     }
@@ -1080,6 +1148,7 @@ export class PeopleComponent implements OnInit {
   }
   private assistedFailure(error: unknown, id: string): void {
     if (isAccessLoss(error)) {
+      this.pendingAssistedUpdates.delete(id);
       this.assistedProfiles.update((rows) => rows.filter((row) => row.state.id !== id));
       this.clearEditor();
     } else if (errorCode(error) === 'VERSION_CONFLICT') {
@@ -1092,7 +1161,8 @@ export class PeopleComponent implements OnInit {
   }
   async reloadAssistedProfile(): Promise<void> {
     const profile = this.assistedDetails();
-    if (!profile || !this.manager() || this.busy() || this.writeState() !== 'conflict') return;
+    if (!profile || !this.manager() || this.busy() ||
+      (this.writeState() !== 'conflict' && !this.pendingAssistedUpdates.has(profile.data.state.id))) return;
     const generation = this.requestGeneration;
     const editor = this.editorRevision;
     const active = () => generation === this.requestGeneration && editor === this.editorRevision;
@@ -1101,26 +1171,43 @@ export class PeopleComponent implements OnInit {
     try {
       const current = await this.readAssistedProfile(profile.data.state.id);
       if (!active()) return;
+      const observed = this.pendingAssistedUpdates.delete(current.data.state.id);
       if (current.data.state.status === 'activated') {
         this.assistedProfiles.update((rows) => rows.filter((row) => row.state.id !== current.data.state.id));
         this.clearEditor();
+        if (observed) this.notice.set('Cadastro ativo na lista de Pessoas. O envio anterior permanece inconclusivo.');
         await this.load();
         return;
       }
       const draft = this.normalizedDraft();
       const changes = this.editBaseline ? this.draftChanges(this.editBaseline, draft) : {};
-      this.patchDraft(draftFromPreparation(current.data.submitted));
+      this.draft = { ...blank(), ...draftFromPreparation(current.data.submitted) };
       this.editBaseline = this.normalizedDraft();
       this.captureDraft();
       this.patchDraft(changes);
       this.assistedDetails.set(current);
+      this.submittedDraft.set(null);
       this.writeState.set('ready');
-      this.writeMessage.set('Cadastro atual consultado. Revise antes de confirmar.');
+      if (observed) this.showObservedAssistedProfile();
+      else this.writeMessage.set('Cadastro atual consultado. Revise antes de confirmar.');
     } catch (error) {
       if (active()) this.assistedFailure(error, profile.data.state.id);
     } finally {
       if (active()) this.busy.set(false);
     }
+  }
+  private showObservedAssistedProfile(): void {
+    this.writeMessage.set('Cadastro atual consultado. O envio anterior permanece inconclusivo. Revise antes de confirmar.');
+  }
+  async recoverEditorWrite(): Promise<void> {
+    if (!this.assisted()) await this.checkWrite();
+    else if (this.preparationReadRequired()) {
+      const preparation = this.preparation();
+      if (preparation) await this.reloadPreparation(preparation);
+      else this.close();
+    }
+    else if (this.writeState() === 'conflict' || !this.assistedPublication()) await this.reloadAssistedProfile();
+    else await this.recoverAssisted();
   }
   private resetModal(keepPending = true) {
     this.editorRevision++;
@@ -2189,6 +2276,7 @@ export class PeopleComponent implements OnInit {
     this.open.set(false);
     this.previousMembership = null;
     this.resetModal();
+    this.busy.set(false);
   }
   private normalizedDraft(): Draft {
     const draft = this.draft;

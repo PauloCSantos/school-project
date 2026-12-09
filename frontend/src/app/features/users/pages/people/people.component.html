@@ -151,6 +151,7 @@
             <div listState>
               @if (preparationError()) {
                 <app-state-banner state="error" [message]="preparationError()" />
+                <button type="button" (click)="loadPreparations()">Atualizar rascunhos</button>
               } @else if (!loadingPreparations() && !preparations().length) {
                 Nenhum rascunho disponível.
               }
@@ -267,14 +268,14 @@
       <section aria-label="Ações do cadastro assistido" class="wizard-actions">
         @if (profile.data.state.status === 'inactive') {
           <p>Cadastro inativo.</p>
-          <button type="button" (click)="chooseAssistedAction('reactivate')" [disabled]="busy() || !!assistedPublication() || writeState() === 'conflict'">
+          <button type="button" (click)="chooseAssistedAction('reactivate')" [disabled]="assistedActionsBlocked()">
             Reativar cadastro
           </button>
         } @else {
-          <button type="button" (click)="chooseAssistedAction('inactivate')" [disabled]="busy() || !!assistedPublication() || writeState() === 'conflict'">
+          <button type="button" (click)="chooseAssistedAction('inactivate')" [disabled]="assistedActionsBlocked()">
             Inativar cadastro
           </button>
-          <button #reissueButton type="button" (click)="chooseAssistedAction('reissue')" [disabled]="busy() || !!assistedPublication() || writeState() === 'conflict'">
+          <button #reissueButton type="button" (click)="chooseAssistedAction('reissue')" [disabled]="assistedActionsBlocked()">
             Preparar nova senha temporária
           </button>
         }
@@ -521,8 +522,12 @@
       <section class="recovery-panel" [attr.data-recovery-state]="writeState()">
         <p role="status" aria-live="polite">{{ writeMessage() }}</p>
         @if (writeState() === 'unknown' || writeState() === 'conflict') {
-          <button type="button" (click)="assisted() ? (writeState() === 'conflict' ? reloadAssistedProfile() : recoverAssisted()) : checkWrite()" [disabled]="busy()">
-            Conferir cadastro
+          <button type="button" (click)="recoverEditorWrite()" [disabled]="busy()">
+            @if (preparationReadRequired()) {
+              {{ preparation() ? 'Conferir rascunho' : 'Ver lista de rascunhos' }}
+            } @else {
+              Conferir cadastro
+            }
           </button>
         }
 

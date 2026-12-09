@@ -188,6 +188,114 @@ describe('REGRESSION — FEAT-003 conclusion/reactivation', () => {
     await component.submit();
     expect(assistedApi.publish).not.toHaveBeenCalled();
   });
+  it('AC-002: refreshes the list after an inconclusive preparation and does not create it again', async () => {
+    const saved: RegistrationPreparation = {
+      id: 'draft', version: 1, expiresAt: '2027-01-02T00:00:00Z', state: 'draft',
+      draft: { role: 'student', mode: 'complete', email: 'novo@example.test' },
+    };
+    component.createAssisted();
+    component.patchDraft({ email: saved.draft.email });
+    assistedApi.createPreparation.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+    assistedApi.listPreparations.and.returnValue(of({ data: [saved], page: { next: null } }));
+
+    await component.savePreparation();
+    expect(assistedApi.listPreparations).toHaveBeenCalledTimes(1);
+    expect(component.preparations()).toEqual([saved]);
+    expect(component.preparation()).toBeNull();
+    expect(component.writeState()).toBe('unknown');
+    await component.savePreparation();
+    expect(assistedApi.createPreparation).toHaveBeenCalledTimes(1);
+
+    component.closeConfirmed();
+    assistedApi.getPreparation.and.returnValue(of(saved));
+    await component.resumePreparation(saved.id);
+    expect(component.preparation()).toEqual(saved);
+    expect(assistedApi.createPreparation).toHaveBeenCalledTimes(1);
+  });
+  it('AC-002: clears the preparation editor when the recovery list denies authority', async () => {
+    component.createAssisted();
+    component.patchDraft({ email: 'holder@example.test' });
+    assistedApi.createPreparation.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+    assistedApi.listPreparations.and.returnValue(throwError(() => new HttpErrorResponse({ status: 403 })));
+
+    await component.savePreparation();
+
+    expect(assistedApi.listPreparations).toHaveBeenCalledTimes(1);
+    expect(component.preparations()).toEqual([]);
+    expect(component.open()).toBeFalse();
+    expect(component.draft.email).toBe('');
+    expect(component.busy()).toBeFalse();
+  });
+  it('AC-002: reads the same preparation after an inconclusive update and preserves later edits', async () => {
+    const before: RegistrationPreparation = {
+      id: 'draft', version: 1, expiresAt: '2027-01-02T00:00:00Z', state: 'draft',
+      draft: { role: 'student', mode: 'complete', email: 'holder@example.test' },
+    };
+    const observed: RegistrationPreparation = {
+      ...before, version: 2, draft: { ...before.draft, person: { name: { firstName: 'Enviado' } } },
+    };
+    assistedApi.getPreparation.and.returnValues(of(before), of(observed));
+    assistedApi.updatePreparation.and.returnValue(throwError(() => new HttpErrorResponse({ status: 503 })));
+    await component.resumePreparation(before.id);
+    component.patchDraft({ firstName: 'Enviado' });
+    await component.savePreparation();
+    component.patchDraft({ firstName: 'Posterior' });
+
+    await component.savePreparation();
+    expect(assistedApi.updatePreparation).toHaveBeenCalledTimes(1);
+    await component.recoverEditorWrite();
+    expect(assistedApi.getPreparation.calls.allArgs()).toEqual([[before.id], [before.id]]);
+    expect(component.preparation()).toEqual(observed);
+    expect(component.draft.firstName).toBe('Posterior');
+    expect(component.editorDraftChanged()).toBeTrue();
+    expect(component.writeMessage()).toContain('salvamento anterior permanece inconclusivo');
+    component.patchDraft({ firstName: 'Enviado' });
+    expect(component.editorDraftChanged()).toBeFalse();
+  });
+  for (const action of ['edit', 'inactivate', 'reactivate'] as const) {
+    it(`AC-003: reads the current assisted profile after an inconclusive ${action}`, async () => {
+      const state = {
+        id: 'assisted', role: 'student',
+        status: action === 'reactivate' ? 'inactive' : 'awaiting-first-access',
+      } as const;
+      const submitted = {
+        role: 'student', email: 'novo@example.test', person: personInput, profile: { paymentYear: 400 },
+      } as const;
+      const observed = {
+        ...state,
+        status: action === 'inactivate' ? 'inactive' : 'awaiting-first-access',
+      } as const;
+      assistedApi.getProfile.and.returnValues(
+        of({ data: { state, submitted }, meta: { version: 3 } }),
+        of({ data: { state: observed, submitted }, meta: { version: 4 } }),
+      );
+      await component.openAssistedProfile(state.id);
+      assistedApi.updateProfile.and.returnValue(throwError(() => new HttpErrorResponse({ status: 503 })));
+
+      if (action === 'edit') {
+        component.patchDraft({ firstName: 'Edição local' });
+        await component.submit();
+      } else {
+        component.chooseAssistedAction(action);
+        component.assistedReason.setValue('Motivo autorizado.');
+        await component.confirmAssistedAction();
+      }
+      expect(component.writeState()).toBe('unknown');
+      component.chooseAssistedAction('reissue');
+      await component.confirmAssistedAction();
+      await component.submit();
+      expect(assistedApi.updateProfile).toHaveBeenCalledTimes(1);
+      expect(assistedApi.reissue).not.toHaveBeenCalled();
+
+      await component.reloadAssistedProfile();
+      expect(assistedApi.getProfile.calls.allArgs()).toEqual([[state.id], [state.id]]);
+      expect(component.assistedDetails()?.meta.version).toBe(4);
+      expect(component.assistedDetails()?.data.state).toEqual(observed);
+      expect(component.writeMessage()).toContain('envio anterior permanece inconclusivo');
+      expect(assistedApi.updateProfile).toHaveBeenCalledTimes(1);
+      if (action === 'edit') expect(component.draft.firstName).toBe('Edição local');
+    });
+  }
   it('AC-002: publishes the current complete data under the resumed version and clears the password on close', async () => {
     const preparation: RegistrationPreparation = {
       id: 'draft', version: 3, expiresAt: '2027-01-01T00:00:00Z', state: 'draft',
@@ -287,7 +395,7 @@ describe('REGRESSION — FEAT-003 conclusion/reactivation', () => {
     const state = { id: 'assisted', role: 'student', status: 'awaiting-first-access' } as const;
     const submitted = { role: 'student', email: 'novo@example.test', person: personInput, profile: { paymentYear: 400 } } as const;
     component.createAssisted();
-    component.patchDraft({ ...draftBase, role: 'student', email: submitted.email, paymentYear: 400 });
+    component.patchDraft({ ...draftBase, role: 'student', email: submitted.email, middleName: 'Intermediário anterior', paymentYear: 400 });
     assistedApi.publish.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
     await component.submit();
     expect(assistedApi.publish.calls.mostRecent().args[0]).not.toEqual(jasmine.objectContaining({ preparation: jasmine.anything() }));
@@ -310,6 +418,7 @@ describe('REGRESSION — FEAT-003 conclusion/reactivation', () => {
     expect(assistedApi.getReceipt.calls.allArgs()).toEqual([[key], [key]]);
     expect(component.assistedDetails()?.meta.version).toBe(2);
     expect(component.draft.firstName).toBe('Rascunho posterior');
+    expect(component.draft.middleName).toBe('');
     expect(component.draft.email).toBe('editado@example.test');
     component.patchDraft({ firstName: 'Nome atual', email: submitted.email });
     expect(component.editorDraftChanged()).toBeFalse();
