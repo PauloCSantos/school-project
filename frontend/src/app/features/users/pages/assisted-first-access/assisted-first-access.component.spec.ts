@@ -207,6 +207,30 @@ describe('Assisted first access', () => {
     });
   }
 
+  it('cancels an in-flight confirmation when a distinct session becomes active', async () => {
+    await openReviewed('define-password');
+    component.newPassword.setValue('holder-password');
+    const confirming = component.confirm();
+    const pending = http.expectOne({ method: 'POST', url: confirmation });
+    const destination = { organizationId: 'another-school', role: 'student' } as const;
+
+    auth.setSession({ accessToken: 'destination-token', expiresIn: 900, context: destination });
+    await confirming;
+    fixture.detectChanges();
+
+    expect(pending.cancelled).toBeTrue();
+    expect(auth.context()).toEqual(destination);
+    expect(auth.getToken()).toBe('destination-token');
+    expect(component.phase()).toBe('entry');
+    expect(component.reference()).toBeNull();
+    expect(component.reviewed()).toBeNull();
+    expect(component.newPassword.value).toBe('');
+    expect(fixture.nativeElement.textContent).not.toContain(submitted.email);
+    await component.recover();
+    http.expectNone(confirmation);
+    http.expectNone(base + '/api/v1/auth/sessions/refresh');
+  });
+
   it('returns to authorized review after a confirmed refusal and removes a superseded request on logout', async () => {
     await openReviewed('reuse-account');
     const rejected = component.confirm();
