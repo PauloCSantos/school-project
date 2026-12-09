@@ -1,6 +1,16 @@
 <header class="top">
   <h2 #peopleHeading tabindex="-1">{{ own ? 'Meu perfil' : 'Pessoas e vínculos' }}</h2>
 </header>
+@if (manager() && !open() && !action()) {
+  @for (operation of assistedOperations(); track operation.key) {
+    <app-state-banner
+      state="unknown"
+      [message]="operation.kind === 'reissue' ? 'Há uma reemissão com confirmação pendente.' : 'Há um atendimento com confirmação pendente.'"
+      recoveryLabel="Consultar resultado anterior"
+      (recoveryRequested)="recoverAssisted(operation)"
+    />
+  }
+}
 @if (notice() && !open()) {
   <app-state-banner tone="success" [message]="notice()" />
 }
@@ -124,6 +134,70 @@
   </app-record-list>
   @if (!own) {
     <p class="hint">Master é protegido. Vínculos pendentes e inativos não entram.</p>
+    @if (manager()) {
+      @if (!assistedListOpen()) {
+        <button type="button" (click)="openAssistedList()">Atendimento assistido</button>
+      } @else {
+        <section aria-labelledby="assisted-list-heading" class="card">
+          <div class="list-head">
+            <h3 id="assisted-list-heading">Atendimento assistido</h3>
+            <button type="button" class="primary" (click)="createAssisted()" [disabled]="busy()">
+              Novo atendimento
+            </button>
+          </div>
+          <app-record-list label="Rascunhos de atendimento"
+            [state]="loadingPreparations() ? 'loading' : preparationError() ? 'error' : preparations().length ? 'ready' : 'empty'">
+            <h4 listHeader>Rascunhos</h4>
+            <div listState>
+              @if (preparationError()) {
+                <app-state-banner state="error" [message]="preparationError()" />
+              } @else if (!loadingPreparations() && !preparations().length) {
+                Nenhum rascunho disponível.
+              }
+            </div>
+            @for (row of preparations(); track row.id) {
+              <div class="item">
+                <span>{{ row.draft.email || 'Rascunho sem e-mail' }}</span>
+                <button type="button" (click)="resumePreparation(row.id)" [disabled]="busy()">Retomar rascunho</button>
+              </div>
+            }
+            @if (nextPreparation(); as cursor) {
+              <button type="button" (click)="loadPreparations(cursor)" [disabled]="loadingPreparations()">
+                Próximos rascunhos
+              </button>
+            }
+          </app-record-list>
+          <app-record-list label="Cadastros do atendimento assistido"
+            [state]="loadingAssistedProfiles() ? 'loading' : assistedProfileError() ? 'error' : assistedProfiles().length ? 'ready' : 'empty'">
+            <h4 listHeader>Cadastros assistidos</h4>
+            <div listState>
+              @if (assistedProfileError()) {
+                <app-state-banner state="error" [message]="assistedProfileError()" />
+              } @else if (!loadingAssistedProfiles() && !assistedProfiles().length) {
+                Nenhum cadastro assistido disponível.
+              }
+            </div>
+            @for (row of assistedProfiles(); track row.state.id) {
+              <div class="item">
+                <div>
+                  <strong>{{ row.name.firstName }} {{ row.name.lastName }}</strong>
+                  <p class="muted">{{ labels[row.state.role] }} · {{ row.state.status === 'inactive' ? 'Inativo' : 'Aguardando primeiro acesso' }}</p>
+                  <small>{{ row.email }}</small>
+                </div>
+                <button type="button" (click)="openAssistedProfile(row.state.id)" [disabled]="busy()">
+                  Abrir cadastro
+                </button>
+              </div>
+            }
+            @if (nextAssistedProfile(); as cursor) {
+              <button type="button" (click)="loadAssistedProfiles(cursor)" [disabled]="loadingAssistedProfiles()">
+                Próximos cadastros assistidos
+              </button>
+            }
+          </app-record-list>
+        </section>
+      }
+    }
   }
 }
 @if (open()) {
@@ -175,6 +249,38 @@
         </button>
       }
     }
+    @if (issuance(); as delivery) {
+      <section aria-label="Entrega presencial">
+        <p>Entregue pessoalmente a senha temporária ao titular.</p>
+        <p><strong>Senha temporária</strong> <code>{{ delivery.temporaryPassword }}</code></p>
+        <p>Válida até {{ delivery.expiresAt | date: 'short' }}</p>
+        <form (submit)="$event.preventDefault(); confirmHandover()">
+          <label class="field">Referência mostrada pela pessoa
+            <input #deliveryReference [formControl]="handoverReference" required maxlength="128" autocomplete="off" />
+          </label>
+          <button type="submit" [disabled]="busy() || !handoverReference.value.trim()">Confirmar entrega</button>
+          <button type="button" (click)="closeIssuance(true)" [disabled]="busy()">Ocultar senha temporária</button>
+        </form>
+      </section>
+    }
+    @if (assistedDetails(); as profile) {
+      <section aria-label="Ações do cadastro assistido" class="wizard-actions">
+        @if (profile.data.state.status === 'inactive') {
+          <p>Cadastro inativo.</p>
+          <button type="button" (click)="chooseAssistedAction('reactivate')" [disabled]="busy() || !!assistedPublication() || writeState() === 'conflict'">
+            Reativar cadastro
+          </button>
+        } @else {
+          <button type="button" (click)="chooseAssistedAction('inactivate')" [disabled]="busy() || !!assistedPublication() || writeState() === 'conflict'">
+            Inativar cadastro
+          </button>
+          <button #reissueButton type="button" (click)="chooseAssistedAction('reissue')" [disabled]="busy() || !!assistedPublication() || writeState() === 'conflict'">
+            Preparar nova senha temporária
+          </button>
+        }
+      </section>
+    }
+    @if (!issuance() && assistedDetails()?.data?.state?.status !== 'inactive') {
     <form
       #editorForm
       [formGroup]="form"
@@ -183,6 +289,15 @@
       <fieldset [disabled]="prevalidating()">
         <legend>{{ steps()[step()] }}</legend>
         @switch (steps()[step()]) {
+          @case ('Papel') {
+            <label class="field">Papel
+              <select name="role" data-modal-initial-focus formControlName="role">
+                @for (role of commonRoles; track role) {
+                  <option [value]="role">{{ labels[role] }}</option>
+                }
+              </select>
+            </label>
+          }
           @case ('Papel e modalidade') {
             @if (changing()) {
               <p>Papel de destino: {{ labels[draft.role] }}.</p>
@@ -231,7 +346,11 @@
                 formControlName="email"
                 [readOnly]="!!completing() || !!changing() || pendingRecovery()"
             /></label>
-            <p class="hint">O cadastro local usa o vínculo autorizado e preserva a senha da conta.</p>
+            @if (assisted()) {
+              <p class="hint">Preencha os dados do titular para emitir uma senha temporária de primeiro acesso.</p>
+            } @else {
+              <p class="hint">O cadastro local usa o vínculo autorizado e preserva a senha da conta.</p>
+            }
           }
           @case ('Dados pessoais') {
             @if (origin()?.data?.person) {
@@ -365,6 +484,9 @@
       </fieldset>
       <div class="wizard-actions">
         <button type="button" data-modal-cancel (click)="close()">Cancelar</button>
+        @if (assisted() && !assistedDetails() && writeState() === 'ready') {
+          <button type="button" (click)="savePreparation()" [disabled]="busy()">Salvar rascunho</button>
+        }
         @if (step() > 0) {
           <button type="button" (click)="previous()" [disabled]="prevalidating()">Voltar</button>
         }
@@ -378,11 +500,11 @@
             Próxima etapa
           </button>
         } @else {
-          <button type="submit" [disabled]="locked()">
+          <button type="submit" [disabled]="locked() || (assisted() && form.invalid)">
             {{
               busy()
                 ? 'Salvando…'
-                : editing()
+                : editing() || assistedDetails()
                   ? 'Atualizar cadastro'
                   : masterCompletion()
                     ? 'Concluir meu perfil'
@@ -394,11 +516,12 @@
         }
       </div>
     </form>
+    }
     @if (writeMessage()) {
       <section class="recovery-panel" [attr.data-recovery-state]="writeState()">
         <p role="status" aria-live="polite">{{ writeMessage() }}</p>
         @if (writeState() === 'unknown' || writeState() === 'conflict') {
-          <button type="button" (click)="checkWrite()" [disabled]="busy()">
+          <button type="button" (click)="assisted() ? (writeState() === 'conflict' ? reloadAssistedProfile() : recoverAssisted()) : checkWrite()" [disabled]="busy()">
             Conferir cadastro
           </button>
         }
@@ -470,6 +593,33 @@
       <ng-container *ngTemplateOutlet="editorContent" />
     </app-record-modal>
   }
+}
+
+@if (assistedAction(); as action) {
+  <app-record-modal
+    identity="assisted-action"
+    variant="confirmation"
+    [opened]="true"
+    [title]="action === 'reissue' ? 'Confirmar reemissão' : action === 'inactivate' ? 'Confirmar inativação' : 'Confirmar reativação'"
+    [context]="editorContext()"
+    (closeRequested)="closeAssistedAction()"
+  >
+    <form (submit)="$event.preventDefault(); confirmAssistedAction()">
+      @if (action === 'reissue') {
+        <p>A confirmação substitui a senha anterior. A validade da nova começa na emissão.</p>
+      } @else {
+        <label class="field">Motivo
+          <textarea [formControl]="assistedReason" required maxlength="500" data-modal-initial-focus></textarea>
+        </label>
+      }
+      <div class="wizard-actions">
+        <button type="button" (click)="closeAssistedAction()" [disabled]="busy()">Cancelar</button>
+        <button type="submit" class="primary" [disabled]="busy() || (action !== 'reissue' && !assistedReason.value.trim())">
+          Confirmar
+        </button>
+      </div>
+    </form>
+  </app-record-modal>
 }
 
 @if (action(); as member) {

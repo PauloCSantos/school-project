@@ -3,7 +3,7 @@ import { DestroyRef, ElementRef, Injector, runInInjectionContext, signal } from 
 import { ActivatedRoute, Router } from '@angular/router';
 import { of, Subject, throwError } from 'rxjs';
 import { TestBed } from '@angular/core/testing';
-import { HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpErrorResponse, HttpResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { LoginComponent } from '../../../auth/login/login.component';
@@ -21,6 +21,8 @@ import {
   Registration,
 } from '../../data-access/people-api.service';
 import { PeopleEditFacade } from '../../data-access/people-edit.facade';
+import { AssistedRegistrationApi } from '../../data-access/assisted-registration-api.service';
+import type { AssistedRegistrationResult, RegistrationPreparation } from '../../data-access/dto/assisted-registration.dto';
 import { AuthService } from '../../../../core/services/auth.service';
 
 const person: Person = {
@@ -89,6 +91,7 @@ const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 describe('REGRESSION — FEAT-003 conclusion/reactivation', () => {
   let component: PeopleComponent;
   let api: jasmine.SpyObj<PeopleApi>;
+  let assistedApi: jasmine.SpyObj<AssistedRegistrationApi>;
   let changes: Subject<void>;
   const useMember = (record: Membership, absent = false) => {
     component.memberships.set([record]);
@@ -116,6 +119,10 @@ describe('REGRESSION — FEAT-003 conclusion/reactivation', () => {
       'patchPerson',
       'patchProfile',
     ]);
+    assistedApi = jasmine.createSpyObj('AssistedRegistrationApi', [
+      'getPreparation', 'createPreparation', 'updatePreparation', 'publish', 'getReceipt',
+      'listPreparations', 'listProfiles', 'getProfile', 'updateProfile', 'reissue', 'confirmHandover',
+    ]);
     api.people.and.returnValue(of([person]));
     api.memberships.and.returnValue(of([member]));
     api.profiles.and.returnValue(of([profile]));
@@ -137,6 +144,7 @@ describe('REGRESSION — FEAT-003 conclusion/reactivation', () => {
       providers: [
         PeopleEditFacade,
         { provide: PeopleApi, useValue: api },
+        { provide: AssistedRegistrationApi, useValue: assistedApi },
         {
           provide: AuthService,
           useValue: {
@@ -166,6 +174,147 @@ describe('REGRESSION — FEAT-003 conclusion/reactivation', () => {
     api.changePassword.and.returnValue(of(undefined));
     component.people.set([person]);
     useMember(member);
+  });
+  it('AC-002: saves an incomplete preparation without publishing the profile', async () => {
+    component.createAssisted();
+    component.patchDraft({ firstName: 'Ana' });
+    assistedApi.createPreparation.and.callFake((draft) => of({
+      id: 'draft', version: 1, expiresAt: '2027-01-02T00:00:00Z', state: 'draft', draft,
+    }));
+    await component.savePreparation();
+    expect(assistedApi.createPreparation.calls.mostRecent().args[0].person?.name).toEqual({ firstName: 'Ana' });
+    expect(component.preparation()?.id).toBe('draft');
+    expect(component.editorDraftChanged()).toBeFalse();
+    await component.submit();
+    expect(assistedApi.publish).not.toHaveBeenCalled();
+  });
+  it('AC-002: publishes the current complete data under the resumed version and clears the password on close', async () => {
+    const preparation: RegistrationPreparation = {
+      id: 'draft', version: 3, expiresAt: '2027-01-01T00:00:00Z', state: 'draft',
+      draft: { role: 'student', mode: 'complete', email: 'novo@example.test', person: personInput,
+        profile: { paymentYear: 400 } },
+    };
+    assistedApi.getPreparation.and.returnValue(of(preparation));
+    await component.resumePreparation(preparation.id);
+    component.patchDraft({ firstName: 'Maria' });
+    const state = { id: 'assisted', role: 'student', status: 'awaiting-first-access' } as const;
+    assistedApi.publish.and.returnValue(of(new HttpResponse<AssistedRegistrationResult>({
+      status: 201, body: { data: { state, temporaryPassword: 'synthetic', expiresAt: preparation.expiresAt },
+        meta: { version: 1 } },
+    })));
+    await component.submit();
+    const input = assistedApi.publish.calls.mostRecent().args[0];
+    expect(input.preparation).toEqual({ id: 'draft', version: 3 });
+    expect(input.person.name.firstName).toBe('Maria');
+    expect(component.issuance()?.temporaryPassword).toBe('synthetic');
+    expect(component.notice()).not.toContain('synthetic');
+    component.closeConfirmed();
+    expect(component.issuance()).toBeNull();
+  });
+  it('AC-003: reissues only after explicit confirmation and hands over the same issuance version', async () => {
+    const state = { id: 'assisted', role: 'student', status: 'awaiting-first-access' } as const;
+    assistedApi.getProfile.and.returnValue(of({ data: {
+      state, submitted: { role: 'student', email: 'novo@example.test', person: personInput, profile: { paymentYear: 400 } },
+    }, meta: { version: 3 } }));
+    await component.openAssistedProfile(state.id);
+    component.chooseAssistedAction('reissue');
+    expect(assistedApi.reissue).not.toHaveBeenCalled();
+    assistedApi.reissue.and.returnValue(of(new HttpResponse<AssistedRegistrationResult>({
+      status: 201, body: { data: { state, temporaryPassword: 'synthetic', expiresAt: '2027-01-01T00:00:00Z' },
+        meta: { version: 4 } },
+    })));
+    await component.confirmAssistedAction();
+    expect(assistedApi.reissue).toHaveBeenCalledOnceWith(state.id, 3, jasmine.any(String));
+    expect(component.issuance()?.version).toBe(4);
+    assistedApi.getProfile.and.returnValue(of({ data: {
+      state, submitted: { role: 'student', email: 'novo@example.test', person: personInput, profile: { paymentYear: 400 } },
+    }, meta: { version: 4 } }));
+    assistedApi.confirmHandover.and.returnValues(
+      throwError(() => new HttpErrorResponse({ status: 404 })),
+      of(new HttpResponse<void>({ status: 204 })),
+    );
+    component.handoverReference.setValue('referencia-incorreta');
+    await component.confirmHandover();
+    expect(component.error()).toContain('Referência indisponível');
+    expect(component.issuance()?.version).toBe(4);
+    component.handoverReference.setValue('referencia-correta');
+    await component.confirmHandover();
+    expect(assistedApi.confirmHandover.calls.allArgs()).toEqual([
+      [state.id, 4, 'referencia-incorreta'],
+      [state.id, 4, 'referencia-correta'],
+    ]);
+    expect(component.issuance()).toBeNull();
+    expect(component.handoverReference.value).toBe('');
+  });
+  it('AC-003: requires a reason and offers a new issuance after reactivation', async () => {
+    const state = { id: 'assisted', role: 'student', status: 'inactive' } as const;
+    assistedApi.getProfile.and.returnValue(of({ data: {
+      state, submitted: { role: 'student', email: 'novo@example.test', person: personInput, profile: { paymentYear: 400 } },
+    }, meta: { version: 3 } }));
+    await component.openAssistedProfile(state.id);
+    component.chooseAssistedAction('reactivate');
+    await component.confirmAssistedAction();
+    expect(assistedApi.updateProfile).not.toHaveBeenCalled();
+    component.assistedReason.setValue('Motivo autorizado.');
+    assistedApi.updateProfile.and.returnValue(of({
+      data: { ...state, status: 'awaiting-first-access' }, meta: { version: 4 },
+    }));
+    await component.confirmAssistedAction();
+    expect(assistedApi.updateProfile).toHaveBeenCalledOnceWith(state.id, 3, {
+      action: 'reactivate', reason: 'Motivo autorizado.',
+    });
+    expect(component.writeMessage()).toContain('nova senha temporária');
+    expect(component.issuance()).toBeNull();
+  });
+  it('AC-003: withdrawal of access to the reissued profile removes its pending lookup', async () => {
+    const state = { id: 'assisted', role: 'student', status: 'awaiting-first-access' } as const;
+    assistedApi.getProfile.and.returnValue(of({ data: {
+      state, submitted: { role: 'student', email: 'novo@example.test', person: personInput, profile: { paymentYear: 400 } },
+    }, meta: { version: 3 } }));
+    await component.openAssistedProfile(state.id);
+    component.chooseAssistedAction('reissue');
+    assistedApi.reissue.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+    await component.confirmAssistedAction();
+    expect(component.assistedOperations().length).toBe(1);
+    assistedApi.getProfile.and.returnValue(throwError(() => new HttpErrorResponse({ status: 404 })));
+    await component.recoverAssisted();
+    expect(assistedApi.getReceipt).not.toHaveBeenCalled();
+    expect(component.assistedOperations()).toEqual([]);
+    expect(component.assistedDetails()).toBeNull();
+    expect(component.open()).toBeFalse();
+  });
+  it('AC-003: restores the current authorized base from a separate read after an inconclusive publication', async () => {
+    const state = { id: 'assisted', role: 'student', status: 'awaiting-first-access' } as const;
+    const submitted = { role: 'student', email: 'novo@example.test', person: personInput, profile: { paymentYear: 400 } } as const;
+    component.createAssisted();
+    component.patchDraft({ ...draftBase, role: 'student', email: submitted.email, paymentYear: 400 });
+    assistedApi.publish.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+    await component.submit();
+    expect(assistedApi.publish.calls.mostRecent().args[0]).not.toEqual(jasmine.objectContaining({ preparation: jasmine.anything() }));
+    const key = assistedApi.publish.calls.mostRecent().args[1];
+    component.patchDraft({ firstName: 'Rascunho posterior', email: 'editado@example.test' });
+    assistedApi.getReceipt.and.returnValue(of({
+      data: { operation: 'create', originalStatus: 201, original: { data: state, meta: { version: 1 } } },
+    }));
+    assistedApi.getProfile.and.returnValues(
+      throwError(() => new HttpErrorResponse({ status: 503 })),
+      of({ data: { state, submitted: { ...submitted, person: { ...personInput,
+        name: { ...personInput.name, firstName: 'Nome atual' },
+      } } }, meta: { version: 2 } }),
+    );
+    await component.recoverAssisted();
+    expect(component.writeMessage()).toContain('atualização dos dados segue pendente');
+    expect(component.editorDraftChanged()).toBeTrue();
+    expect(component.assistedOperations().length).toBe(1);
+    await component.recoverAssisted();
+    expect(assistedApi.getReceipt.calls.allArgs()).toEqual([[key], [key]]);
+    expect(component.assistedDetails()?.meta.version).toBe(2);
+    expect(component.draft.firstName).toBe('Rascunho posterior');
+    expect(component.draft.email).toBe('editado@example.test');
+    component.patchDraft({ firstName: 'Nome atual', email: submitted.email });
+    expect(component.editorDraftChanged()).toBeFalse();
+    expect(component.issuance()).toBeNull();
+    expect(assistedApi.publish).toHaveBeenCalledTimes(1);
   });
   it('AC-FR-014-02: reactivation first moves inactive to pending, reviews and confirms completion without password', async () => {
     await component.completeMember(member);
@@ -777,6 +926,7 @@ describe('FEAT-003 approved record-modal DOM', () => {
       imports: [PeopleComponent],
       providers: [
         { provide: PeopleApi, useValue: api },
+        { provide: AssistedRegistrationApi, useValue: {} },
         {
           provide: AuthService,
           useValue: {

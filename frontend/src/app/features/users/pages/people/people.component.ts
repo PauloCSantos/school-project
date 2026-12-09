@@ -1,9 +1,22 @@
 import {
+  assistedRegistrationFromDraft,
+  draftFromPreparation,
+  preparationFromDraft,
   draftFromRegistrationData,
   personFromDraft,
   profileFromDraft,
   registrationFromDraft,
 } from '../../data-access/mappers/people.mapper';
+import { AssistedRegistrationApi } from '../../data-access/assisted-registration-api.service';
+import type {
+  AssistedRegistrationDetails,
+  AssistedRegistrationInput,
+  AssistedRegistrationIssuance,
+  AssistedRegistrationListItem,
+  AssistedRegistrationUpdate,
+  PreparationDraft,
+  RegistrationPreparation,
+} from '../../data-access/dto/assisted-registration.dto';
 import {
   Component, DestroyRef, ElementRef, Injector, OnInit, afterNextRender, computed, inject, signal,
   viewChild, runInInjectionContext,
@@ -97,6 +110,10 @@ type DetachedEdit = {
   step: number;
 };
 type MembershipAction = 'inactive' | 'change' | 'reactivate';
+type AssistedOperation =
+  | { kind: 'create'; input: AssistedRegistrationInput; key: string; editor: number }
+  | { kind: 'reissue'; id: string; role: AssistedRegistrationInput['role']; key: string; editor: number };
+type AssistedAction = 'inactivate' | 'reactivate' | 'reissue';
 const labels: Record<Role, string> = {
   master: 'Master',
   administrator: 'Administrador',
@@ -124,6 +141,7 @@ const labels: Record<Role, string> = {
 })
 export class PeopleComponent implements OnInit {
   readonly api = inject(PeopleApi);
+  private readonly assistedApi = inject(AssistedRegistrationApi);
   readonly auth = inject(AuthService);
   private readonly activeEdit = signal(inject(PeopleEditFacade));
   get edit(): PeopleEditFacade {
@@ -135,6 +153,8 @@ export class PeopleComponent implements OnInit {
   readonly editorModal = viewChild<RecordModalComponent>('editorModal');
   readonly actionModal = viewChild<RecordModalComponent>('actionModal');
   private readonly ownDiscard = viewChild<DiscardConfirmationComponent>('ownDiscard');
+  private readonly deliveryReference = viewChild<ElementRef<HTMLInputElement>>('deliveryReference');
+  private readonly reissueButton = viewChild<ElementRef<HTMLButtonElement>>('reissueButton');
   private ownCloseOpener: HTMLElement | null = null;
   readonly own = this.route.snapshot.data['own'] === true;
   readonly manager = computed(() =>
@@ -151,6 +171,34 @@ export class PeopleComponent implements OnInit {
   readonly roleFilter = toSignal(this.roleFilterControl.valueChanges, { initialValue: '' });
   readonly next = signal('');
   readonly open = signal(false);
+  readonly assisted = signal(false);
+  readonly assistedListOpen = signal(false);
+  readonly preparations = signal<RegistrationPreparation[]>([]);
+  readonly assistedProfiles = signal<AssistedRegistrationListItem[]>([]);
+  readonly nextPreparation = signal<string | null>(null);
+  readonly nextAssistedProfile = signal<string | null>(null);
+  readonly loadingPreparations = signal(false);
+  readonly loadingAssistedProfiles = signal(false);
+  readonly preparationError = signal('');
+  readonly assistedProfileError = signal('');
+  readonly preparation = signal<RegistrationPreparation | null>(null);
+  readonly assistedDetails = signal<AssistedRegistrationDetails | null>(null);
+  readonly issuance = signal<(AssistedRegistrationIssuance & { version: number }) | null>(null);
+  readonly handoverReference = new FormControl('', { nonNullable: true });
+  readonly assistedReason = new FormControl('', { nonNullable: true });
+  readonly assistedAction = signal<AssistedAction | null>(null);
+  private preparationAttempt: { draft: PreparationDraft; key: string } | null = null;
+  readonly assistedOperations = signal<AssistedOperation[]>([]);
+  readonly assistedPublication = computed(() => {
+    const details = this.assistedDetails();
+    const preparation = this.preparation();
+    const { role, email } = this.draft;
+    return this.assistedOperations().find((operation) => operation.editor === this.editorRevision) ??
+      this.assistedOperations().find((operation) => operation.kind === 'reissue'
+        ? details?.data.state.id === operation.id
+        : (!!preparation && operation.input.preparation?.id === preparation.id) ||
+          (operation.input.role === role && operation.input.email === email.trim().toLowerCase())) ?? null;
+  });
   readonly editing = signal(false);
   readonly editingShared = signal(false);
   readonly completing = signal<Membership | null>(null);
@@ -290,7 +338,9 @@ export class PeopleComponent implements OnInit {
       !['ready', 'success'].includes(this.edit.state()),
   );
   readonly steps = computed(() =>
-    this.masterCompletion()
+    this.assisted()
+      ? ['Papel', 'Credencial', 'Dados pessoais', 'Endereço', 'Perfil de ' + labels[this.draft.role], 'Revisão']
+      : this.masterCompletion()
       ? ['Dados pessoais', 'Endereço', 'Revisão']
       : this.editing()
         ? this.editingShared()
@@ -354,6 +404,17 @@ export class PeopleComponent implements OnInit {
       this.changing.set(null);
       this.people.set([]);
       this.memberships.set([]);
+      this.assistedListOpen.set(false);
+      this.preparations.set([]);
+      this.assistedProfiles.set([]);
+      this.nextPreparation.set(null);
+      this.nextAssistedProfile.set(null);
+      this.loadingPreparations.set(false);
+      this.loadingAssistedProfiles.set(false);
+      this.preparationError.set('');
+      this.assistedProfileError.set('');
+      this.assistedOperations.set([]);
+      this.clearAssistedEditor();
       this.open.set(false);
       this.action.set(null);
       this.draft = blank();
@@ -551,6 +612,516 @@ export class PeopleComponent implements OnInit {
     this.captureDraft();
     this.open.set(true);
   }
+  createAssisted(): void {
+    if (!this.manager() || this.own || this.open() || this.action() || this.busy()) return;
+    this.create();
+    if (this.open()) this.assisted.set(true);
+  }
+  async openAssistedList(): Promise<void> {
+    if (!this.manager() || this.own) return;
+    this.assistedListOpen.set(true);
+    await Promise.all([this.loadPreparations(), this.loadAssistedProfiles()]);
+  }
+  async loadPreparations(cursor?: string): Promise<void> {
+    if (!this.manager() || this.own || this.loadingPreparations()) return;
+    const generation = this.requestGeneration;
+    this.loadingPreparations.set(true);
+    this.preparationError.set('');
+    try {
+      const page = await firstValueFrom(this.assistedApi.listPreparations(cursor));
+      if (generation !== this.requestGeneration) return;
+      this.preparations.set(page.data);
+      this.nextPreparation.set(page.page.next);
+    } catch (error) {
+      if (generation !== this.requestGeneration) return;
+      if (isAccessLoss(error)) {
+        this.preparations.set([]);
+        this.nextPreparation.set(null);
+      }
+      this.preparationError.set(errorMessage(error));
+    } finally {
+      if (generation === this.requestGeneration) this.loadingPreparations.set(false);
+    }
+  }
+  async loadAssistedProfiles(cursor?: string): Promise<void> {
+    if (!this.manager() || this.own || this.loadingAssistedProfiles()) return;
+    const generation = this.requestGeneration;
+    this.loadingAssistedProfiles.set(true);
+    this.assistedProfileError.set('');
+    try {
+      const page = await firstValueFrom(this.assistedApi.listProfiles(cursor));
+      if (generation !== this.requestGeneration) return;
+      this.assistedProfiles.set(page.data.filter((profile) => profile.state.status !== 'activated'));
+      this.nextAssistedProfile.set(page.meta.next);
+    } catch (error) {
+      if (generation !== this.requestGeneration) return;
+      if (isAccessLoss(error)) {
+        this.assistedProfiles.set([]);
+        this.nextAssistedProfile.set(null);
+      }
+      this.assistedProfileError.set(errorMessage(error));
+    } finally {
+      if (generation === this.requestGeneration) this.loadingAssistedProfiles.set(false);
+    }
+  }
+  async resumePreparation(id: string): Promise<void> {
+    if (!this.manager() || this.own || this.busy() || this.open() || this.action()) return;
+    const generation = this.requestGeneration;
+    this.busy.set(true);
+    this.preparationError.set('');
+    try {
+      const preparation = await firstValueFrom(this.assistedApi.getPreparation(id));
+      if (generation !== this.requestGeneration || !this.manager()) return;
+      if (preparation.id !== id || preparation.state !== 'draft' || !Number.isSafeInteger(preparation.version))
+        throw new Error('A preparação selecionada não está disponível.');
+      this.busy.set(false);
+      this.createAssisted();
+      if (!this.assisted()) return;
+      this.patchDraft(draftFromPreparation(preparation.draft));
+      this.preparation.set(preparation);
+      this.captureDraft();
+    } catch (error) {
+      if (generation !== this.requestGeneration) return;
+      if (isAccessLoss(error)) this.preparations.update((rows) => rows.filter((row) => row.id !== id));
+      this.preparationError.set(errorMessage(error));
+    } finally {
+      if (generation === this.requestGeneration) this.busy.set(false);
+    }
+  }
+  async savePreparation(): Promise<void> {
+    const draft = this.normalizedDraft();
+    if (!this.assisted() || !this.manager() || this.locked() || draft.role === 'master') return;
+    const preparation = this.preparation();
+    const input = preparationFromDraft({ ...draft, role: draft.role });
+    const attempt = this.preparationAttempt ?? { draft: input, key: crypto.randomUUID() };
+    if (!preparation && JSON.stringify(attempt.draft) !== JSON.stringify(input)) {
+      this.error.set('Confira o rascunho anterior antes de salvar dados diferentes.');
+      return;
+    }
+    const generation = this.requestGeneration;
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      if (!preparation) this.preparationAttempt = attempt;
+      const saved = await firstValueFrom(preparation
+        ? this.assistedApi.updatePreparation(preparation, input)
+        : this.assistedApi.createPreparation(attempt.draft, attempt.key));
+      if (generation !== this.requestGeneration) return;
+      if (!saved.id || saved.state !== 'draft' || !Number.isSafeInteger(saved.version) ||
+        (preparation && (saved.id !== preparation.id || saved.version <= preparation.version)))
+        throw new Error('O servidor não confirmou o rascunho.');
+      this.preparationAttempt = null;
+      this.preparation.set(saved);
+      this.draftClose.captureBaseline(draft);
+      this.writeMessage.set('Rascunho salvo.');
+      if (this.assistedListOpen()) await this.loadPreparations();
+    } catch (error) {
+      if (generation !== this.requestGeneration) return;
+      if (isAccessLoss(error)) this.clearEditor();
+      if (!uncertainResult(errorStatus(error))) this.preparationAttempt = null;
+      this.error.set(errorMessage(error));
+    } finally {
+      if (generation === this.requestGeneration) this.busy.set(false);
+    }
+  }
+  private clearAssistedEditor(): void {
+    this.assisted.set(false);
+    this.assistedDetails.set(null);
+    this.preparation.set(null);
+    this.preparationAttempt = null;
+    this.assistedAction.set(null);
+    this.assistedReason.reset();
+    this.closeIssuance();
+  }
+  closeIssuance(restoreFocus = false): void {
+    this.issuance.set(null);
+    this.handoverReference.reset();
+    if (restoreFocus && this.editorModal()) afterNextRender(() => {
+      if (this.open() && this.assisted()) this.reissueButton()?.nativeElement.focus();
+    }, { injector: this.injector });
+  }
+  private showIssuance(issuance: AssistedRegistrationIssuance, version: number): void {
+    this.issuance.set({ ...issuance, version });
+    if (this.editorModal()) afterNextRender(() => {
+      if (this.issuance()?.state.id === issuance.state.id) this.deliveryReference()?.nativeElement.focus();
+    }, { injector: this.injector });
+  }
+  private async readAssistedProfile(id: string): Promise<AssistedRegistrationDetails> {
+    const profile = await firstValueFrom(this.assistedApi.getProfile(id));
+    if (profile.data?.state?.id !== id || profile.data.state.role !== profile.data.submitted?.role ||
+      !Number.isSafeInteger(profile.meta?.version)) throw new UnavailableEditTarget();
+    return profile;
+  }
+  async openAssistedProfile(id: string): Promise<void> {
+    if (!this.manager() || this.own || this.busy() || this.open() || this.action()) return;
+    const generation = this.requestGeneration;
+    this.busy.set(true);
+    this.assistedProfileError.set('');
+    try {
+      const profile = await this.readAssistedProfile(id);
+      if (generation !== this.requestGeneration || !this.manager()) return;
+      if (profile.data.state.status === 'activated') {
+        this.assistedProfiles.update((rows) => rows.filter((row) => row.state.id !== id));
+        await this.load();
+        return;
+      }
+      this.busy.set(false);
+      this.createAssisted();
+      if (!this.assisted()) return;
+      this.patchDraft(draftFromPreparation(profile.data.submitted));
+      this.assistedDetails.set(profile);
+      this.captureDraft();
+      this.editBaseline = this.normalizedDraft();
+      this.step.set(this.steps().length - 1);
+    } catch (error) {
+      if (generation !== this.requestGeneration) return;
+      if (isAccessLoss(error)) this.assistedProfiles.update((rows) => rows.filter((row) => row.state.id !== id));
+      this.assistedProfileError.set(errorMessage(error));
+    } finally {
+      if (generation === this.requestGeneration) this.busy.set(false);
+    }
+  }
+  private async publishAssisted(): Promise<void> {
+    const draft = this.normalizedDraft();
+    if (draft.role === 'master' || draft.mode !== 'complete') return;
+    if (this.assistedPublication()) {
+      this.error.set('Confira o resultado do atendimento anterior antes de confirmar novamente.');
+      return;
+    }
+    const preparation = this.preparation();
+    const reference = preparation ? { id: preparation.id, version: preparation.version } : undefined;
+    const input = assistedRegistrationFromDraft({ ...draft, role: draft.role }, reference);
+    const generation = this.requestGeneration;
+    const editor = this.editorRevision;
+    const current = () => generation === this.requestGeneration && editor === this.editorRevision;
+    const operation = { kind: 'create', input, key: crypto.randomUUID(), editor } as const;
+    this.assistedOperations.update((operations) => [...operations, operation]);
+    this.submittedDraft.set(draft);
+    this.busy.set(true);
+    this.writeState.set('saving');
+    this.writeMessage.set('Registrando atendimento…');
+    try {
+      const response = await firstValueFrom(this.assistedApi.publish(operation.input, operation.key));
+      if (!current()) return;
+      const result = response.body;
+      const data = result?.data;
+      const state = data && ('state' in data ? data.state : data);
+      if (!state?.id || state.role !== input.role || !Number.isSafeInteger(result?.meta.version))
+        throw new Error('O servidor não confirmou o atendimento.');
+      if (response.status === 201 && data && 'temporaryPassword' in data &&
+        state.status === 'awaiting-first-access' && data.temporaryPassword && Number.isFinite(Date.parse(data.expiresAt))) {
+        this.showIssuance(data, result!.meta.version);
+        this.assistedDetails.set({ data: { state, submitted: input }, meta: result!.meta });
+        this.preparation.set(null);
+        this.writeMessage.set('Cadastro aguardando primeiro acesso.');
+      } else if (response.status === 200 && data && 'status' in data) {
+        const status = {
+          inactive: 'inativo', 'awaiting-first-access': 'aguardando primeiro acesso', activated: 'ativo',
+        }[state.status];
+        this.writeMessage.set('O cadastro já existe e está ' + status + '.');
+      } else {
+        throw new Error('O servidor não confirmou o atendimento.');
+      }
+      this.clearAssistedOperation(operation);
+      this.draftClose.captureBaseline(draft);
+      this.editBaseline = draft;
+      this.writeState.set('success');
+      if (this.assistedListOpen()) await Promise.all([this.loadPreparations(), this.loadAssistedProfiles()]);
+    } catch (error) {
+      if (!current()) return;
+      if (uncertainResult(errorStatus(error))) {
+        this.writeState.set('unknown');
+        this.writeMessage.set('O resultado do atendimento permanece inconclusivo.');
+      } else {
+        this.clearAssistedOperation(operation);
+        if (isAccessLoss(error)) this.clearEditor();
+        this.writeState.set('ready');
+        this.writeMessage.set('O atendimento não foi confirmado.');
+        this.error.set(errorCode(error) === 'LOCAL_MEMBERSHIP_AVAILABLE'
+          ? 'Este e-mail possui vínculo local autorizado. Abra o vínculo em Pessoas para concluir o cadastro.'
+          : errorMessage(error));
+      }
+    } finally {
+      if (current()) this.busy.set(false);
+    }
+  }
+  private clearAssistedOperation(operation: AssistedOperation): void {
+    this.assistedOperations.update((operations) => operations.filter((item) => item !== operation));
+  }
+  async recoverAssisted(operation = this.assistedPublication()): Promise<void> {
+    if (!operation || !this.manager() || this.busy() ||
+      (this.open() && (!this.assisted() || operation !== this.assistedPublication()))) return;
+    const generation = this.requestGeneration;
+    const editor = this.editorRevision;
+    const current = () => generation === this.requestGeneration && editor === this.editorRevision;
+    this.busy.set(true);
+    this.error.set('');
+    let receiptConfirmed = false;
+    let readingKnownTarget = false;
+    try {
+      if (operation.kind === 'reissue') {
+        readingKnownTarget = true;
+        await this.readAssistedProfile(operation.id);
+        if (!current()) return;
+        readingKnownTarget = false;
+      }
+      const { data } = await firstValueFrom(this.assistedApi.getReceipt(operation.key));
+      if (!current()) return;
+      const expectedRole = operation.kind === 'create' ? operation.input.role : operation.role;
+      const original = data.original;
+      if (data.operation !== operation.kind || !original.data.id || original.data.role !== expectedRole ||
+        !Number.isSafeInteger(original.meta.version) ||
+        (operation.kind === 'reissue' && original.data.id !== operation.id))
+        throw new Error('Não foi possível confirmar o resultado do atendimento.');
+      receiptConfirmed = true;
+      const profile = await this.readAssistedProfile(original.data.id);
+      if (!current()) return;
+      this.clearAssistedOperation(operation);
+      if (operation.kind === 'create' && data.originalStatus === 201) this.preparation.set(null);
+      const message = 'O cadastro anterior foi confirmado. Consulte o estado atual na lista.';
+      if (this.open()) {
+        const sent = this.submittedDraft();
+        if (profile.data.state.status === 'activated') {
+          this.clearEditor();
+          this.notice.set('O cadastro foi confirmado e já está ativo em Pessoas.');
+        } else {
+          const currentDraft = this.normalizedDraft();
+          const beforeRead = sent ?? this.editBaseline ?? currentDraft;
+          const edited = this.draftChanges(beforeRead, currentDraft);
+          this.patchDraft(draftFromPreparation(profile.data.submitted));
+          this.captureDraft();
+          this.editBaseline = this.normalizedDraft();
+          this.patchDraft(edited);
+          this.assistedDetails.set(profile);
+          this.writeState.set('success');
+          this.writeMessage.set(message);
+        }
+      } else this.notice.set(message);
+      if (this.assistedListOpen()) await Promise.all([this.loadPreparations(), this.loadAssistedProfiles()]);
+    } catch (error) {
+      if (!current()) return;
+      if ([401, 403].includes(errorStatus(error)) ||
+        ((receiptConfirmed || readingKnownTarget) && isAccessLoss(error))) {
+        this.clearAssistedOperation(operation);
+        const id = operation.kind === 'reissue' ? operation.id : this.assistedDetails()?.data.state.id;
+        if (id) this.assistedProfiles.update((rows) => rows.filter((row) => row.state.id !== id));
+        if (this.open()) this.clearEditor();
+      } else if (receiptConfirmed && this.open()) {
+        this.draftClose.markBaselinePending();
+        this.writeMessage.set('O recibo confirmou o envio. A atualização dos dados segue pendente.');
+      }
+      this.error.set(!receiptConfirmed && !readingKnownTarget && errorStatus(error) === 404
+        ? 'Recibo indisponível. O atendimento continua inconclusivo.'
+        : errorMessage(error));
+    } finally {
+      if (current()) this.busy.set(false);
+    }
+  }
+  chooseAssistedAction(action: AssistedAction): void {
+    const profile = this.assistedDetails();
+    if (!profile || !this.manager() || this.busy() || this.assistedPublication() ||
+      this.writeState() === 'conflict') return;
+    const inactive = profile.data.state.status === 'inactive';
+    if ((action === 'reactivate') !== inactive) return;
+    this.assistedReason.reset();
+    this.assistedAction.set(action);
+  }
+  closeAssistedAction(): void {
+    if (this.busy()) return;
+    this.assistedAction.set(null);
+    this.assistedReason.reset();
+  }
+  async confirmAssistedAction(): Promise<void> {
+    const profile = this.assistedDetails();
+    const action = this.assistedAction();
+    if (!profile || !action || !this.manager() || this.busy() || this.assistedPublication()) return;
+    if (action === 'reissue') {
+      await this.reissueAssisted(profile);
+      return;
+    }
+    const reason = this.assistedReason.value.trim();
+    if (reason && reason.length <= 500) await this.updateAssisted(profile, { action, reason });
+  }
+  private async saveAssistedProfile(profile: AssistedRegistrationDetails): Promise<void> {
+    const draft = this.normalizedDraft();
+    if (draft.role === 'master' || profile.data.state.status !== 'awaiting-first-access' ||
+      this.assistedPublication()) return;
+    await this.updateAssisted(profile, {
+      action: 'edit',
+      submitted: assistedRegistrationFromDraft({ ...draft, role: draft.role }),
+    }, draft);
+  }
+  private async updateAssisted(
+    profile: AssistedRegistrationDetails, update: AssistedRegistrationUpdate, sent?: Draft,
+  ): Promise<void> {
+    const id = profile.data.state.id;
+    const generation = this.requestGeneration;
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      const response = await firstValueFrom(this.assistedApi.updateProfile(id, profile.meta.version, update));
+      if (generation !== this.requestGeneration) return;
+      if (response.data.id !== id || !Number.isSafeInteger(response.meta.version) ||
+        (update.action === 'edit' && response.data.role !== update.submitted.role) ||
+        (update.action === 'inactivate' && response.data.status !== 'inactive') ||
+        (update.action === 'reactivate' && response.data.status !== 'awaiting-first-access'))
+        throw new Error('O servidor não confirmou a alteração.');
+      this.closeIssuance();
+      this.assistedAction.set(null);
+      this.assistedReason.reset();
+      this.assistedDetails.set({
+        data: { state: response.data, submitted: update.action === 'edit' ? update.submitted : profile.data.submitted },
+        meta: response.meta,
+      });
+      if (sent) {
+        this.draftClose.captureBaseline(sent);
+        this.editBaseline = sent;
+      }
+      this.writeState.set('success');
+      this.writeMessage.set(update.action === 'reactivate'
+        ? 'Cadastro reativado sem acesso. Prepare uma nova senha temporária e confirme a entrega.'
+        : update.action === 'inactivate' ? 'Cadastro inativado.' : 'Cadastro atualizado.');
+      if (this.assistedListOpen()) await this.loadAssistedProfiles();
+    } catch (error) {
+      if (generation !== this.requestGeneration) return;
+      this.assistedFailure(error, id);
+    } finally {
+      if (generation === this.requestGeneration) this.busy.set(false);
+    }
+  }
+  private async reissueAssisted(profile: AssistedRegistrationDetails): Promise<void> {
+    if (profile.data.state.status !== 'awaiting-first-access') return;
+    const { id, role } = profile.data.state;
+    const generation = this.requestGeneration;
+    const operation = { kind: 'reissue', id, role, key: crypto.randomUUID(), editor: this.editorRevision } as const;
+    this.assistedOperations.update((operations) => [...operations, operation]);
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      const response = await firstValueFrom(this.assistedApi.reissue(id, profile.meta.version, operation.key));
+      if (generation !== this.requestGeneration) return;
+      const result = response.body;
+      const data = result?.data;
+      const state = data && ('state' in data ? data.state : data);
+      if (!result || !state || state.id !== id || state.role !== role ||
+        state.status !== 'awaiting-first-access' || !Number.isSafeInteger(result.meta.version))
+        throw new Error('O servidor não confirmou a reemissão.');
+      if (response.status === 201 && data && 'temporaryPassword' in data &&
+        data.temporaryPassword && Number.isFinite(Date.parse(data.expiresAt))) {
+        this.showIssuance(data, result.meta.version);
+      } else if (response.status === 200 && data && 'status' in data) this.closeIssuance();
+      else throw new Error('O servidor não confirmou a reemissão.');
+      this.assistedDetails.set({ data: { state, submitted: profile.data.submitted }, meta: result.meta });
+      this.clearAssistedOperation(operation);
+      this.assistedAction.set(null);
+      this.writeMessage.set('Reemissão confirmada.');
+      if (this.assistedListOpen()) await this.loadAssistedProfiles();
+    } catch (error) {
+      if (generation !== this.requestGeneration) return;
+      if (uncertainResult(errorStatus(error))) {
+        this.closeIssuance();
+        this.assistedAction.set(null);
+        this.writeState.set('unknown');
+        this.writeMessage.set('Reemissão inconclusiva. Consulte o envio original antes de solicitar outra senha.');
+      } else {
+        this.clearAssistedOperation(operation);
+        this.assistedFailure(error, id);
+      }
+    } finally {
+      if (generation === this.requestGeneration) this.busy.set(false);
+    }
+  }
+  async confirmHandover(): Promise<void> {
+    const issuance = this.issuance();
+    const reference = this.handoverReference.value.trim();
+    if (!issuance || !reference || !this.manager() || this.busy()) return;
+    const generation = this.requestGeneration;
+    const editor = this.editorRevision;
+    const active = () => generation === this.requestGeneration && editor === this.editorRevision;
+    const id = issuance.state.id;
+    this.error.set('');
+    this.busy.set(true);
+    try {
+      const response = await firstValueFrom(this.assistedApi.confirmHandover(id, issuance.version, reference));
+      if (!active()) return;
+      if (response.status !== 204) throw new Error('A confirmação da entrega está inconclusiva.');
+      this.closeIssuance(true);
+      this.writeMessage.set('Entrega presencial confirmada.');
+    } catch (error) {
+      if (!active()) return;
+      if (errorStatus(error) === 404) {
+        try {
+          const profile = await this.readAssistedProfile(id);
+          if (!active()) return;
+          if (profile.data.state.status === 'activated') {
+            this.assistedProfiles.update((rows) => rows.filter((row) => row.state.id !== id));
+            this.clearEditor();
+            await this.load();
+            return;
+          }
+          if (profile.meta.version !== issuance.version || profile.data.state.status !== 'awaiting-first-access') {
+            this.closeIssuance();
+            this.writeState.set('conflict');
+            this.writeMessage.set('Consulte a versão atual do cadastro.');
+            this.error.set('O cadastro mudou. Revise os dados atuais antes de confirmar a entrega.');
+            return;
+          }
+          this.error.set('Referência indisponível. Confira a referência mostrada pela pessoa.');
+          this.deliveryReference()?.nativeElement.focus();
+        } catch (readError) {
+          if (!active()) return;
+          if (!isAccessLoss(readError)) this.closeIssuance();
+          this.assistedFailure(readError, id);
+        }
+      } else this.assistedFailure(error, id);
+    } finally {
+      if (active()) this.busy.set(false);
+    }
+  }
+  private assistedFailure(error: unknown, id: string): void {
+    if (isAccessLoss(error)) {
+      this.assistedProfiles.update((rows) => rows.filter((row) => row.state.id !== id));
+      this.clearEditor();
+    } else if (errorCode(error) === 'VERSION_CONFLICT') {
+      this.closeIssuance();
+      this.assistedAction.set(null);
+      this.writeState.set('conflict');
+      this.writeMessage.set('O cadastro mudou. Consulte a versão atual antes de confirmar novamente.');
+    }
+    this.error.set(errorMessage(error));
+  }
+  async reloadAssistedProfile(): Promise<void> {
+    const profile = this.assistedDetails();
+    if (!profile || !this.manager() || this.busy() || this.writeState() !== 'conflict') return;
+    const generation = this.requestGeneration;
+    const editor = this.editorRevision;
+    const active = () => generation === this.requestGeneration && editor === this.editorRevision;
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      const current = await this.readAssistedProfile(profile.data.state.id);
+      if (!active()) return;
+      if (current.data.state.status === 'activated') {
+        this.assistedProfiles.update((rows) => rows.filter((row) => row.state.id !== current.data.state.id));
+        this.clearEditor();
+        await this.load();
+        return;
+      }
+      const draft = this.normalizedDraft();
+      const changes = this.editBaseline ? this.draftChanges(this.editBaseline, draft) : {};
+      this.patchDraft(draftFromPreparation(current.data.submitted));
+      this.editBaseline = this.normalizedDraft();
+      this.captureDraft();
+      this.patchDraft(changes);
+      this.assistedDetails.set(current);
+      this.writeState.set('ready');
+      this.writeMessage.set('Cadastro atual consultado. Revise antes de confirmar.');
+    } catch (error) {
+      if (active()) this.assistedFailure(error, profile.data.state.id);
+    } finally {
+      if (active()) this.busy.set(false);
+    }
+  }
   private resetModal(keepPending = true) {
     this.editorRevision++;
     if (keepPending && !this.open() && !this.action()) {
@@ -568,6 +1139,7 @@ export class PeopleComponent implements OnInit {
     this.writeState.set('ready');
     this.writeMessage.set('');
     this.masterCompletion.set(false);
+    this.clearAssistedEditor();
     this.pendingWrite = null;
     this.closedDraft = null;
     this.draftClose.clear();
@@ -774,7 +1346,7 @@ export class PeopleComponent implements OnInit {
     };
   }
   editorTitle(): string {
-    return this.masterCompletion()
+    return this.assisted() ? 'Atendimento assistido' : this.masterCompletion()
       ? 'Completar meu perfil'
       : this.editing()
         ? this.editingShared() ? 'Manter dados compartilhados' : 'Editar perfil'
@@ -874,7 +1446,7 @@ export class PeopleComponent implements OnInit {
     }
     this.error.set('');
     const generation = this.requestGeneration;
-    if (this.steps()[this.step()] === 'Credencial' && !this.changing() && !this.completing() &&
+    if (this.steps()[this.step()] === 'Credencial' && !this.assisted() && !this.changing() && !this.completing() &&
       !this.pendingRecovery() && this.writeState() !== 'success') {
       if (!this.form.controls.email.valid) return;
       const email = this.draft.email.trim().toLowerCase();
@@ -883,8 +1455,8 @@ export class PeopleComponent implements OnInit {
         item.email.trim().toLowerCase() === email && item.state !== 'inactive',
       );
       if (!member) {
-        this.error.set('Vínculo local indisponível. Use o atendimento assistido para este cadastro.');
-        return;
+        this.assisted.set(true);
+        this.patchDraft({ mode: 'complete' });
       }
       if (member && !this.origin()) {
         this.busy.set(true);
@@ -930,6 +1502,12 @@ export class PeopleComponent implements OnInit {
     if ((!this.manager() && !this.masterCompletion()) || this.form.invalid) {
       this.form.markAllAsTouched();
       this.error.set('Revise os campos obrigatórios antes de salvar.');
+      return;
+    }
+    if (this.assisted()) {
+      const profile = this.assistedDetails();
+      if (profile) await this.saveAssistedProfile(profile);
+      else await this.publishAssisted();
       return;
     }
     if (this.editing()) {

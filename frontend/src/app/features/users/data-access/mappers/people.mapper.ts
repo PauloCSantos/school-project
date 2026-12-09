@@ -1,4 +1,5 @@
 import { Draft } from '../../util/forms/people-form';
+import type { AssistedRegistrationInput, PreparationDraft } from '../dto/assisted-registration.dto';
 import {
   PersonInput,
   PersonRegistrationData,
@@ -75,4 +76,69 @@ export function registrationFromDraft(
     case 'worker':
       return { ...common, role: draft.role, profile: { salary } };
   }
+}
+
+export function assistedRegistrationFromDraft(
+  draft: Draft & { role: AssistedRegistrationInput['role'] },
+  preparation?: AssistedRegistrationInput['preparation'],
+): AssistedRegistrationInput {
+  const registration = registrationFromDraft({ ...draft, mode: 'complete' });
+  if (registration.mode !== 'complete') throw new Error('Preencha o cadastro completo.');
+  const { credential, role, person, profile } = registration;
+  return {
+    role, person, profile, email: credential.email, ...(preparation ? { preparation } : {}),
+  } as AssistedRegistrationInput;
+}
+
+export function preparationFromDraft(draft: Draft & { role: AssistedRegistrationInput['role'] }): PreparationDraft {
+  const person = personFromDraft(draft);
+  const { number, ...address } = person.address;
+  const profile = profileFromDraft(draft);
+  const { graduation, academicTitle, salary, paymentYear } = profile;
+  return {
+    ...(draft.email ? { email: draft.email } : {}),
+    role: draft.role,
+    mode: 'complete',
+    person: {
+      name: {
+        ...(person.name.firstName ? { firstName: person.name.firstName } : {}),
+        ...(person.name.middleName ? { middleName: person.name.middleName } : {}),
+        ...(person.name.lastName ? { lastName: person.name.lastName } : {}),
+      },
+      ...(person.birthday ? { birthday: person.birthday } : {}),
+      address: {
+        ...Object.fromEntries(Object.entries(address).filter(([, value]) => value)),
+        ...(draft.number !== null ? { number } : {}),
+      },
+    },
+    profile: {
+      ...(graduation ? { graduation } : {}),
+      ...(academicTitle ? { academicTitle } : {}),
+      ...(salary && salary.amount > 0 ? { salary } : {}),
+      ...(paymentYear ? { paymentYear } : {}),
+    },
+  };
+}
+
+export function draftFromPreparation(preparation: PreparationDraft): Partial<Draft> {
+  const { person, profile } = preparation;
+  return {
+    ...person?.name,
+    ...(preparation.email ? { email: preparation.email } : {}),
+    ...(preparation.role ? { role: preparation.role } : {}),
+    ...(person?.birthday ? { birthday: person.birthday } : {}),
+    ...(person?.address ? {
+      street: person.address.street ?? '',
+      avenue: person.address.avenue ?? '',
+      city: person.address.city ?? '',
+      zip: person.address.zip ?? '',
+      number: person.address.number ?? null,
+      addressState: person.address.state ?? '',
+    } : {}),
+    graduation: profile?.graduation ?? '',
+    academicTitle: profile?.academicTitle ?? '',
+    salaryAmount: profile?.salary?.amount ?? 0,
+    currency: profile?.salary?.currency ?? 'BRL',
+    paymentYear: profile?.paymentYear ?? 0,
+  };
 }
