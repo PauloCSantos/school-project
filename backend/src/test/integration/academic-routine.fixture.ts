@@ -1,4 +1,4 @@
-import { provisionLegacyRole } from '../support/onboarding';
+import { seedAcademicRole } from '../support/academic-identity';
 import { randomUUID } from 'crypto';
 import request from 'supertest';
 import type { AcademicRecoveryMode } from '@/modules/evaluation-note-attendance-management/application/public';
@@ -68,43 +68,15 @@ export async function academicRoutineFixture(
       .set('Content-Type', 'application/merge-patch+json');
   const person = async (name: string, role: 'teacher' | 'student' | 'worker') => {
     const email = name.toLowerCase() + '@grading.example.test';
-    const response = await provisionLegacyRole(
-      http(),
-      master,
-      {
-        mode: 'complete',
-        credential: { email, initialPassword: password },
-        person: {
-          name: { firstName: name, lastName: 'Martins' },
-          birthday: '1990-01-30',
-          address: {
-            street: 'Rua Escola',
-            avenue: 'Centro',
-            number: 12,
-            city: 'São Paulo',
-            state: 'SP',
-            zip: '01001000',
-          },
-        },
-        role,
-        profile:
-          role === 'teacher'
-            ? {
-                graduation: 'Matemática',
-                academicTitle: 'Mestrado',
-                salary: { amount: 5000 },
-              }
-            : role === 'student'
-              ? { paymentYear: 1200 }
-              : { salary: { amount: 3200 } },
-      },
-      randomUUID()
+    const id = await seedAcademicRole(
+      app,
+      schoolId,
+      role,
+      email,
+      password,
+      name + ' Martins'
     );
-    expect(response.status).toBe(201);
-    return {
-      id: response.body.data.profileId as string,
-      token: await login(email, role),
-    };
+    return { id, token: await login(email, role) };
   };
   const teacher = await person('Daniel', 'teacher');
   const policy = (
@@ -282,25 +254,42 @@ export async function academicClosureFixture(
   createApplication: typeof import('@/main/app').createApplication,
   minimumAttendancePercent?: string
 ) {
-  const f = await academicRoutineFixture(createApplication, '10', '70', minimumAttendancePercent);
+  const f = await academicRoutineFixture(
+    createApplication,
+    '10',
+    '70',
+    minimumAttendancePercent
+  );
   const path = offerings + '/' + f.offer.id;
   const grades = api + '/grades';
   const attendance = api + '/attendance-occurrences';
   const offering = () => f.get(path).expect(200);
   const summary = () => f.get(path + '/pending-summary').expect(200);
   const close = (tag: string, key?: string, token = f.master) =>
-    f.post(path + '/close', token, key).set('If-Match', tag).send({});
+    f
+      .post(path + '/close', token, key)
+      .set('If-Match', tag)
+      .send({});
   const declare = async (occurredOn: string, state = 'realized') => {
     const { data: lesson } = (await f.get(f.lessonPath).expect(200)).body;
-    return (await f.post(api + '/academic/occurrences', f.teacher.token).send({
-      lessonId: lesson.id,
-      lessonVersion: lesson.version,
-      occurredOn,
-      meetingId: lesson.meetings[0].id,
-      state,
-    }).expect(201)).body.data as { id: string; occurredOn: string };
+    return (
+      await f
+        .post(api + '/academic/occurrences', f.teacher.token)
+        .send({
+          lessonId: lesson.id,
+          lessonVersion: lesson.version,
+          occurredOn,
+          meetingId: lesson.meetings[0].id,
+          state,
+        })
+        .expect(201)
+    ).body.data as { id: string; occurredOn: string };
   };
-  const mark = (occurrence: Awaited<ReturnType<typeof declare>>, studentId: string, present: boolean) =>
+  const mark = (
+    occurrence: Awaited<ReturnType<typeof declare>>,
+    studentId: string,
+    present: boolean
+  ) =>
     f.post(attendance).send({
       lessonId: f.lesson.id,
       studentId,
@@ -310,11 +299,30 @@ export async function academicClosureFixture(
       present,
       realizedOccurrenceId: occurrence.id,
     });
-  const grade = (evaluationId: string, enrollment: Awaited<ReturnType<typeof f.enroll>>, score: number) =>
+  const grade = (
+    evaluationId: string,
+    enrollment: Awaited<ReturnType<typeof f.enroll>>,
+    score: number
+  ) =>
     f.post(grades).send({
-      evaluationId, studentId: enrollment.student.id, attemptId: enrollment.attempt.id, score,
+      evaluationId,
+      studentId: enrollment.student.id,
+      attemptId: enrollment.attempt.id,
+      score,
     });
   const results = (journeyId: string, token = f.master) =>
     f.get(journeys + '/' + journeyId + '/results', token).expect(200);
-  return { ...f, path, grades, attendance, offering, summary, close, declare, mark, grade, results };
+  return {
+    ...f,
+    path,
+    grades,
+    attendance,
+    offering,
+    summary,
+    close,
+    declare,
+    mark,
+    grade,
+    results,
+  };
 }
