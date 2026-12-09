@@ -458,6 +458,84 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     await stable(f);
   }
 
+  function startRoutine(f: ComponentFixture<LessonsComponent>) {
+    const trigger = f.nativeElement.querySelector('.action-trigger') as HTMLButtonElement | null;
+    trigger?.click();
+    f.detectChanges();
+    button(f.nativeElement, 'Ver rotina').click();
+    f.detectChanges();
+    return http.expectOne(origin + '/api/v1/lessons/' + row.id);
+  }
+
+  const routineOffers = [realization, id(40)].map((id, index) => ({
+    id,
+    curriculumId: 'curriculum',
+    cohort: index ? 'B' : 'A',
+    calendar: { year: 2026, calendarPeriod: 1 },
+    state: index ? 'concluded' : 'open',
+  }));
+
+  async function loadRoutineOfferings(f: ComponentFixture<LessonsComponent>, offers: readonly (typeof routineOffers[number] & { version?: number })[]) {
+    http.expectOne((r) => r.url.endsWith('/academic/offerings'))
+      .flush({ data: offers, page: { next: null } });
+    http.expectOne((r) => r.url.endsWith('/curricula'))
+      .flush({ data: [{ id: 'curriculum', name: 'Currículo A' }], page: { next: null } });
+    await stable(f);
+    for (const offer of offers) {
+      http.expectOne((r) => r.url.endsWith('/academic/offerings/' + offer.id + '/lessons'))
+        .flush({ data: [{ lessonId: row.id }], page: { next: null } });
+    }
+  }
+
+  for (const offer of routineOffers) {
+    it('FEAT-020 AC-002 routes to the exact realization ' + offer.cohort, async () => {
+      const f = await load();
+      startRoutine(f).flush(envelope(row));
+      await stable(f);
+      await loadRoutineOfferings(f, routineOffers);
+      await stable(f);
+      const label = offer.cohort === 'A' ? 'Aberta' : 'Concluída';
+      button(f.nativeElement, 'Currículo A · ' + offer.cohort + ' · 2026/1 · ' + label).click();
+      await stable(f);
+      const router = TestBed.inject(Router);
+      expect(router.url).toBe('/academic-records?lessonId=' + row.id + '&offeringId=' + offer.id);
+      expect(f.componentInstance.open()).toBeFalse();
+    });
+  }
+
+  it('FEAT-020 AC-002 routes a consultable legacy lesson with just its lesson ID', async () => {
+    session('student');
+    const f = await load();
+    startRoutine(f).flush(envelope(row));
+    await stable(f);
+    await loadRoutineOfferings(f, []);
+    await stable(f);
+    button(f.nativeElement, 'Abrir rotina da aula').click();
+    await stable(f);
+    expect(TestBed.inject(Router).url).toBe('/academic-records?lessonId=' + row.id);
+  });
+
+  it('FEAT-020 AC-002 clears refused and late routine details', async () => {
+    const f = await load();
+    startRoutine(f).flush(error('NOT_FOUND'), { status: 404, statusText: 'Not Found' });
+    await stable(f);
+    expect(f.componentInstance.open()).toBeFalse();
+    expect(f.componentInstance.record).toBeNull();
+    const retry = f.componentInstance.load();
+    lists();
+    await retry;
+    await stable(f);
+    const late = startRoutine(f);
+    session('worker');
+    expect(late.cancelled).toBeTrue();
+    await stable(f);
+    expect(f.componentInstance.open()).toBeFalse();
+    expect(f.componentInstance.record).toBeNull();
+    expect(f.componentInstance.availableActions(row)).toEqual([]);
+    http.expectNone((r) => r.url.endsWith('/academic/offerings'));
+    expect(TestBed.inject(Router).url).not.toContain('academic-records');
+  });
+
   it('AC-R12-007-06 shows only current participants of the selected offering to its teacher', async () => {
     session('teacher');
     const f = await load();
@@ -469,6 +547,8 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     expect(dialog.textContent).not.toContain(other.displayName);
     expect(dialog.textContent).not.toContain('Encerrar participação');
     expect(dialog.textContent).not.toContain('Associar aluno');
+    expect(dialog.textContent).toContain('Remover encontro');
+    expect(dialog.textContent).not.toContain('Consultar horários compatíveis');
     await f.componentInstance.model.prepareWithdrawal(studentA.id);
     http.expectNone((r) => r.url === attemptsUrl);
   });
@@ -515,7 +595,10 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     const meetingId = id(57);
     put.flush(
       { data: { ...schedule, version, meetings: [existing, { ...slot, meetingId }] }, meta: { version } },
-      { headers: { ETag: '"' + version + '"' } },
+      { headers: {
+        ETag: '"' + version + '"',
+        'Operation-Receipt': '/api/v1/operation-receipts/' + id(58),
+      } },
     );
     await stable(f);
     const updated = { ...current, version, meetings: [...current.meetings, { id: meetingId, weekday: 'monday', startTime: '09:00' }] };
@@ -527,7 +610,71 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     expect(f.componentInstance.model.lessons()[0].meetings).toEqual(updated.meetings);
   });
 
-  it('AC-R12-007-06 obtains the exact attempt and recovers a withdrawal without resending it', async () => {
+  it('FEAT-020 AC-002 replaces mapped meetings with all versions and retains the schedule on conflict', async () => {
+    const f = await load();
+    await begin(f, 'relations');
+    const model = f.componentInstance.model;
+    const work = model.loadOfferings();
+    await loadRoutineOfferings(
+      f,
+      routineOffers.map((offer, index) => ({ ...offer, state: 'open', version: 4 + index })),
+    );
+    await work;
+    await stable(f);
+    const path = origin + '/api/v1/lessons/' + row.id + '/academic-schedule';
+    const meetings = row.meetings.map((meeting, index) => ({
+      meetingId: meeting.id,
+      weekday: meeting.weekday,
+      startMinute: index === 1 ? 600 : 480,
+      endMinute: index === 1 ? 650 : 530,
+    }));
+    const removal = model.removeMeeting(row.meetings[0].id);
+    http.expectOne({ url: path, method: 'GET' }).flush({
+      data: {
+        id: row.id, lessonId: row.id, version: row.version,
+        teacherId: row.teacherId, durationMinutes: row.durationMinutes, meetings,
+      },
+      meta: { version: row.version },
+    });
+    await stable(f);
+    const write = http.expectOne({ url: path, method: 'PUT' });
+    expect(write.request.headers.get('If-Match')).toBe('"1"');
+    expect(write.request.body.meetings).toEqual(meetings.slice(1));
+    expect(write.request.body.offeringVersions).toEqual([
+      { resourceId: routineOffers[0].id, version: 4 },
+      { resourceId: routineOffers[1].id, version: 5 },
+    ]);
+    write.flush(error('VERSION_CONFLICT'), { status: 409, statusText: 'Conflict' });
+    await removal;
+    await stable(f);
+    expect(model.record?.meetings).toEqual(row.meetings);
+    expect(model.message()).toContain('Os dados mudaram');
+    http.expectNone((r) => r.method === 'DELETE');
+  });
+
+  it('FEAT-020 AC-002 protects meetings and participant actions on a shared closed realization', async () => {
+    const f = await load();
+    await begin(f, 'relations');
+    const model = f.componentInstance.model;
+    const work = model.loadOfferings();
+    await loadRoutineOfferings(f, routineOffers);
+    await work;
+    const selecting = model.selectOffering(realization);
+    http.expectOne((r) => r.url === attemptsUrl).flush({
+      data: [attempt, { ...attempt, id: id(59), studentId: studentB.id, offeringId: id(40) }],
+      page: { next: null },
+    });
+    await selecting;
+    await stable(f);
+    expect(model.rosterIds()).toEqual([studentA.id]);
+    expect(model.canWithdraw()).toBeFalse();
+    expect(f.nativeElement.querySelector('#lesson-editor').textContent).not.toContain('Remover encontro');
+    expect(f.nativeElement.querySelector('#lesson-editor').textContent).not.toContain('Remover aluno');
+    await model.removeMeeting(row.meetings[0].id);
+    http.expectNone((r) => r.url.endsWith('/academic-schedule') || r.method === 'DELETE');
+  });
+
+  it('AC-R12-007-06 recovers a withdrawal with a missing receipt header without resending it', async () => {
     const f = await load();
     await begin(f, 'relations');
     await selectRealization(f);
@@ -552,7 +699,7 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     expect(deletion.request.headers.get('If-Match')).toBe('"3"');
     const ended = { ...attempt, state: 'ended', endedOn: '2026-11-26', version: 4 };
     deletion.flush(
-      { data: { ...ended, studentId: studentB.id }, meta: { version: 4 } },
+      { data: ended, meta: { version: 4 } },
       { headers: { ETag: '"4"' } },
     );
     await writing;
@@ -587,6 +734,23 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     expect(f.nativeElement.querySelector('app-state-banner [data-tone="success"]').textContent)
       .toContain('Operação confirmada.');
     http.expectNone(target);
+  });
+
+  it('FEAT-020 AC-002 preserves the published meetings when a duration edit conflicts', async () => {
+    const f = await load();
+    await begin(f, 'edit');
+    const c = f.componentInstance;
+    c.form.controls.durationMinutes.setValue(130);
+    const submission = c.submit();
+    const request = http.expectOne({ url: origin + '/api/v1/lessons/' + row.id, method: 'PATCH' });
+    expect(request.request.body).toEqual({ durationMinutes: 130 });
+    expect(request.request.headers.get('If-Match')).toBe('"1"');
+    request.flush(error('SEMANTIC_VALIDATION'), { status: 422, statusText: 'Unprocessable Entity' });
+    await submission;
+    expect(c.record?.meetings).toEqual(row.meetings);
+    expect(c.record?.durationMinutes).toBe(row.durationMinutes);
+    expect(c.form.controls.durationMinutes.value).toBe(130);
+    expect(c.message()).toContain('Recusa sintética');
   });
 
   it('shows a definitive withdrawal refusal on the page when the editor closes during submission', async () => {
@@ -672,6 +836,7 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
       students: [studentA, { ...studentB, displayName: studentA.displayName }],
     };
     await begin(f, 'relations', renamed);
+    await consultUnlinkedLesson(f);
     expect(f.componentInstance.name(teacher.id)).toBe('Ana atualizada');
     const dialog: HTMLElement = f.nativeElement.querySelector('dialog');
     expect(dialog.textContent).toContain(studentA.id);
@@ -750,7 +915,7 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
       ...(f.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.action-trigger'),
     ];
     expect(triggers.length).toBe(2);
-    expect(f.nativeElement.querySelectorAll('[role=menuitem]').length).toBe(5);
+    expect(f.nativeElement.querySelectorAll('[role=menuitem]').length).toBe(7);
     const trigger = triggers[0];
     expect(trigger.getAttribute('aria-label')).toContain(row.id);
     trigger.focus();
@@ -783,7 +948,9 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
       session(role);
       f.componentInstance.lessons.set([row]);
       f.detectChanges();
-      expect(f.componentInstance.availableActions(row).length).toBe(role === 'teacher' ? 2 : 0);
+      expect(f.componentInstance.availableActions(row).length).toBe(
+        { teacher: 3, student: 1, worker: 0 }[role],
+      );
       if (role !== 'teacher') expect(f.nativeElement.querySelector('.action-trigger')).toBeNull();
     }
   });
@@ -943,7 +1110,7 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
       f.componentInstance.close();
       await stable(f);
       await begin(f, 'relations', next);
-      if (method === 'DELETE' && suffix.startsWith('/students/')) await consultUnlinkedLesson(f);
+      await consultUnlinkedLesson(f);
       current = next;
     }
     f.componentInstance.meetingForm.setValue({ weekday: 'friday', startTime: '12:00' });

@@ -77,6 +77,9 @@ export class LessonsComponent implements OnInit {
           : 'ready',
   );
   constructor() {
+    this.searchControl.valueChanges
+      .pipe(takeUntilDestroyed(inject(DestroyRef)))
+      .subscribe(() => this.model.cancelRoutine());
     this.auth.contextChanged
       .pipe(takeUntilDestroyed(inject(DestroyRef)))
       .subscribe(() => this.searchControl.reset());
@@ -107,11 +110,14 @@ export class LessonsComponent implements OnInit {
     this.model.meetings = value;
   }
   availableActions(item: Lesson): RecordAction[] {
-    if (!this.writer()) return [];
+    if (!this.allowed()) return [];
     const disabled = !!this.pending() || this.loading() || this.modalLoading();
+    const routine = { id: 'routine', label: 'Ver rotina', disabled };
+    if (!this.writer()) return [routine];
     return [
       { id: 'edit', label: 'Editar', disabled },
       { id: 'relations', label: 'Alunos e encontros', disabled },
+      routine,
       ...(this.manager() && item.state === 'active'
         ? [{ id: 'deactivate', label: 'Desativar', tone: 'danger' as const, disabled }]
         : []),
@@ -122,10 +128,12 @@ export class LessonsComponent implements OnInit {
   }
   runAction(action: string, item: Lesson): void {
     if (!this.availableActions(item).some((x) => x.id === action && !x.disabled)) return;
+    if (action === 'routine') void this.model.openRoutine(item);
     if (action === 'edit' || action === 'relations' || action === 'deactivate')
       void this.begin(action, item);
   }
   title(): string {
+    if (this.mode === 'routine') return 'Ver rotina';
     return this.mode === 'create'
       ? 'Criar aula'
       : this.mode === 'edit'
