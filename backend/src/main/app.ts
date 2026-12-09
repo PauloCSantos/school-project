@@ -470,6 +470,7 @@ export function createApplication(options: { clock?: () => Date } = {}) {
       policies: academicPolicies,
       lessons: lessonStructure,
       routine: academicRoutine,
+      studentOfferingAttempts: context => academicJourneys.studentOfferingAttempts(context),
       advanceFulfillment,
       validateSchedule: (context, lessonId) =>
         academicSchedule.verifyAssociation(context, lessonId),

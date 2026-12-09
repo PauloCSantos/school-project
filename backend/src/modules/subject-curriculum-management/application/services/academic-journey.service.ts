@@ -265,14 +265,17 @@ export class AcademicJourneyService
     };
   }
 
+  async studentOfferingAttempts(context: TokenData) {
+    const student = await this.d.people.ownParticipant(context);
+    return this.d.journeys.listAttempts(context.masterId)
+      .filter(row => row.studentId === student.profileId);
+  }
+
   private async readableAttempts(context: TokenData): Promise<AcademicAttemptRecord[]> {
     await this.d.operations.identity(context);
+    if (context.role === 'student') return this.studentOfferingAttempts(context);
     const rows = this.d.journeys.listAttempts(context.masterId);
     if (manager(context)) return rows;
-    if (context.role === 'student') {
-      const actor = await this.d.people.ownParticipant(context);
-      return rows.filter(row => row.studentId === actor.profileId);
-    }
     if (context.role === 'teacher') {
       const lessons = await this.teacherLessons(context);
       return rows.filter(
@@ -1126,28 +1129,40 @@ export class AcademicJourneyService
       this.d.state.saveOffering(context.masterId, { ...row, version: row.version + 1 });
   }
 
-  private async localEvaluationIds(context: TokenData, lessonId: string) {
-    return (await this.d.routine.listEvaluations(context))
-      .filter(row => row.lessonId === lessonId && row.state === 'active')
-      .map(row => row.id);
+  private async activeLessonEvaluations(context: TokenData, lessonId: string) {
+    return (await this.d.routine.listEvaluations(context)).filter(
+      row => row.lessonId === lessonId && row.state === 'active'
+    );
   }
 
   private async validateEvaluations(
     context: TokenData,
     lessonId: string,
-    input: AcademicParticipation
+    input: AcademicParticipation,
+    participationFrom: string
   ) {
-    const active = await this.localEvaluationIds(context, lessonId);
+    const active = await this.activeLessonEvaluations(context, lessonId);
     const supplied = [...input.localEvaluationIds, ...input.coveredEvaluationIds];
     const selected = new Set(supplied);
     if (
       selected.size !== supplied.length ||
       selected.size !== active.length ||
-      active.some(id => !selected.has(id))
+      active.some(row => !selected.has(row.id))
     )
       return academicInvalid(
         'INVALID_EVALUATION_COVERAGE',
         'Cubra cada avaliação regular uma única vez.'
+      );
+    const covered = new Set(input.coveredEvaluationIds);
+    if (
+      active.some(row =>
+        covered.has(row.id) &&
+        (row.applicationStatus !== 'applied' || !row.assessedOn || row.assessedOn >= participationFrom)
+      )
+    )
+      return academicInvalid(
+        'INVALID_EVALUATION_COVERAGE',
+        'A cobertura anterior exige avaliações aplicadas antes da participação.'
       );
   }
 
@@ -1248,11 +1263,12 @@ export class AcademicJourneyService
             'A aula não está disponível para esta tentativa.'
           );
         await this.d.lessons.enroll(context, lesson.id, journey.studentId);
-        if (explicit) await this.validateEvaluations(context, lesson.id, explicit);
+        if (explicit)
+          await this.validateEvaluations(context, lesson.id, explicit, dates.startsOn);
         // Evaluation listings are scoped to enrolled students, including within this candidate.
         const localEvaluationIds =
           explicit?.localEvaluationIds ??
-          (await this.localEvaluationIds(context, lesson.id));
+          (await this.activeLessonEvaluations(context, lesson.id)).map(row => row.id);
         const attempt = {
           id: randomUUID(),
           version: 1,
@@ -1330,7 +1346,7 @@ export class AcademicJourneyService
             'INVALID_EVALUATION_COVERAGE',
             'A equivalência exige ingresso parcial.'
           );
-        await this.validateEvaluations(context, row.lessonId, input);
+        await this.validateEvaluations(context, row.lessonId, input, dates.startsOn);
         const covered = new Set(input.coveredEvaluationIds);
         const grades = await this.d.routine.listGrades(context);
         if (
@@ -1448,7 +1464,9 @@ export class AcademicJourneyService
         const covered = new Set(row.coveredEvaluationIds);
         const local = this.hasExplicitEvaluationSelection(context, row)
           ? row.localEvaluationIds
-          : (await this.localEvaluationIds(context, row.lessonId)).filter(id => !covered.has(id));
+          : (await this.activeLessonEvaluations(context, row.lessonId))
+              .map(evaluation => evaluation.id)
+              .filter(id => !covered.has(id));
         const ended = {
           ...row,
           localEvaluationIds: local,

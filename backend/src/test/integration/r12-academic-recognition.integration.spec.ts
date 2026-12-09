@@ -316,14 +316,13 @@ describe('R1.2 academic recognition through the HTTP composition', () => {
     });
   });
 
-  // EDGE CASES — updated coverage cannot reuse the old contribution.
-  it('rejects a currently local-period evaluation as prior coverage after participation changes', async () => {
-    const f = await partialFixture();
+  it('rejects a local-period evaluation as prior coverage without changing participation', async () => {
+    const f = await partialFixture({ maximum: '30' });
     const original = await f
       .put(f.entryPath, f.attempt.version)
       .send(f.entry)
       .expect(200);
-    const changed = await f
+    await f
       .put(f.attemptPath + '/participation', original.body.meta.version)
       .send({
         ...f.participation,
@@ -331,23 +330,34 @@ describe('R1.2 academic recognition through the HTTP composition', () => {
         localEvaluationIds: [f.earlier.id],
         reason: 'Reclassificar distribuição da tentativa',
       })
-      .expect(200);
-    expect((await f.results()).body.data[0]).toMatchObject({
-      sourceKind: 'partial_entry',
-      regularFinal: null,
-      currentFinal: null,
-    });
+      .expect(422)
+      .expect(response =>
+        expect(response.body.error.code).toBe('INVALID_EVALUATION_COVERAGE')
+      );
+    const planned = (await f.evaluation('Prova planejada', '20', '2026-04-20')
+      .expect(201)).body.data;
     await f
-      .put(f.entryPath, changed.body.meta.version)
+      .put(f.attemptPath + '/participation', original.body.meta.version)
       .send({
-        ...f.entry,
-        coveredEvaluationIds: [f.local.id],
-        evaluationVersions: [versionOf(f.local)],
+        ...f.participation,
+        coveredEvaluationIds: [f.earlier.id, planned.id],
+        reason: 'Tentar cobrir avaliação ainda não aplicada',
       })
       .expect(422)
       .expect(response =>
         expect(response.body.error.code).toBe('INVALID_EVALUATION_COVERAGE')
       );
+    await f
+      .get(f.attemptPath)
+      .expect(200)
+      .expect('ETag', original.headers.etag)
+      .expect(response => {
+        expect(response.body.data).toMatchObject({
+          participationFrom: f.participation.participationFrom,
+          coveredEvaluationIds: [f.earlier.id],
+          localEvaluationIds: [f.local.id],
+        });
+      });
     await f
       .get(f.entryHistory)
       .expect(200, { data: [original.body.data], page: { next: null } });

@@ -666,6 +666,15 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       localEvaluationIds: [evaluation.body.data.id],
       coveredEvaluationIds: [],
     });
+    const visibleOfferings = (await read(offers, student.access).expect(200)).body.data;
+    expect(visibleOfferings.map(({ id }: { id: string }) => id)).toEqual([external.id]);
+    await read(offers + '/' + own.id, student.access).expect(404);
+    await read(offers + '/' + own.id + '/lessons', student.access).expect(404);
+    await read(offers + '/' + external.id + '/lessons', student.access)
+      .expect(200)
+      .expect(response => expect(response.body.data).toEqual([
+        expect.objectContaining({ offeringId: external.id, lessonId: firstLesson }),
+      ]));
     await read(first.headers['operation-receipt'], student.access)
       .expect(200)
       .expect(response => expect(response.body.data.result).toEqual(first.body.data));
@@ -713,6 +722,11 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       { access: student.access }
     ).expect(201);
     expect(second.body.data.id).not.toBe(first.body.data.id);
+    await read(offers + '/' + own.id + '/lessons', student.access)
+      .expect(200)
+      .expect(response => expect(response.body.data).toEqual([
+        expect.objectContaining({ offeringId: own.id, lessonId: secondLesson }),
+      ]));
     const listed = (
       await read(attempts, student.access).query({ journeyId: journey.id }).expect(200)
     ).body.data;
@@ -1317,6 +1331,15 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
     for (const coveredEvaluationIds of [[randomUUID()], [local], []]) {
       await publish(attempts, { ...partial, coveredEvaluationIds }).expect(422);
     }
+    await publish(attempts, {
+      ...partial,
+      localEvaluationIds: [prior],
+      coveredEvaluationIds: [local],
+    })
+      .expect(422)
+      .expect(response =>
+        expect(response.body.error.code).toBe('INVALID_EVALUATION_COVERAGE')
+      );
     expect((await read(journeys + '/' + journey.id).expect(200)).body.data.version).toBe(
       1
     );

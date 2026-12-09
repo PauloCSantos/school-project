@@ -9,7 +9,7 @@ import type { AcademicStateGateway } from '@/modules/subject-curriculum-manageme
 import { AcademicStructureOperations } from '@/modules/subject-curriculum-management/application/services/academic-structure-operations';
 import { AcademicCurriculumService } from '@/modules/subject-curriculum-management/application/services/academic-curriculum.service';
 import { AcademicShiftsService } from '@/modules/subject-curriculum-management/application/services/academic-shifts.service';
-import { AcademicOfferingsService } from '@/modules/subject-curriculum-management/application/services/academic-offerings.service';
+import { AcademicOfferingsService, type StudentOfferingAttempts } from '@/modules/subject-curriculum-management/application/services/academic-offerings.service';
 import { AcademicOfferingsRoute } from '@/modules/subject-curriculum-management/interface/route/academic-offerings.route';
 import { CurriculumActivationCoordinator } from '@/application/coordination/curriculum-activation.coordinator';
 import { HttpServer } from '@/modules/@shared/infraestructure/http/http.interface';
@@ -63,6 +63,7 @@ export function initializeR12Academic(
     policies: AcademicPolicyFacade;
     lessons: OfferingLessonFacade;
     routine: AcademicRoutineFacade;
+    studentOfferingAttempts: StudentOfferingAttempts;
     advanceFulfillment?: AdvanceAcademicFulfillment;
     validateSchedule: (context: TokenData, lessonId: string) => Promise<void>;
   }
@@ -92,6 +93,7 @@ export function initializeR12Academic(
     dependencies.lessons,
     dependencies.routine,
     dependencies.validateSchedule,
+    dependencies.studentOfferingAttempts,
     dependencies.advanceFulfillment
   );
   const routes = new AcademicOfferingsRoute(

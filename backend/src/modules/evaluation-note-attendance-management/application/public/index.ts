@@ -13,6 +13,8 @@ export type EvaluationReference = {
   teacherId: string;
   type: string;
   maxScore: number;
+  assessedOn?: string;
+  applicationStatus?: string;
 };
 export type GradeReference = {
   id: string;
