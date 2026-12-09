@@ -5,13 +5,24 @@
     <app-state-banner state="error" [message]="error()" />
   }
 
+  <p class="wait-status" role="status">
+    @if (busy()) {
+      @switch (phase()) {
+        @case ('entry') { Abrindo a tentativa… }
+        @case ('attempt') { Consultando os dados para revisão… }
+        @case ('review') { Confirmando o primeiro acesso… }
+        @case ('recovery') { Consultando a confirmação original… }
+      }
+    }
+  </p>
+
   @switch (phase()) {
     @case ('entry') {
       <section class="card" aria-labelledby="first-access-entry">
         <h2 #stepHeading id="first-access-entry" tabindex="-1">Abrir uma tentativa</h2>
         <p>Abra a tentativa neste dispositivo e mostre a referência à gestão durante o atendimento.</p>
         <div class="actions">
-          <button type="button" [disabled]="busy()" (click)="start()">Abrir tentativa</button>
+          <button class="primary" type="button" [disabled]="busy()" (click)="start()">Abrir tentativa</button>
           <a routerLink="/login">Ir para Entrar</a>
         </div>
       </section>
@@ -89,7 +100,7 @@
       <section class="card" aria-labelledby="first-access-recovery">
         <h2 #stepHeading id="first-access-recovery" tabindex="-1">A confirmação ainda está inconclusiva</h2>
         <div class="actions">
-          <button type="button" (click)="recover()" [disabled]="busy()">Consultar confirmação original</button>
+          <button class="primary" type="button" (click)="recover()" [disabled]="busy()">Consultar confirmação original</button>
           <button type="button" (click)="endAttempt()">Encerrar tentativa</button>
         </div>
       </section>
