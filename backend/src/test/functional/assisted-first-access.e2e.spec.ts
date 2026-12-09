@@ -49,6 +49,8 @@ describe('FEAT-019 assisted first access through the application', () => {
       .post('/api/v1/auth/sessions')
       .set('Origin', origin)
       .send({ email, password, organizationId, role });
+  const discover = (email: string) =>
+    http().post('/api/v1/auth/context-options').set('Origin', origin).send({ email, password });
   const publish = (data = submission()) =>
     http()
       .post(registrations)
@@ -305,6 +307,9 @@ describe('FEAT-019 assisted first access through the application', () => {
         (member: { id: string }) => member.id === memberId
       )
     ).toMatchObject({ role: 'student', state: 'active', email: newEmail });
+    const options = await discover(newEmail);
+    expect(options.status).toBe(200);
+    expect(options.body.data).toEqual([{ organizationId: schoolId, roles: ['student'] }]);
     expect((await login(newEmail, schoolId, 'student')).status).toBe(201);
     expect((await review(attemptId, attemptProof, temporaryPassword)).status).toBe(404);
 
@@ -397,7 +402,12 @@ describe('FEAT-019 assisted first access through the application', () => {
       expect((await managed(registrationId)).body).toEqual(initialProfile);
       expect((await confirm(attemptId, attemptProof, key, body, true)).status).toBe(404);
       expect((await confirm(attemptId, attemptProof, key, body)).status).toBe(200);
+      const options = await discover(email);
+      expect(options.status).toBe(200);
+      expect(options.body.data).toHaveLength(otherSchoolId ? 2 : 1);
+      expect(options.body.data).toContainEqual({ organizationId: schoolId, roles: ['student'] });
       if (otherSchoolId) {
+        expect(options.body.data).toContainEqual({ organizationId: otherSchoolId, roles: ['master'] });
         const current = await application.authUserRepository.find(email);
         expect(current?.password).toBe(credential?.password);
         expect((await login(email, otherSchoolId)).status).toBe(201);

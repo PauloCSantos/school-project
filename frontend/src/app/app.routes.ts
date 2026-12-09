@@ -21,6 +21,13 @@ export const routes: Routes = [
     canActivate: [loginRedirectGuard],
   },
   {
+    path: 'primeiro-acesso',
+    loadComponent: () =>
+      import('./features/users/pages/assisted-first-access/assisted-first-access.component').then(
+        (m) => m.AssistedFirstAccessComponent,
+      ),
+  },
+  {
     path: 'context-switch',
     canActivate: [contextTransitionGuard],
     loadComponent: () =>
