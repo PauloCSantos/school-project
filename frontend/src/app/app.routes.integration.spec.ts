@@ -14,6 +14,7 @@ import { API_BASE_URL } from './core/tokens/api-base-url.token';
 import { ContextSwitchComponent } from './features/auth/context-switch/context-switch.component';
 import { LoginComponent } from './features/auth/login/login.component';
 import { RegisterTenantComponent } from './features/auth/register-tenant/register-tenant.component';
+import { AssistedFirstAccessComponent } from './features/users/pages/assisted-first-access/assisted-first-access.component';
 
 const base = 'http://localhost:3003';
 const api = base + '/api/v1';
@@ -67,6 +68,19 @@ describe('FEAT-010/F02 actual route composition', () => {
     [...root.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent?.trim() === 'Trocar contexto')!.click();
   }
+
+  it('FEAT-019: first access has a public route and leaves an active context intact', async () => {
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/primeiro-acesso', AssistedFirstAccessComponent);
+    expect(router.url).toBe('/primeiro-acesso');
+    expect(harness.routeNativeElement!.querySelector('app-sidebar')).toBeNull();
+    expect(auth.getToken()).toBeNull();
+    seed();
+    await harness.navigateByUrl('/primeiro-acesso', AssistedFirstAccessComponent);
+    expect(auth.context()).toEqual(source);
+    expect(auth.getToken()).toBe('source');
+    http.expectNone(authUrl + '/sessions/refresh');
+  });
 
   it('AC-R12-003-01/02: header opens the dedicated selector outside the shell; cancelling revalidates and reloads', async () => {
     seed();

@@ -79,6 +79,11 @@ export class PeopleApi {
       headers: { 'Idempotency-Key': key },
     });
   }
+  replayRegistration(input: RegistrationInput, key: string) {
+    return this.http.post<Envelope<Registration>>(this.base + '/people/registrations/replay', input, {
+      headers: { 'Idempotency-Key': key },
+    });
+  }
   patchPerson(id: string, patch: PersonPatch, version: number) {
     return this.http.patch<Envelope<Person>>(
       this.base + '/people/' + id,

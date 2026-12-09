@@ -1,3 +1,4 @@
+import { provisionLegacyRole } from '../support/onboarding';
 import { EventsService } from '@/modules/event-calendar-management/application/services/events.service';
 import { MemoryCalendarEventRepository } from '@/modules/event-calendar-management/infrastructure/repositories/memory-repository/calendar-event.repository';
 import { MemoryPeopleReferencesRepository } from '@/modules/user-management/infrastructure/repositories/memory-repository/people-references.repository';
@@ -87,17 +88,18 @@ describe('FEAT-009 B1 real app institutional events', () => {
                 academicTitle: 'Mestrado',
                 salary: { amount: 5000 },
               };
-    const r = await request(server())
-      .post('/api/v1/people/registrations')
-      .set('Authorization', 'Bearer ' + master)
-      .set('Idempotency-Key', randomUUID())
-      .send({
+    const r = await provisionLegacyRole(
+      request(server()),
+      master,
+      {
         mode: 'complete',
         role,
         credential: { email, initialPassword: password },
         person,
         profile,
-      });
+      },
+      randomUUID()
+    );
     expect(r.status).toBe(201);
     return r.body.data;
   };

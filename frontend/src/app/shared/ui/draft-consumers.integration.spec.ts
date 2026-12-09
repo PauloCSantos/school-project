@@ -339,9 +339,15 @@ describe('FEAT-010/F03 — proteção compartilhada nos consumidores existentes'
     people.patchDraft({ mode: 'partial', firstName: 'Rascunho sintético' });
     people.step.set(3);
     fixture.detectChanges();
-    const confirm = spyOn(window, 'confirm').and.returnValue(false);
-    root.querySelector('dialog')!.dispatchEvent(new Event('cancel', { cancelable: true }));
-    expect(confirm).toHaveBeenCalledTimes(1);
+    const editor = root.querySelector<HTMLDialogElement>('#people-editor')!;
+    editor.dispatchEvent(new Event('cancel', { cancelable: true }));
+    await render(fixture);
+    const confirmation = root.querySelector<HTMLDialogElement>('app-discard-confirmation dialog')!;
+    expect(confirmation.open).toBeTrue();
+    button(confirmation, 'Continuar editando').click();
+    await render(fixture);
+    expect(confirmation.open).toBeFalse();
+    expect(editor.open).toBeTrue();
     expect(people.open()).toBeTrue();
     expect(people.step()).toBe(3);
     expect(people.draft.firstName).toBe('Rascunho sintético');

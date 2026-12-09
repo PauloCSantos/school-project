@@ -14,7 +14,11 @@ import {
   PeopleError,
   ProfileInput,
 } from '../../application/services/people.service';
-import type { PeopleOperations } from '../../application/public';
+import {
+  registrationPath,
+  type PeopleOperations,
+  type RegistrationResult,
+} from '../../application/public';
 
 type Request = HttpRequest<
   Record<string, string>,
@@ -30,23 +34,31 @@ export class PeopleRoute {
   routes(): void {
     const path = '/api/v1';
     this.server.post(
-      path + '/people/registrations',
-      this.safe(async (r, token) => {
-        const registration = await this.people.register(
-          token,
-          r.body,
-          r.headers['idempotency-key']
-        );
-        const { result, created } = registration;
-        return created
-          ? {
-              statusCode: 201,
-              body: result,
-              headers: { Location: '/api/v1/memberships/' + result.data.membershipId },
-            }
-          : { statusCode: 200, body: result };
-      }, true),
+      registrationPath,
+      this.safe(
+        async (r, token) =>
+          this.registrationResponse(
+            await this.people.register(token, r.body, r.headers['idempotency-key'])
+          ),
+        true
+      ),
       []
+    );
+    this.server.post(
+      registrationPath + '/replay',
+      this.safe(
+        async (r, token) =>
+          this.registrationResponse(
+            await this.people.recoverRegistration(
+              token,
+              r.body,
+              r.headers['idempotency-key']
+            )
+          ),
+        true
+      ),
+      [],
+      { transaction: 'read' }
     );
     for (const kind of ['people', 'memberships'] as const) {
       this.server.get(
@@ -164,6 +176,18 @@ export class PeopleRoute {
       []
     );
     this.legacyRoutes();
+  }
+  private registrationResponse({
+    result,
+    created,
+  }: RegistrationResult): HttpResponseData {
+    return created
+      ? {
+          statusCode: 201,
+          body: result,
+          headers: { Location: '/api/v1/memberships/' + result.data.membershipId },
+        }
+      : { statusCode: 200, body: result };
   }
   private expectedVersion(header: unknown): number {
     if (typeof header !== 'string' || !/^"[1-9][0-9]*"$/.test(header))
