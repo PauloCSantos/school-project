@@ -1154,18 +1154,20 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
     shifts: Shift[] = [shift],
     offers: Offering[] = [],
     ready: ReadyCurriculum[] = [],
+    policies: Policy[] = [policy],
+    currentPolicy: Policy = policy,
   ) {
     for (const [path, data] of [
       ['academic/shifts', shifts],
-      ['academic/policies', [policy]],
+      ['academic/policies', policies],
       ['academic/offerings', offers],
       ['academic/curriculum-options', ready],
     ] as const) {
       apiRequest('GET', path).flush({ data, page: { next: null } });
     }
     apiRequest('GET', 'academic/policies/current').flush({
-      data: policy,
-      meta: { version: policy.version },
+      data: currentPolicy,
+      meta: { version: currentPolicy.version },
     });
   }
 
@@ -1178,6 +1180,174 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
     flushCatalog([shift], offers, ready);
     await stable(f);
   }
+
+  it('FEAT-020 AC-001: consults the policy fixed to the curriculum after a new policy is published', async () => {
+    const p3: Policy = {
+      ...policy,
+      id: 'dddddddd-1111-4111-8111-111111111111',
+      version: 3,
+      minimumGradePercent: '80',
+      createdAt: '2026-11-26T00:00:00Z',
+    };
+    const current = { ...course, yearsToComplete: 1, subjectIds: [active.id, inactive.id] };
+    const archived = {
+      ...course,
+      id: 'eeeeeeee-1111-4111-8111-111111111111',
+      name: 'Currículo anterior',
+      state: 'inactive' as const,
+    };
+    const historicalOffer: Offering = {
+      ...activeOffer,
+      state: 'concluded',
+      cohort: 'Turma histórica',
+      closedAt: p3.createdAt,
+    };
+    const otherCourse = {
+      ...course,
+      id: 'ffffffff-2222-4222-8222-222222222222',
+      name: 'Outro currículo',
+    };
+    const openOffer: Offering = {
+      ...activeOffer,
+      id: 'ffffffff-1111-4111-8111-111111111111',
+      curriculumId: otherCourse.id,
+      policyId: p3.id,
+    };
+    const f = await load([active, inactive], [current, archived, otherCourse]);
+    const root: HTMLElement = f.nativeElement;
+    const projection: Structure = {
+      id: current.id,
+      curriculumId: current.id,
+      version: current.version,
+      subjects: [
+        { subjectId: active.id, ordinal: 1 },
+        { subjectId: inactive.id, ordinal: 2 },
+      ],
+      readiness: 'partial',
+      missingOrdinals: [2],
+      shiftLocked: true,
+      shiftId: shift.id,
+      policyId: policy.id,
+    };
+    button(root, 'Consultar configuração').click();
+    flushCatalog(
+      [shift],
+      [openOffer, historicalOffer],
+      [{ ...option, curriculumId: otherCourse.id, structureId: otherCourse.id }],
+      [policy, p3],
+      p3,
+    );
+    await stable(f);
+    const adjustFilter = async (name: string, value: string) => {
+      const filter = root.querySelector<HTMLSelectElement>('.' + name + ' select')!;
+      filter.value = value;
+      filter.dispatchEvent(new Event('change'));
+      await stable(f);
+    };
+    await adjustFilter('catalog-filter', 'historical');
+    const policies = root.querySelector('[aria-label="Política escolar e histórico: registros"]')!;
+    const offerings = root.querySelector('[aria-label="Realizações independentes: registros"]')!;
+    expect(policies.textContent).toContain('Política histórica');
+    expect(policies.textContent).not.toContain(p3.id);
+    expect(offerings.textContent).toContain(historicalOffer.cohort);
+    expect(offerings.textContent).not.toContain(openOffer.cohort);
+    button(offerings as HTMLElement, 'Consultar aulas').click();
+    apiRequest('GET', 'academic/offerings/' + historicalOffer.id + '/lessons').flush({
+      data: [],
+      page: { next: null },
+    });
+    await stable(f);
+    expect(root.querySelector('.offering-details')?.textContent).toContain(policy.id);
+    await adjustFilter('catalog-filter', 'current');
+    expect(root.querySelector('.offering-details')).toBeNull();
+    expect(policies.textContent).toContain(p3.id);
+    expect(policies.textContent).not.toContain(policy.id);
+
+    const lifecycle = root.querySelector<HTMLSelectElement>('app-list-filter select')!;
+    lifecycle.value = 'inactive';
+    lifecycle.dispatchEvent(new Event('change'));
+    await stable(f);
+    expect(root.querySelector('[aria-label="Currículos: registros"]')?.textContent).toContain(
+      archived.name,
+    );
+    expect(root.querySelector('[aria-label="Disciplinas: registros"]')?.textContent).toContain(
+      inactive.name,
+    );
+    lifecycle.value = '';
+    lifecycle.dispatchEvent(new Event('change'));
+    await stable(f);
+
+    const readProjection = () => {
+      apiRequest('GET', 'curricula/' + current.id).flush(envelope(current));
+      apiRequest('GET', 'curricula/' + current.id + '/academic-structure').flush({
+        data: projection,
+        meta: { version: projection.version },
+      });
+    };
+    f.componentInstance.runAction('curricula', 'composition', current);
+    readProjection();
+    await stable(f);
+    const dialog = root.querySelector<HTMLElement>('#academic-catalog-editor')!;
+    expect(dialog.textContent).toContain('Composição do currículo');
+    expect(dialog.textContent).toContain('Vínculo histórico');
+    expect(dialog.textContent).toContain(policy.id);
+    expect(dialog.textContent).toContain('Política histórica');
+    expect(dialog.textContent).not.toContain(p3.id);
+    expect(button(dialog, 'Salvar')).toBeUndefined();
+    button(dialog, 'Concluir').click();
+    await stable(f);
+    expect(root.querySelector('[aria-label="Currículos: registros"]')?.textContent).toContain(
+      policy.id,
+    );
+
+    f.componentInstance.runAction('curricula', 'structure', current);
+    readProjection();
+    await stable(f);
+    const editor = root.querySelector<HTMLElement>('#academic-catalog-editor')!;
+    expect(editor.textContent).toContain('O turno e o horário vigente estão protegidos');
+    expect(editor.querySelector('select[formControlName="shiftId"]')).toBeNull();
+    expect(editor.textContent).toContain('07:00–12:00');
+    expect(editor.textContent).toContain(policy.id);
+    http.expectNone((request) => request.method !== 'GET');
+  });
+
+  it('FEAT-020 AC-001: preserves the published range when only the end time is refused', async () => {
+    const f = await load();
+    const root: HTMLElement = f.nativeElement;
+    const unused = { ...shift, frozen: false };
+    button(root, 'Consultar configuração').click();
+    flushCatalog([unused]);
+    await stable(f);
+    button(root, 'Editar faixa').click();
+    await stable(f);
+    const dialog = root.querySelector<HTMLElement>('#academic-catalog-editor')!;
+    const endTime = dialog.querySelector<HTMLInputElement>('input[formControlName="endMinute"]')!;
+    endTime.value = '750';
+    endTime.dispatchEvent(new Event('input'));
+    button(dialog, 'Salvar').click();
+    const write = apiRequest('PUT', 'academic/shifts/' + unused.id);
+    expect(write.request.headers.get('If-Match')).toBe('"1"');
+    expect(write.request.body).toEqual({ name: unused.name, startMinute: 420, endMinute: 750 });
+    write.flush(error(409, 'SHIFT_FROZEN'), { status: 409, statusText: 'Conflict' });
+    await stable(f);
+    expect(dialog.textContent).toContain('Recusa sintética');
+    expect(root.querySelector('[aria-label="Turnos: registros"]')?.textContent).toContain(
+      '07:00–12:00',
+    );
+    expect(endTime.value).toBe('750');
+    button(dialog, 'Consultar dados vigentes').click();
+    flushCatalog([{ ...shift, version: 2 }]);
+    await stable(f);
+    expect(dialog.textContent).toContain('A faixa vigente está protegida');
+    expect(endTime.value).toBe('720');
+    expect(endTime.matches(':disabled')).toBeTrue();
+    expect(button(dialog, 'Salvar')).toBeUndefined();
+    button(dialog, 'Concluir').click();
+    await stable(f);
+    expect(button(root, 'Editar faixa')).toBeUndefined();
+    expect(button(root, 'Consultar faixa')).toBeDefined();
+    http.expectNone((request) => request.method !== 'GET');
+  });
 
   it('REGRESSION: confirmed linked PATCH refreshes the open catalog and selected offering version', async () => {
     const f = await load([active, inactive], [linkedCourse]);
@@ -1270,10 +1440,9 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
       { headers: { ETag: '"5"' } },
     );
     await Promise.resolve();
-    flushCatalog();
-    await Promise.resolve();
-    await Promise.resolve();
     flushLists([active], [{ ...longer, version: 5, subjectIds: [active.id] }]);
+    await stable(f);
+    flushCatalog();
     await accepted;
     expect(f.componentInstance.model.catalogState()).toBe('success');
   });
@@ -1720,10 +1889,44 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
   });
 
   it('AC-R12-005: creates a realization using only ready options and sends explicit civil dates', async () => {
-    const f = await load();
-    await openCatalog(f, [activeOffer], [option]);
+    const partner = { ...active, id: policy.id, name: 'Segunda disciplina' };
+    const current = { ...course, yearsToComplete: 1, subjectIds: [active.id, partner.id] };
+    const readyOption = { ...option, yearsToComplete: 1 };
+    const unusedShift = { ...shift, frozen: false };
+    const f = await load([active, partner], [current]);
+    button(f.nativeElement, 'Consultar configuração').click();
+    flushCatalog([unusedShift], [], [readyOption]);
+    await stable(f);
     const model = f.componentInstance.model;
+    f.componentInstance.runAction('curricula', 'composition', current);
+    const original: Structure = {
+      id: current.id,
+      curriculumId: current.id,
+      version: current.version,
+      readiness: 'ready',
+      missingOrdinals: [],
+      shiftId: shift.id,
+      policyId: policy.id,
+      shiftLocked: false,
+      subjects: [
+        { subjectId: active.id, ordinal: 1 },
+        { subjectId: partner.id, ordinal: 2 },
+      ],
+    };
+    apiRequest('GET', 'curricula/' + current.id).flush(envelope(current));
+    apiRequest('GET', 'curricula/' + current.id + '/academic-structure').flush({
+      data: original,
+      meta: { version: current.version },
+    });
+    await stable(f);
+    expect(model.summaryFor(current)?.shiftLocked).toBeFalse();
+    model.closeCatalogEditor();
+    await stable(f);
     button(f.nativeElement, 'Criar realização').click();
+    await stable(f);
+    expect(f.nativeElement.querySelector('#academic-catalog-editor').textContent).toContain(
+      'primeiro uso',
+    );
     model.offeringForm.setValue({
       curriculumId: option.curriculumId,
       ordinal: 2,
@@ -1757,9 +1960,21 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
       headers: { ETag: '"1"' },
     });
     await Promise.resolve();
-    flushCatalog([shift], [activeOffer, created], [option]);
+    const updated = { ...current, version: current.version + 1 };
+    expect(model.summaryFor(current)).toBeUndefined();
+    flushLists([active, partner], [updated]);
+    await stable(f);
+    flushCatalog([shift], [created], [readyOption]);
+    await stable(f);
+    apiRequest('GET', 'curricula/' + updated.id).flush(envelope(updated));
+    apiRequest('GET', 'curricula/' + updated.id + '/academic-structure').flush({
+      data: { ...original, shiftLocked: true, version: updated.version },
+      meta: { version: updated.version },
+    });
     await save;
-    expect(model.offerings()).toEqual([activeOffer, created]);
+    expect(model.offerings()).toEqual([created]);
+    expect(model.summaryFor(updated)?.shiftLocked).toBeTrue();
+    expect(model.summaryFor(updated)?.policyId).toBe(policy.id);
     expect(model.catalogHasDraft()).toBeFalse();
   });
 
@@ -1954,6 +2169,50 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
     await recover;
     expect(model.catalogState()).toBe('success');
     http.expectNone((request) => request.method !== 'GET');
+  });
+
+  it('FEAT-020 AC-001: drops a revoked curriculum and ignores older catalog and list responses', async () => {
+    const f = await load();
+    await openCatalog(f, [activeOffer], [option]);
+    const model = f.componentInstance.model;
+    const root: HTMLElement = f.nativeElement;
+    const opening = model.beginCatalog('structure', course);
+    const path = 'curricula/' + course.id + '/academic-structure';
+    const original: Structure = {
+      id: course.id,
+      curriculumId: course.id,
+      version: course.version,
+      readiness: 'partial',
+      missingOrdinals: [2],
+      shiftId: shift.id,
+      shiftLocked: false,
+      subjects: [],
+    };
+    apiRequest('GET', 'curricula/' + course.id).flush(envelope(course));
+    apiRequest('GET', path).flush({ data: original, meta: { version: course.version } });
+    await opening;
+    model.closeCatalogEditor();
+    expect(model.summaryFor(course)).toEqual(original);
+    const oldList = model.load();
+    const oldCatalog = model.loadCatalog();
+    const revoked = model.beginCatalog('structure', course);
+    apiRequest('GET', 'curricula/' + course.id).flush(envelope(course));
+    apiRequest('GET', path).flush(error(404, 'NOT_FOUND'), {
+      status: 404,
+      statusText: 'Not Found',
+    });
+    await revoked;
+    flushLists();
+    flushCatalog([shift], [activeOffer], [option]);
+    await Promise.all([oldList, oldCatalog]);
+    await stable(f);
+    expect(model.summaryFor(course)).toBeUndefined();
+    expect(model.readyCurricula()).toEqual([]);
+    expect(model.offerings()).toEqual([]);
+    expect(root.querySelector('#academic-catalog-editor')).toBeNull();
+    expect(root.querySelector('[aria-label="Currículos: registros"]')).toBeNull();
+    expect(root.textContent).toContain('O currículo está indisponível no contexto atual.');
+    expect(model.loading() || model.catalogLoading()).toBeFalse();
   });
 
   it('AC-R12-002 REGRESSION: hides a stale offering after a scoped read returns not found', async () => {

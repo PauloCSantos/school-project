@@ -4,8 +4,7 @@
       [organization]="auth.context()?.organizationId ?? ''"
       [role]="auth.context()?.role ?? ''"
     />
-    <h2 #editorFallback tabindex="-1">Disciplinas e currículos</h2>
-    <p class="muted">Organize as disciplinas e acompanhe as relações dos currículos.</p>
+    <h2 #editorFallback tabindex="-1">Estrutura acadêmica</h2>
   </div>
   <div class="row">
     <button (click)="changeContext()">Trocar contexto / Sair</button
@@ -64,9 +63,28 @@
       <app-state-banner state="loading" message="Consultando configuração acadêmica…" />
     }
     @if (model.catalogOpen()) {
+      <label class="field catalog-filter">
+        Situação de políticas e realizações
+        <select [formControl]="filters.controls.catalogScope" (change)="filterCatalog()">
+          <option value="">Todas as situações</option>
+          <option value="current">Vigentes e abertas</option>
+          <option value="historical">Históricas e concluídas</option>
+        </select>
+      </label>
       @if (manager()) {
-        <section>
-          <div class="list-head">
+        <app-record-list
+          label="Turnos"
+          [state]="
+            model.catalogLoading()
+              ? 'loading'
+              : model.catalogError() && !model.shifts().length
+                ? 'error'
+                : model.shifts().length
+                  ? 'ready'
+                  : 'empty'
+          "
+        >
+          <div listHeader class="list-head">
             <h3>Turnos</h3>
             <button
               type="button"
@@ -78,29 +96,38 @@
           </div>
           @for (shift of model.shifts(); track shift.id) {
             <article class="item">
-              <span
-                >{{ shift.name }} · {{ minutes(shift.startMinute) }}–{{
-                  minutes(shift.endMinute)
-                }}</span
+              <div>
+                {{ shift.name }} · {{ minutes(shift.startMinute) }}–{{ minutes(shift.endMinute)
+                }}<small class="record-state">{{
+                  shift.frozen ? 'Faixa congelada em uso' : 'Faixa editável'
+                }}</small>
+              </div>
+              <button
+                type="button"
+                (click)="model.beginCatalog('shift', undefined, shift)"
+                [disabled]="model.catalogBlocked()"
+                [attr.aria-label]="
+                  (shift.frozen ? 'Consultar faixa' : 'Editar faixa') + ' de ' + shift.name
+                "
               >
-              @if (shift.frozen) {
-                <small>Faixa congelada em uso</small>
-              } @else {
-                <button
-                  type="button"
-                  (click)="model.beginCatalog('shift', undefined, shift)"
-                  [disabled]="model.catalogBlocked()"
-                >
-                  Editar faixa
-                </button>
-              }
+                {{ shift.frozen ? 'Consultar faixa' : 'Editar faixa' }}
+              </button>
             </article>
-          } @empty {
-            <p class="muted">Nenhum turno cadastrado.</p>
           }
-        </section>
-        <section>
-          <div class="list-head">
+        </app-record-list>
+        <app-record-list
+          label="Política escolar e histórico"
+          [state]="
+            model.catalogLoading()
+              ? 'loading'
+              : model.catalogError() && !model.policies().length
+                ? 'error'
+                : visiblePolicies().length
+                  ? 'ready'
+                  : 'empty'
+          "
+        >
+          <div listHeader class="list-head">
             <h3>Política escolar e histórico</h3>
             <button
               type="button"
@@ -110,65 +137,67 @@
               Criar política escolar
             </button>
           </div>
-          <p class="hint">
-            A primeira ativação ou uso fixa a política no currículo. Cada nova política vale para
-            vínculos futuros.
-          </p>
-          @for (policy of model.policies(); track policy.id) {
+          @for (policy of visiblePolicies(); track policy.id) {
             <article class="item">
               <div>
-                <strong>{{
-                  policy.id === model.currentPolicy()?.id
-                    ? 'Política vigente'
-                    : 'Política histórica'
-                }}</strong>
+                <strong>{{ policyStatus(policy.id) }}</strong>
                 <p>{{ policySummary(policy) }}</p>
                 <small>{{ policy.createdAt | date: 'short' }} · {{ policy.id }}</small>
               </div>
             </article>
-          } @empty {
-            <p class="muted">
-              Cadastre uma política escolar para disponibilizar novas realizações.
-            </p>
           }
-        </section>
+        </app-record-list>
       }
       <section>
-        <div class="list-head">
-          <h3>Realizações independentes</h3>
-          @if (manager()) {
-            <button
-              type="button"
-              (click)="model.beginCatalog('offering')"
-              [disabled]="
-                !model.readyCurricula().length || !model.currentPolicy() || model.catalogBlocked()
-              "
-            >
-              Criar realização
-            </button>
+        <app-record-list
+          label="Realizações independentes"
+          [state]="
+            model.catalogLoading()
+              ? 'loading'
+              : model.catalogError() && !model.offerings().length
+                ? 'error'
+                : visibleOfferings().length
+                  ? 'ready'
+                  : 'empty'
+          "
+        >
+          <div listHeader class="list-head">
+            <h3>Realizações independentes</h3>
+            @if (manager()) {
+              <button
+                type="button"
+                (click)="model.beginCatalog('offering')"
+                [disabled]="
+                  !model.readyCurricula().length || !model.currentPolicy() || model.catalogBlocked()
+                "
+              >
+                Criar realização
+              </button>
+            }
+          </div>
+          @for (offer of visibleOfferings(); track offer.id) {
+            <article class="item">
+              <div>
+                <strong>{{ offeringLabel(offer) }}</strong>
+                <small class="record-state">{{
+                  offer.state === 'open' ? 'Aberta' : 'Concluída · histórica'
+                }}</small>
+              </div>
+              <button
+                type="button"
+                [attr.aria-pressed]="model.offering()?.id === offer.id"
+                [disabled]="model.catalogBlocked()"
+                (click)="model.selectOffering(offer)"
+              >
+                Consultar aulas
+              </button>
+            </article>
           }
-        </div>
-        @for (offer of model.offerings(); track offer.id) {
-          <article class="item">
-            <div>
-              {{ offeringLabel(offer) }} · {{ offer.state === 'open' ? 'Aberta' : 'Concluída' }}
-            </div>
-            <button
-              type="button"
-              [attr.aria-pressed]="model.offering()?.id === offer.id"
-              [disabled]="model.catalogBlocked()"
-              (click)="model.selectOffering(offer)"
-            >
-              Consultar aulas
-            </button>
-          </article>
-        } @empty {
-          <p class="muted">Nenhuma realização encontrada.</p>
-        }
+        </app-record-list>
         @if (model.offeringLessonsLoading()) {
           <app-state-banner state="loading" message="Consultando aulas…" />
         }
-        @if (model.offering(); as selected) {
+        @if (visibleOffering(); as selected) {
           <div class="offering-details">
             <div class="list-head">
               <h3>{{ offeringLabel(selected) }}</h3>
@@ -182,9 +211,11 @@
                 </button>
               }
             </div>
-            <p>
-              {{ selected.startsOn }} a {{ selected.endsOn }} · Política {{ selected.policyId }}
-            </p>
+            <p>{{ selected.startsOn }} a {{ selected.endsOn }}</p>
+            <p>{{ policyStatus(selected.policyId) }} · {{ selected.policyId }}</p>
+            @if (policy(selected.policyId); as linkedPolicy) {
+              <p>{{ policySummary(linkedPolicy) }}</p>
+            }
             @if (selected.state === 'concluded') {
               <p class="hint">
                 Realização concluída. A composição histórica está preservada para consulta.
@@ -226,7 +257,7 @@
       >Estado<select [formControl]="filters.controls.lifecycle">
         <option value="">Todos os estados</option>
         <option value="active">Ativos</option>
-        <option value="inactive">Inativos</option>
+        <option value="inactive">Inativos · históricos</option>
         <option value="pending">Pendentes</option>
       </select></label
     >
@@ -261,7 +292,11 @@
           <small class="muted"
             >{{ item.id }} ·
             {{
-              item.state === 'active' ? 'Ativa' : item.state === 'inactive' ? 'Inativa' : 'Pendente'
+              item.state === 'active'
+                ? 'Ativa'
+                : item.state === 'inactive'
+                  ? 'Inativa · histórica'
+                  : 'Pendente'
             }}</small
           >
         </div>
@@ -302,10 +337,39 @@
           <p>
             {{ item.yearsToComplete }} ano(s) ·
             {{
-              item.state === 'active' ? 'Ativo' : item.state === 'inactive' ? 'Inativo' : 'Pendente'
+              item.state === 'active'
+                ? 'Ativo'
+                : item.state === 'inactive'
+                  ? 'Inativo · histórico'
+                  : 'Pendente'
             }}
           </p>
           <small class="muted">{{ item.id }}</small>
+          @if (model.summaryFor(item); as summary) {
+            <p>
+              {{ summary.readiness === 'ready' ? 'Estrutura pronta' : 'Estrutura parcial' }}
+              @if (summary.shiftLocked) {
+                · Turno e faixa protegidos
+              }
+            </p>
+            @if (summary.shiftId && shiftsById().get(summary.shiftId); as shift) {
+              <p>
+                {{ shift.name }} · {{ minutes(shift.startMinute) }}–{{ minutes(shift.endMinute) }}
+              </p>
+            }
+            @if (summary.policyId) {
+              <p>{{ policyStatus(summary.policyId) }} · {{ summary.policyId }}</p>
+            }
+          } @else if (availableCurricula().get(item.id); as option) {
+            <p>
+              Estrutura pronta
+              @if (shiftsById().get(option.shiftId); as shift) {
+                · {{ shift.name }} · {{ minutes(shift.startMinute) }}–{{ minutes(shift.endMinute) }}
+              }
+            </p>
+          } @else if (manager()) {
+            <p class="hint">Use Ver composição para consultar períodos, turno e política.</p>
+          }
           <ul class="relations">
             @for (id of item.subjectIds; track id) {
               <li>
@@ -341,13 +405,20 @@
     #catalogEditor
     identity="academic-catalog-editor"
     [opened]="true"
-    [title]="catalogTitles[editor]"
+    [title]="
+      model.viewComposition()
+        ? 'Composição do currículo'
+        : editor === 'shift' && model.selectedShift()?.frozen
+          ? 'Faixa do turno'
+          : catalogTitles[editor]
+    "
     [variant]="model.catalogVariant()"
     [context]="
       model.selectedCurriculum()?.name ??
       (editor === 'associate' && model.offering() ? offeringLabel(model.offering()!) : '')
     "
     [fallbackFocus]="editorFallback"
+    [deferInitialFocus]="model.catalogState() === 'checking'"
     [draftChanged]="model.catalogHasDraft()"
     [state]="catalogPresentation()"
     [message]="model.catalogMessage()"
@@ -355,9 +426,12 @@
     (closeRequested)="model.closeCatalogEditor()"
   >
     <form id="academic-catalog-form" (submit)="$event.preventDefault(); model.saveCatalog()" novalidate>
-      <fieldset [disabled]="model.catalogState() !== 'ready'">
+      <fieldset [disabled]="model.catalogState() !== 'ready' || model.catalogReadOnly()">
         @switch (editor) {
           @case ('shift') {
+            @if (model.selectedShift()?.frozen) {
+              <p class="hint">O turno está em uso. Nome e faixa são apresentados para consulta.</p>
+            }
             <div class="grid" [formGroup]="model.shiftForm">
               <label class="field"
                 >Nome<input
@@ -427,22 +501,29 @@
           @case ('structure') {
             @if (model.structure(); as structure) {
               <div class="grid" [formGroup]="model.structureForm">
-                <p>
+                <p
+                  [attr.tabindex]="model.viewComposition() || structure.shiftLocked ? -1 : null"
+                  [attr.data-modal-initial-focus]="
+                    model.viewComposition() || structure.shiftLocked ? '' : null
+                  "
+                >
                   <strong>{{ structure.readiness === 'ready' ? 'Pronto' : 'Parcial' }}</strong>
                   @if (structure.missingOrdinals.length) {
                     · Períodos pendentes: {{ structure.missingOrdinals.join(', ') }}
                   }
                 </p>
                 @if (structure.policyId) {
-                  <p>Política vinculada: {{ structure.policyId }}</p>
-                  @for (policy of model.policies(); track policy.id) {
-                    @if (policy.id === structure.policyId) {
-                      <p>{{ policySummary(policy) }}</p>
-                    }
+                  <p>
+                    Política vinculada: {{ structure.policyId }} ·
+                    {{ policyStatus(structure.policyId) }}
+                  </p>
+                  @if (policy(structure.policyId); as linkedPolicy) {
+                    <p>{{ policySummary(linkedPolicy) }}</p>
                   }
                 } @else {
                   <p class="hint">
-                    A primeira ativação ou uso exige a política vigente e fixa essa referência.
+                    Ao completar a estrutura de um currículo ativo ou usá-lo pela primeira vez, a
+                    política vigente fica vinculada ao currículo.
                   </p>
                 }
                 @if (!structure.shiftLocked) {
@@ -450,7 +531,7 @@
                     Quando o currículo válido for utilizado, seu turno e sua faixa ficam congelados.
                   </p>
                 }
-                @if (structure.shiftLocked) {
+                @if (structure.shiftLocked || model.viewComposition()) {
                   <p>
                     Turno:
                     @for (shift of model.shifts(); track shift.id) {
@@ -461,7 +542,12 @@
                         ·
                       }
                     }
-                    Faixa congelada em uso
+                    @if (!structure.shiftId) {
+                      Pendente
+                    }
+                    @if (structure.shiftLocked) {
+                      Faixa congelada em uso. O turno e o horário vigente estão protegidos.
+                    }
                   </p>
                 } @else {
                   <label class="field"
@@ -478,7 +564,21 @@
                     </select>
                   </label>
                 }
-                @if (model.selectedCurriculum(); as curriculum) {
+                @if (model.viewComposition()) {
+                  <ul class="relations">
+                    @for (entry of structure.subjects; track entry.subjectId) {
+                      <li>
+                        {{ subject(entry.subjectId)?.name ?? entry.subjectId }} ·
+                        {{ entry.ordinal }}º período
+                        @if (subject(entry.subjectId)?.state === 'inactive') {
+                          · Vínculo histórico
+                        }
+                      </li>
+                    } @empty {
+                      <li>Nenhuma disciplina vinculada a um período.</li>
+                    }
+                  </ul>
+                } @else if (model.selectedCurriculum(); as curriculum) {
                   <p class="hint">
                     Associe cada disciplina a um único período. Um currículo parcial pode ser salvo.
                     Para ofertar, preencha todos os {{ curriculum.yearsToComplete * 2 }} períodos e
@@ -488,6 +588,9 @@
                     @if (subject.state === 'active' || curriculum.subjectIds.includes(subject.id)) {
                       <label class="field"
                         >{{ subject.name }}
+                        @if (subject.state === 'inactive') {
+                          <small>Inativa · vínculo histórico</small>
+                        }
                         <select (change)="model.assignOrdinal(subject.id, $event)">
                           <option value="0" [selected]="model.ordinal(subject.id) === 0">
                             {{
@@ -519,6 +622,10 @@
             }
           }
           @case ('offering') {
+            <p class="hint">
+              O primeiro uso fixa a política vinculada ao currículo. Com o currículo válido em uso,
+              o turno e a faixa ficam protegidos.
+            </p>
             <div class="grid" [formGroup]="model.offeringForm">
               <label class="field"
                 >Currículo disponível
@@ -636,7 +743,9 @@
     <div modalActions class="row">
       @switch (model.catalogState()) {
         @case ('ready') {
-          <button type="submit" form="academic-catalog-form">Salvar</button>
+          @if (!model.catalogReadOnly()) {
+            <button type="submit" form="academic-catalog-form">Salvar</button>
+          }
         }
         @case ('unknown') {
           <button type="button" (click)="model.recoverCatalog()">Consultar recibo</button>
@@ -648,7 +757,9 @@
         }
       }
       <button type="button" (click)="catalogEditor.requestClose()">
-        {{ model.catalogState() === 'success' ? 'Concluir' : 'Cancelar' }}
+        {{
+          model.catalogState() === 'success' || model.catalogReadOnly() ? 'Concluir' : 'Cancelar'
+        }}
       </button>
     </div>
   </app-record-modal>
@@ -659,6 +770,7 @@
     identity="academic-editor"
     [draftChanged]="model.hasDraftChanges()"
     [fallbackFocus]="editorFallback"
+    [deferInitialFocus]="modalLoading()"
     [opened]="true"
     [title]="title()"
     [context]="modalContext()"

@@ -148,16 +148,24 @@ export class AcademicStructureCoordinator {
   readonly currentPolicy = signal<Policy | null>(null);
   readonly offerings = signal<Offering[]>([]);
   readonly readyCurricula = signal<ReadyCurriculum[]>([]);
+  private readonly structureSummaries = signal<ReadonlyMap<string, Structure>>(new Map());
   readonly offering = signal<Offering | null>(null);
   readonly offeringLessons = signal<OfferingLesson[]>([]);
   readonly offeringLessonsLoading = signal(false);
   readonly candidates = signal<Lesson[]>([]);
   readonly structure = signal<Structure | null>(null);
   readonly editor = signal<StructureEditor | null>(null);
+  readonly viewComposition = signal(false);
+  readonly selectedShift = signal<Shift | undefined>(undefined);
+  readonly catalogReadOnly = computed(
+    () => this.viewComposition() || (this.editor() === 'shift' && !!this.selectedShift()?.frozen),
+  );
   readonly catalogEditorOpen = signal(false);
   readonly catalogVariant = computed(() => {
     const editor = this.editor();
-    return editor === 'offering' || editor === 'policy' || (editor === 'shift' && !this.shift)
+    return editor === 'offering' ||
+      editor === 'policy' ||
+      (editor === 'shift' && !this.selectedShift())
       ? 'create'
       : 'edit';
   });
@@ -178,7 +186,6 @@ export class AcademicStructureCoordinator {
   private readonly linkedLessonIds = signal<ReadonlySet<string> | null>(null);
   readonly selectedCurriculum = signal<Curriculum | null>(null);
   private readonly catalogDraft = new DraftCloseState();
-  private shift: Shift | undefined;
   private offeringRead = 0;
   private editorRead = 0;
   private catalogRead = 0;
@@ -224,6 +231,35 @@ export class AcademicStructureCoordinator {
         }),
       );
       if (generation !== this.generation || version !== this.loadVersion) return;
+      if (this.structureSummaries().size || this.readyCurricula().length) {
+        const previousSubjects = new Map(this.subjects().map(({ id, state }) => [id, state]));
+        const currentSubjects = new Map(data.subjects.map(({ id, state }) => [id, state]));
+        const previousCurricula = new Map(this.curricula().map((item) => [item.id, item]));
+        const currentCurricula = new Map(data.curricula.map((item) => [item.id, item]));
+        const unchangedSubjects = (ids: string[]) =>
+          ids.every((id) => previousSubjects.get(id) === currentSubjects.get(id));
+        this.structureSummaries.update(
+          (summaries) =>
+            new Map(
+              [...summaries].filter(
+                ([id, summary]) =>
+                  currentCurricula.get(id)?.version === summary.version &&
+                  unchangedSubjects(summary.subjects.map(({ subjectId }) => subjectId)),
+              ),
+            ),
+        );
+        this.readyCurricula.update((options) =>
+          options.filter(({ curriculumId }) => {
+            const before = previousCurricula.get(curriculumId);
+            const current = currentCurricula.get(curriculumId);
+            return (
+              current?.state === 'active' &&
+              before?.version === current.version &&
+              unchangedSubjects(current.subjectIds)
+            );
+          }),
+        );
+      }
       this.subjects.set(data.subjects);
       this.curricula.set(data.curricula);
     } catch (e) {
@@ -884,10 +920,7 @@ export class AcademicStructureCoordinator {
       this.readyCurricula.set(data.ready);
       const selected = data.offerings.find((row) => row.id === this.offering()?.id);
       if (selected) await this.selectOffering(selected);
-      else {
-        this.offering.set(null);
-        this.offeringLessons.set([]);
-      }
+      else this.clearOfferingSelection();
     } catch (error) {
       if (read === this.catalogRead && !this.clearOnDenial(error))
         this.catalogError.set(this.errorText(error));
@@ -921,21 +954,38 @@ export class AcademicStructureCoordinator {
     }
   }
 
+  clearOfferingSelection(): void {
+    this.offeringRead++;
+    this.offering.set(null);
+    this.offeringLessons.set([]);
+    this.offeringLessonsLoading.set(false);
+  }
+
+  summaryFor(curriculum: Curriculum): Structure | undefined {
+    const structure = this.structureSummaries().get(curriculum.id);
+    return structure?.version === curriculum.version ? structure : undefined;
+  }
+
+  private rememberStructure(structure: Structure): void {
+    this.structureSummaries.update((rows) => new Map(rows).set(structure.curriculumId, structure));
+  }
+
   async beginCatalog(
     editor: StructureEditor,
     curriculum?: Curriculum,
     shift?: Shift,
+    viewComposition = false,
   ): Promise<void> {
     if (
       !this.manager() ||
       this.pending() ||
       this.open() ||
       this.catalogBlocked() ||
-      this.catalogEditorOpen() ||
-      shift?.frozen
+      this.catalogEditorOpen()
     )
       return;
-    this.shift = shift;
+    this.selectedShift.set(shift);
+    this.viewComposition.set(viewComposition);
     this.editor.set(editor);
     this.selectedCurriculum.set(curriculum ?? null);
     this.structure.set(null);
@@ -968,6 +1018,7 @@ export class AcademicStructureCoordinator {
         if (read !== this.editorRead) return;
         this.selectedCurriculum.set(current.curriculum);
         this.structure.set(current.structure);
+        this.rememberStructure(current.structure);
         this.structureForm.reset({
           shiftId: current.structure.shiftId ?? '',
           subjects: current.structure.subjects,
@@ -992,7 +1043,7 @@ export class AcademicStructureCoordinator {
       this.catalogDraft.captureBaseline(this.catalogValue());
       this.catalogState.set('ready');
     } catch (error) {
-      if (read === this.editorRead && !this.clearOnDenial(error)) {
+      if (read === this.editorRead && !this.clearCatalogResourceOnDenial(error, curriculum?.id)) {
         this.catalogState.set('conflict');
         this.catalogMessage.set(this.errorText(error));
       }
@@ -1064,7 +1115,11 @@ export class AcademicStructureCoordinator {
   }
 
   catalogHasDraft(): boolean {
-    return this.catalogState() !== 'success' && this.catalogDraft.hasChanges(this.catalogValue());
+    return (
+      !this.catalogReadOnly() &&
+      this.catalogState() !== 'success' &&
+      this.catalogDraft.hasChanges(this.catalogValue())
+    );
   }
 
   closeCatalogEditor(): void {
@@ -1090,6 +1145,7 @@ export class AcademicStructureCoordinator {
     this.currentPolicy.set(null);
     this.offerings.set([]);
     this.readyCurricula.set([]);
+    this.structureSummaries.set(new Map());
     this.offering.set(null);
     this.offeringLessons.set([]);
     this.offeringLessonsLoading.set(false);
@@ -1102,7 +1158,8 @@ export class AcademicStructureCoordinator {
     this.linkedLessonIds.set(null);
     this.structure.set(null);
     this.selectedCurriculum.set(null);
-    this.shift = undefined;
+    this.selectedShift.set(undefined);
+    this.viewComposition.set(false);
     this.shiftForm.reset();
     this.policyForm.reset();
     this.structureForm.reset();
@@ -1242,6 +1299,31 @@ export class AcademicStructureCoordinator {
     return true;
   }
 
+  private clearCatalogResourceOnDenial(error: unknown, curriculumId?: string): boolean {
+    if (this.clearOnDenial(error)) return true;
+    if (!curriculumId || this.status(error) !== 404) return false;
+    this.loadVersion++;
+    this.catalogRead++;
+    this.loading.set(false);
+    this.catalogLoading.set(false);
+    this.curricula.update((rows) => rows.filter(({ id }) => id !== curriculumId));
+    this.readyCurricula.update((rows) => rows.filter((row) => row.curriculumId !== curriculumId));
+    this.offerings.update((rows) => rows.filter((row) => row.curriculumId !== curriculumId));
+    if (!this.offering() || this.offering()?.curriculumId === curriculumId) {
+      this.clearOfferingSelection();
+    }
+    this.forgetStructure(curriculumId);
+    if (this.selectedCurriculum()?.id === curriculumId) this.closeCatalogEditor();
+    this.catalogError.set('O currículo está indisponível no contexto atual.');
+    return true;
+  }
+
+  private forgetStructure(id: string): void {
+    this.structureSummaries.update(
+      (summaries) => new Map([...summaries].filter(([curriculumId]) => curriculumId !== id)),
+    );
+  }
+
   selectedLesson(): Lesson | undefined {
     return this.candidates().find(({ id }) => id === this.lessonId.value);
   }
@@ -1272,18 +1354,19 @@ export class AcademicStructureCoordinator {
     switch (this.editor()) {
       case 'shift': {
         const { name, startMinute, endMinute } = this.shiftForm.getRawValue();
+        const shift = this.selectedShift();
         if (
           this.shiftForm.invalid ||
           startMinute === null ||
           endMinute === null ||
           startMinute >= endMinute ||
-          this.shift?.frozen
+          shift?.frozen
         )
           return;
         return {
-          operation: this.shift ? 'updateUnusedAcademicShift' : 'createAcademicShift',
-          targetId: this.shift?.id,
-          write: this.api.saveShift({ name: name.trim(), startMinute, endMinute }, this.shift),
+          operation: shift ? 'updateUnusedAcademicShift' : 'createAcademicShift',
+          targetId: shift?.id,
+          write: this.api.saveShift({ name: name.trim(), startMinute, endMinute }, shift),
         };
       }
       case 'policy': {
@@ -1392,7 +1475,13 @@ export class AcademicStructureCoordinator {
   }
 
   async saveCatalog(): Promise<void> {
-    if (!this.manager() || !this.catalogEditorOpen() || this.catalogState() !== 'ready') return;
+    if (
+      !this.manager() ||
+      !this.catalogEditorOpen() ||
+      this.catalogReadOnly() ||
+      this.catalogState() !== 'ready'
+    )
+      return;
     const prepared = this.prepareCatalogWrite();
     if (!prepared) {
       this.catalogMessage.set('Revise os campos e vínculos obrigatórios.');
@@ -1415,7 +1504,7 @@ export class AcademicStructureCoordinator {
         (etag !== null && etag !== '"' + body.data.version + '"')
       )
         throw new Error('Resposta sem confirmação válida.');
-      await this.catalogSuccess();
+      await this.catalogSuccess(body.data);
     } catch (error) {
       if (generation !== this.generation || this.clearOnDenial(error)) return;
       const status = this.status(error);
@@ -1432,6 +1521,11 @@ export class AcademicStructureCoordinator {
       }
       this.catalogPending.set(null);
       this.expectedResult = undefined;
+      if (
+        expected.operation === 'configureAcademicStructure' &&
+        this.clearCatalogResourceOnDenial(error, expected.targetId)
+      )
+        return;
       if (this.catalogEditorOpen()) {
         const needsCurrentData =
           status === 409 &&
@@ -1459,7 +1553,7 @@ export class AcademicStructureCoordinator {
         !validCatalogResult(expected.operation, receipt.result, expected.targetId)
       )
         throw new Error('Recibo sem confirmação da operação.');
-      await this.catalogSuccess();
+      await this.catalogSuccess(receipt.result);
     } catch (error) {
       if (generation !== this.generation || this.clearOnDenial(error)) return;
       this.catalogState.set('unknown');
@@ -1480,10 +1574,18 @@ export class AcademicStructureCoordinator {
       await this.loadCatalog();
       if (read !== this.editorRead) return;
       if (this.catalogError()) throw new Error(this.catalogError());
-      if (this.shift) {
-        const current = this.shifts().find(({ id }) => id === this.shift?.id);
-        if (!current || current.frozen) throw new Error('O turno está indisponível para edição.');
-        this.rebaseShift(this.shift, current);
+      const shift = this.selectedShift();
+      if (shift) {
+        const current = this.shifts().find(({ id }) => id === shift.id);
+        if (!current) throw new Error('O turno está indisponível para edição.');
+        if (current.frozen) {
+          this.selectedShift.set(current);
+          this.shiftForm.reset(current);
+          this.catalogState.set('ready');
+          this.catalogMessage.set('A faixa vigente está protegida pelo uso do turno.');
+          return;
+        }
+        this.rebaseShift(shift, current);
       }
       if (curriculum) {
         const current = await this.readStructure(curriculum.id);
@@ -1513,7 +1615,10 @@ export class AcademicStructureCoordinator {
       this.catalogState.set('ready');
       this.catalogMessage.set('Dados vigentes consultados. Revise os campos antes de salvar.');
     } catch (error) {
-      if (read === this.editorRead && !this.clearOnDenial(error)) {
+      if (
+        read === this.editorRead &&
+        !this.clearCatalogResourceOnDenial(error, this.selectedCurriculum()?.id)
+      ) {
         this.catalogState.set('conflict');
         this.catalogMessage.set(this.errorText(error));
       }
@@ -1538,7 +1643,7 @@ export class AcademicStructureCoordinator {
 
   private rebaseShift(previous: Shift, current: Shift): void {
     const draft = this.shiftForm.getRawValue();
-    this.shift = current;
+    this.selectedShift.set(current);
     this.shiftForm.reset(current);
     this.catalogDraft.captureBaseline(this.catalogValue());
     this.shiftForm.setValue({
@@ -1564,6 +1669,7 @@ export class AcademicStructureCoordinator {
     }
     const shiftChanged = draft.shiftId !== (previous?.shiftId ?? '');
     this.structure.set(latest);
+    this.rememberStructure(latest);
     this.structureForm.reset({ shiftId: latest.shiftId ?? '', subjects: latest.subjects });
     this.catalogDraft.captureBaseline(this.catalogValue());
     this.structureForm.setValue({
@@ -1572,15 +1678,38 @@ export class AcademicStructureCoordinator {
     });
   }
 
-  private async catalogSuccess(): Promise<void> {
-    const refreshCurricula = this.expectedResult?.operation === 'configureAcademicStructure';
+  private async catalogSuccess(result: { id: string; version: number }): Promise<void> {
+    const operation = this.expectedResult?.operation;
+    const firstUseTarget =
+      operation === 'createAcademicOffering' ? this.expectedResult?.targetId : undefined;
+    const refreshSummary =
+      firstUseTarget !== undefined && this.structureSummaries().has(firstUseTarget);
+    if (refreshSummary) this.forgetStructure(firstUseTarget);
+    if (operation === 'configureAcademicStructure') {
+      const saved = result as Structure;
+      this.rememberStructure(saved);
+      if (this.selectedCurriculum()?.id === saved.curriculumId) this.structure.set(saved);
+    }
     const generation = this.generation;
     this.expectedResult = undefined;
     this.catalogPending.set(null);
     this.catalogDraft.captureBaseline(this.catalogValue());
     this.catalogState.set('success');
     this.catalogMessage.set('Operação confirmada.');
+    if (firstUseTarget || operation === 'configureAcademicStructure') await this.load();
+    if (generation !== this.generation) return;
     await this.loadCatalog();
-    if (refreshCurricula && generation === this.generation) await this.load();
+    if (!refreshSummary || generation !== this.generation) return;
+    try {
+      const { structure } = await this.readStructure(firstUseTarget);
+      if (generation === this.generation) this.rememberStructure(structure);
+    } catch (error) {
+      if (
+        generation === this.generation &&
+        !this.clearCatalogResourceOnDenial(error, firstUseTarget)
+      ) {
+        this.catalogError.set(this.errorText(error));
+      }
+    }
   }
 }
