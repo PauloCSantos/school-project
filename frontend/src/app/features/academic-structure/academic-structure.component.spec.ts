@@ -68,10 +68,12 @@ describe('FEAT-004 academic interface', () => {
       'deactivate',
       'relation',
       'prepareCurriculumWrite',
+      'structure',
     ]);
     api.all.and.callFake(<T extends RecordData>(kind: Kind) =>
       of((kind === 'subjects' ? [subject, historical] : [curriculum]) as T[]),
     );
+    api.structure.and.returnValue(failure(404));
     api.get.and.callFake((kind) => of(envelope(kind === 'subjects' ? subject : curriculum)));
     api.create.and.returnValue(of(envelope(subject)));
     api.patch.and.returnValue(of(envelope({ ...subject, name: 'Novo', version: 2 })));
@@ -326,7 +328,7 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
     await f.whenStable();
     f.detectChanges();
   }
-  function flushLists(subjects = [active, inactive], curricula = [course]) {
+  function flushLists(subjects = [active, inactive], curricula = [course], summary?: Structure) {
     for (const [path, data] of [
       ['subjects', subjects],
       ['curricula', curricula],
@@ -337,11 +339,19 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
       expect(req.request.params.get('page[size]')).toBe('100');
       req.flush({ data, page: { next: null } });
     }
+    const attempt = () => {
+      for (const request of http.match(r => r.method === 'GET' && r.url.endsWith('/academic-structure'))) {
+        if (summary && request.request.url.endsWith('/' + summary.curriculumId + '/academic-structure')) {
+          request.flush({ data: summary, meta: { version: summary.version } });
+        } else request.flush(error(404, 'NOT_FOUND'), { status: 404, statusText: 'Not Found' });
+      }
+    };
+    void Promise.resolve().then(attempt);
   }
-  async function load(subjects = [active, inactive], curricula = [course]) {
+  async function load(subjects = [active, inactive], curricula = [course], summary?: Structure) {
     const f = TestBed.createComponent(AcademicStructureComponent);
     f.detectChanges();
-    flushLists(subjects, curricula);
+    flushLists(subjects, curricula, summary);
     await stable(f);
     return f;
   }
@@ -1213,8 +1223,6 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
       curriculumId: otherCourse.id,
       policyId: p3.id,
     };
-    const f = await load([active, inactive], [current, archived, otherCourse]);
-    const root: HTMLElement = f.nativeElement;
     const projection: Structure = {
       id: current.id,
       curriculumId: current.id,
@@ -1229,6 +1237,8 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
       shiftId: shift.id,
       policyId: policy.id,
     };
+    const f = await load([active, inactive], [current, archived, otherCourse], projection);
+    const root: HTMLElement = f.nativeElement;
     button(root, 'Consultar configuração').click();
     flushCatalog(
       [shift],
@@ -1238,6 +1248,9 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
       p3,
     );
     await stable(f);
+    const initialSummary = root.querySelector('[aria-label="Currículos: registros"]')!;
+    expect(initialSummary.textContent).toContain(policy.id);
+    expect(initialSummary.textContent).toContain('Turno e faixa protegidos');
     const adjustFilter = async (name: string, value: string) => {
       const filter = root.querySelector<HTMLSelectElement>('.' + name + ' select')!;
       filter.value = value;
@@ -1349,6 +1362,163 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
     http.expectNone((request) => request.method !== 'GET');
   });
 
+  for (const laterEnd of [735, 750]) {
+    it(`preserves the end time entered after sending a shift edit (${laterEnd})`, async () => {
+      const f = await load();
+      const model = f.componentInstance.model;
+      const unused = { ...shift, frozen: false };
+      const root = f.nativeElement as HTMLElement;
+      button(root, 'Consultar configuração').click();
+      flushCatalog([unused]);
+      await stable(f);
+      button(root, 'Editar faixa').click();
+      await stable(f);
+      const dialog = root.querySelector<HTMLElement>('#academic-catalog-editor')!;
+      const end = dialog.querySelector<HTMLInputElement>('input[formControlName="endMinute"]')!;
+      const enterEnd = (minutes: number) => {
+        end.value = String(minutes);
+        end.dispatchEvent(new Event('input'));
+      };
+      enterEnd(750);
+      button(dialog, 'Salvar').click();
+      const request = apiRequest('PUT', 'academic/shifts/' + unused.id);
+      await stable(f);
+      expect(end.matches(':disabled')).toBeFalse();
+      enterEnd(735);
+      enterEnd(laterEnd);
+      const saved = { ...unused, endMinute: 750, version: unused.version + 1 };
+      request.flush({ data: saved, meta: { version: saved.version } });
+      await stable(f);
+      flushCatalog([saved]);
+      await stable(f);
+
+      expect(end.value).toBe(String(laterEnd));
+      expect(model.catalogHasDraft()).toBe(laterEnd !== 750);
+      expect(model.catalogState()).toBe(laterEnd === 750 ? 'success' : 'ready');
+      http.expectNone(req => req.method !== 'GET');
+    });
+  }
+
+  for (const outcome of ['confirmed', 'field', 'refusal', 'conflict'] as const) {
+    it(`isolates the ${outcome} response of one shift from the next open editor`, async () => {
+      const f = await load();
+      const model = f.componentInstance.model;
+      const first = { ...shift, frozen: false };
+      const second = { ...first, id: policy.id, name: 'Outro turno' };
+      await openCatalog(f);
+      await model.beginCatalog('shift', undefined, first);
+      model.shiftForm.controls.endMinute.setValue(750);
+      const saving = model.saveCatalog();
+      const request = apiRequest('PUT', 'academic/shifts/' + first.id);
+      model.closeCatalogEditor();
+      await model.beginCatalog('shift', undefined, second);
+      model.shiftForm.controls.endMinute.setValue(750);
+      await stable(f);
+      const end = f.nativeElement.querySelector(
+        '#academic-catalog-editor input[formControlName="endMinute"]',
+      ) as HTMLInputElement;
+      end.focus();
+
+      if (outcome === 'confirmed') {
+        const saved = { ...first, version: 2, endMinute: 750 };
+        request.flush({ data: saved, meta: { version: saved.version } });
+        await stable(f);
+        flushCatalog([saved, second]);
+      } else {
+        const [status, code] = outcome === 'field' ? [400, 'VALIDATION_ERROR'] :
+          outcome === 'refusal' ? [422, 'SEMANTIC_VALIDATION'] : [409, 'VERSION_CONFLICT'];
+        request.flush(error(status, code), { status, statusText: code });
+      }
+      await saving;
+      await stable(f);
+
+      expect(model.selectedShift()).toEqual(second);
+      expect(model.shiftForm.controls.endMinute.value).toBe(750);
+      expect(model.catalogHasDraft()).toBeTrue();
+      expect(model.catalogState()).toBe('ready');
+      expect(model.catalogMessage()).toBe('');
+      expect(document.activeElement).toBe(end);
+      model.closeCatalogEditor();
+      await stable(f);
+      const feedback = model.catalogOperationMessage();
+      expect(feedback).toContain('Edição do turno ' + first.name);
+      expect(feedback).toContain(outcome === 'confirmed' ? 'Operação confirmada.' : 'Recusa sintética');
+      expect(f.nativeElement.textContent).toContain(feedback);
+    });
+  }
+
+  for (const laterDraft of [null, 735]) {
+    it(`reconnects the pending shift write when the same editor is reopened (${laterDraft})`, async () => {
+      const f = await load();
+      const model = f.componentInstance.model;
+      const unused = { ...shift, frozen: false };
+      await openCatalog(f);
+      await model.beginCatalog('shift', undefined, unused);
+      model.shiftForm.controls.endMinute.setValue(750);
+      const writing = model.saveCatalog();
+      apiRequest('PUT', 'academic/shifts/' + unused.id).error(new ProgressEvent('error'));
+      await writing;
+      model.closeCatalogEditor();
+      await model.beginCatalog('shift', undefined, unused);
+      expect(model.catalogState()).toBe('unknown');
+      expect(model.catalogFieldsLocked()).toBeFalse();
+
+      if (laterDraft !== null) model.shiftForm.controls.endMinute.setValue(laterDraft);
+      const saved = { ...unused, version: unused.version + 1, endMinute: 750 };
+      const recovering = model.recoverCatalog();
+      apiRequest('GET', 'operation-receipts').flush({
+        data: {
+          receiptId,
+          operationId: 'updateUnusedAcademicShift',
+          state: 'committed',
+          committedAt: policy.createdAt,
+          expiresAt: '2026-11-26T00:00:00Z',
+          resourceIds: [unused.id],
+          result: saved,
+        },
+        meta: { version: 1 },
+      });
+      await stable(f);
+      apiRequest('GET', 'academic/shifts/' + unused.id).flush({
+        data: saved,
+        meta: { version: saved.version },
+      });
+      await stable(f);
+      flushCatalog([saved]);
+      await recovering;
+      expect(model.catalogPending()).toBeNull();
+      expect(model.selectedShift()).toEqual(saved);
+      expect(model.shiftForm.controls.endMinute.value).toBe(laterDraft ?? saved.endMinute);
+      expect(model.catalogHasDraft()).toBe(laterDraft !== null);
+      expect(model.catalogState()).toBe(laterDraft === null ? 'success' : 'ready');
+    });
+  }
+
+  it('keeps a revoked shift hidden when an older catalog read finishes after the edit refusal', async () => {
+    const f = await load();
+    const model = f.componentInstance.model;
+    const unused = { ...shift, frozen: false };
+    const initial = model.loadCatalog();
+    flushCatalog([unused]);
+    await initial;
+    await model.beginCatalog('shift', undefined, unused);
+    model.shiftForm.controls.endMinute.setValue(750);
+    const editing = model.saveCatalog();
+    const older = model.loadCatalog();
+    apiRequest('PUT', 'academic/shifts/' + unused.id).flush(error(404, 'NOT_FOUND'), {
+      status: 404,
+      statusText: 'Not Found',
+    });
+    await editing;
+
+    flushCatalog([unused]);
+    await older;
+    expect(model.catalogPending()).toBeNull();
+    expect(model.catalogEditorOpen()).toBeFalse();
+    expect(model.catalogLoading()).toBeFalse();
+    expect(model.shifts()).toEqual([]);
+  });
+
   it('REGRESSION: confirmed linked PATCH refreshes the open catalog and selected offering version', async () => {
     const f = await load([active, inactive], [linkedCourse]);
     const c = f.componentInstance;
@@ -1440,7 +1610,7 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
       { headers: { ETag: '"5"' } },
     );
     await Promise.resolve();
-    flushLists([active], [{ ...longer, version: 5, subjectIds: [active.id] }]);
+    flushLists([active], [{ ...longer, version: 5, subjectIds: [active.id] }], saved);
     await stable(f);
     flushCatalog();
     await accepted;
@@ -1506,7 +1676,7 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
       await model.saveCatalog();
       http.expectNone((req) => req.method !== 'GET');
     }
-    const recover = model.recoverCatalog();
+    let recover = model.recoverCatalog();
     apiRequest('GET', 'operation-receipts').flush({
       data: {
         receiptId: shift.id,
@@ -1519,7 +1689,17 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
       },
       meta: { version: 1 },
     });
-    await Promise.resolve();
+    await stable(f);
+    const policyPath = 'academic/policies/' + policy.id;
+    apiRequest('GET', policyPath).flush(error(503, 'INTERNAL_ERROR'), { status: 503, statusText: 'Unavailable' });
+    await recover;
+    expect(model.catalogRefreshPending()).toBeTrue();
+    expect(model.catalogMessage()).toContain('Operação confirmada');
+
+    recover = model.recoverCatalog();
+    http.expectNone(req => req.url.endsWith('/operation-receipts'));
+    apiRequest('GET', policyPath).flush({ data: policy, meta: { version: policy.version } });
+    await stable(f);
     flushCatalog();
     await recover;
     expect(model.catalogState()).toBe('success');
@@ -1813,7 +1993,8 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
     expect(model.catalogPending()).toBeNull();
     expect(model.catalogEditorOpen()).toBeFalse();
     expect(model.shiftForm.controls.name.value).toBe('');
-    expect(model.catalogError()).toBeTruthy();
+    await stable(f);
+    expect(f.nativeElement.textContent).toContain('Cadastro do turno Novo turno — Recusa sintética');
   });
 
   it('AC-R12-002 REGRESSION: forbidden clears the page and cancels an older scoped read', async () => {
@@ -2164,11 +2345,109 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
     recover = model.recoverCatalog();
     lookup = apiRequest('GET', 'operation-receipts');
     lookup.flush({ data: { ...receipt, result: saved }, meta: { version: 1 } });
-    await Promise.resolve();
+    await stable(f);
+    apiRequest('GET', 'academic/shifts/' + shift.id).flush({ data: saved, meta: { version: saved.version } });
+    await stable(f);
     flushCatalog([saved]);
     await recover;
     expect(model.catalogState()).toBe('success');
     http.expectNone((request) => request.method !== 'GET');
+  });
+
+  it('recovers the original composition receipt and publishes only the latest authorized composition', async () => {
+    const current = { ...course, subjectIds: [active.id] };
+    const f = await load([active, inactive], [current]);
+    const model = f.componentInstance.model;
+    await openCatalog(f);
+    const detail = 'curricula/' + course.id;
+    const path = detail + '/academic-structure';
+    const base: Structure = {
+      id: course.id, curriculumId: course.id, version: course.version, shiftId: shift.id,
+      subjects: [{ subjectId: active.id, ordinal: 1 }], readiness: 'partial',
+      missingOrdinals: [2], shiftLocked: false,
+    };
+    const starting = model.beginCatalog('structure', current);
+    apiRequest('GET', detail).flush(envelope(current));
+    apiRequest('GET', path).flush({ data: base, meta: { version: base.version } });
+    await starting;
+    const writing = model.saveCatalog();
+    apiRequest('PUT', path).error(new ProgressEvent('error'));
+    await writing;
+    const saved = { ...base, version: base.version + 1 };
+    const latest = {
+      ...saved, version: saved.version + 1,
+      subjects: [{ subjectId: active.id, ordinal: 2 }],
+    };
+    let recovering = model.recoverCatalog();
+    apiRequest('GET', 'operation-receipts').flush({ data: {
+      receiptId,
+      operationId: 'configureAcademicStructure', state: 'committed',
+      committedAt: policy.createdAt, expiresAt: '2026-11-26T00:00:00Z',
+      resourceIds: [course.id], result: saved,
+    }, meta: { version: 1 } });
+    await stable(f);
+    apiRequest('GET', detail).flush(envelope({ ...current, version: latest.version }));
+    apiRequest('GET', path).flush(error(503, 'INTERNAL_ERROR'), { status: 503, statusText: 'Unavailable' });
+    apiRequest('GET', 'academic/curriculum-options').flush({ data: [], page: { next: null } });
+    await recovering;
+    expect(model.catalogMessage()).toContain('Operação confirmada');
+    expect(model.catalogRefreshPending()).toBeTrue();
+    expect(model.structure()).toEqual(base);
+    recovering = model.recoverCatalog();
+    http.expectNone(req => req.url.endsWith('/operation-receipts'));
+    apiRequest('GET', detail).flush(envelope({ ...current, version: latest.version }));
+    apiRequest('GET', path).flush({ data: latest, meta: { version: latest.version } });
+    apiRequest('GET', 'academic/curriculum-options').flush({ data: [option], page: { next: null } });
+    await recovering;
+    expect(model.structure()).toEqual(latest);
+    expect(model.structureForm.controls.subjects.value).toEqual(latest.subjects);
+    expect(model.readyCurricula()).toEqual([option]);
+    expect(model.catalogPending()).toBeNull();
+  });
+
+  it('clears a pending composition when the reopened editor loses access to the curriculum', async () => {
+    const current = { ...course, subjectIds: [active.id] };
+    const f = await load([active, inactive], [current]);
+    const root = f.nativeElement as HTMLElement;
+    const model = f.componentInstance.model;
+    await openCatalog(f);
+    const detail = 'curricula/' + course.id;
+    const path = detail + '/academic-structure';
+    const base: Structure = {
+      id: course.id, curriculumId: course.id, version: course.version, shiftId: shift.id,
+      subjects: [{ subjectId: active.id, ordinal: 1 }], readiness: 'partial',
+      missingOrdinals: [2], shiftLocked: false,
+    };
+    const openEditor = () => {
+      root.querySelector<HTMLButtonElement>('[aria-label="Currículos: registros"] .action-trigger')!.click();
+      f.detectChanges();
+      const action = button(root, 'Períodos e turno');
+      expect(action.disabled).toBeFalse();
+      action.click();
+    };
+    openEditor();
+    apiRequest('GET', detail).flush(envelope(current));
+    apiRequest('GET', path).flush({ data: base, meta: { version: base.version } });
+    await stable(f);
+    const writing = model.saveCatalog();
+    const delayedWrite = apiRequest('PUT', path);
+    model.closeCatalogEditor();
+    await stable(f);
+    openEditor();
+    const detailRead = apiRequest('GET', detail);
+    apiRequest('GET', path).flush(error(404, 'NOT_FOUND'), { status: 404, statusText: 'Not Found' });
+    await stable(f);
+    expect(detailRead.cancelled).toBeTrue();
+    expect(model.catalogPending()).toBeNull();
+    expect(model.catalogEditorOpen()).toBeFalse();
+    expect(root.textContent).not.toContain('Consultar recibo');
+
+    const saved = { ...base, version: base.version + 1 };
+    delayedWrite.flush({ data: saved, meta: { version: saved.version } });
+    await writing;
+    await stable(f);
+    expect(model.curricula()).toEqual([]);
+    expect(model.catalogMessage()).toBe('');
   });
 
   it('FEAT-020 AC-001: drops a revoked curriculum and ignores older catalog and list responses', async () => {
@@ -2213,6 +2492,26 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
     expect(root.querySelector('[aria-label="Currículos: registros"]')).toBeNull();
     expect(root.textContent).toContain('O currículo está indisponível no contexto atual.');
     expect(model.loading() || model.catalogLoading()).toBeFalse();
+  });
+
+  it('removes a previously visible composition when its current summary read returns 404', async () => {
+    const structure: Structure = {
+      id: course.id, curriculumId: course.id, version: course.version, shiftId: shift.id,
+      subjects: [{ subjectId: active.id, ordinal: 1 }], readiness: 'partial',
+      missingOrdinals: [2], shiftLocked: true,
+    };
+    const f = await load([active, inactive], [course], structure);
+    const model = f.componentInstance.model;
+    expect(model.summaryFor(course)).toEqual(structure);
+
+    const refreshing = model.load();
+    flushLists();
+    await refreshing;
+    await stable(f);
+
+    expect(model.curricula()).toContain(course);
+    expect(model.summaryFor(course)).toBeUndefined();
+    expect(f.nativeElement.textContent).not.toContain('Turno e faixa protegidos');
   });
 
   it('AC-R12-002 REGRESSION: hides a stale offering after a scoped read returns not found', async () => {

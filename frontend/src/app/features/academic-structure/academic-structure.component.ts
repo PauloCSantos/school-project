@@ -146,15 +146,15 @@ export class AcademicStructureComponent implements OnInit {
   }
   availableActions(kind: Kind, item: RecordData): RecordAction[] {
     if (!this.manager()) return [];
-    const disabled =
-      !!this.pending() || this.loading() || this.modalLoading() || this.model.catalogBlocked();
+    const catalogEditorDisabled = !!this.pending() || this.loading() || this.modalLoading();
+    const disabled = catalogEditorDisabled || this.model.catalogBlocked();
     return [
       { id: 'edit', label: 'Editar', disabled },
       ...(kind === 'curricula'
         ? [
             { id: 'relations', label: 'Disciplinas', disabled },
-            { id: 'composition', label: 'Ver composição', disabled },
-            { id: 'structure', label: 'Períodos e turno', disabled },
+            { id: 'composition', label: 'Ver composição', disabled: catalogEditorDisabled },
+            { id: 'structure', label: 'Períodos e turno', disabled: catalogEditorDisabled },
           ]
         : []),
       ...(item.state === 'active'

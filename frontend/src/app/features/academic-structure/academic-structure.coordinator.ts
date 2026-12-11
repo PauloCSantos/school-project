@@ -7,9 +7,13 @@ import {
   catchError,
   firstValueFrom,
   forkJoin,
+  from,
+  map,
+  mergeMap,
   of,
   takeUntil,
   throwError,
+  toArray,
 } from 'rxjs';
 import { HttpResponse } from '@angular/common/http';
 import { AuthService } from '../../core/services/auth.service';
@@ -48,6 +52,7 @@ import {
   PolicyWrite,
   ReadyCurriculum,
   Shift,
+  ShiftWrite,
   Structure,
   weekdays,
 } from './academic.models';
@@ -85,6 +90,12 @@ type AssociationOptions = {
   offeringVersion: number;
   slots: AssociationMeeting[];
   next: string | null;
+};
+type CatalogTarget = {
+  operation: CatalogOperation;
+  label: string;
+  targetId?: string;
+  lessonId?: string;
 };
 type AcademicWrite = {
   command: AcademicCommand;
@@ -171,6 +182,10 @@ export class AcademicStructureCoordinator {
   });
   readonly catalogState = signal<State>('ready');
   readonly catalogMessage = signal('');
+  private readonly catalogOperationLabel = signal('');
+  readonly catalogOperationMessage = computed(() =>
+    [this.catalogOperationLabel(), this.catalogMessage()].filter(Boolean).join(' — '),
+  );
   readonly catalogPending = signal<AcademicCommand | null>(null);
   readonly catalogBlocked = computed(
     () => !!this.catalogPending() || this.catalogState() === 'checking',
@@ -186,10 +201,17 @@ export class AcademicStructureCoordinator {
   private readonly linkedLessonIds = signal<ReadonlySet<string> | null>(null);
   readonly selectedCurriculum = signal<Curriculum | null>(null);
   private readonly catalogDraft = new DraftCloseState();
+  private submittedStructure?: Pick<Structure, 'subjects' | 'shiftId'>;
+  private submittedShift?: ShiftWrite;
+  private catalogEditorVersion = 0;
+  private catalogOperationVersion?: number;
+  private backgroundCatalogFeedback?: { state: State; message: string };
   private offeringRead = 0;
   private editorRead = 0;
   private catalogRead = 0;
-  private expectedResult?: { operation: CatalogOperation; targetId?: string };
+  private expectedResult?: CatalogTarget;
+  private confirmedCatalogReceipt?: { id: string; version: number };
+  readonly catalogRefreshPending = signal(false);
 
   constructor() {
     this.auth.contextChanged.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
@@ -262,11 +284,47 @@ export class AcademicStructureCoordinator {
       }
       this.subjects.set(data.subjects);
       this.curricula.set(data.curricula);
+      if (this.manager()) void this.loadStructureSummaries(data.curricula, generation, version);
     } catch (e) {
       if (generation === this.generation && version === this.loadVersion && !this.clearOnDenial(e))
         this.error.set(this.errorText(e));
     } finally {
       if (generation === this.generation && version === this.loadVersion) this.loading.set(false);
+    }
+  }
+
+  private async loadStructureSummaries(curricula: Curriculum[], generation: number, version: number) {
+    const current = () => generation === this.generation && version === this.loadVersion;
+    const cached = this.structureSummaries();
+    try {
+      const summaries = await this.request(from(curricula).pipe(
+        mergeMap(curriculum => this.api.structure(curriculum.id).pipe(
+          map(({ data: summary, meta }) => validCatalogResult('configureAcademicStructure', summary, curriculum.id) &&
+            summary.version === curriculum.version && meta?.version === summary.version ? summary : null),
+          catchError(error => {
+            const status = this.status(error);
+            if (status === 401 || status === 403) return throwError(() => error);
+            if (status === 404 && current() &&
+              this.structureSummaries().get(curriculum.id) === cached.get(curriculum.id)) {
+              if (this.selectedCurriculum()?.id === curriculum.id ||
+                this.hasPendingCatalogCurriculum(curriculum.id)) {
+                this.clearCatalogResourceOnDenial(error, curriculum.id);
+              } else if (cached.has(curriculum.id)) {
+                this.forgetStructure(curriculum.id);
+                this.readyCurricula.update(rows => rows.filter(row => row.curriculumId !== curriculum.id));
+              }
+            }
+            return of(null);
+          }),
+        ), 6),
+        toArray(),
+      ));
+      if (!current()) return;
+      for (const summary of summaries) if (summary && this.curricula().some(row =>
+        row.id === summary.curriculumId && row.version === summary.version
+      )) this.rememberStructure(summary);
+    } catch (error) {
+      if (current()) this.clearOnDenial(error);
     }
   }
 
@@ -919,7 +977,7 @@ export class AcademicStructureCoordinator {
       this.offerings.set(data.offerings);
       this.readyCurricula.set(data.ready);
       const selected = data.offerings.find((row) => row.id === this.offering()?.id);
-      if (selected) await this.selectOffering(selected);
+      if (selected) await this.selectOffering(selected, true);
       else this.clearOfferingSelection();
     } catch (error) {
       if (read === this.catalogRead && !this.clearOnDenial(error))
@@ -929,11 +987,13 @@ export class AcademicStructureCoordinator {
     }
   }
 
-  async selectOffering(offering: Offering): Promise<void> {
+  async selectOffering(offering: Offering, refreshingSelection = false): Promise<void> {
     if (!this.allowed()) return;
     const read = ++this.offeringRead;
-    this.offering.set(null);
-    this.offeringLessons.set([]);
+    if (!refreshingSelection) {
+      this.offering.set(null);
+      this.offeringLessons.set([]);
+    }
     this.offeringLessonsLoading.set(true);
     try {
       const lessons = await this.request(this.api.offeringLessons(offering.id));
@@ -944,8 +1004,17 @@ export class AcademicStructureCoordinator {
     } catch (error) {
       if (read === this.offeringRead && !this.clearOnDenial(error)) {
         if (this.status(error) === 404) {
+          this.invalidateCatalogRead();
+          const wasSelected = this.offering()?.id === offering.id;
           this.offering.set(null);
+          this.offeringLessons.set([]);
           this.offerings.update((rows) => rows.filter(({ id }) => id !== offering.id));
+          if (this.confirmedCatalogReceipt?.id === offering.id ||
+            (this.expectedResult?.operation === 'associateAcademicOfferingLesson' &&
+              this.expectedResult.targetId === offering.id)) {
+            this.clearPendingCatalogOperation();
+          }
+          if (wasSelected && this.editor() === 'associate') this.closeCatalogEditor();
         }
         this.catalogError.set(this.errorText(error));
       }
@@ -959,6 +1028,11 @@ export class AcademicStructureCoordinator {
     this.offering.set(null);
     this.offeringLessons.set([]);
     this.offeringLessonsLoading.set(false);
+  }
+
+  private invalidateCatalogRead(): void {
+    this.catalogRead++;
+    this.catalogLoading.set(false);
   }
 
   summaryFor(curriculum: Curriculum): Structure | undefined {
@@ -980,10 +1054,14 @@ export class AcademicStructureCoordinator {
       !this.manager() ||
       this.pending() ||
       this.open() ||
-      this.catalogBlocked() ||
       this.catalogEditorOpen()
     )
       return;
+    const pending = this.catalogPending();
+    if (pending) {
+      this.backgroundCatalogFeedback = { state: this.catalogState(), message: this.catalogMessage() };
+    }
+    this.catalogEditorVersion++;
     this.selectedShift.set(shift);
     this.viewComposition.set(viewComposition);
     this.editor.set(editor);
@@ -1009,7 +1087,11 @@ export class AcademicStructureCoordinator {
     this.catalogDraft.captureBaseline(this.catalogValue());
     this.catalogEditorOpen.set(true);
     this.catalogState.set('ready');
-    if (editor !== 'structure' && editor !== 'associate') return;
+    if (editor !== 'structure' && editor !== 'associate') {
+      if (editor === 'shift' && shift?.id && this.expectedResult?.operation === 'updateUnusedAcademicShift' &&
+        this.expectedResult.targetId === shift.id) this.resumeCatalogEditor(pending);
+      return;
+    }
     const read = ++this.editorRead;
     this.catalogState.set('checking');
     try {
@@ -1042,12 +1124,29 @@ export class AcademicStructureCoordinator {
       }
       this.catalogDraft.captureBaseline(this.catalogValue());
       this.catalogState.set('ready');
+      if (editor === 'structure' && !viewComposition && curriculum?.id &&
+        this.expectedResult?.operation === 'configureAcademicStructure' &&
+        this.expectedResult.targetId === curriculum.id) this.resumeCatalogEditor(pending);
     } catch (error) {
       if (read === this.editorRead && !this.clearCatalogResourceOnDenial(error, curriculum?.id)) {
         this.catalogState.set('conflict');
         this.catalogMessage.set(this.errorText(error));
       }
     }
+  }
+
+  private resumeCatalogEditor(pending: AcademicCommand | null): void {
+    const feedback = this.backgroundCatalogFeedback;
+    if (!pending || this.catalogPending() !== pending || !feedback) return;
+    const shift = this.selectedShift();
+    const structure = this.structure();
+    if (this.submittedShift && shift) this.submittedShift = shift;
+    if (this.submittedStructure && structure) this.submittedStructure = structure;
+    this.catalogOperationVersion = this.catalogEditorVersion;
+    this.backgroundCatalogFeedback = undefined;
+    this.catalogState.set(feedback.state);
+    this.catalogMessage.set(feedback.message);
+    if (this.catalogRefreshPending()) this.catalogDraft.markBaselinePending();
   }
 
   assignOrdinal(subjectId: string, event: Event): void {
@@ -1115,17 +1214,42 @@ export class AcademicStructureCoordinator {
   }
 
   catalogHasDraft(): boolean {
-    return (
-      !this.catalogReadOnly() &&
-      this.catalogState() !== 'success' &&
-      this.catalogDraft.hasChanges(this.catalogValue())
-    );
+    return this.catalogDraft.hasChanges(this.catalogValue(), this.catalogEditedAfterSend());
+  }
+
+  catalogFieldsLocked(): boolean {
+    if (this.catalogReadOnly()) return true;
+    if (this.catalogState() === 'ready') return false;
+    return !this.catalogPending() || !this.ownsCatalogOperation() || !(this.submittedShift || this.submittedStructure);
+  }
+
+  private catalogEditedAfterSend(): boolean {
+    if (!this.ownsCatalogOperation()) return false;
+    const shift = this.submittedShift;
+    if (shift) {
+      const draft = this.shiftForm.getRawValue();
+      return draft.name.trim() !== shift.name || draft.startMinute !== shift.startMinute ||
+        draft.endMinute !== shift.endMinute;
+    }
+    const structure = this.submittedStructure;
+    if (!structure) return false;
+    const draft = this.structureForm.getRawValue();
+    const submittedOrdinals = new Map(structure.subjects.map(row => [row.subjectId, row.ordinal]));
+    return draft.shiftId !== (structure.shiftId ?? '') || draft.subjects.length !== submittedOrdinals.size ||
+      draft.subjects.some(row => submittedOrdinals.get(row.subjectId) !== row.ordinal);
   }
 
   closeCatalogEditor(): void {
     this.editorRead++;
     this.catalogEditorOpen.set(false);
     this.resetCatalogDraft();
+    if (this.backgroundCatalogFeedback) {
+      const { state, message } = this.backgroundCatalogFeedback;
+      this.backgroundCatalogFeedback = undefined;
+      this.catalogState.set(state);
+      this.catalogMessage.set(message);
+      return;
+    }
     if (this.catalogPending()) return;
     this.catalogState.set('ready');
     this.catalogMessage.set('');
@@ -1135,7 +1259,9 @@ export class AcademicStructureCoordinator {
     this.catalogRead++;
     this.offeringRead++;
     this.catalogPending.set(null);
-    this.expectedResult = undefined;
+    this.resetCatalogRecovery();
+    this.backgroundCatalogFeedback = undefined;
+    this.catalogOperationLabel.set('');
     this.closeCatalogEditor();
     this.catalogOpen.set(false);
     this.catalogLoading.set(false);
@@ -1302,10 +1428,10 @@ export class AcademicStructureCoordinator {
   private clearCatalogResourceOnDenial(error: unknown, curriculumId?: string): boolean {
     if (this.clearOnDenial(error)) return true;
     if (!curriculumId || this.status(error) !== 404) return false;
+    if (this.hasPendingCatalogCurriculum(curriculumId)) this.clearPendingCatalogOperation();
     this.loadVersion++;
-    this.catalogRead++;
+    this.invalidateCatalogRead();
     this.loading.set(false);
-    this.catalogLoading.set(false);
     this.curricula.update((rows) => rows.filter(({ id }) => id !== curriculumId));
     this.readyCurricula.update((rows) => rows.filter((row) => row.curriculumId !== curriculumId));
     this.offerings.update((rows) => rows.filter((row) => row.curriculumId !== curriculumId));
@@ -1316,6 +1442,12 @@ export class AcademicStructureCoordinator {
     if (this.selectedCurriculum()?.id === curriculumId) this.closeCatalogEditor();
     this.catalogError.set('O currículo está indisponível no contexto atual.');
     return true;
+  }
+
+  private hasPendingCatalogCurriculum(curriculumId: string): boolean {
+    const target = this.expectedResult;
+    return (target?.operation === 'configureAcademicStructure' ||
+      target?.operation === 'createAcademicOffering') && target.targetId === curriculumId;
   }
 
   private forgetStructure(id: string): void {
@@ -1349,7 +1481,7 @@ export class AcademicStructureCoordinator {
   }
 
   private prepareCatalogWrite():
-    | { operation: CatalogOperation; targetId?: string; write: AcademicWrite }
+    | (CatalogTarget & { write: AcademicWrite })
     | undefined {
     switch (this.editor()) {
       case 'shift': {
@@ -1365,6 +1497,7 @@ export class AcademicStructureCoordinator {
           return;
         return {
           operation: shift ? 'updateUnusedAcademicShift' : 'createAcademicShift',
+          label: shift ? 'Edição do turno ' + shift.name : 'Cadastro do turno ' + name.trim(),
           targetId: shift?.id,
           write: this.api.saveShift({ name: name.trim(), startMinute, endMinute }, shift),
         };
@@ -1391,7 +1524,11 @@ export class AcademicStructureCoordinator {
           ...(requireGrade ? { minimumGradePercent } : {}),
           ...(requireAttendance ? { minimumAttendancePercent } : {}),
         };
-        return { operation: 'createAcademicPolicy', write: this.api.createPolicy(body) };
+        return {
+          operation: 'createAcademicPolicy',
+          label: 'Publicação da política escolar',
+          write: this.api.createPolicy(body),
+        };
       }
       case 'structure': {
         const structure = this.structure();
@@ -1408,6 +1545,7 @@ export class AcademicStructureCoordinator {
           return;
         return {
           operation: 'configureAcademicStructure',
+          label: 'Composição de ' + curriculum.name,
           targetId: curriculum.id,
           write: this.api.configureStructure(curriculum.id, structure.version, {
             ...(shiftId ? { shiftId } : {}),
@@ -1433,6 +1571,7 @@ export class AcademicStructureCoordinator {
           return;
         return {
           operation: 'createAcademicOffering',
+          label: 'Criação da realização da turma ' + cohort.trim(),
           targetId: curriculumId,
           write: this.api.createOffering({
             curriculumId,
@@ -1462,7 +1601,9 @@ export class AcademicStructureCoordinator {
         }
         return {
           operation: 'associateAcademicOfferingLesson',
+          label: 'Associação da aula ' + lesson.name + ' à turma ' + offer.cohort,
           targetId: offer.id,
+          lessonId: lesson.id,
           write: this.api.associateOfferingLesson(offer, lesson.id, {
             lessonVersion: lesson.version,
             ...(initialSchedule ? { initialSchedule } : {}),
@@ -1478,6 +1619,7 @@ export class AcademicStructureCoordinator {
     if (
       !this.manager() ||
       !this.catalogEditorOpen() ||
+      this.catalogPending() ||
       this.catalogReadOnly() ||
       this.catalogState() !== 'ready'
     )
@@ -1489,13 +1631,24 @@ export class AcademicStructureCoordinator {
     }
     const { write, ...expected } = prepared;
     const generation = this.generation;
+    this.backgroundCatalogFeedback = undefined;
+    this.catalogOperationLabel.set(expected.label);
+    this.catalogOperationVersion = this.catalogEditorVersion;
+    if (expected.operation === 'configureAcademicStructure') {
+      const { shiftId, subjects } = this.structureForm.getRawValue();
+      this.submittedStructure = { shiftId: shiftId || undefined, subjects };
+    } else if (expected.operation === 'updateUnusedAcademicShift') {
+      const { name, startMinute, endMinute } = this.shiftForm.getRawValue();
+      if (startMinute !== null && endMinute !== null) this.submittedShift = { name: name.trim(), startMinute, endMinute };
+    }
     this.expectedResult = expected;
     this.catalogPending.set(write.command);
     this.catalogState.set('saving');
     this.catalogMessage.set('Salvando…');
+    const current = () => generation === this.generation && this.catalogPending() === write.command;
     try {
       const { body, headers, status } = await this.request(write.response);
-      if (generation !== this.generation) return;
+      if (!current()) return;
       const etag = headers.get('ETag');
       if (
         status !== (write.command.method === 'POST' ? 201 : 200) ||
@@ -1506,7 +1659,7 @@ export class AcademicStructureCoordinator {
         throw new Error('Resposta sem confirmação válida.');
       await this.catalogSuccess(body.data);
     } catch (error) {
-      if (generation !== this.generation || this.clearOnDenial(error)) return;
+      if (!current() || this.clearOnDenial(error)) return;
       const status = this.status(error);
       const code = error instanceof ApiError ? error.envelope.body.code : '';
       if (
@@ -1515,53 +1668,221 @@ export class AcademicStructureCoordinator {
         (status >= 200 && status < 300) ||
         code === 'OPERATION_PENDING'
       ) {
-        this.catalogState.set('unknown');
-        this.catalogMessage.set('Resultado desconhecido. Consulte o recibo da operação.');
+        this.reportCatalogOperation('unknown', 'Resultado desconhecido. Consulte o recibo da operação.');
+        return;
+      }
+      if (status === 404 && expected.operation === 'configureAcademicStructure' && expected.targetId) {
+        try {
+          await this.readStructure(expected.targetId);
+        } catch (readError) {
+          if (!current() || this.clearCatalogResourceOnDenial(readError, expected.targetId)) return;
+        }
+        if (!current()) return;
+      }
+      if (status === 404 && expected.operation === 'updateUnusedAcademicShift') {
+        this.invalidateCatalogRead();
+        this.shifts.update(rows => rows.filter(row => row.id !== expected.targetId));
+        this.clearPendingCatalogOperation();
+        if (this.selectedShift()?.id === expected.targetId) this.closeCatalogEditor();
+        this.catalogError.set('O turno está indisponível no contexto atual.');
         return;
       }
       this.catalogPending.set(null);
-      this.expectedResult = undefined;
-      if (
-        expected.operation === 'configureAcademicStructure' &&
-        this.clearCatalogResourceOnDenial(error, expected.targetId)
-      )
-        return;
-      if (this.catalogEditorOpen()) {
-        const needsCurrentData =
-          status === 409 &&
-          ['VERSION_CONFLICT', 'SHIFT_FROZEN', 'SHIFT_LOCKED', 'OFFERING_CONCLUDED'].includes(code);
-        this.catalogState.set(needsCurrentData ? 'conflict' : 'ready');
-        this.catalogMessage.set(this.errorText(error));
+      const needsCurrentData = status === 409 &&
+        ['VERSION_CONFLICT', 'SHIFT_FROZEN', 'SHIFT_LOCKED', 'OFFERING_CONCLUDED'].includes(code);
+      if (this.catalogEditorOpen() && this.ownsCatalogOperation()) {
+        this.reportCatalogOperation(needsCurrentData ? 'conflict' : 'ready', this.errorText(error));
       } else {
-        this.catalogState.set('ready');
-        this.catalogError.set(this.errorText(error));
+        this.reportCatalogOperation('ready', this.errorText(error));
       }
+      this.resetCatalogRecovery();
     }
   }
 
   async recoverCatalog(): Promise<void> {
     const command = this.catalogPending();
     const expected = this.expectedResult;
-    if (!command || !expected || this.catalogState() !== 'unknown' || !this.manager()) return;
+    const state = this.ownsCatalogOperation() ? this.catalogState() : this.backgroundCatalogFeedback?.state;
+    if (!command || !expected || state !== 'unknown' || !this.manager()) return;
     const generation = this.generation;
-    this.catalogState.set('checking');
+    const current = () => generation === this.generation && this.catalogPending() === command;
+    this.reportCatalogOperation('checking', 'Consultando a operação original…');
+    let receiptUnavailable = false;
     try {
-      const receipt = await this.request(this.receipts.lookup(command));
-      if (generation !== this.generation) return;
-      if (
-        receipt.operationId !== expected.operation ||
-        !validCatalogResult(expected.operation, receipt.result, expected.targetId)
-      )
-        throw new Error('Recibo sem confirmação da operação.');
-      await this.catalogSuccess(receipt.result);
+      if (!this.confirmedCatalogReceipt) {
+        try {
+          const receipt = await this.request(this.receipts.lookup(command));
+          if (!current()) return;
+          if (
+            receipt.operationId !== expected.operation ||
+            !validCatalogResult(expected.operation, receipt.result, expected.targetId) ||
+            !receipt.resourceIds.includes(receipt.result.id) ||
+            (expected.lessonId !== undefined && !receipt.resourceIds.includes(expected.lessonId))
+          ) throw new Error('Recibo sem confirmação válida.');
+          this.confirmedCatalogReceipt = receipt.result;
+        } catch (error) {
+          if (!current() || this.clearOnDenial(error)) return;
+          receiptUnavailable = this.status(error) === 404;
+          if (!receiptUnavailable) {
+            this.reportCatalogOperation('unknown',
+              error instanceof ApiError && error.envelope.body.code === 'OPERATION_PENDING'
+                ? 'A operação ainda está pendente. Consulte novamente quando desejar.'
+                : 'O resultado continua desconhecido. O recibo pode ser consultado novamente.',
+            );
+            return;
+          }
+        }
+      }
+      const projection = await this.readCatalogTarget(expected, this.confirmedCatalogReceipt?.id);
+      if (!current()) return;
+      if (receiptUnavailable) {
+        this.reportCatalogOperation('unknown', 'O resultado continua desconhecido. O recibo pode ser consultado novamente.');
+        return;
+      }
+      if (projection?.composition) {
+        const { curriculum, structure } = projection.composition;
+        if (projection.ready) this.readyCurricula.set(projection.ready);
+        this.curricula.update(rows => rows.map(row => row.id === curriculum.id ? curriculum : row));
+        this.rememberStructure(structure);
+        if (this.ownsCatalogOperation() && this.selectedCurriculum()?.id === curriculum.id) {
+          this.selectedCurriculum.set(curriculum);
+          this.rebaseStructure(structure, this.submittedStructure);
+        }
+        this.catalogPending.set(null);
+        this.reportCatalogOperation(this.ownsCatalogOperation() && this.catalogHasDraft() ? 'ready' : 'success',
+          'Operação confirmada. Composição vigente atualizada.');
+        this.resetCatalogRecovery();
+      } else if (this.confirmedCatalogReceipt) {
+        await this.loadCatalog();
+        if (!current()) return;
+        if (this.catalogError()) throw new Error(this.catalogError());
+        if (this.ownsCatalogOperation() && projection?.shift && this.selectedShift()?.id === projection.shift.id) {
+          if (this.submittedShift) this.rebaseShift(this.submittedShift, projection.shift);
+          else {
+            this.selectedShift.set(projection.shift);
+            this.shiftForm.reset(projection.shift);
+            this.catalogDraft.captureBaseline(this.catalogValue());
+          }
+        }
+        await this.catalogSuccess(this.confirmedCatalogReceipt, true);
+      }
     } catch (error) {
-      if (generation !== this.generation || this.clearOnDenial(error)) return;
-      this.catalogState.set('unknown');
-      this.catalogMessage.set(
-        error instanceof ApiError && error.envelope.body.code === 'OPERATION_PENDING'
-          ? 'A operação ainda está pendente. Consulte novamente quando desejar.'
-          : 'O resultado continua desconhecido. O recibo pode ser consultado novamente.',
-      );
+      if (!current() || this.clearOnDenial(error)) return;
+      const confirmedId = this.confirmedCatalogReceipt?.id;
+      const targetId = confirmedId ?? expected.targetId;
+      if (this.status(error) === 404 && targetId) {
+        const closeOperationEditor = this.ownsCatalogOperation();
+        this.reportCatalogOperation('ready', '');
+        this.catalogPending.set(null);
+        this.resetCatalogRecovery();
+        this.invalidateCatalogRead();
+        if (expected.operation === 'configureAcademicStructure' ||
+          (expected.operation === 'createAcademicOffering' && !confirmedId)) {
+          this.clearCatalogResourceOnDenial(error, expected.targetId);
+        } else if (expected.operation === 'updateUnusedAcademicShift' || expected.operation === 'createAcademicShift') {
+          this.shifts.update(rows => rows.filter(row => row.id !== targetId));
+        } else if (expected.operation === 'createAcademicPolicy') {
+          this.policies.update(rows => rows.filter(row => row.id !== targetId));
+          if (this.currentPolicy()?.id === targetId) this.currentPolicy.set(null);
+        } else {
+          if (this.offering()?.id === targetId) this.clearOfferingSelection();
+          this.offerings.update(rows => rows.filter(row => row.id !== targetId));
+        }
+        if (closeOperationEditor) this.closeCatalogEditor();
+        this.catalogOperationLabel.set('');
+        this.catalogError.set('O alvo da operação está indisponível no contexto atual.');
+        return;
+      }
+      this.catalogRefreshPending.set(!!this.confirmedCatalogReceipt);
+      if (this.confirmedCatalogReceipt && this.ownsCatalogOperation()) this.catalogDraft.markBaselinePending();
+      this.reportCatalogOperation('unknown', this.confirmedCatalogReceipt
+        ? 'Operação confirmada. Atualização dos dados vigentes pendente.'
+        : 'O resultado continua desconhecido. A leitura do alvo está pendente.');
+    }
+  }
+
+  private async readCatalogTarget(target: CatalogTarget, confirmedId?: string) {
+    switch (target.operation) {
+      case 'configureAcademicStructure': {
+        if (!target.targetId) return;
+        const [composition, ready] = await Promise.all([
+          this.readStructure(target.targetId),
+          this.confirmedCatalogReceipt && this.catalogOpen()
+            ? this.request(this.api.readyCurricula()) : Promise.resolve(undefined),
+        ]);
+        return { composition, ready };
+      }
+      case 'createAcademicOffering':
+        if (confirmedId) await this.readCatalogOffering(confirmedId, target);
+        else if (target.targetId) await this.readStructure(target.targetId);
+        return;
+      case 'createAcademicPolicy': {
+        if (!confirmedId) return;
+        const { data, meta } = await this.request(this.api.policy(confirmedId));
+        if (!validCatalogResult(target.operation, data) || data.id !== confirmedId || data.version !== meta?.version)
+          throw new Error('Política incompatível com a operação original.');
+        return;
+      }
+      case 'createAcademicShift':
+      case 'updateUnusedAcademicShift': {
+        const id = confirmedId ?? target.targetId;
+        if (!id) return;
+        const { data: shift, meta } = await this.request(this.api.shift(id));
+        if (!validCatalogResult(target.operation, shift, id) || shift.version !== meta?.version)
+          throw new Error('Turno incompatível com a operação original.');
+        return { shift };
+      }
+      case 'associateAcademicOfferingLesson': {
+        if (!target.targetId || !target.lessonId) return;
+        const lessonId = target.lessonId;
+        const [, { data: lesson, meta }] = await Promise.all([
+          this.readCatalogOffering(target.targetId, target),
+          this.request(this.lessonsApi.get(lessonId)),
+        ]);
+        if (lesson?.id !== lessonId || lesson.version !== meta?.version)
+          throw new Error('Aula incompatível com a operação original.');
+      }
+    }
+    return undefined;
+  }
+
+  private async readCatalogOffering(id: string, target: CatalogTarget): Promise<void> {
+    const { data, meta } = await this.request(this.api.offering(id));
+    if (!validCatalogResult(target.operation, data, target.targetId) || data.id !== id || data.version !== meta?.version)
+      throw new Error('Realização incompatível com a operação original.');
+  }
+
+  private resetCatalogRecovery(): void {
+    this.expectedResult = undefined;
+    this.confirmedCatalogReceipt = undefined;
+    this.catalogOperationVersion = undefined;
+    this.submittedStructure = undefined;
+    this.submittedShift = undefined;
+    this.catalogRefreshPending.set(false);
+  }
+
+  private clearPendingCatalogOperation(): void {
+    const operationEditor = this.ownsCatalogOperation();
+    this.catalogPending.set(null);
+    this.resetCatalogRecovery();
+    this.backgroundCatalogFeedback = undefined;
+    this.catalogOperationLabel.set('');
+    if (operationEditor) {
+      this.catalogState.set('ready');
+      this.catalogMessage.set('');
+    }
+  }
+
+  private ownsCatalogOperation(): boolean {
+    return !this.catalogEditorOpen() || this.catalogEditorVersion === this.catalogOperationVersion;
+  }
+
+  private reportCatalogOperation(state: State, message: string): void {
+    if (this.ownsCatalogOperation()) {
+      this.catalogState.set(state);
+      this.catalogMessage.set(message);
+    } else {
+      this.backgroundCatalogFeedback = { state, message };
     }
   }
 
@@ -1641,7 +1962,7 @@ export class AcademicStructureCoordinator {
     return { curriculum: curriculum.data, structure: structure.data };
   }
 
-  private rebaseShift(previous: Shift, current: Shift): void {
+  private rebaseShift(previous: ShiftWrite, current: Shift): void {
     const draft = this.shiftForm.getRawValue();
     this.selectedShift.set(current);
     this.shiftForm.reset(current);
@@ -1653,8 +1974,10 @@ export class AcademicStructureCoordinator {
     });
   }
 
-  private rebaseStructure(latest: Structure): void {
-    const previous = this.structure();
+  private rebaseStructure(
+    latest: Structure,
+    previous: Pick<Structure, 'subjects' | 'shiftId'> | null = this.structure(),
+  ): void {
     const draft = this.structureForm.getRawValue();
     const baseRows = new Map(
       previous?.subjects.map(({ subjectId, ordinal }) => [subjectId, ordinal]),
@@ -1673,12 +1996,12 @@ export class AcademicStructureCoordinator {
     this.structureForm.reset({ shiftId: latest.shiftId ?? '', subjects: latest.subjects });
     this.catalogDraft.captureBaseline(this.catalogValue());
     this.structureForm.setValue({
-      shiftId: shiftChanged && !latest.shiftLocked ? draft.shiftId : latest.shiftId ?? '',
+      shiftId: shiftChanged ? draft.shiftId : latest.shiftId ?? '',
       subjects: Array.from(nextRows, ([subjectId, ordinal]) => ({ subjectId, ordinal })),
     });
   }
 
-  private async catalogSuccess(result: { id: string; version: number }): Promise<void> {
+  private async catalogSuccess(result: { id: string; version: number }, catalogRefreshed = false): Promise<void> {
     const operation = this.expectedResult?.operation;
     const firstUseTarget =
       operation === 'createAcademicOffering' ? this.expectedResult?.targetId : undefined;
@@ -1688,17 +2011,21 @@ export class AcademicStructureCoordinator {
     if (operation === 'configureAcademicStructure') {
       const saved = result as Structure;
       this.rememberStructure(saved);
-      if (this.selectedCurriculum()?.id === saved.curriculumId) this.structure.set(saved);
+      if (this.ownsCatalogOperation() && this.selectedCurriculum()?.id === saved.curriculumId)
+        this.rebaseStructure(saved, this.submittedStructure);
+    } else if (this.ownsCatalogOperation() && operation === 'updateUnusedAcademicShift' && !catalogRefreshed && this.submittedShift &&
+      this.selectedShift()?.id === result.id) {
+      this.rebaseShift(this.submittedShift, result as Shift);
+    } else if (this.ownsCatalogOperation() && (operation !== 'updateUnusedAcademicShift' || !catalogRefreshed)) {
+      this.catalogDraft.captureBaseline(this.catalogValue());
     }
     const generation = this.generation;
-    this.expectedResult = undefined;
+    this.reportCatalogOperation(this.ownsCatalogOperation() && this.catalogHasDraft() ? 'ready' : 'success', 'Operação confirmada.');
+    this.resetCatalogRecovery();
     this.catalogPending.set(null);
-    this.catalogDraft.captureBaseline(this.catalogValue());
-    this.catalogState.set('success');
-    this.catalogMessage.set('Operação confirmada.');
     if (firstUseTarget || operation === 'configureAcademicStructure') await this.load();
     if (generation !== this.generation) return;
-    await this.loadCatalog();
+    if (!catalogRefreshed) await this.loadCatalog();
     if (!refreshSummary || generation !== this.generation) return;
     try {
       const { structure } = await this.readStructure(firstUseTarget);

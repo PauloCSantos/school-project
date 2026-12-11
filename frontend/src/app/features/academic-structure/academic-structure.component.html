@@ -48,13 +48,16 @@
     @if (model.catalogPending() && !model.catalogEditorOpen()) {
       <app-state-banner
         state="unknown"
-        [message]="model.catalogMessage()"
-        [recoveryLabel]="model.catalogState() === 'unknown' ? 'Consultar recibo' : ''"
+        [message]="model.catalogOperationMessage()"
+        [recoveryLabel]="model.catalogState() === 'unknown' ? (model.catalogRefreshPending() ? 'Atualizar dados vigentes' : 'Consultar recibo') : ''"
         (recoveryRequested)="model.recoverCatalog()"
       />
     }
     @if (model.catalogState() === 'success' && !model.catalogEditorOpen()) {
-      <app-state-banner tone="success" [message]="model.catalogMessage()" />
+      <app-state-banner tone="success" [message]="model.catalogOperationMessage()" />
+    }
+    @if (model.catalogState() === 'ready' && model.catalogMessage() && !model.catalogEditorOpen()) {
+      <app-state-banner state="error" [message]="model.catalogOperationMessage()" />
     }
     @if (model.catalogError()) {
       <app-state-banner state="error" [message]="model.catalogError()" />
@@ -89,7 +92,7 @@
             <button
               type="button"
               (click)="model.beginCatalog('shift')"
-              [disabled]="model.catalogLoading() || model.catalogBlocked()"
+              [disabled]="model.catalogLoading()"
             >
               Cadastrar turno
             </button>
@@ -105,7 +108,6 @@
               <button
                 type="button"
                 (click)="model.beginCatalog('shift', undefined, shift)"
-                [disabled]="model.catalogBlocked()"
                 [attr.aria-label]="
                   (shift.frozen ? 'Consultar faixa' : 'Editar faixa') + ' de ' + shift.name
                 "
@@ -132,7 +134,7 @@
             <button
               type="button"
               (click)="model.beginCatalog('policy')"
-              [disabled]="model.catalogLoading() || model.catalogBlocked()"
+              [disabled]="model.catalogLoading()"
             >
               Criar política escolar
             </button>
@@ -168,7 +170,7 @@
                 type="button"
                 (click)="model.beginCatalog('offering')"
                 [disabled]="
-                  !model.readyCurricula().length || !model.currentPolicy() || model.catalogBlocked()
+                  !model.readyCurricula().length || !model.currentPolicy()
                 "
               >
                 Criar realização
@@ -186,7 +188,6 @@
               <button
                 type="button"
                 [attr.aria-pressed]="model.offering()?.id === offer.id"
-                [disabled]="model.catalogBlocked()"
                 (click)="model.selectOffering(offer)"
               >
                 Consultar aulas
@@ -205,7 +206,7 @@
                 <button
                   type="button"
                   (click)="model.beginCatalog('associate')"
-                  [disabled]="model.offeringLessonsLoading() || model.catalogBlocked()"
+                  [disabled]="model.offeringLessonsLoading()"
                 >
                   Associar aula existente
                 </button>
@@ -426,11 +427,20 @@
     (closeRequested)="model.closeCatalogEditor()"
   >
     <form id="academic-catalog-form" (submit)="$event.preventDefault(); model.saveCatalog()" novalidate>
-      <fieldset [disabled]="model.catalogState() !== 'ready' || model.catalogReadOnly()">
+      <fieldset [disabled]="model.catalogFieldsLocked()">
         @switch (editor) {
           @case ('shift') {
             @if (model.selectedShift()?.frozen) {
-              <p class="hint">O turno está em uso. Nome e faixa são apresentados para consulta.</p>
+              @if (model.selectedShift(); as savedShift) {
+                <p class="hint">
+                  Turno em uso: {{ savedShift.name }} · {{ minutes(savedShift.startMinute) }}–{{
+                    minutes(savedShift.endMinute)
+                  }}.
+                  @if (model.catalogHasDraft()) {
+                    O rascunho é exibido para consulta. A faixa vigente está protegida.
+                  }
+                </p>
+              }
             }
             <div class="grid" [formGroup]="model.shiftForm">
               <label class="field"
@@ -549,6 +559,12 @@
                       Faixa congelada em uso. O turno e o horário vigente estão protegidos.
                     }
                   </p>
+                  @if (!model.viewComposition() && model.structureForm.controls.shiftId.value !== (structure.shiftId ?? '')) {
+                    <p class="hint">A alteração de turno no rascunho ficou indisponível porque a faixa foi congelada.</p>
+                    <button type="button" (click)="model.structureForm.controls.shiftId.setValue(structure.shiftId ?? '')">
+                      Manter o turno vigente
+                    </button>
+                  }
                 } @else {
                   <label class="field"
                     >Turno
@@ -744,11 +760,13 @@
       @switch (model.catalogState()) {
         @case ('ready') {
           @if (!model.catalogReadOnly()) {
-            <button type="submit" form="academic-catalog-form">Salvar</button>
+            <button type="submit" form="academic-catalog-form" [disabled]="!!model.catalogPending()">Salvar</button>
           }
         }
         @case ('unknown') {
-          <button type="button" (click)="model.recoverCatalog()">Consultar recibo</button>
+          <button type="button" (click)="model.recoverCatalog()">
+            {{ model.catalogRefreshPending() ? 'Atualizar dados vigentes' : 'Consultar recibo' }}
+          </button>
         }
         @case ('conflict') {
           <button type="button" (click)="model.refreshCatalogConflict()">
