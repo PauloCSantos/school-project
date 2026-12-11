@@ -361,7 +361,7 @@
             @for (row of model.attempts(); track row.id) {
               <li>
                 <span>
-                  {{ lesson(row.lessonId)?.name || 'Aula no histórico' }} ·
+                  {{ model.journeyLesson(row.lessonId)?.name || (row.state === 'ended' ? 'Aula no histórico' : 'Aula indisponível') }} ·
                   {{ model.obligationName(row.obligationId) }} ·
                   {{ row.state === 'ended' ? 'Encerrada em ' + row.endedOn : 'Ativa' }}
                   @if (row.coveredEvaluationIds.length) {
@@ -846,7 +846,7 @@
     }
     @if (mode === 'enroll') {
       <div [attr.aria-busy]="modalLoading() || state() === 'saving'">
-        @if (record && !options().length && !modalLoading() && !catalogError()) {
+        @if (record && period() && !options().length && !modalLoading() && !catalogError()) {
           <p class="empty">Nenhuma aula elegível disponível para este currículo e semestre.</p>
         }
         @if (options().length) {

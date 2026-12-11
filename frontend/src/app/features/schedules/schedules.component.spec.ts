@@ -274,6 +274,24 @@ describe('FEAT-006 schedules interface', () => {
     expect(c.open()).toBeFalse();
     expect(api.lesson).toHaveBeenCalledTimes(1);
   });
+  it('keeps the authorized lesson detail when only the original grade no longer includes it', async () => {
+    const otherGrade = { ...grade, id: 'other-grade', lessonIds: [lesson.id] };
+    api.all.and.returnValue(of([grade, otherGrade]));
+    await c.load();
+    await open();
+    api.lesson.and.returnValue(failure(0));
+    await c.enroll(lesson);
+    const refreshedLesson = { ...lesson, name: 'Aula em outra grade' };
+    lessons.get.and.returnValue(of({ data: refreshedLesson, meta: { version: 1 } }));
+    api.eligible.and.returnValue(of(page([])));
+
+    await c.check();
+
+    expect(c.schedules()).toContain(otherGrade);
+    expect(c.model.lesson(lesson.id)).toEqual(refreshedLesson);
+    expect(c.state()).toBe('unknown');
+    expect(api.lesson).toHaveBeenCalledTimes(1);
+  });
   it('D037 never treats a schedule entry alone as successful enrollment', async () => {
     await open();
     api.lesson.and.returnValue(failure(0));
@@ -551,14 +569,14 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
   };
   const ended = { ...created, state: 'ended', version: 2, endedOn: '2026-05-03' };
   const journeyPath = (journey: typeof firstJourney) => api('academic/journeys/' + journey.id);
-  function respondJourney(journey: typeof firstJourney, attempts: unknown[] = [], results: unknown[] = []) {
+  function respondJourney(journey: typeof firstJourney, attempts: unknown[] = [], results: unknown[] = [], lessons = [lessonRow]) {
     http.expectOne(journeyPath(journey)).flush({ data: journey, meta: { version: journey.version } });
     http.expectOne((r) => r.url === journeyPath(journey) + '/obligations').flush(journeyPage([obligation, partialObligation]));
     const request = http.expectOne((r) => r.method === 'GET' && r.url === api('academic/attempts'));
     expect(request.request.params.get('journeyId')).toBe(journey.id);
     request.flush(journeyPage(attempts));
     http.expectOne((r) => r.url === journeyPath(journey) + '/results').flush(journeyPage(results));
-    http.expectOne((r) => r.url === api('lessons')).flush(journeyPage([lessonRow]));
+    http.expectOne((r) => r.url === api('lessons')).flush(journeyPage(lessons));
   }
   function journeyCatalogRequest(journey: typeof firstJourney, cursor: string | null = null) {
     return http.expectOne((r) => r.url === journeyPath(journey) + '/eligible-lessons' &&
@@ -609,7 +627,8 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
       headers: { ETag: '"1"', 'Operation-Receipt': '/operation-receipts/' + id(40) },
     });
     await stable(f);
-    respondJourney({ ...secondJourney, version: 4 }, [created]);
+    const currentLesson = { ...lessonRow, name: 'Aula matriculada em leitura atual' };
+    respondJourney({ ...secondJourney, version: 4 }, [created], [], [currentLesson]);
     journeyCatalogRequest(secondJourney, 'second+/=').flush({
       error: { code: 'CURSOR_STALE', message: 'Cursor vencido' },
     }, { status: 409, statusText: 'Conflict' });
@@ -619,10 +638,141 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
     expect(model.journeyCatalogPosition()?.index).toBe(0);
     expect(model.academicCatalog()).toEqual([otherChoice]);
     expect(model.activeJourneyLessons().map((row) => row.id)).toEqual([lessonRow.id]);
+    expect(model.journeyLesson(lessonRow.id)?.name).toBe(currentLesson.name);
     expect(model.journeyCatalogOpen()).toBeTrue();
     model.closeJourneyCatalog();
     expect(model.journey()?.id).toBe(secondJourney.id);
   });
+  for (const newerSelection of [false, true]) {
+    it(`AC-003 preserves the latest authorized journey when selection overlaps confirmation (${newerSelection})`, async () => {
+      const { f, model } = await studentJourney();
+      const enrollment = model.enrollInJourney(model.academicCatalog()[0]);
+      const write = http.expectOne({ method: 'POST', url: api('academic/attempts') });
+      model.closeJourneyCatalog();
+      const away = model.selectJourney(firstJourney.id);
+      respondJourney(firstJourney);
+      await away;
+      const respondWrite = () => write.flush({ data: created, meta: { version: 1 } }, {
+        status: 201, statusText: 'Created',
+        headers: { ETag: '"1"', 'Operation-Receipt': '/operation-receipts/' + id(40) },
+      });
+      if (newerSelection) {
+        respondWrite();
+        await stable(f);
+      }
+      const early = http.match(r => r.method === 'GET' && !r.url.endsWith('/eligible-lessons'));
+      const selection = model.selectJourney(secondJourney.id);
+      const finishRead = (requests: typeof early, version: number, rows: unknown[]) => {
+        for (const request of requests) {
+          const url = request.request.url;
+          if (url === journeyPath(secondJourney)) request.flush({
+            data: { ...secondJourney, version }, meta: { version },
+          });
+          else if (url.endsWith('/obligations')) request.flush(journeyPage([obligation]));
+          else if (url.endsWith('/attempts')) request.flush(journeyPage(rows));
+          else if (url.endsWith('/lessons')) request.flush(journeyPage([lessonRow]));
+          else request.flush(journeyPage([]));
+        }
+      };
+      if (newerSelection) {
+        respondJourney({ ...secondJourney, version: 5 }, [ended]);
+        await selection;
+        finishRead(early, 4, [created]);
+      } else {
+        const delayed = http.match(r => r.method === 'GET');
+        respondWrite();
+        await stable(f);
+        respondJourney({ ...secondJourney, version: 4 }, [created]);
+        journeyCatalogRequest(secondJourney, 'second+/=').flush(journeyPage([otherChoice]));
+        await enrollment;
+        finishRead(delayed, 3, []);
+        await selection;
+      }
+      if (newerSelection) {
+        journeyCatalogRequest(secondJourney, 'second+/=').flush(journeyPage([otherChoice]));
+        await enrollment;
+      }
+      expect(model.journey()?.version).toBe(newerSelection ? 5 : 4);
+      expect(model.attempts().map(row => row.state)).toEqual([newerSelection ? 'ended' : 'active']);
+      expect(model.enrollment()).toBeNull();
+    });
+  }
+
+  for (const status of [403, 404]) {
+    it(`reconciles a newer selection with an older enrollment refresh returning ${status}`, async () => {
+      const { f, model } = await studentJourney();
+      const enrollment = model.enrollInJourney(model.academicCatalog()[0]);
+      const write = http.expectOne({ method: 'POST', url: api('academic/attempts') });
+      model.closeJourneyCatalog();
+      const away = model.selectJourney(firstJourney.id);
+      respondJourney(firstJourney);
+      await away;
+
+      write.flush({ data: created, meta: { version: 1 } }, {
+        status: 201, statusText: 'Created',
+        headers: { ETag: '"1"', 'Operation-Receipt': '/operation-receipts/' + id(40) },
+      });
+      await stable(f);
+      const delayed = http.match(r => r.method === 'GET');
+      const returning = model.selectJourney(secondJourney.id);
+      respondJourney({ ...secondJourney, version: 5 }, [ended]);
+      await returning;
+
+      for (const req of delayed) {
+        if (req.cancelled) continue;
+        if (req.request.url === journeyPath(secondJourney)) {
+          req.flush({ error: { code: status === 404 ? 'NOT_FOUND' : 'FORBIDDEN', message: 'Percurso indisponível' } },
+            { status, statusText: status === 404 ? 'Not Found' : 'Forbidden' });
+        } else req.flush(journeyPage(req.request.url.endsWith('/eligible-lessons') ? [otherChoice] : []));
+      }
+      await enrollment;
+      if (status === 404) {
+        expect(model.journey()?.id).toBe(secondJourney.id);
+        expect(model.journey()?.version).toBe(5);
+        expect(model.attempts().map(row => row.state)).toEqual(['ended']);
+        expect(model.enrollment()?.outcome).toBe('confirmed');
+        expect(model.enrollmentMessage()).toContain('Atualização da grade pendente');
+      } else {
+        expect(model.journey()).toBeNull();
+        expect(model.attempts()).toEqual([]);
+        expect(model.enrollment()).toBeNull();
+        expect(model.enrollmentMessage()).toContain('não está disponível');
+      }
+      http.expectNone(r => r.method === 'POST');
+    });
+  }
+
+  it('AC-003 restores only authorized original enrollment references after a context change', async () => {
+    const { f, model } = await studentJourney();
+    const enrollment = model.enrollInJourney(model.academicCatalog()[0]);
+    const write = http.expectOne({ method: 'POST', url: api('academic/attempts') });
+    const key = write.request.headers.get('Idempotency-Key');
+    write.error(new ProgressEvent('error'));
+    await enrollment;
+    session('worker');
+    expect(model.enrollment()).toBeNull();
+    session('student');
+    const unauthorized = model.loadJourneys();
+    http.expectOne(r => r.url === api('academic/journeys')).flush(journeyPage([
+      { ...secondJourney, studentId: id(85) },
+    ]));
+    await unauthorized;
+    expect(model.enrollment()).toBeNull();
+    const authorized = model.loadJourneys();
+    http.expectOne(r => r.url === api('academic/journeys')).flush(journeyPage([secondJourney]));
+    await authorized;
+    expect(model.enrollment()?.journey.id).toBe(secondJourney.id);
+    const recovery = model.checkEnrollment();
+    const receipt = http.expectOne(r => r.url === api('operation-receipts'));
+    expect(receipt.request.headers.get('Idempotency-Key')).toBe(key);
+    receipt.flush({ error: { code: 'OPERATION_PENDING', message: 'Pendente' } }, {
+      status: 409, statusText: 'Conflict',
+    });
+    await recovery;
+    await stable(f);
+    http.expectNone(r => r.method === 'POST');
+  });
+
   it('AC-003 refreshes a refused enrollment, keeping the modal and falling back from an empty last page', async () => {
     const { f, model } = await studentJourney();
     const enroll = model.enrollInJourney(model.academicCatalog()[0]);
@@ -691,6 +841,30 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
     expect(model.enrollmentMessage()).toContain('Matrícula confirmada');
     http.expectNone((r) => r.method === 'POST');
   });
+  it('retains only the legacy target for the original grade owner across contexts', async () => {
+    session('student');
+    const f = await load();
+    await begin(f, 'enroll');
+    const model = f.componentInstance.model;
+    const enrollment = model.enroll(option);
+    http.expectOne(api('schedules/' + row.id + '/lessons/' + option.id)).error(new ProgressEvent('error'));
+    await enrollment;
+    session('worker');
+    expect(model.pending()).toBeNull();
+    session('student');
+    let reading = model.load();
+    lists([{ ...row, studentId: id(85) }]);
+    await reading;
+    expect(model.pending()).toBeNull();
+    reading = model.load();
+    lists([row]);
+    await reading;
+    expect(model.pending()?.target).toBe(option.id);
+    expect(model.pending()?.record?.id).toBe(row.id);
+    expect(model.state()).toBe('unknown');
+    http.expectNone(req => req.method === 'PUT' || req.url.endsWith('/operation-receipts'));
+  });
+
   it('AC-003 keeps a definitive refusal blocked until its exact offer is revalidated', async () => {
     const { f, model } = await studentJourney();
     const work = model.enrollInJourney(model.academicCatalog()[0]);
@@ -1233,36 +1407,45 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
     expect(root.querySelector('dialog .notice')!.textContent).toContain('Matrícula efetivada');
     f.destroy();
   });
-  it('AC-003 observes the legacy grade and preserves an unknown outcome after a safe detail 404', async () => {
-    session('student');
-    const f = await load();
-    const component = f.componentInstance;
-    await begin(f, 'enroll');
-    const writing = component.enroll(option);
-    const path = api('schedules/' + row.id);
-    const write = http.expectOne({ method: 'PUT', url: path + '/lessons/' + option.id });
-    expect(write.request.headers.get('If-Match')).toBe('"' + row.version + '"');
-    write.error(new ProgressEvent('error'));
-    await writing;
-    const checking = component.check();
-    const current = { ...row, version: row.version + 1, lessonIds: [...row.lessonIds, option.id] };
-    http.expectOne(path).flush(envelope(current));
-    await stable(f);
-    http.expectOne(api('lessons/' + option.id)).flush(
-      { error: { code: 'NOT_FOUND', message: 'Detalhe indisponível' } },
-      { status: 404, statusText: 'Not Found' },
-    );
-    await stable(f);
-    http.expectOne((r) => r.url === path + '/eligible-lessons').flush(catalog([]));
-    await checking;
-    expect(component.schedules()).toEqual([current]);
-    expect(component.state()).toBe('unknown');
-    expect(component.message()).toContain('A aula permanece na grade');
-    expect(component.options()).toEqual([]);
-    expect(component.open()).toBeTrue();
-    await component.review();
-    http.expectNone((r) => r.method !== 'GET' || r.url.includes('/operation-receipts'));
-  });
+  for (const acknowledged of [false, true]) {
+    it(`AC-003 preserves the legacy write outcome after a safe lesson detail 404 (${acknowledged})`, async () => {
+      session('student');
+      const f = await load();
+      const component = f.componentInstance;
+      await begin(f, 'enroll');
+      const writing = component.enroll(option);
+      const path = api('schedules/' + row.id);
+      const write = http.expectOne({ method: 'PUT', url: path + '/lessons/' + option.id });
+      expect(write.request.headers.get('If-Match')).toBe('"' + row.version + '"');
+      let checking = writing;
+      if (acknowledged) {
+        write.flush(null, { status: 204, statusText: 'No Content' });
+        await stable(f);
+      } else {
+        write.error(new ProgressEvent('error'));
+        await writing;
+        checking = component.check();
+      }
+      const current = { ...row, version: row.version + 1, lessonIds: [...row.lessonIds, option.id] };
+      http.expectOne(path).flush(envelope(current));
+      await stable(f);
+      http.expectOne(api('lessons/' + option.id)).flush(
+        { error: { code: 'NOT_FOUND', message: 'Detalhe indisponível' } },
+        { status: 404, statusText: 'Not Found' },
+      );
+      await stable(f);
+      http.expectOne((r) => r.url === path + '/eligible-lessons').flush(catalog([]));
+      await checking;
+      expect(component.schedules()).toEqual([current]);
+      expect(component.state()).toBe('unknown');
+      expect(component.message()).toContain(acknowledged ? 'Matrícula confirmada' : 'envio seguem sem confirmação');
+      expect(component.message().toLowerCase()).toContain('a participação atual');
+      expect(component.options()).toEqual([]);
+      expect(component.open()).toBeTrue();
+      await component.review();
+      http.expectNone((r) => r.method !== 'GET' || r.url.includes('/operation-receipts'));
+    });
+  }
 
   it('AC-003 withholds a legacy retry until the exact option appears on a later eligible page', async () => {
     session('student');
@@ -1328,6 +1511,46 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
     expect(f.componentInstance.schedules()).toEqual([]);
     expect(f.nativeElement.querySelector('dialog')).toBeNull();
     f.destroy();
+  });
+
+  it('does not request an older catalog page after the enrollment dialog closes', async () => {
+    session('student');
+    const f = await load();
+    await begin(f, 'enroll');
+    const model = f.componentInstance.model;
+    const path = api('schedules/' + row.id + '/eligible-lessons');
+    const firstPage = model.catalog(0);
+    http.expectOne(r => r.url === path).flush(catalog([option], 'page-two'));
+    await firstPage;
+    const next = model.page(1);
+    const delayed = http.expectOne(r => r.url === path && r.params.get('page[after]') === 'page-two');
+    model.close();
+    delayed.flush(catalog([]));
+    await next;
+    http.expectNone(r => r.url === path);
+    expect(model.open()).toBeFalse();
+    expect(model.options()).toEqual([]);
+  });
+
+  it('drops legacy recovery when a current grade list revokes access during a request', async () => {
+    session('student');
+    const f = await load();
+    await begin(f, 'enroll');
+    const model = f.componentInstance.model;
+    const path = api('schedules/' + row.id);
+    const writing = model.enroll(option);
+    const delayed = http.expectOne({ method: 'PUT', url: path + '/lessons/' + option.id });
+    model.close();
+    const refreshing = model.load();
+    lists([]);
+    await refreshing;
+    expect(model.pending()).toBeNull();
+    delayed.flush(null, { status: 204, statusText: 'No Content' });
+    await writing;
+    http.expectNone(path);
+    model.resume();
+    expect(model.pending()).toBeNull();
+    expect(model.open()).toBeFalse();
   });
   it('D038 REGRESSION: detail refusal or failure never announces an empty eligible catalog', async () => {
     session('student');
