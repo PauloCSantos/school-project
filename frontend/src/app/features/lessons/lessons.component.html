@@ -20,11 +20,15 @@
   @if (pending() && !open()) {
     <app-state-banner
       state="unknown"
-      message="Existe uma operação pendente de confirmação."
+      [message]="
+        pending()?.academic?.confirmed
+          ? 'Operação confirmada. Atualização dos dados vigentes pendente.'
+          : 'Existe uma operação pendente de confirmação.'
+      "
       [recoveryLabel]="
         model.canResumePending()
           ? pending()?.academic
-            ? 'Consultar recibo'
+            ? (pending()?.academic?.confirmed ? 'Atualizar dados vigentes' : 'Consultar recibo')
             : 'Retomar operação'
           : ''
       "
@@ -440,7 +444,13 @@
     @if (pending() && (state() === 'unknown' || state() === 'conflict' || state() === 'verified')) {
       <div class="actions">
         <button (click)="check()">
-          {{ pending()?.academic ? 'Consultar recibo' : 'Consultar situação vigente' }}
+          {{
+            pending()?.academic?.confirmed
+              ? 'Atualizar dados vigentes'
+              : pending()?.academic
+                ? 'Consultar recibo'
+                : 'Consultar situação vigente'
+          }}
         </button>
         @if (model.canStopTracking()) {
           <button type="button" (click)="model.stopTracking()">Encerrar acompanhamento</button>

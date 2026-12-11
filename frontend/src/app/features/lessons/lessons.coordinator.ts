@@ -3,7 +3,7 @@ import { Router } from '@angular/router';
 import { FormControl } from '@angular/forms';
 import { HttpResponse } from '@angular/common/http';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { firstValueFrom, forkJoin, of, Observable } from 'rxjs';
+import { catchError, firstValueFrom, forkJoin, of, Observable, throwError } from 'rxjs';
 import { AuthService } from '../../core/services/auth.service';
 import { ApiError } from '../../core/interceptors/api-error.interceptor';
 import {
@@ -19,6 +19,7 @@ import { AcademicApi, Curriculum, Offering, Subject } from '../academic-structur
 import { PeopleApi, Profile, Membership, DisplayReference } from '../users';
 import {
   Lesson,
+  Envelope,
   LessonWrite,
   LessonPatch,
   MeetingWrite,
@@ -45,6 +46,7 @@ type Pending = {
     command: AcademicCommand;
     operationId: string;
     resource: AcademicAttempt | AcademicLessonSchedule;
+    confirmed?: AcademicAttempt | AcademicLessonSchedule;
   };
 };
 
@@ -204,6 +206,7 @@ export class LessonsCoordinator {
     return [
       name ?? 'Currículo',
       offering.cohort,
+      `${offering.ordinal}º período`,
       `${offering.calendar.year}/${offering.calendar.calendarPeriod}`,
       offering.state === 'concluded' ? 'Concluída' : 'Aberta',
     ].join(' · ');
@@ -313,6 +316,7 @@ export class LessonsCoordinator {
         this.participation.attempts({
           lessonId,
           offeringId: id,
+          ...(this.manager() ? { state: 'active' as const } : {}),
         }),
       );
       if (this.currentModal(generation, modal)) {
@@ -524,7 +528,7 @@ export class LessonsCoordinator {
     try {
       const response = await firstValueFrom(prepared.response);
       received = true;
-      if (generation !== this.generation) return;
+      if (generation !== this.generation || this.pending() !== p) return;
       const version = resource.version + 1;
       const etag = response.headers.get('ETag');
       if (
@@ -536,7 +540,11 @@ export class LessonsCoordinator {
         throw new Error('Resposta sem confirmação válida.');
       await this.confirmAcademic(p, response.body.data, generation, modal);
     } catch (error) {
-      if (generation !== this.generation || this.rejectAuthority(error, true)) return;
+      if (
+        generation !== this.generation ||
+        this.pending() !== p ||
+        this.rejectAuthority(error, true)
+      ) return;
       const status = received ? 0 : this.status(error);
       const operationPending =
         error instanceof ApiError && error.envelope.body.code === 'OPERATION_PENDING';
@@ -581,13 +589,28 @@ export class LessonsCoordinator {
           result.teacherId !== target.teacherId || result.durationMinutes !== target.durationMinutes))
     )
       throw new Error('Resposta sem confirmação válida.');
+    p.academic!.confirmed = result;
+    const offeringId = this.selectedOffering();
     try {
       const lesson = await firstValueFrom(this.api.get(p.record!.id));
-      if (generation !== this.generation) return;
+      if (generation !== this.generation || this.pending() !== p) return;
       if (!this.valid(lesson.data, p.record!.id))
         throw new Error('Consulta de aula sem confirmação.');
+      if (this.open() && modal === this.modalVersion && 'state' in result && offeringId === result.offeringId) {
+        const rows = await firstValueFrom(this.participation.attempts({
+          lessonId: result.lessonId,
+          offeringId,
+          state: 'active',
+        }).pipe(
+          catchError(error => [403, 404].includes(this.status(error)) ? of(null) : throwError(() => error)),
+        ));
+        if (generation !== this.generation || this.pending() !== p) return;
+        if (this.open() && modal === this.modalVersion && this.selectedOffering() === offeringId) {
+          if (rows) this.roster.set(rows.filter(row => row.lessonId === result.lessonId && row.offeringId === offeringId));
+          else this.clearAcademicSelection();
+        }
+      }
       if (this.open() && modal === this.modalVersion) {
-        this.roster.update((rows) => rows.filter((row) => row.id !== result.id));
         this.withdrawal.set(null);
         this.slots.set([]);
         this.slotCursor.set(null);
@@ -595,8 +618,13 @@ export class LessonsCoordinator {
       this.success(lesson.data, modal);
       await this.load();
     } catch (error) {
-      if (generation !== this.generation || this.rejectAuthority(error, true)) return;
-      throw error;
+      if (
+        generation !== this.generation ||
+        this.pending() !== p ||
+        this.rejectAuthority(error, true)
+      ) return;
+      this.state.set('unknown');
+      this.message.set('Operação confirmada. Atualização dos dados vigentes pendente.');
     }
   }
 
@@ -732,7 +760,7 @@ export class LessonsCoordinator {
       this.draft.captureBaseline(this.draftValue());
     } catch (e) {
       if (generation === this.generation && modal === this.modalVersion) {
-        if (this.rejectAuthority(e, true)) return;
+        if (this.rejectAuthority(e, true, record.id)) return;
         this.message.set(this.errorText(e));
         this.state.set('conflict');
       }
@@ -1073,16 +1101,41 @@ export class LessonsCoordinator {
     this.message.set('Consultando a situação vigente…');
     if (p.academic) {
       try {
+        if (p.academic.confirmed) {
+          await this.confirmAcademic(p, p.academic.confirmed, generation, modal);
+          return;
+        }
         const receipt = await firstValueFrom(
           this.receipts.lookup<AcademicAttempt | AcademicLessonSchedule>(p.academic.command),
         );
-        if (generation !== this.generation) return;
+        if (generation !== this.generation || this.pending() !== p) return;
         if (receipt.operationId !== p.academic.operationId ||
           !receipt.resourceIds.includes(p.academic.resource.id))
           throw new Error('Recibo incompatível.');
         await this.confirmAcademic(p, receipt.result, generation, modal);
       } catch (error) {
-        if (generation !== this.generation || this.rejectAuthority(error)) return;
+        if (
+          generation !== this.generation ||
+          this.pending() !== p ||
+          this.rejectAuthority(error)
+        ) return;
+        if (this.status(error) === 404 && p.record) {
+          try {
+            const lesson = await this.readPendingAcademicLesson(p);
+            if (generation !== this.generation || this.pending() !== p) return;
+            if (!lesson) {
+              this.clearPendingAcademicTarget();
+              return;
+            }
+          } catch (readError) {
+            if (generation !== this.generation || this.pending() !== p) return;
+            if (this.rejectAuthority(readError, true, p.record.id)) return;
+            this.message.set('A releitura da aula está pendente.');
+            this.state.set('unknown');
+            return;
+          }
+        }
+        if (generation !== this.generation || this.pending() !== p) return;
         this.state.set('unknown');
         this.message.set('O recibo ainda não confirmou a operação. Consulte novamente.');
       }
@@ -1226,11 +1279,66 @@ export class LessonsCoordinator {
     }
   }
 
-  resume() {
+  private async readPendingAcademicLesson(p: Pending): Promise<Lesson | null> {
+    const lessonId = p.record!.id;
+    const resource = p.academic!.resource;
+    const authorization: Observable<Envelope<AcademicAttempt | AcademicLessonSchedule>> = p.mode === 'endParticipation'
+      ? this.participation.attempt(resource.id)
+      : this.api.academicSchedule(lessonId);
+    const [lesson, target] = await firstValueFrom(forkJoin([
+      this.api.get(lessonId),
+      authorization.pipe(catchError(error => [403, 404].includes(this.status(error)) ? of(null) : throwError(() => error))),
+    ]));
+    if (!this.valid(lesson.data, lessonId)) throw new Error('Consulta de aula incompatível.');
+    if (!target) return null;
+    const current = target.data;
+    if (
+      !current || current.id !== resource.id || current.lessonId !== lessonId ||
+      current.version !== target.meta?.version ||
+      ('state' in resource && (
+        !('state' in current) || current.offeringId !== resource.offeringId ||
+        current.journeyId !== resource.journeyId || current.studentId !== resource.studentId
+      ))
+    )
+      throw new Error('Consulta incompatível com a operação original.');
+    return lesson.data;
+  }
+
+  private clearPendingAcademicTarget(): void {
+    this.pending.set(null);
+    this.canStopTracking.set(false);
+    this.close();
+    this.error.set('O alvo da operação não está disponível no contexto atual.');
+  }
+
+  async resume() {
     const p = this.pending();
     if (!p || !this.canResumePending()) return;
-    this.record = p.record;
-    if (p.record) this.fill(p.record);
+    let record = p.record;
+    if (p.academic && record) {
+      const generation = this.generation;
+      const modal = this.modalVersion;
+      const state = this.state();
+      this.state.set('checking');
+      try {
+        const current = await this.readPendingAcademicLesson(p);
+        if (generation !== this.generation || this.pending() !== p || modal !== this.modalVersion) return;
+        if (!current) {
+          this.clearPendingAcademicTarget();
+          return;
+        }
+        record = current;
+        this.state.set(state);
+      } catch (error) {
+        if (generation !== this.generation || this.pending() !== p) return;
+        if (this.rejectAuthority(error, true, p.record?.id)) return;
+        this.state.set('unknown');
+        this.message.set('A releitura da aula está pendente.');
+        return;
+      }
+    }
+    this.record = record;
+    if (record) this.fill(record);
     else if (!this.manager())
       this.form.controls.teacherId.setValue(this.eligible('teacher')[0]?.id || '');
     this.draft.captureBaseline(this.draftValue());
@@ -1265,9 +1373,17 @@ export class LessonsCoordinator {
     this.close();
   }
 
-  private rejectAuthority(error: unknown, readingResource = false): boolean {
+  private rejectAuthority(error: unknown, readingResource = false, target?: string): boolean {
     const status = this.status(error);
     if (status !== 401 && status !== 403 && (status !== 404 || !readingResource)) return false;
+    const id = target ?? this.record?.id ?? this.pending()?.record?.id;
+    if (id || status === 401) {
+      this.loadVersion++;
+      this.loading.set(false);
+      this.lessons.update(rows => status === 401 ? [] : rows.filter(row => row.id !== id));
+      if (status === 401) this.listState.set('denied');
+      else if (this.listState() === 'loading') this.listState.set('ready');
+    }
     this.pending.set(null);
     this.canStopTracking.set(false);
     this.close();

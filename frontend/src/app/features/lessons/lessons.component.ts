@@ -110,7 +110,7 @@ export class LessonsComponent implements OnInit {
     this.model.meetings = value;
   }
   availableActions(item: Lesson): RecordAction[] {
-    if (!this.allowed()) return [];
+    if (!this.allowed() || !this.model.lessons().some(row => row.id === item.id)) return [];
     const disabled = !!this.pending() || this.loading() || this.modalLoading();
     const routine = { id: 'routine', label: 'Ver rotina', disabled };
     if (!this.writer()) return [routine];

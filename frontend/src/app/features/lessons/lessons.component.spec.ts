@@ -446,7 +446,7 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     expect(query.request.params.get('lessonId')).toBe(row.id);
     expect(query.request.params.get('offeringId')).toBe(realization);
     expect(query.request.params.has('studentId')).toBeFalse();
-    expect(query.request.params.has('state')).toBeFalse();
+    expect(query.request.params.get('state')).toBe(model.manager() ? 'active' : null);
     if (paginated) {
       query.flush({ data: [], page: { next: 'next-attempts' } });
       const next = http.expectOne((r) => r.url === attemptsUrl);
@@ -470,7 +470,8 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
   const routineOffers = [realization, id(40)].map((id, index) => ({
     id,
     curriculumId: 'curriculum',
-    cohort: index ? 'B' : 'A',
+    cohort: 'A',
+    ordinal: index ? 4 : 2,
     calendar: { year: 2026, calendarPeriod: 1 },
     state: index ? 'concluded' : 'open',
   }));
@@ -488,14 +489,14 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
   }
 
   for (const offer of routineOffers) {
-    it('FEAT-020 AC-002 routes to the exact realization ' + offer.cohort, async () => {
+    it('FEAT-020 AC-002 routes to the exact realization at ordinal ' + offer.ordinal, async () => {
       const f = await load();
       startRoutine(f).flush(envelope(row));
       await stable(f);
       await loadRoutineOfferings(f, routineOffers);
       await stable(f);
-      const label = offer.cohort === 'A' ? 'Aberta' : 'Concluída';
-      button(f.nativeElement, 'Currículo A · ' + offer.cohort + ' · 2026/1 · ' + label).click();
+      const label = offer.state === 'concluded' ? 'Concluída' : 'Aberta';
+      button(f.nativeElement, 'Currículo A · ' + offer.cohort + ' · ' + offer.ordinal + 'º período · 2026/1 · ' + label).click();
       await stable(f);
       const router = TestBed.inject(Router);
       expect(router.url).toBe('/academic-records?lessonId=' + row.id + '&offeringId=' + offer.id);
@@ -521,6 +522,8 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     await stable(f);
     expect(f.componentInstance.open()).toBeFalse();
     expect(f.componentInstance.record).toBeNull();
+    expect(f.componentInstance.model.lessons().some(({ id }) => id === row.id)).toBeFalse();
+    expect(f.componentInstance.availableActions(row)).toEqual([]);
     const retry = f.componentInstance.load();
     lists();
     await retry;
@@ -602,12 +605,21 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     );
     await stable(f);
     const updated = { ...current, version, meetings: [...current.meetings, { id: meetingId, weekday: 'monday', startTime: '09:00' }] };
+    const model = f.componentInstance.model;
+    http.expectOne(origin + '/api/v1/lessons/' + row.id)
+      .flush(error('SERVICE_UNAVAILABLE'), { status: 503, statusText: 'Service Unavailable' });
+    await stable(f);
+    expect(model.pending()?.academic?.confirmed?.version).toBe(version);
+    expect(model.message()).toContain('Atualização dos dados vigentes pendente');
+
+    button(f.nativeElement, 'Atualizar dados vigentes').click();
     http.expectOne(origin + '/api/v1/lessons/' + row.id).flush(envelope(updated));
     await stable(f);
     lists([updated]);
     await stable(f);
-    expect(f.componentInstance.model.pending()).toBeNull();
-    expect(f.componentInstance.model.lessons()[0].meetings).toEqual(updated.meetings);
+    expect(model.pending()).toBeNull();
+    expect(model.lessons()[0].meetings).toEqual(updated.meetings);
+    http.expectNone((req) => req.method !== 'GET' || req.url.includes('/operation-receipts'));
   });
 
   it('FEAT-020 AC-002 replaces mapped meetings with all versions and retains the schedule on conflict', async () => {
@@ -657,7 +669,8 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     await begin(f, 'relations');
     const model = f.componentInstance.model;
     const work = model.loadOfferings();
-    await loadRoutineOfferings(f, routineOffers);
+    await loadRoutineOfferings(f, routineOffers.map((offer, index) =>
+      index ? { ...offer, state: 'concluded' } : offer));
     await work;
     const selecting = model.selectOffering(realization);
     http.expectOne((r) => r.url === attemptsUrl).flush({
@@ -734,6 +747,116 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     expect(f.nativeElement.querySelector('app-state-banner [data-tone="success"]').textContent)
       .toContain('Operação confirmada.');
     http.expectNone(target);
+
+    await begin(f, 'relations', { ...row, version: 2 });
+    const otherOffering = { ...routineOffers[1], state: 'open', version: 1 };
+    const offeringList = model.loadOfferings();
+    await loadRoutineOfferings(f, [{ ...routineOffers[0], version: 4 }, otherOffering]);
+    await offeringList;
+    const selecting = model.selectOffering(otherOffering.id);
+    const roster = http.expectOne(r => r.url === attemptsUrl);
+    expect(roster.request.params.get('offeringId')).toBe(otherOffering.id);
+    expect(roster.request.params.get('state')).toBe('active');
+    const otherAttempt = { ...attempt, id: id(38), offeringId: otherOffering.id };
+    roster.flush({ data: [otherAttempt], page: { next: null } });
+    await selecting;
+    expect(model.roster().map(({ id, state }) => ({ id, state })))
+      .toEqual([{ id: otherAttempt.id, state: 'active' }]);
+    expect(model.rosterIds()).toEqual([studentA.id]);
+    http.expectNone(r => r.method !== 'GET');
+  });
+
+  it('ignores a withdrawal response after the lessons list denies access', async () => {
+    const f = await load();
+    await begin(f, 'relations');
+    await selectRealization(f);
+    const model = f.componentInstance.model;
+    const prepare = model.prepareWithdrawal(studentA.id);
+    http.expectOne(r => r.url === attemptsUrl).flush({ data: [attempt], page: { next: null } });
+    await prepare;
+
+    const writing = model.confirmWithdrawal();
+    const target = attemptsUrl + '/' + attempt.id + '/participation';
+    const withdrawal = http.expectOne({ url: target, method: 'DELETE' });
+    const refresh = model.load();
+    const reads = http.match(r => r.method === 'GET');
+    const lessonList = reads.find(({ request }) => request.url === origin + '/api/v1/lessons')!;
+    lessonList.flush(error('FORBIDDEN'), { status: 403, statusText: 'Forbidden' });
+    await refresh;
+    expect(reads.filter(request => request !== lessonList).every(request => request.cancelled))
+      .toBeTrue();
+
+    withdrawal.flush({
+      data: { ...attempt, state: 'ended', endedOn: '2026-11-26', version: 4 },
+      meta: { version: 4 },
+    }, {
+      headers: { ETag: '"4"', 'Operation-Receipt': '/api/v1/operation-receipts/' + id(33) },
+    });
+    await writing;
+    await stable(f);
+    expect(model.pending()).toBeNull();
+    expect(model.open()).toBeFalse();
+    expect(model.listState()).toBe('denied');
+    expect(model.state()).toBe('ready');
+    expect(model.lessons()).toEqual([]);
+    http.expectNone(r => r.method === 'GET');
+  });
+
+  it('clears a pending withdrawal when the receipt and the exact attempt are unavailable', async () => {
+    const f = await load();
+    await begin(f, 'relations');
+    await selectRealization(f);
+    const model = f.componentInstance.model;
+    const prepare = model.prepareWithdrawal(studentA.id);
+    http.expectOne(r => r.url === attemptsUrl).flush({ data: [attempt], page: { next: null } });
+    await prepare;
+    const writing = model.confirmWithdrawal();
+    http.expectOne(attemptsUrl + '/' + attempt.id + '/participation').error(new ProgressEvent('error'));
+    await writing;
+    model.close();
+    const checking = model.check();
+    http.expectOne(r => r.url.endsWith('/operation-receipts'))
+      .flush(error('RECEIPT_UNAVAILABLE'), { status: 404, statusText: 'Not Found' });
+    await stable(f);
+    http.expectOne(origin + '/api/v1/lessons/' + row.id).flush(envelope(row));
+    http.expectOne(attemptsUrl + '/' + attempt.id)
+      .flush(error('NOT_FOUND'), { status: 404, statusText: 'Not Found' });
+    await checking;
+    expect(model.pending()).toBeNull();
+    expect(model.lessons().some(item => item.id === row.id)).toBeTrue();
+    expect(model.open()).toBeFalse();
+  });
+
+  it('keeps a withdrawal unresolved when the attempt read returns another realization', async () => {
+    const f = await load();
+    await begin(f, 'relations');
+    await selectRealization(f);
+    const model = f.componentInstance.model;
+    const prepare = model.prepareWithdrawal(studentA.id);
+    http.expectOne(r => r.url === attemptsUrl).flush({ data: [attempt], page: { next: null } });
+    await prepare;
+    const writing = model.confirmWithdrawal();
+    const withdrawalUrl = attemptsUrl + '/' + attempt.id + '/participation';
+    http.expectOne(withdrawalUrl).error(new ProgressEvent('error'));
+    await writing;
+    model.close();
+
+    const checking = model.check();
+    http.expectOne(r => r.url.endsWith('/operation-receipts'))
+      .flush(error('RECEIPT_UNAVAILABLE'), { status: 404, statusText: 'Not Found' });
+    await stable(f);
+    http.expectOne(origin + '/api/v1/lessons/' + row.id).flush(envelope(row));
+    http.expectOne(attemptsUrl + '/' + attempt.id).flush({
+      data: { ...attempt, offeringId: id(99) },
+      meta: { version: attempt.version },
+    });
+    await checking;
+
+    expect(model.state()).toBe('unknown');
+    expect(model.pending()).not.toBeNull();
+    expect(model.message()).toBe('A releitura da aula está pendente.');
+    expect(model.open()).toBeFalse();
+    http.expectNone(withdrawalUrl);
   });
 
   it('FEAT-020 AC-002 preserves the published meetings when a duration edit conflicts', async () => {
