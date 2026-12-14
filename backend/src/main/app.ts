@@ -182,16 +182,6 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     tokenService.validateToken(bearer)
   ).routes();
   const academicPolicyRepository = new MemoryAcademicPolicyRepository(database);
-  const academicPolicies = new AcademicPolicyService(
-    unitOfWork,
-    academicPolicyRepository,
-    academicOperationReceipts,
-    activePersonId,
-    options.clock
-  );
-  new AcademicPolicyRoute(expressHttp, academicPolicies, bearer =>
-    tokenService.validateToken(bearer)
-  ).routes();
   const resourceAuthorization = new ContextualAuthorizationService(peopleReferences);
   policiesService.configureResources(resourceAuthorization);
   for (const [module, gateway] of Object.entries({
@@ -362,6 +352,25 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     new UpdateLesson(lessonRepository, policiesService),
     unitOfWork
   );
+  const academicPolicies = new AcademicPolicyService(
+    unitOfWork,
+    academicPolicyRepository,
+    academicOperationReceipts,
+    activePersonId,
+    options.clock,
+    async (context, policyId) => {
+      const school = context.masterId;
+      const lessons = await lessonStructure.listOfferingLessons(context);
+      return lessons.some(lesson =>
+        academicState.offerIds(school, lesson.id).some(offeringId =>
+          academicState.findOffering(school, offeringId)?.policyId === policyId
+        )
+      );
+    }
+  );
+  new AcademicPolicyRoute(expressHttp, academicPolicies, bearer =>
+    tokenService.validateToken(bearer)
+  ).routes();
   const evaluationTransfer = new EvaluationTransferFacade(
     evaluationRepository,
     lessonStructure,

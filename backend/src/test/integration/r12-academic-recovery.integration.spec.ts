@@ -338,6 +338,25 @@ describe('R1.2 academic recovery through the HTTP composition', () => {
       );
   });
 
+  it('lets the responsible teacher read only policies tied to visible offerings', async () => {
+    const f = await academicRoutineFixture(createApplication, '10', '70', undefined, 'none');
+    const policies = '/api/v1/academic/policies';
+    const assigned = policies + '/' + f.policy.id;
+    const other = await f.person('Bruno', 'teacher');
+    const { data: unused } = (await f.post(policies).send({
+      requireGrade: true, minimumGradePercent: '80', requireAttendance: false,
+      recoveryMode: 'replace_final',
+    }).expect(201)).body;
+
+    await f.get(assigned, f.teacher.token).expect(200).expect(response => {
+      expect(response.body.data).toMatchObject({ id: f.policy.id, recoveryMode: 'none' });
+    });
+    await f.get(assigned, other.token).expect(404);
+    await f.get(policies + '/' + unused.id, f.teacher.token).expect(404);
+    await f.get(policies, f.teacher.token).expect(403);
+    await f.get(policies + '/current', f.teacher.token).expect(403);
+  });
+
   it('denies recovery when the historical policy disables it', async () => {
     const f = await setup('none', ['40'], [10]);
     await f
