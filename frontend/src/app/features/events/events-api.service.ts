@@ -1,7 +1,9 @@
 import { inject, Injectable } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
-import { map } from 'rxjs';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { catchError, map, throwError } from 'rxjs';
 import type { DisplayReference } from '../users';
+import { ApiError } from '../../core/interceptors/api-error.interceptor';
+import { mapHttpError } from '../../core/mappers/http-error.mapper';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
 export const weekdays = [
   'sunday',
@@ -29,6 +31,38 @@ export type SchoolEvent = EventWrite & {
 };
 export type EventPage = { data: SchoolEvent[]; page: { next: string | null } };
 export class InvalidEventResponse extends Error {}
+type EventReceiptFailure =
+  | 'unavailable'
+  | 'key-conflict'
+  | 'authority'
+  | 'invalid-request'
+  | 'invalid-response'
+  | 'temporary';
+
+export class EventReceiptError extends Error {
+  constructor(readonly reason: EventReceiptFailure) {
+    super(reason);
+  }
+}
+
+export function eventHttpError(error: unknown) {
+  if (error instanceof ApiError) return error.envelope;
+  return error instanceof HttpErrorResponse ? mapHttpError(error) : undefined;
+}
+
+function receiptError(error: unknown): EventReceiptError {
+  if (error instanceof InvalidEventResponse) return new EventReceiptError('invalid-response');
+  const http = eventHttpError(error);
+  if (http && http.statusCode >= 200 && http.statusCode < 300)
+    return new EventReceiptError('invalid-response');
+  if (http?.statusCode === 401 || http?.statusCode === 403)
+    return new EventReceiptError('authority');
+  if (http?.statusCode === 404) return new EventReceiptError('unavailable');
+  if (http?.statusCode === 409 && http.body.code === 'IDEMPOTENCY_CONFLICT')
+    return new EventReceiptError('key-conflict');
+  if (http?.statusCode === 400) return new EventReceiptError('invalid-request');
+  return new EventReceiptError('temporary');
+}
 const object = (x: unknown): x is Record<string, unknown> =>
   typeof x === 'object' && x !== null && !Array.isArray(x);
 const text = (x: unknown): x is string => typeof x === 'string' && x.trim().length > 0;
@@ -133,6 +167,20 @@ export class EventsApi {
     return this.http
       .post<unknown>(this.url, input, { headers: { 'Idempotency-Key': key } })
       .pipe(map(eventEnvelope));
+  }
+  replayCreation(input: EventWrite, key: string) {
+    return this.http
+      .post<unknown>(this.url + '/creation-receipts', input, {
+        headers: { 'Idempotency-Key': key },
+        observe: 'response',
+      })
+      .pipe(
+        map((response) => {
+          if (response.status !== 200) throw new InvalidEventResponse();
+          return eventEnvelope(response.body);
+        }),
+        catchError((error: unknown) => throwError(() => receiptError(error))),
+      );
   }
   patch(event: SchoolEvent, input: Partial<EventWrite>) {
     return this.http
