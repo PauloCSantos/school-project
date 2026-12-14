@@ -67,6 +67,21 @@ describe('FEAT-009 canonical transport — AC-FR-013-01/03', () => {
     expect(del.request.headers.get('If-Match')).toBe('"1"');
     del.flush(null, { status: 204, statusText: 'No Content' });
   });
+  it('AC-003 does not treat a well-formed body with an unexpected write status as confirmation', () => {
+    const event = sampleEvent();
+    const { name, occurredOn, weekday, startTime, type, place } = event;
+    const input = { name, occurredOn, weekday, startTime, type, place };
+    const next = jasmine.createSpy('next');
+    const error = jasmine.createSpy('error');
+    api.create(input, 'synthetic-idempotency-key').subscribe({ next, error });
+    const create = http.expectOne({ method: 'POST', url: '/api/v1/events' });
+    create.flush({ data: event, meta: { version: 1 } }, { status: 202, statusText: 'Accepted' });
+    api.patch(event, { name }).subscribe({ next, error });
+    const patch = http.expectOne({ method: 'PATCH', url: '/api/v1/events/' + event.id });
+    patch.flush({ data: event, meta: { version: 1 } }, { status: 201, statusText: 'Created' });
+    expect(next).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledTimes(2);
+  });
   it('AC-002 queries the original receipt through its own POST with the exact key and values', () => {
     const event = sampleEvent();
     const { name, occurredOn, weekday, startTime, type, place } = event;

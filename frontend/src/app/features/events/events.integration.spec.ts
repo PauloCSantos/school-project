@@ -10,7 +10,10 @@ import { RouterTestingHarness } from '@angular/router/testing';
 import { EventsComponent } from './events.component';
 import { weekday } from './events-api.service';
 import { AuthService } from '../../core/services/auth.service';
-import { clearBrowserSessionFixture, synchronousSessionLocks } from '../../core/services/session-lock.testing';
+import {
+  clearBrowserSessionFixture,
+  synchronousSessionLocks,
+} from '../../core/services/session-lock.testing';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
 import { authInterceptor } from '../../core/interceptors/auth.interceptor';
 import { apiErrorInterceptor } from '../../core/interceptors/api-error.interceptor';
@@ -38,6 +41,7 @@ const envelope = (data = event()) => ({ data, meta: { version: data.version } })
 
 describe('FEAT-009 integration: real component, services, session and HTTP', () => {
   let http: HttpTestingController, auth: AuthService, token: string;
+  let sessionEmail: string, sessionPerson: string;
   beforeEach(async () => {
     clearBrowserSessionFixture('');
     await TestBed.configureTestingModule({
@@ -58,8 +62,15 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
   });
   afterEach(() => clearBrowserSessionFixture(''));
   afterEach(() => http.verify());
-  function session(role: Role = 'master', organizationId = id(99)) {
-    token = 'synthetic.' + btoa(JSON.stringify({ email: 'own@events.test' })) + '.signature';
+  function session(
+    role: Role = 'master',
+    organizationId = id(99),
+    email = 'own@events.test',
+    personId = ownId,
+  ) {
+    sessionEmail = email;
+    sessionPerson = personId;
+    token = 'synthetic.' + btoa(JSON.stringify({ email })) + '.signature';
     auth.setSession({ accessToken: token, expiresIn: 900, context: { organizationId, role } });
   }
   async function stable(f: ComponentFixture<EventsComponent>) {
@@ -83,9 +94,9 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
       data: [
         {
           id: id(91),
-          personId: ownId,
-          person: { id: ownId, displayName: 'Ana Martins' },
-          email: 'own@events.test',
+          personId: sessionPerson,
+          person: { id: sessionPerson, displayName: 'Ana Martins' },
+          email: sessionEmail,
           role: auth.context()!.role,
           state: 'active',
           version: 1,
@@ -342,6 +353,9 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
       expect(document.activeElement).toBe(f.nativeElement.querySelector('#cancel-inactivate'));
       f.nativeElement.querySelector('#confirm-delete').click();
       const r = request('DELETE', '/api/v1/events/' + id(1));
+      await stable(f);
+      expect(modal.open).toBeFalse();
+      expect(f.componentInstance.message()).toContain('Inativando evento');
       expect(r.request.headers.get('If-Match')).toBe('"1"');
       expect(r.request.body).toBeNull();
       r.flush(null, { status: 204, statusText: 'No Content' });
@@ -349,7 +363,13 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
       await refresh(f, []);
       expect(modal.open).toBeFalse();
       expect(f.componentInstance.state()).toBe('empty');
-      expect(document.activeElement).toBe(f.nativeElement.querySelector('#consult-events'));
+      expect(document.activeElement).toBe(f.nativeElement.querySelector('#inactive-event-detail'));
+      expect(f.componentInstance.message()).toContain('Evento inativado');
+      f.nativeElement.querySelector('#inactive-event-detail').click();
+      const inactive = { ...event(), state: 'inactive', version: 2 };
+      request('GET', '/api/v1/events/' + id(1)).flush(envelope(inactive));
+      await stable(f);
+      expect(f.componentInstance.detail()).toEqual(inactive);
       f.destroy();
     }
   });
@@ -421,18 +441,16 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
     f.destroy();
   });
   // EDGE CASES: response confirmation and retries retain the operation's key/version and user intent.
-  it('AC-R12-002-02: unknown create survives local discard and recovers the exact key/body', async () => {
+  it('FEAT-022 AC-002 recovers the original creation after local discard through the receipt route', async () => {
     const { f } = await create();
-    await f.componentInstance.openEditor();
+    const opener = f.nativeElement.querySelector('#create-event') as HTMLElement;
+    opener.focus();
+    opener.click();
     await stable(f);
-    for (const [name, value] of Object.entries({
-      name: 'Mostra duplicada',
-      occurredOn: '2099-12-01',
-      startTime: '10:00',
-      type: 'Cultural',
-      place: 'Pátio',
-    }))
-      fill(f, name, value);
+    fill(f, 'name', 'Mostra duplicada');
+    fill(f, 'occurredOn', '2099-12-01');
+    fill(f, 'type', 'Cultural');
+    fill(f, 'place', 'Pátio');
     await stable(f);
     save(f);
     const post = request('POST');
@@ -441,43 +459,172 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
     post.error(new ProgressEvent('error'));
     await stable(f);
     expect(f.componentInstance.blocked()).toBeTrue();
-    expect(f.componentInstance.saved()).toBeFalse();
     expect(f.componentInstance.modalState()).toBe('unknown');
-    const confirm = spyOn(window, 'confirm').and.returnValue(true);
     f.nativeElement.querySelector('#event-modal .close-button').click();
-    expect(confirm).toHaveBeenCalledTimes(1);
+    await stable(f);
+    button(f, 'Descartar edição').click();
     await stable(f);
     expect(f.componentInstance.editing()).toBeFalse();
     expect(f.componentInstance.form.controls.name.value).toBe('');
-    http.expectNone((req) => req.method !== 'GET');
+
     const recovering = f.componentInstance.recover();
-    request().flush(
-      page(
-        Array.from({ length: 25 }, (_, n) => event(n + 1)),
-        'next-recovery',
-      ),
+    const receipt = request('POST', '/api/v1/events/creation-receipts');
+    expect(receipt.request.body).toEqual(body);
+    expect(receipt.request.headers.get('Idempotency-Key')).toBe(key);
+    const result = { ...event(30), ...body };
+    receipt.flush(envelope(result));
+    await stable(f);
+    const current = { ...result, place: 'Local vigente', version: 2 };
+    request('GET', '/api/v1/events/' + result.id).flush(envelope(current));
+    await stable(f);
+    await refresh(f, [current]);
+    await recovering;
+    expect(f.componentInstance.saved()).toBeTrue();
+    expect(f.componentInstance.form.controls.place.value).toBe('Local vigente');
+    expect(f.nativeElement.querySelector('#event-modal').open).toBeTrue();
+    f.nativeElement.querySelector('#event-modal .close-button').click();
+    await stable(f);
+    expect(document.activeElement).toBe(opener);
+    http.expectNone({ method: 'POST', url: '/api/v1/events' });
+  });
+
+  it('FEAT-022 AC-002 distinguishes conclusive create conflict from inconclusive receipt conflict', async () => {
+    const { f } = await create();
+    await f.componentInstance.openEditor();
+    await stable(f);
+    fill(f, 'name', 'Mostra nova');
+    fill(f, 'type', 'Cultural');
+    fill(f, 'place', 'Pátio');
+    await stable(f);
+    save(f);
+    const original = request('POST');
+    const key = original.request.headers.get('Idempotency-Key');
+    original.flush(
+      { error: { code: 'IDEMPOTENCY_CONFLICT', message: 'Outro conteúdo.' } },
+      { status: 409, statusText: 'Conflict' },
     );
     await stable(f);
-    const next = request();
-    expect(next.request.params.get('page[after]')).toBe('next-recovery');
-    next.flush(page([event(26)]));
+    expect(f.componentInstance.blocked()).toBeFalse();
+    expect(f.componentInstance.modalState()).toBe('denied');
+    expect(f.componentInstance.modalMessage()).toContain('Revise o rascunho');
+    expect(f.componentInstance.recoveryLabel()).toBe('');
+
+    fill(f, 'place', 'Pátio revisto');
     await stable(f);
-    await refresh(f);
-    await recovering;
-    expect(f.componentInstance.saved()).toBeFalse();
-    expect(f.componentInstance.replaying()).toBeTrue();
-    expect(f.nativeElement.querySelector('[name=name]').disabled).toBeTrue();
     save(f);
-    const replay = request('POST');
-    expect(replay.request.body).toEqual(body);
-    expect(replay.request.headers.get('Idempotency-Key')).toBe(key);
-    const result = { ...event(30), ...body };
-    replay.flush(envelope(result), { status: 201, statusText: 'Created' });
+    const next = request('POST');
+    const nextKey = next.request.headers.get('Idempotency-Key');
+    expect(nextKey).not.toBe(key);
+    next.error(new ProgressEvent('error'));
     await stable(f);
-    await refresh(f, [result]);
-    expect(f.componentInstance.saved()).toBeTrue();
-    expect(f.nativeElement.querySelector('#event-modal').open).toBeTrue();
-    f.destroy();
+    const recovering = f.componentInstance.recover();
+    const receipt = request('POST', '/api/v1/events/creation-receipts');
+    expect(receipt.request.headers.get('Idempotency-Key')).toBe(nextKey);
+    receipt.flush(
+      { error: { code: 'IDEMPOTENCY_CONFLICT', message: 'Outro conteúdo.' } },
+      { status: 409, statusText: 'Conflict' },
+    );
+    await recovering;
+    await stable(f);
+    expect(f.componentInstance.blocked()).toBeTrue();
+    expect(f.componentInstance.modalMessage()).toContain(
+      'resultado da criação continua inconclusivo',
+    );
+    expect(f.nativeElement.querySelector('#save-event').disabled).toBeTrue();
+    http.expectNone({ method: 'POST', url: '/api/v1/events' });
+  });
+
+  it('FEAT-022 AC-002 keeps post-submission edits when the current projection is pending or changes', async () => {
+    const { f } = await create();
+    await f.componentInstance.openEditor();
+    await stable(f);
+    fill(f, 'name', 'Mostra que será enviada');
+    fill(f, 'type', 'Cultural');
+    fill(f, 'place', 'Pátio');
+    await stable(f);
+    save(f);
+    const post = request('POST');
+    const result = { ...event(30), ...post.request.body };
+    fill(f, 'name', 'Rascunho após envio');
+    fill(f, 'name', result.name);
+    post.error(new ProgressEvent('error'));
+    await stable(f);
+    const recovering = f.componentInstance.recover();
+    request('POST', '/api/v1/events/creation-receipts').flush(envelope(result));
+    await stable(f);
+    failure(request('GET', '/api/v1/events/' + result.id), 500);
+    await recovering;
+    await stable(f);
+    expect(f.componentInstance.recoveryLabel()).toBe('Atualizar dados vigentes');
+    expect(f.componentInstance.modalMessage()).toContain(
+      'atualização dos dados vigentes está pendente',
+    );
+    expect(f.componentInstance.hasDraftChanges()).toBeTrue();
+
+    f.nativeElement.querySelector('#event-modal .close-button').click();
+    await stable(f);
+    button(f, 'Continuar editando').click();
+    await stable(f);
+    expect(f.componentInstance.form.controls.name.value).toBe(result.name);
+    expect(f.componentInstance.editing()).toBeTrue();
+
+    const reading = f.componentInstance.recover();
+    const current = { ...result, name: 'Nova projeção autorizada', version: 2 };
+    request('GET', '/api/v1/events/' + result.id).flush(envelope(current));
+    await stable(f);
+    await refresh(f, [current]);
+    await reading;
+    expect(f.componentInstance.selected()?.name).toBe(current.name);
+    expect(f.componentInstance.form.controls.name.value).toBe(result.name);
+    expect(f.componentInstance.hasDraftChanges()).toBeTrue();
+    http.expectNone((req) => req.method === 'POST');
+  });
+
+  it('FEAT-022 AC-002 late validation feedback names the submitted values and validates the live draft', async () => {
+    const { f } = await create();
+    await f.componentInstance.openEditor();
+    await stable(f);
+    fill(f, 'name', 'Nome enviado no pedido');
+    fill(f, 'type', 'Cultural');
+    fill(f, 'place', 'Pátio');
+    await stable(f);
+    save(f);
+    const post = request('POST');
+    fill(f, 'name', '');
+    failure(post, 422);
+    await stable(f);
+    expect(f.componentInstance.modalMessage()).toContain('Nome enviado no pedido');
+    expect(f.componentInstance.form.controls.name.value).toBe('');
+    expect(f.nativeElement.querySelector('#save-event').disabled).toBeTrue();
+    fill(f, 'name', 'Rascunho validado');
+    await stable(f);
+    expect(f.nativeElement.querySelector('#save-event').disabled).toBeFalse();
+    http.expectNone({ method: 'POST', url: '/api/v1/events' });
+  });
+
+  it('FEAT-022 AC-002 discards receipt data if current access to the created target is lost', async () => {
+    const { f } = await create();
+    await f.componentInstance.openEditor();
+    await stable(f);
+    fill(f, 'name', 'Mostra de acesso revogado');
+    fill(f, 'type', 'Cultural');
+    fill(f, 'place', 'Pátio');
+    await stable(f);
+    save(f);
+    const post = request('POST');
+    const result = { ...event(30), ...post.request.body };
+    post.error(new ProgressEvent('error'));
+    await stable(f);
+    const recovering = f.componentInstance.recover();
+    request('POST', '/api/v1/events/creation-receipts').flush(envelope(result));
+    await stable(f);
+    failure(request('GET', '/api/v1/events/' + result.id), 404);
+    await recovering;
+    await stable(f);
+    expect(f.componentInstance.selected()).toBeNull();
+    expect(f.componentInstance.projectionPending()).toBeNull();
+    expect(f.nativeElement.querySelector('#event-modal').open).toBeFalse();
+    expect(f.nativeElement.textContent).not.toContain('Mostra de acesso revogado');
   });
   it('AC-R12-001-04: equivalent event text closes without a discard prompt', async () => {
     const { f } = await create();
@@ -497,15 +644,16 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
     fill(f, 'name', 'Rascunho anterior');
     await stable(f);
     const editor = f.nativeElement.querySelector('#event-modal') as HTMLDialogElement;
-    const confirm = spyOn(window, 'confirm').and.returnValue(false);
     editor.dispatchEvent(new Event('cancel', { cancelable: true }));
-    expect(confirm).toHaveBeenCalledTimes(1);
+    await stable(f);
+    expect(editor.open).toBeTrue();
+    button(f, 'Continuar editando').click();
+    await stable(f);
     expect(editor.open).toBeTrue();
     expect(f.componentInstance.form.controls.name.value).toBe('Rascunho anterior');
     session('teacher', id(199));
     await stable(f);
     expect(editor.open).toBeFalse();
-    expect(confirm).toHaveBeenCalledTimes(1);
     expect(f.componentInstance.form.controls.name.value).toBe('');
     expect(f.componentInstance.selected()).toBeNull();
     http.expectNone((req) => req.method !== 'GET');
@@ -561,6 +709,178 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
     await refresh(f, [result]);
     f.destroy();
   });
+  it('FEAT-022 AC-002 retains the known edit refusal when an inactive event now has matching or different values', async () => {
+    for (const matches of [true, false]) {
+      const { f } = await create();
+      await edit(f);
+      fill(f, 'name', 'Alteração enviada');
+      await stable(f);
+      save(f);
+      const url = '/api/v1/events/' + id(1);
+      failure(request('PATCH', url), 409);
+      await stable(f);
+
+      const recovery = f.componentInstance.recover();
+      const current = {
+        ...event(),
+        state: 'inactive',
+        version: 2,
+        name: matches ? 'Alteração enviada' : 'Alteração de outra origem',
+      };
+      request('GET', url).flush(envelope(current));
+      await stable(f);
+      await refresh(f, []);
+      await recovery;
+      expect(f.componentInstance.modalMessage()).toContain(matches ? 'coincidem' : 'divergem');
+      expect(f.componentInstance.modalMessage()).toContain('envio foi recusado por conflito');
+      expect(f.componentInstance.modalMessage()).toContain('Estado observado: evento inativo');
+      expect(f.componentInstance.selected()).toEqual(current);
+      expect(f.componentInstance.form.controls.name.value).toBe(current.name);
+      expect(f.nativeElement.querySelector('#save-event').disabled).toBeTrue();
+      http.expectNone({ method: 'PATCH', url });
+      f.destroy();
+    }
+  });
+
+  it('FEAT-022 AC-003 returns to the original edit trigger after reopening recovery from the page', async () => {
+    const { f } = await create();
+    const trigger = f.nativeElement.querySelector('tbody [aria-haspopup="menu"]') as HTMLElement;
+    trigger.focus();
+    await edit(f);
+    fill(f, 'name', 'Nome enviado');
+    await stable(f);
+    save(f);
+    const url = '/api/v1/events/' + id(1);
+    failure(request('PATCH', url), 409);
+    await stable(f);
+    f.nativeElement.querySelector('#event-modal .close-button').click();
+    await stable(f);
+    button(f, 'Descartar edição').click();
+    await stable(f);
+    f.nativeElement.querySelector('#event-operation-recovery').click();
+    const current = { ...event(), name: 'Nome enviado', version: 2 };
+    request('GET', url).flush(envelope(current));
+    await stable(f);
+    await refresh(f, [current]);
+    const editor = f.nativeElement.querySelector('#event-modal') as HTMLDialogElement;
+    expect(editor.open).toBeTrue();
+    editor.dispatchEvent(new Event('cancel', { cancelable: true }));
+    await stable(f);
+    expect(editor.open).toBeFalse();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  for (const kind of ['create', 'edit', 'delete'] as const) {
+    it(`FEAT-022 AC-003 cancels pending ${kind} across school, role, person, logout and expiry`, async () => {
+      for (const change of ['school', 'role', 'person', 'logout', 'expiry'] as const) {
+        session();
+        const { f } = await create([event()]);
+        const c = f.componentInstance;
+        if (kind === 'delete') {
+          c.askDeactivate(event());
+          await stable(f);
+          f.nativeElement.querySelector('#confirm-delete').click();
+        } else {
+          if (kind === 'edit') await edit(f);
+          else {
+            await c.openEditor();
+            await stable(f);
+            fill(f, 'type', 'Cultural');
+            fill(f, 'place', 'Pátio');
+          }
+          fill(f, 'name', 'Mudança de uma origem anterior');
+          await stable(f);
+          save(f);
+        }
+        const path = '/api/v1/events' + (kind === 'create' ? '' : '/' + id(1));
+        const previous = request(
+          kind === 'create' ? 'POST' : kind === 'edit' ? 'PATCH' : 'DELETE',
+          path,
+        );
+        if (change === 'school') session('master', id(199));
+        else if (change === 'role') session('teacher');
+        else if (change === 'person') session('master', id(99), 'outra@events.test', id(190));
+        else if (change === 'expiry') auth.expire();
+        else {
+          auth.logout().subscribe();
+          http
+            .expectOne({ method: 'DELETE', url: '/api/v1/auth/sessions/current' })
+            .flush(null, { status: 204, statusText: 'No Content' });
+        }
+
+        await stable(f);
+        expect(previous.cancelled).withContext(change).toBeTrue();
+        expect(c.selected()).toBeNull();
+        expect(c.detail()).toBeNull();
+        expect(c.rows()).toEqual([]);
+        expect(c.modalMessage()).toBe('');
+        expect(c.recoveryLabel()).toBe('');
+        expect(c.inactiveTarget()).toBeNull();
+        expect(c.form.controls.name.value).toBe('');
+        expect(f.nativeElement.querySelector('#event-modal').open).toBeFalse();
+        expect(f.nativeElement.querySelector('#confirm-inactivate').open).toBeFalse();
+        if (auth.context()) {
+          const reading = c.consult();
+          request().flush(page([event(40, sessionPerson, 'Pessoa do novo recorte')]));
+          memberships();
+          await reading;
+          await stable(f);
+          const nextFocus = f.nativeElement.querySelector('#consult-events') as HTMLElement;
+          nextFocus.focus();
+          expect(() => previous.flush(envelope(event()))).toThrowError(/cancelled/);
+          await stable(f);
+          expect(document.activeElement).toBe(nextFocus);
+          expect(c.rows().map((row) => row.id)).toEqual([id(40)]);
+          expect(c.recoveryLabel()).toBe('');
+        }
+        http.expectNone({ method: 'POST', url: '/api/v1/events/creation-receipts' });
+        f.destroy();
+      }
+    });
+  }
+
+  it('FEAT-022 AC-003 late refusal or confirmation for an earlier editor preserves a different active editor', async () => {
+    const pathA = '/api/v1/events/' + id(1);
+    const pathB = '/api/v1/events/' + id(2);
+    for (const outcome of ['success', 'invalid', 'denied', 'conflict'] as const) {
+      const { f } = await create([event(), event(2)]);
+      await edit(f);
+      fill(f, 'name', 'Rascunho da primeira edição');
+      await stable(f);
+      save(f);
+      const earlier = request('PATCH', pathA);
+      f.nativeElement.querySelector('#event-modal .close-button').click();
+      await stable(f);
+      button(f, 'Descartar edição').click();
+      await stable(f);
+      const opening = f.componentInstance.openEditor(event(2));
+      request('GET', pathB).flush(envelope(event(2)));
+      await opening;
+      await stable(f);
+      fill(f, 'name', 'Rascunho do outro evento');
+      await stable(f);
+      const newName = f.nativeElement.querySelector('#event-name') as HTMLElement;
+      newName.focus();
+      const feedback = f.componentInstance.modalMessage();
+
+      if (outcome === 'success') {
+        earlier.flush(envelope({ ...event(), name: 'Rascunho da primeira edição', version: 2 }));
+        await stable(f);
+        await refresh(f, [event(), event(2)]);
+      } else {
+        failure(earlier, { invalid: 422, denied: 403, conflict: 409 }[outcome]);
+      }
+      await stable(f);
+      expect(f.componentInstance.selected()?.id).toBe(id(2));
+      expect(f.componentInstance.form.controls.name.value).toBe('Rascunho do outro evento');
+      expect(f.componentInstance.modalMessage()).toBe(feedback);
+      expect(f.componentInstance.hasDraftChanges()).toBeTrue();
+      expect(document.activeElement).toBe(newName);
+      expect(f.nativeElement.querySelector('#modal-consult')).toBeNull();
+      f.destroy();
+    }
+  });
+
   it('D-046 validation failure keeps the draft while an invalid success remains unknown rather than successful', async () => {
     const { f } = await create();
     await edit(f);
@@ -720,7 +1040,6 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
   });
   // REGRESSION: closing a dialog does not cancel a write; a confirmed refusal resolves its pending state.
   it('D-046 confirmed refusals after closing a pending create/edit/delete release writes and show page feedback', async () => {
-    spyOn(window, 'confirm').and.returnValue(true);
     for (const kind of ['create', 'edit', 'delete'] as const) {
       for (const status of [400, 404, 422]) {
         const { f } = await create();
@@ -745,10 +1064,10 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
           kind === 'create' ? 'POST' : kind === 'edit' ? 'PATCH' : 'DELETE',
           kind === 'create' ? '/api/v1/events' : '/api/v1/events/' + id(1),
         );
-        if (kind === 'delete') {
-          f.nativeElement.querySelector('#cancel-inactivate').click();
-        } else {
+        if (kind !== 'delete') {
           f.nativeElement.querySelector('#event-modal .close-button').click();
+          await stable(f);
+          button(f, 'Descartar edição').click();
         }
         await stable(f);
         failure(pending, status);
@@ -787,7 +1106,6 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
       expect(eager).toHaveSize(0);
       expect(f.componentInstance.saved()).toBeFalse();
       expect(f.componentInstance.blocked()).toBeTrue();
-      expect(f.componentInstance.modalState()).toBe('unknown');
       expect(f.componentInstance.message()).toContain('Resultado desconhecido');
       if (!f.componentInstance.blocked()) {
         f.destroy();
@@ -802,9 +1120,17 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
       await stable(f);
       expect(f.componentInstance.blocked()).toBeFalse();
       expect(f.componentInstance.message()).toContain(
-        status === 202 ? 'Consulta confirmou' : 'Situação vigente consultada',
+        status === 202 ? 'Estado observado: evento inativo' : 'Estado observado: evento ativo',
+      );
+      expect(f.componentInstance.message()).toContain(
+        'O resultado do envio original continua desconhecido',
       );
       expect(f.nativeElement.querySelector('#confirm-inactivate').open).toBeFalse();
+      if (status === 200) {
+        f.componentInstance.askDeactivate(current);
+        await stable(f);
+        expect(f.nativeElement.querySelector('#confirm-inactivate').open).toBeTrue();
+      }
       http.expectNone((q) => q.method === 'DELETE');
       f.destroy();
     }

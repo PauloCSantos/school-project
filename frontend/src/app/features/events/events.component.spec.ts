@@ -3,7 +3,7 @@ import { signal } from '@angular/core';
 import { of, Subject, throwError } from 'rxjs';
 import { HttpErrorResponse } from '@angular/common/http';
 import { EventsComponent } from './events.component';
-import { EventsApi, SchoolEvent } from './events-api.service';
+import { EventReceiptError, EventsApi, SchoolEvent, weekday } from './events-api.service';
 import { AuthService } from '../../core/services/auth.service';
 import { PeopleApi } from '../users';
 const sample = (): SchoolEvent => ({
@@ -31,7 +31,14 @@ describe('FEAT-009 interface — AC-FR-013-01/02/03 and D-043/044/045/046', () =
   beforeEach(async () => {
     context.set({ organizationId: 'A', role: 'master' });
     changes = new Subject<void>();
-    api = jasmine.createSpyObj('events', ['list', 'get', 'create', 'patch', 'deactivate']);
+    api = jasmine.createSpyObj('events', [
+      'list',
+      'get',
+      'create',
+      'replayCreation',
+      'patch',
+      'deactivate',
+    ]);
     api.list.and.returnValue(of({ data: [sample()], page: { next: null } }));
     api.get.and.returnValue(of(sample()));
     api.create.and.returnValue(of(sample()));
@@ -78,6 +85,25 @@ describe('FEAT-009 interface — AC-FR-013-01/02/03 and D-043/044/045/046', () =
     context.set({ organizationId: 'A', role: 'teacher' });
     expect(c.canEdit({ ...sample(), creatorId: 'other' })).toBeFalse();
     expect(c.rows().length).toBe(1);
+  });
+  it('FEAT-022 AC-001 presents active past records separately from inactive read-only detail', async () => {
+    const past = { ...sample(), occurredOn: '2020-01-01', weekday: 'wednesday' };
+    const inactive = { ...past, state: 'inactive', version: 2 };
+    api.list.and.returnValue(of({ data: [past], page: { next: null } }));
+    await c.consult();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('tbody tr').textContent).toContain('Ativo');
+    expect(c.availableActions(past).map((action) => action.id)).toEqual(['edit', 'deactivate']);
+    api.get.and.returnValue(of(inactive));
+    await c.showDetail(past);
+    fixture.detectChanges();
+    expect(
+      fixture.nativeElement.querySelector('[aria-label="Detalhes do evento"]').textContent,
+    ).toContain('Inativo');
+    expect(c.availableActions(inactive)).toEqual([]);
+    expect(c.canEdit(inactive)).toBeFalse();
+    await c.openEditor(inactive);
+    expect(c.editing()).toBeFalse();
   });
   it('opens a native modal with read-only creator and retains confirmed success until explicit close', async () => {
     await c.openEditor();
@@ -130,12 +156,32 @@ describe('FEAT-009 interface — AC-FR-013-01/02/03 and D-043/044/045/046', () =
     await c.save();
     expect(api.patch.calls.mostRecent().args).toEqual([current, { name: 'Nome local' }]);
   });
-  it('regression: unknown create stays contextual across query/close and replays exact key/body despite natural duplicates', async () => {
+  it('FEAT-022 AC-002 only reapplies permitted changes when the proposed date becomes past', async () => {
+    jasmine.clock().install();
+    try {
+      jasmine.clock().mockDate(new Date('2099-11-30T15:00:00Z'));
+      await c.openEditor(sample());
+      c.form.patchValue({ name: 'Revisão', occurredOn: '2099-11-30' });
+      api.patch.and.returnValue(throwError(() => new HttpErrorResponse({ status: 409 })));
+      await c.save();
+      expect(api.patch.calls.mostRecent().args[1].occurredOn).toBe('2099-11-30');
+
+      jasmine.clock().mockDate(new Date('2099-12-01T15:00:00Z'));
+      api.get.and.returnValue(of({ ...sample(), version: 2 }));
+      await c.recover();
+      expect(c.form.controls.occurredOn.value).toBe(sample().occurredOn);
+      expect(c.form.controls.name.value).toBe('Revisão');
+      expect(c.modalMessage()).toContain('divergem');
+    } finally {
+      jasmine.clock().uninstall();
+    }
+  });
+  it('FEAT-022 AC-002 unknown creation survives closing and uses only the exact receipt request', async () => {
     await c.openEditor();
     c.form.setValue({
       name: 'Duplicado',
       occurredOn: '2099-12-01',
-      weekday: 'tuesday',
+      weekday: weekday('2099-12-01'),
       startTime: '10:00',
       type: 'Encontro',
       place: 'Sala A',
@@ -143,20 +189,45 @@ describe('FEAT-009 interface — AC-FR-013-01/02/03 and D-043/044/045/046', () =
     api.create.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
     await c.save();
     const original = api.create.calls.mostRecent().args;
+    const received = { ...sample(), ...original[0] };
+    api.replayCreation.and.returnValue(throwError(() => new EventReceiptError('unavailable')));
     expect(c.blocked()).toBeTrue();
-    await c.recover();
-    expect(c.saved()).toBeFalse();
-    expect(c.replaying()).toBeTrue();
     c.closeEditor();
-    expect(c.blocked()).toBeTrue();
     await c.openEditor();
     expect(c.editing()).toBeFalse();
     await c.recover();
-    c.form.controls.name.setValue('Adulterado');
-    api.create.and.returnValue(of({ ...sample(), name: 'Duplicado' }));
-    await c.save();
-    expect(api.create.calls.mostRecent().args).toEqual(original);
+    expect(c.saved()).toBeFalse();
+    expect(c.blocked()).toBeTrue();
+    expect(api.replayCreation.calls.mostRecent().args).toEqual(original);
+    expect(api.create.calls.count()).toBe(1);
+
+    api.replayCreation.and.returnValue(of(received));
+    api.get.and.returnValue(of({ ...received, place: 'Sala vigente', version: 2 }));
+    await c.recover();
+    expect(c.editing()).toBeTrue();
     expect(c.saved()).toBeTrue();
+    expect(c.form.controls.place.value).toBe('Sala vigente');
+    expect(c.blocked()).toBeFalse();
+    expect(api.create.calls.count()).toBe(1);
+  });
+  it('FEAT-022 AC-003 treats a JSON parsing error after a success status as an unknown write', async () => {
+    await c.openEditor();
+    c.form.patchValue({ name: 'Possível criação', type: 'Cultural', place: 'Pátio' });
+    api.create.and.returnValue(
+      throwError(
+        () =>
+          new HttpErrorResponse({
+            status: 201,
+            error: new SyntaxError('Malformed body'),
+          }),
+      ),
+    );
+    await c.save();
+    expect(c.blocked()).toBeTrue();
+    expect(c.recoveryLabel()).toBe('Consultar recibo');
+    expect(c.modalState()).toBe('unknown');
+    await c.save();
+    expect(api.create).toHaveBeenCalledTimes(1);
   });
   it('retains the draft on confirmed validation failure and refuses invalid/future-calendar input', async () => {
     await c.openEditor();
@@ -214,6 +285,6 @@ describe('FEAT-009 interface — AC-FR-013-01/02/03 and D-043/044/045/046', () =
     c.filterForm.controls.dateFrom.setValue('2099-12-02');
     c.filterForm.controls.dateTo.setValue('2099-12-01');
     await c.consult();
-    expect(c.state()).toBe('invalid');
+    expect(c.periodError()).toContain('Informe datas válidas');
   });
 });

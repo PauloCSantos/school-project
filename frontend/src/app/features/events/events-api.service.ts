@@ -124,6 +124,10 @@ export function eventEnvelope(value: unknown): SchoolEvent {
   if (value['meta']['version'] !== result.version) throw new InvalidEventResponse();
   return result;
 }
+function eventOperationResult(status: number, expected: number, body: unknown): SchoolEvent {
+  if (status !== expected) throw new InvalidEventResponse();
+  return eventEnvelope(body);
+}
 export function eventPage(value: unknown): EventPage {
   if (
     !object(value) ||
@@ -165,8 +169,11 @@ export class EventsApi {
   }
   create(input: EventWrite, key: string) {
     return this.http
-      .post<unknown>(this.url, input, { headers: { 'Idempotency-Key': key } })
-      .pipe(map(eventEnvelope));
+      .post<unknown>(this.url, input, {
+        headers: { 'Idempotency-Key': key },
+        observe: 'response',
+      })
+      .pipe(map((response) => eventOperationResult(response.status, 201, response.body)));
   }
   replayCreation(input: EventWrite, key: string) {
     return this.http
@@ -175,10 +182,7 @@ export class EventsApi {
         observe: 'response',
       })
       .pipe(
-        map((response) => {
-          if (response.status !== 200) throw new InvalidEventResponse();
-          return eventEnvelope(response.body);
-        }),
+        map((response) => eventOperationResult(response.status, 200, response.body)),
         catchError((error: unknown) => throwError(() => receiptError(error))),
       );
   }
@@ -189,8 +193,9 @@ export class EventsApi {
           'If-Match': '"' + event.version + '"',
           'Content-Type': 'application/merge-patch+json',
         },
+        observe: 'response',
       })
-      .pipe(map(eventEnvelope));
+      .pipe(map((response) => eventOperationResult(response.status, 200, response.body)));
   }
   deactivate(event: SchoolEvent) {
     return this.http
