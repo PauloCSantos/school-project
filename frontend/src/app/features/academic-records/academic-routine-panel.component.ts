@@ -56,6 +56,7 @@ export class AcademicRoutinePanelComponent {
   readonly routineWritable = output<boolean>();
   readonly recordsVersion = input(0);
   readonly administrationPending = input(false);
+  readonly pendingEvaluationId = input<string>();
   readonly routineBusy = output<boolean>();
   readonly routineCommitted = output<void>();
   readonly evaluationAction = output<{
@@ -152,7 +153,13 @@ export class AcademicRoutinePanelComponent {
     return this.evaluations().find((evaluation) => evaluation.id === id);
   }
 
-  protected readonly plannedActions: RecordAction[] = [
+  protected evaluationActions(evaluationId: string): RecordAction[] {
+    return this.pendingEvaluationId() === evaluationId
+      ? this.plannedActions.map(action => ({ ...action, disabled: true }))
+      : this.plannedActions;
+  }
+
+  private readonly plannedActions: RecordAction[] = [
     { id: 'edit', label: 'Editar avaliação planejada' },
     { id: 'confirmApplication', label: 'Confirmar aplicação' },
   ];

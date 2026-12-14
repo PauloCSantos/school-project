@@ -10,7 +10,7 @@
       />
     </div>
     <div class="row">
-      <button type="button" class="refresh" (click)="model.refreshEntry()" [disabled]="model.loading() || model.entryState() === 'loading' || !!model.pending() || model.closurePending() || model.routineBusy()">
+      <button type="button" class="refresh" (click)="model.refreshEntry()" [disabled]="model.loading() || model.entryState() === 'loading' || !!model.pending() || !!model.detachedEdit() || model.closurePending() || model.routineBusy()">
         Atualizar
       </button>
       <button type="button" (click)="changeContext()">Trocar contexto</button>
@@ -29,11 +29,16 @@
     @if (model.error()) {
       <app-state-banner state="error" [message]="model.error()" />
     }
-    @if (model.pending() && !model.open()) {
+    @if (!model.open() && model.detachedNotice()) {
+      <app-state-banner state="ready" [message]="model.detachedNotice()" />
+    }
+    @if ((model.pending() || model.detachedEdit()) && !model.open()) {
       <app-state-banner
         state="unknown"
-        message="Há uma operação aguardando confirmação."
-        [recoveryLabel]="model.canResumePending() ? 'Retomar operação pendente' : ''"
+        [message]="model.detachedEdit()?.message || 'Há uma operação aguardando confirmação.'"
+        [recoveryLabel]="model.canResumePending()
+          ? model.detachedEdit()?.targetUnavailable ? 'Verificar acesso' : 'Retomar operação pendente'
+          : ''"
         (recoveryRequested)="model.resume()"
       />
     }
@@ -59,7 +64,8 @@
         [evaluations]="model.evaluations()"
         [grades]="model.grades()"
         [recordsVersion]="model.routineRecordsVersion()"
-        [administrationPending]="model.closurePending()"
+        [administrationPending]="model.closurePending() || !!model.detachedEdit()"
+        [pendingEvaluationId]="model.pendingEvaluationId()"
         (routineBusy)="model.routineBusy.set($event)"
         (routineCommitted)="model.load()"
         (evaluationAction)="runAction('evaluations', $event.action, $event.evaluation)"
@@ -88,12 +94,12 @@
         <p><strong>Realização {{ offering.cohort }} · {{ offering.calendar.year }}/{{ offering.calendar.calendarPeriod }}</strong>
           · {{ offering.state === 'concluded' ? 'Concluída' : 'Aberta' }}</p>
         @if (model.writer() && offering.state === 'open') {
-          <button type="button" [disabled]="model.closurePending() || model.routineBusy()" (click)="model.beginClosure('pending')">
+          <button type="button" [disabled]="model.closurePending() || !!model.detachedEdit() || model.routineBusy()" (click)="model.beginClosure('pending')">
             {{ model.manager() ? 'Conferir e concluir realização' : 'Consultar pendências' }}
           </button>
         }
         @if (model.manager() && offering.state === 'concluded') {
-          <button type="button" [disabled]="model.closurePending() || model.routineBusy()" (click)="model.beginClosure('history')">
+          <button type="button" [disabled]="model.closurePending() || !!model.detachedEdit() || model.routineBusy()" (click)="model.beginClosure('history')">
             Histórico de ajustes
           </button>
         }
@@ -177,7 +183,7 @@
                 type="button"
                 class="primary"
                 (click)="begin(kind, 'create')"
-                [disabled]="model.loading() || !!model.pending() || model.closurePending()"
+                [disabled]="model.loading() || !!model.pending() || !!model.detachedEdit() || model.closurePending()"
               >
                 {{
                   kind === 'evaluations'
@@ -643,7 +649,7 @@
           </div>
           <div class="actions">
             <button type="submit" class="primary"
-              [disabled]="model.kind === 'attendance-occurrences' && model.mode === 'create' && model.linkedLesson(model.draft.lessonId)">
+              [disabled]="!!model.detachedEdit() || (model.kind === 'attendance-occurrences' && model.mode === 'create' && model.linkedLesson(model.draft.lessonId))">
               {{
                 model.confirmingApplication()
                   ? 'Confirmar aplicação'

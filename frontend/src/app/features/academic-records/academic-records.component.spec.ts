@@ -1082,10 +1082,11 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
   async function openRoutine(
     current: Evaluation, grades: Grade[], offers: Offering[] = [offering],
     occurrences: AcademicOccurrence[] = [], attempts: AcademicAttempt[] = [endedAttempt],
+    otherEvaluations: Evaluation[] = [],
   ) {
     const f = TestBed.createComponent(AcademicRecordsComponent);
     f.detectChanges();
-    lists([current], grades, [o], [retiredLesson]);
+    lists([current, ...otherEvaluations], grades, [o], [retiredLesson]);
     await stable(f);
     f.componentInstance.model.lessonFilter.setValue(l.id);
     await stable(f);
@@ -1281,6 +1282,117 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     f.destroy();
   });
 
+  for (const outcome of [
+    200, 422, 403, 409, 'scope denied after confirmation', 'scope check unavailable',
+  ] as const) {
+    it('R1.3 INT-EDITORES-021: protege o rascunho de Y da resposta tardia ' + outcome + ' de X', async () => {
+      const otherEvaluation = { ...planned, id: id(88), type: 'Prova 3' };
+      const f = await openRoutine(planned, [], [offering], [], [endedAttempt], [otherEvaluation]);
+      const model = f.componentInstance.model;
+      const root = f.nativeElement as HTMLElement;
+      const otherUrl = url('evaluations/' + otherEvaluation.id);
+      const editor = () => root.querySelector<HTMLDialogElement>('#academic-record-modal')!;
+      const discard = () => editor().querySelector<HTMLDialogElement>('dialog[open]')!;
+      const openApplication = async (target: Evaluation) => {
+        f.componentInstance.runAction('evaluations', 'confirmApplication', target);
+        http.expectOne((r) => r.url === url('lessons')).flush(page([retiredLesson]));
+        await stable(f);
+        http.expectOne(url('evaluations/' + target.id)).flush(env(target));
+        await stable(f);
+      };
+
+      await openApplication(planned);
+      model.evaluationForm.patchValue(declaredApplication);
+      const sending = model.submit(form);
+      const write = http.expectOne({ method: 'PATCH', url: applicationUrl });
+      const key = write.request.headers.get('Idempotency-Key') ?? undefined;
+      await stable(f);
+      editor().querySelector<HTMLButtonElement>('.close-button')!.click();
+      await stable(f);
+      button(discard(), 'Descartar edição').click();
+      await stable(f);
+      expect(root.querySelector('dialog[open]')).toBeNull();
+      expect(model.detachedEdit()?.pending.key).toBe(key);
+      expect(f.componentInstance.availableActions('evaluations', planned).every(({ disabled }) => disabled)).toBeTrue();
+      expect(f.componentInstance.availableActions('evaluations', otherEvaluation)
+        .some(({ id, disabled }) => id === 'confirmApplication' && !disabled)).toBeTrue();
+
+      await openApplication(otherEvaluation);
+      model.evaluationForm.patchValue(declaredApplication);
+      await stable(f);
+      expect(model.hasDraftChanges()).toBeTrue();
+      editor().querySelector<HTMLButtonElement>('.close-button')!.click();
+      await stable(f);
+      const keep = button(discard(), 'Continuar editando');
+      expect(document.activeElement).toBe(keep);
+      if (typeof outcome === 'string' || outcome === 200) {
+        const applied = { ...planned, ...declaredApplication, version: 2 };
+        write.flush(env(applied));
+        await stable(f);
+        const reread = http.expectOne({ method: 'GET', url: applicationUrl });
+        if (typeof outcome === 'string') {
+          const denied = { error: { code: 'FORBIDDEN', message: 'Acesso revogado.', requestId: id(93) } };
+          const forbidden = { status: 403, statusText: 'Forbidden' };
+          reread.flush(denied, forbidden);
+          await stable(f);
+          const lessonRead = http.expectOne(url('lessons/' + retiredLesson.id));
+          if (outcome === 'scope denied after confirmation') {
+            lessonRead.flush(denied, forbidden);
+            await sending;
+            await stable(f);
+            expect(auth.context()).not.toBeNull();
+            expect(root.querySelector('dialog[open]')).toBeNull();
+            expect(model.lessonFilter.value).toBe('');
+            expect(model.detachedEdit()).toBeNull();
+            expect(model.evaluations()).toEqual([]);
+            expect(model.record).toBeNull();
+            http.expectNone({ method: 'PATCH', url: otherUrl });
+            f.destroy();
+            return;
+          }
+          lessonRead.flush(null, { status: 503, statusText: 'Unavailable' });
+        } else {
+          reread.flush(env(applied));
+          await refreshedClosure(f, offering, applied, []);
+        }
+      } else {
+        const codes: Record<number, string> = {
+          422: 'APPLICATION_INSTANT_INVALID', 403: 'FORBIDDEN', 409: 'VERSION_CONFLICT',
+        };
+        write.flush(
+          { error: { code: codes[outcome], message: 'Resposta apenas do alvo X.', requestId: id(93) } },
+          { status: outcome, statusText: 'Error' },
+        );
+      }
+
+      await sending;
+      await stable(f);
+      expect(model.record?.id).toBe(otherEvaluation.id);
+      expect(model.state()).toBe('ready');
+      expect(model.message()).toBe('');
+      expect(model.applicationError()).toBe('');
+      expect(model.evaluationForm.controls.assessedOn.value).toBe(declaredApplication.assessedOn);
+      expect(model.evaluationForm.controls.appliedAt.value).toBe(declaredApplication.appliedAt);
+      expect(discard().open).toBeTrue();
+      expect(document.activeElement).toBe(keep);
+      expect(editor().textContent).not.toContain('Resposta apenas do alvo X');
+      expect(model.evaluation(otherEvaluation.id)?.applicationStatus).toBe('planned');
+      if (outcome === 200) expect(model.evaluation(planned.id)?.applicationStatus).toBe('applied');
+      if (outcome === 403) expect(model.evaluation(planned.id)?.applicationStatus).toBe('planned');
+      if (outcome === 409) expect(model.detachedEdit()?.state).toBe('conflict');
+      if (outcome === 'scope check unavailable') {
+        expect(model.detachedEdit()?.state).toBe('unknown');
+        expect(model.detachedEdit()?.pending.acknowledged).toBeTrue();
+        expect(model.lessonFilter.value).toBe(retiredLesson.id);
+      }
+      keep.click();
+      await stable(f);
+      expect(editor().open).toBeTrue();
+      expect(model.hasDraftChanges()).toBeTrue();
+      http.expectNone({ method: 'PATCH', url: otherUrl });
+    });
+  }
+
   it('F01-FR007 confirma a aplicação pelo instante real e recupera a mesma operação por recibo', async () => {
     const physicalGrade = { ...g, exactScore: '0', attemptId: endedAttempt.id };
     const f = await openRoutine(planned, [physicalGrade]);
@@ -1323,6 +1435,20 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     await c.submit(form);
     http.expectNone((r) => r.method === 'PATCH');
 
+    const deniedReading = c.check();
+    http.expectOne((r) => r.url === url('operation-receipts')).flush(
+      { error: { code: 'FORBIDDEN', message: 'Consulta do recibo recusada.', requestId: id(94) } },
+      { status: 403, statusText: 'Forbidden' },
+    );
+    await stable(f);
+    http.expectOne({ method: 'GET', url: applicationUrl }).flush(env(planned));
+    await deniedReading;
+    expect(c.state()).toBe('unknown');
+    expect(c.pending()?.key).toBe(key!);
+    expect(c.evaluation(e.id)?.applicationStatus).toBe('planned');
+    await c.submit(form);
+    http.expectNone((r) => r.method === 'PATCH');
+
     const reading = c.check();
     const byCommand = http.expectOne((r) => r.url === url('operation-receipts'));
     expect(byCommand.request.headers.get('Idempotency-Key')).toBe(key);
@@ -1345,6 +1471,60 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     expect(c.evaluationForm.controls.maxScore.value).toBe(planned.maxScore);
     expect(root.querySelector('.history-table tbody')?.textContent).toContain('Registrada');
     expect(root.querySelector('.history-table tbody td')?.textContent?.trim()).toBe('0');
+    http.expectNone((r) => r.method === 'PATCH');
+    f.destroy();
+  });
+
+  it('R1.3 AC-003 hides an unavailable receipt target and keeps the original command recoverable', async () => {
+    const f = await openRoutine(planned, []);
+    const model = f.componentInstance.model;
+    const root = f.nativeElement as HTMLElement;
+    f.componentInstance.runAction('evaluations', 'confirmApplication', planned);
+    http.expectOne(req => req.url === url('lessons')).flush(page([retiredLesson]));
+    await stable(f);
+    http.expectOne(applicationUrl).flush(env(planned));
+    await stable(f);
+    model.evaluationForm.patchValue(declaredApplication);
+    const sending = model.submit(form);
+    const write = http.expectOne({ method: 'PATCH', url: applicationUrl });
+    const key = write.request.headers.get('Idempotency-Key');
+    write.error(new ProgressEvent('network'));
+    await sending;
+
+    const reading = model.check();
+    http.expectOne(req => req.url === url('operation-receipts')).flush(
+      { error: { code: 'RECEIPT_UNAVAILABLE', message: 'Recibo indisponível.', requestId: id(93) } },
+      { status: 404, statusText: 'Not Found' },
+    );
+    await stable(f);
+    http.expectOne({ method: 'GET', url: applicationUrl }).flush(
+      { error: { code: 'FORBIDDEN', message: 'Alvo indisponível.', requestId: id(94) } },
+      { status: 403, statusText: 'Forbidden' },
+    );
+    await stable(f);
+    http.expectOne(url('lessons/' + retiredLesson.id)).flush(env(retiredLesson));
+    await reading;
+    await stable(f);
+
+    expect(root.querySelector('dialog[open]')).toBeNull();
+    expect(model.lessonFilter.value).toBe(retiredLesson.id);
+    expect(model.evaluation(planned.id)).toBeUndefined();
+    expect(model.detachedEdit()?.pending.key).toBe(key!);
+    expect(model.detachedEdit()?.state).toBe('unknown');
+    expect(root.textContent).not.toContain('Consultar recibo');
+    button(root, 'Verificar acesso').click();
+    http.expectOne({ method: 'GET', url: applicationUrl }).flush(env(planned));
+    await stable(f);
+    expect(root.querySelector('dialog[open]')).toBeNull();
+    http.expectNone(req => req.url === url('operation-receipts'));
+
+    button(root, 'Retomar operação pendente').click();
+    await stable(f);
+    const dialog = root.querySelector<HTMLDialogElement>('dialog[open]')!;
+    button(dialog, 'Consultar recibo').click();
+    const retry = http.expectOne(req => req.url === url('operation-receipts'));
+    expect(retry.request.headers.get('Idempotency-Key')).toBe(key);
+    expect(retry.request.params.get('path')).toBe('/api/v1/evaluations/' + planned.id);
     http.expectNone((r) => r.method === 'PATCH');
     f.destroy();
   });
@@ -1909,6 +2089,71 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     expect(model.closureTarget()).toEqual(changed);
     expect(model.closureState()).toBe('success');
   });
+
+  for (const action of ['correction', 'reversal'] as const) {
+    for (const invalidation of ['membership', 'role', 'school'] as const) {
+      it('R1.3 AC-003 clears ' + action + ' and nested discard when authority changes by ' + invalidation, async () => {
+        const original = {
+          accessToken: 'synthetic-token',
+          expiresIn: 900,
+          context: { organizationId: id(99), role: 'master' as const },
+          refreshSlot: 'synthetic-slot',
+        };
+        auth.setSession(original);
+        const linked = { ...g, attemptId: endedAttempt.id, score: 4, exactScore: '4', version: 3 };
+        const closed: Offering = { ...offering, state: 'concluded' };
+        const f = await openRoutine({ ...planned, ...declaredApplication }, [linked], [closed]);
+        const root = f.nativeElement as HTMLElement;
+        const model = f.componentInstance.model;
+        if (action === 'correction') {
+          void model.beginConcludedCorrection(linked);
+        } else {
+          const history = model.beginClosure('history');
+          http.expectOne(closurePath).flush(closureDetail(closed));
+          await stable(f);
+          http.expectOne(req => req.url === closurePath + '/corrections').flush(page([{
+            id: id(97), offeringId: closed.id, targetKind: 'grade', targetId: linked.id,
+            version: 1, previousVersion: 2, newVersion: 3, before: '0.00', after: '4.00',
+            reason: 'Histórico autorizado', actorId: id(99), recordedAt: '2026-11-28T12:00:00Z',
+          }]));
+          await history;
+          await stable(f);
+          button(root, 'Reverter ajuste').click();
+        }
+        http.expectOne(closurePath).flush(closureDetail(closed));
+        await stable(f);
+        http.expectOne(url('grades/' + linked.id)).flush(env(linked));
+        await stable(f);
+        model.closureForm.patchValue({ score: '5', side: 'before', reason: 'Motivo local' });
+        await stable(f);
+        const editor = root.querySelector<HTMLDialogElement>('dialog[open]')!;
+        expect(editor.open).toBeTrue();
+        expect(model.closureDraftChanged()).toBeTrue();
+        editor.querySelector<HTMLButtonElement>('.close-button')!.click();
+        await stable(f);
+        expect(editor.querySelector('dialog[open]')).not.toBeNull();
+
+        if (invalidation === 'membership') {
+          auth.markOriginIneligible(auth.sessionSelection());
+        } else if (invalidation === 'role') {
+          auth.setSession({ ...original, context: { ...original.context, role: 'teacher' } });
+        } else {
+          auth.setSession({ ...original, context: { ...original.context, organizationId: id(98) } });
+        }
+        await stable(f);
+
+        expect(root.querySelector('dialog[open]')).toBeNull();
+        expect(model.closure()).toBeNull();
+        expect(model.closureTarget()).toBeNull();
+        expect(model.closureHistory()).toEqual([]);
+        expect(model.closureForm.controls.reason.value).toBe('');
+        expect(model.lessonFilter.value).toBe('');
+        await model.submitClosure();
+        http.expectNone(req => req.method === 'POST' && req.url.startsWith(closurePath));
+        f.destroy();
+      });
+    }
+  }
 
   it('REGRESSION AC-R12-015-04: reverte evento com valor escolhido, motivo e versão vigente do alvo', async () => {
     const current = { ...planned, ...declaredApplication };

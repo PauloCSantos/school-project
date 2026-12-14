@@ -135,7 +135,7 @@
                           <app-record-actions
                             [identity]="'routine-evaluation-actions-' + itemEvaluation.id"
                             [recordLabel]="itemEvaluation.type"
-                            [actions]="plannedActions"
+                            [actions]="evaluationActions(itemEvaluation.id)"
                             (actionSelected)="emitEvaluationAction(itemEvaluation, $event)"
                           />
                         }

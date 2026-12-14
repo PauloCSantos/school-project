@@ -142,7 +142,9 @@ export class AcademicRecordsComponent implements OnInit {
 
   availableActions(kind: Kind, item: AcademicRecord): RecordAction[] {
     if (!this.model.writer() || item.state !== 'active') return [];
-    const disabled = this.model.loading() || this.model.modalLoading() || !!this.model.pending() || this.model.closurePending();
+    const disabled = this.model.loading() || this.model.modalLoading() || !!this.model.pending() ||
+      this.model.closurePending() || (this.model.detachedEdit()?.pending.kind === kind &&
+        this.model.detachedEdit()?.pending.record?.id === item.id);
     if (this.model.routineOffering()?.state === 'concluded') {
       return this.model.canCorrectConcluded(item)
         ? [{ id: 'correctConcluded', label: isGrade(item) ? 'Corrigir nota concluída' : 'Corrigir presença concluída',
