@@ -328,6 +328,41 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     f.destroy();
   });
 
+  it('R1.3 AC-002: pagina a presença no mesmo dia e mantém a nota vigente ao mudar o período', async () => {
+    const f = await create();
+    const shared = row();
+    const once = { dateFrom: period.dateFrom, dateTo: period.dateFrom, scope: 'attendance-only' };
+    const later = { dateFrom: '2026-10-06', dateTo: '2026-10-06', scope: 'attendance-only' };
+    await dates(f, once.dateFrom, once.dateTo);
+    submit(f);
+    const first = request();
+    expect(first.request.params.get('dateTo')).toBe(once.dateFrom);
+    first.flush({ ...page([shared], 'period-cursor'), period: once });
+    await stable(f);
+    f.componentInstance.nextPage();
+    const next = request('period-cursor');
+    expect(next.request.params.get('dateFrom')).toBe(once.dateFrom);
+    expect(next.request.params.get('dateTo')).toBe(once.dateTo);
+    next.flush({ ...page([row(2)]), period: once });
+    await stable(f);
+    expect(f.componentInstance.rows()[0].rowId).toBe(row(2).rowId);
+
+    await dates(f, later.dateFrom, later.dateTo);
+    expect(f.componentInstance.next()).toBeNull();
+    submit(f);
+    const changed = request();
+    expect(changed.request.params.get('dateFrom')).toBe(later.dateFrom);
+    changed.flush({
+      ...page([{ ...shared, attendance: { occurrenceCount: 0, presentCount: 0 } }]),
+      period: later,
+    });
+    await stable(f);
+    const current = f.componentInstance.rows()[0];
+    expect(current.evaluation).toEqual(shared.evaluation);
+    expect(current.grade).toEqual(shared.grade);
+    expect(current.attendance).toEqual({ occurrenceCount: 0, presentCount: 0 });
+  });
+
   it('AC-FR-012-01/04 integrates lazy route, session guard and sidebar for readers and denies collaborator without API request', async () => {
     const harness = await RouterTestingHarness.create();
     for (const role of ['master', 'administrator', 'teacher', 'student', 'worker'] as const) {
@@ -477,10 +512,82 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     return f;
   }
 
+  it('R1.3 AC-002: resolves the destination obligation and follows result pages without showing another obligation', async () => {
+    session('student');
+    const harness = await RouterTestingHarness.create();
+    const router = TestBed.inject(Router);
+    await router.navigateByUrl('/consulta-academica?journeyId=' + id(810) + '&obligationId=' + id(821));
+    harness.detectChanges();
+    const root = harness.routeNativeElement!;
+    expect(root.textContent).toContain('Consultando a obrigação do percurso');
+    scopedRequest(selectedPath + '/obligations').flush(responsePage(labels));
+    const first = scopedRequest(selectedPath + '/results');
+    expect(first.request.params.has('attemptId')).toBeFalse();
+    http.expectOne(selectedPath + '/fulfillment').flush(fulfillmentResponse(id(810), 'own_journey'));
+    harness.detectChanges();
+    expect(root.textContent).toContain('Obrigação selecionada · Química · Ordinal 1');
+    expect(root.textContent).not.toContain('História');
+
+    first.flush(responsePage([result(id(810), id(820))], 'expected-scope +/='));
+    scopedRequest(selectedPath + '/results', 'expected-scope +/=').flush(responsePage([{
+      ...result(id(810), id(821)),
+      sourceKind: 'partial_entry',
+      currentFinal: '70.00',
+      regularFinal: '70.00',
+      gradePercent: '70.00',
+      attendancePercent: null,
+      attendanceStatus: 'not_assessable',
+      presentCount: 0,
+      realizedCount: 0,
+      status: 'pending',
+    }]));
+    harness.detectChanges();
+    expect(root.textContent).toContain('70.00 / 100.00');
+    expect(root.textContent).toContain('Não apurável');
+    expect(root.textContent).not.toContain('História');
+    expect(root.textContent).not.toContain('Conferir validade');
+    http.expectNone(journeysPath);
+  });
+
+  it('R1.3 AC-002: clears an inaccessible pair and ignores previous reads as route or context changes', async () => {
+    session('student');
+    const harness = await RouterTestingHarness.create();
+    const router = TestBed.inject(Router);
+    const entry = (journey: number, obligation: number) =>
+      '/consulta-academica?journeyId=' + id(journey) + '&obligationId=' + id(obligation);
+    await router.navigateByUrl(entry(810, 820));
+    harness.detectChanges();
+    const previous = scopedRequest(selectedPath + '/obligations');
+    await router.navigateByUrl(entry(811, 820));
+    harness.detectChanges();
+    expect(previous.cancelled).toBeTrue();
+    const path = journeysPath + '/' + id(811);
+    const beforeContext = scopedRequest(path + '/obligations');
+    session('student', id(92));
+    expect(beforeContext.cancelled).toBeTrue();
+    await Promise.resolve();
+    scopedRequest(path + '/obligations').flush(responsePage([{ id: id(822), subjectName: 'Mesmo nome em outro percurso', ordinal: 1 }]));
+    harness.detectChanges();
+    expect(harness.routeNativeElement!.textContent).toContain('Obrigação indisponível');
+    expect(harness.routeNativeElement!.textContent).not.toContain('Mesmo nome');
+    http.expectNone(path + '/results');
+
+    await router.navigateByUrl('/consulta-academica?journeyId=' + id(810));
+    harness.detectChanges();
+    expect(harness.routeNativeElement!.textContent).toContain('Obrigação indisponível');
+    http.expectNone(selectedPath + '/obligations');
+
+    await router.navigateByUrl('/consulta-academica');
+    harness.detectChanges();
+    expect(harness.routeNativeElement!.textContent).toContain('Consultar percursos');
+    expect(harness.routeNativeElement!.textContent).not.toContain('Obrigação indisponível');
+    http.expectNone(journeysPath);
+  });
+
   async function confirmDecisionReads(
     f: ComponentFixture<AcademicViewComponent>,
     version = 5,
-    status: 'pending' | 'unfulfilled' = 'unfulfilled',
+    status: 'pending' | 'unfulfilled' | 'fulfilled' = 'unfulfilled',
   ) {
     http.expectOne(selectedPath + '/fulfillment').flush(fulfillmentResponse(id(810), 'journey', version, status));
     scopedRequest(selectedPath + '/obligations').flush(responsePage(labels));
@@ -555,6 +662,9 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     const f = await selected();
     const model = f.componentInstance;
     const root = f.nativeElement as HTMLElement;
+    root.querySelector<HTMLDetailsElement>('.conclusion-history')!.open = true;
+    action(f, 'Consultar histórico');
+    const outdatedHistory = scopedRequest(selectedPath + '/conclusions');
     action(f, 'Conferir validade com motivo');
     await stable(f);
     expect(model.decisionForm.controls.state.value).toBe('');
@@ -638,7 +748,7 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
       committedAt: '2026-11-28T12:00:00Z', expiresAt: '2026-11-29T12:00:00Z',
       resourceIds: [id(810), id(851)],
       result: {
-        id: id(851), journeyId: id(810), actorId: id(90), version: 2, state: 'invalid',
+        id: id(851), journeyId: id(810), actorId: id(90), version: 2, state: 'invalid' as const,
         reason: 'Conferência de critérios', recordedAt: '2026-11-28T12:00:00Z',
       },
     };
@@ -651,50 +761,120 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     expect(model.decisionPending()?.command.key).toBe(key);
     decisionReceipt(f, key).flush({ data: committed, meta: { version: 1 } });
     await stable(f);
-    http.expectOne(selectedPath + '/fulfillment').flush(fulfillmentResponse(id(810), 'journey', 7));
+    const staleLabels = scopedRequest(selectedPath + '/obligations');
+    error(http.expectOne(selectedPath + '/fulfillment'), 503);
+    expect(staleLabels.cancelled).toBeTrue();
+    await stable(f);
+    expect(model.decisionNotice().message).toContain('A atualização dos dados vigentes segue pendente');
+    expect(model.decisionSnapshot()?.version).toBe(6);
+    expect(model.decisionPending()?.command.key).toBe(key);
+    expect(document.activeElement?.textContent?.trim()).toBe('Atualizar dados vigentes');
+    submitDecision(f);
+    http.expectNone(selectedPath + '/conclusions');
+
+    action(f, 'Atualizar dados vigentes');
+    http.expectOne(selectedPath + '/fulfillment').flush(fulfillmentResponse(id(810), 'journey', 6));
+    scopedRequest(selectedPath + '/obligations').flush(responsePage([labels[0], newLabel]));
+    await stable(f);
+    expect(model.decisionNotice().state).toBe('unknown');
+    expect(model.decisionSnapshot()?.version).toBe(6);
+
+    action(f, 'Atualizar dados vigentes');
+    const latest = fulfillmentResponse(id(810), 'journey', 8, 'fulfilled');
+    http.expectOne(selectedPath + '/fulfillment').flush({
+      ...latest,
+      data: { ...latest.data, conclusionState: 'valid' },
+    });
     scopedRequest(selectedPath + '/obligations').flush(responsePage(labels));
     await stable(f);
-    expect(root.querySelector('dialog[open]')?.textContent).toContain('Decisão confirmada pelo recibo');
+    const decision = root.querySelector('dialog[open]')?.textContent;
+    expect(decision).toContain('Decisão confirmada pelo recibo. Decisão registrada nessa operação: Inválida.');
+    expect(decision).toContain('Validade da apuração exibida · Válida');
+    expect(model.decisionSnapshot()?.version).toBe(8);
+    expect(model.decisionPending()).toBeNull();
+    expect(outdatedHistory.cancelled).toBeTrue();
+    scopedRequest(selectedPath + '/conclusions').flush(responsePage([committed.result]));
+    await stable(f);
+    expect(model.conclusionHistory()[0]).toEqual(committed.result);
+    http.expectNone('/api/v1/operation-receipts');
     root.querySelector<HTMLButtonElement>('dialog[open] .close-button')!.click();
     await stable(f);
     expect(root.querySelector('dialog[open]')).toBeNull();
     http.expectNone(selectedPath + '/conclusions');
   });
 
-  it('EDGE CASES: recibo ausente só permite Não aplicado com versão original e mantém o rascunho', async () => {
+  it('R1.3 AC-003: recibo pendente ou indisponível não libera reenvio mesmo com versão igual', async () => {
     const f = await selected();
+    const model = f.componentInstance;
     action(f, 'Conferir validade com motivo');
     await confirmDecisionReads(f);
-    f.componentInstance.decisionForm.setValue({ state: 'invalid', reason: 'Revisão administrativa' });
+    model.decisionForm.setValue({ state: 'invalid', reason: 'Revisão administrativa' });
     submitDecision(f);
     const sent = http.expectOne(selectedPath + '/conclusions');
     const key = sent.request.headers.get('Idempotency-Key')!;
-    sent.error(new ProgressEvent('error'));
+    const pendingMessage = { error: { code: 'OPERATION_PENDING', message: 'Em andamento.', requestId: id(500) } };
+    sent.flush(pendingMessage, { status: 409, statusText: 'Conflict' });
     await stable(f);
-    error(decisionReceipt(f, key), 404);
+    expect(model.decisionNotice().state).toBe('unknown');
+    expect(document.activeElement?.textContent?.trim()).toBe('Consultar recibo');
+    decisionReceipt(f, key).flush(pendingMessage, { status: 409, statusText: 'Conflict' });
+    await stable(f);
+    expect(model.decisionNotice().state).toBe('unknown');
+    const unavailable = decisionReceipt(f, key);
+    unavailable.flush(
+      { error: { code: 'RECEIPT_UNAVAILABLE', message: 'Recibo indisponível.', requestId: id(500) } },
+      { status: 404, statusText: 'Not Found' },
+    );
     await stable(f);
     http.expectOne(selectedPath + '/fulfillment').flush(fulfillmentResponse(id(810), 'journey', 5));
     await stable(f);
-    action(f, 'Não aplicado');
-    await stable(f);
-    http.expectNone(selectedPath + '/fulfillment');
-    expect(f.componentInstance.decisionForm.getRawValue()).toEqual({ state: 'invalid', reason: 'Revisão administrativa' });
-    http.expectNone(selectedPath + '/conclusions');
-
-    submitDecision(f);
-    const second = http.expectOne(selectedPath + '/conclusions');
-    expect(second.request.headers.get('If-Match')).toBe('"5"');
-    const secondKey = second.request.headers.get('Idempotency-Key')!;
-    expect(secondKey).not.toBe(key);
-    second.error(new ProgressEvent('error'));
-    await stable(f);
-    error(decisionReceipt(f, secondKey), 404);
-    await stable(f);
-    http.expectOne(selectedPath + '/fulfillment').flush(fulfillmentResponse(id(810), 'journey', 6));
-    await stable(f);
-    expect(f.componentInstance.decisionUnconfirmed()).toBeFalse();
+    expect(model.decisionNotice().message).toContain('A versão da apuração permanece igual');
+    expect(model.decisionNotice().state).toBe('unknown');
+    expect(model.decisionPending()?.command.key).toBe(key);
+    expect(model.decisionForm.getRawValue()).toEqual({ state: 'invalid', reason: 'Revisão administrativa' });
     expect(f.nativeElement.textContent).not.toContain('Não aplicado');
-    expect(f.componentInstance.decisionPending()?.command.key).toBe(secondKey);
+    submitDecision(f);
+    http.expectNone(selectedPath + '/conclusions');
+  });
+
+  it('R1.3 AC-003: perde a autoridade depois do recibo e remove editor, decisão e projeção local', async () => {
+    const f = await selected('journey', 'fulfilled');
+    const model = f.componentInstance;
+    const root = f.nativeElement as HTMLElement;
+    action(f, 'Conferir validade com motivo');
+    await confirmDecisionReads(f, 5, 'fulfilled');
+    model.decisionForm.setValue({ state: 'valid', reason: 'Confirmação anterior' });
+    submitDecision(f);
+    const sent = http.expectOne(selectedPath + '/conclusions');
+    const key = sent.request.headers.get('Idempotency-Key')!;
+    sent.error(new ProgressEvent('network'));
+    await stable(f);
+    decisionReceipt(f, key).flush({
+      data: {
+        receiptId: id(851), operationId: 'confirmAcademicConclusion', state: 'committed',
+        committedAt: '2026-11-28T12:00:00Z', expiresAt: '2026-11-29T12:00:00Z',
+        resourceIds: [id(810), id(852)],
+        result: {
+          id: id(852), journeyId: id(810), actorId: id(90), version: 1, state: 'valid',
+          reason: 'Confirmação anterior', recordedAt: '2026-11-28T12:00:00Z',
+        },
+      },
+      meta: { version: 1 },
+    });
+    await stable(f);
+    const pendingLabels = scopedRequest(selectedPath + '/obligations');
+    error(http.expectOne(selectedPath + '/fulfillment'), 403);
+    await stable(f);
+    expect(pendingLabels.cancelled).toBeTrue();
+    expect(auth.context()?.role).toBe('master');
+    expect(model.selectedJourney()).toBe('');
+    expect(model.fulfillment()).toBeNull();
+    expect(model.conclusionHistory()).toEqual([]);
+    expect(model.decisionPending()).toBeNull();
+    expect(model.decisionForm.controls.reason.value).toBe('');
+    expect(root.querySelector('dialog[open]')).toBeNull();
+    expect(root.textContent).toContain('Consulta indisponível no contexto atual.');
+    expect(root.textContent).not.toContain('Confirmação anterior');
   });
 
   it('EDGE CASES: apuração incompleta mantém as duas decisões sem publicação', async () => {

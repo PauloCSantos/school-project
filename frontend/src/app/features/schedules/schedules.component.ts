@@ -1,5 +1,7 @@
-import { Component, OnInit, ElementRef, afterRenderEffect, computed, inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  Component, DestroyRef, ElementRef, Injector, OnInit, afterNextRender, afterRenderEffect, computed, inject, signal,
+} from '@angular/core';
+import { CommonModule, Location } from '@angular/common';
 import { ReactiveFormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { AuthService } from '../../core/services/auth.service';
@@ -17,6 +19,18 @@ import {
 import { DisplayReference } from '../users';
 import { SchedulesCoordinator, Mode } from './schedules.coordinator';
 import { Schedule, EligibleLesson } from './schedules-api.service';
+
+type ConsultationOrigin = { journeyId: string; obligationId: string };
+const canonicalId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+function consultationOrigin(state: unknown): ConsultationOrigin | null {
+  if (!state || typeof state !== 'object' || !('gradesConsultationOrigin' in state)) return null;
+  const origin = state.gradesConsultationOrigin;
+  if (!origin || typeof origin !== 'object' || !('journeyId' in origin) || !('obligationId' in origin) ||
+      typeof origin.journeyId !== 'string' || typeof origin.obligationId !== 'string' ||
+      !canonicalId.test(origin.journeyId) || !canonicalId.test(origin.obligationId)) return null;
+  return { journeyId: origin.journeyId, obligationId: origin.obligationId };
+}
 
 @Component({
   selector: 'app-schedules',
@@ -38,6 +52,10 @@ export class SchedulesComponent implements OnInit {
   readonly model = inject(SchedulesCoordinator);
   readonly auth = inject(AuthService);
   private readonly router = inject(Router);
+  private readonly location = inject(Location);
+  private readonly destroy = inject(DestroyRef);
+  private readonly injector = inject(Injector);
+  readonly restoredConsultation = signal(false);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   private focusEditField = false;
   constructor() {
@@ -95,6 +113,40 @@ export class SchedulesComponent implements OnInit {
   );
   ngOnInit() {
     void this.load();
+    const origin = consultationOrigin(this.location.getState());
+    if (origin) void this.restoreConsultation(origin);
+  }
+
+  consultObligation(obligationId: string) {
+    const journeyId = this.model.journey()?.id;
+    if (!journeyId || !this.allowed() || this.model.academicBusy() ||
+        !this.model.obligations().some(({ id }) => id === obligationId)) return;
+    const state = this.location.getState();
+    this.location.replaceState(this.location.path(), '', {
+      ...(state && typeof state === 'object' ? state : {}),
+      gradesConsultationOrigin: { journeyId, obligationId },
+    });
+    void this.router.navigate(['/consulta-academica'], { queryParams: { journeyId, obligationId } });
+  }
+
+  private async restoreConsultation(origin: ConsultationOrigin) {
+    const generation = this.auth.generation;
+    const current = () => !this.destroy.destroyed && generation === this.auth.generation;
+    await this.model.loadJourneys();
+    if (!current()) return;
+    await this.model.selectJourney(origin.journeyId);
+    if (!current()) return;
+    const authorized = this.model.journey()?.id === origin.journeyId &&
+      this.model.obligations().some(({ id }) => id === origin.obligationId);
+    this.restoredConsultation.set(authorized);
+    afterNextRender(() => {
+      if (!current()) return;
+      const root = this.element.nativeElement;
+      const trigger = authorized
+        ? root.querySelector<HTMLElement>('[data-grade-obligation="' + origin.obligationId + '"]:not(:disabled)')
+        : null;
+      (trigger ?? root.querySelector<HTMLElement>('[data-schedules-title]'))?.focus();
+    }, { injector: this.injector });
   }
   changeContext() {
     this.auth.logout().subscribe();

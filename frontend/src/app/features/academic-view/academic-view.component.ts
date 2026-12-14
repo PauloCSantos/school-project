@@ -1,4 +1,7 @@
-import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import {
+  Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, inject, signal,
+} from '@angular/core';
+import { ActivatedRoute, ParamMap } from '@angular/router';
 import {
   FormControl,
   FormGroup,
@@ -62,6 +65,18 @@ type State =
 type ReadNotice = { state: PresentationState; message: string };
 const noNotice: ReadNotice = { state: 'ready', message: '' };
 
+type ObligationEntry = { journeyId: string; obligationId: string };
+const canonicalId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+function readObligationEntry(params: ParamMap): ObligationEntry | 'invalid' | null {
+  const journeys = params.getAll('journeyId');
+  const obligations = params.getAll('obligationId');
+  if (!journeys.length && !obligations.length) return null;
+  if (journeys.length !== 1 || obligations.length !== 1 ||
+      !canonicalId.test(journeys[0]) || !canonicalId.test(obligations[0])) return 'invalid';
+  return { journeyId: journeys[0], obligationId: obligations[0] };
+}
+
 function statusCode(error: unknown): number {
   return error instanceof ApiError
       ? error.envelope.statusCode
@@ -93,6 +108,25 @@ export class AcademicViewComponent {
   private readonly api = inject(AcademicViewApi);
   private readonly receipts = inject(AcademicOperationReceipts);
   private readonly destroy = inject(DestroyRef);
+  private readonly route = inject(ActivatedRoute);
+  private readonly injector = inject(Injector);
+  private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
+  readonly obligationEntry = signal<ObligationEntry | 'invalid' | null>(null);
+  readonly entryNotice = signal(noNotice);
+  readonly selectedObligation = computed(() => {
+    const entry = this.obligationEntry();
+    return entry && entry !== 'invalid' ? this.obligations().get(entry.obligationId) ?? null : null;
+  });
+  readonly displayedPeriods = computed(() => {
+    const periods = this.fulfillment()?.periods ?? [];
+    const entry = this.obligationEntry();
+    if (!entry || entry === 'invalid') return periods;
+    return periods
+      .map((period) => ({ ...period, obligations: period.obligations.filter(({ obligationId }) => obligationId === entry.obligationId) }))
+      .filter((period) => period.obligations.length > 0);
+  });
+  private entryRead?: Subscription;
+  private entryRevision = 0;
   readonly auth = inject(AuthService);
   readonly allowed = computed(() =>
     ['master', 'administrator', 'teacher', 'student'].includes(this.auth.context()?.role ?? ''),
@@ -155,7 +189,7 @@ export class AcademicViewComponent {
   readonly decisionNotice = signal(noNotice);
   readonly decisionFeedback = signal('');
   readonly decisionPending = signal<{ command: AcademicCommand; body: ConclusionWrite } | null>(null);
-  readonly decisionUnconfirmed = signal(false);
+  readonly confirmedDecisionMessage = signal('');
   readonly decisionConfirmed = signal(false);
   readonly decisionForm = new FormGroup({
     state: new FormControl<ConclusionWrite['state'] | ''>('', {
@@ -191,13 +225,75 @@ export class AcademicViewComponent {
       this.form.reset(undefined, { emitEvent: false });
       this.state.set('expired');
       this.message.set('O contexto foi encerrado. Entre novamente ou consulte no contexto atual.');
+      const entry = this.obligationEntry();
+      this.entryRead?.unsubscribe();
+      if (entry) {
+        const revision = ++this.entryRevision;
+        queueMicrotask(() => {
+          if (!destroy.destroyed && revision === this.entryRevision) this.openObligationEntry(entry);
+        });
+      }
+    });
+    this.route.queryParamMap.pipe(takeUntilDestroyed(destroy)).subscribe((params) => {
+      this.openObligationEntry(readObligationEntry(params));
     });
     this.form.valueChanges.pipe(takeUntilDestroyed(destroy)).subscribe(() => this.changeDates());
     destroy.onDestroy(() => {
       this.reset();
       this.resetJourneys();
+      this.entryRead?.unsubscribe();
     });
   }
+
+  private openObligationEntry(entry: ObligationEntry | 'invalid' | null) {
+    const revision = ++this.entryRevision;
+    this.entryRead?.unsubscribe();
+    this.resetJourneys();
+    this.obligationEntry.set(entry);
+    this.entryNotice.set(noNotice);
+    if (!entry) return;
+    const generation = this.auth.generation;
+    const current = () => revision === this.entryRevision && generation === this.auth.generation;
+    afterNextRender(() => {
+      if (current()) this.element.nativeElement.querySelector<HTMLElement>('[data-academic-view-title]')?.focus();
+    }, { injector: this.injector });
+    if (entry === 'invalid' || !this.allowed()) {
+      this.denyObligationEntry();
+      return;
+    }
+    this.entryNotice.set({ state: 'loading', message: 'Consultando a obrigação do percurso…' });
+    this.entryRead = this.api.obligationLabels(entry.journeyId).subscribe({
+      next: (labels) => {
+        if (!current()) return;
+        if (!labels.some(({ id }) => id === entry.obligationId)) {
+          this.denyObligationEntry();
+          return;
+        }
+        const authorizedLabels = of(labels);
+        this.obligations.set(new Map(labels.map((row) => [row.id, row])));
+        this.entryNotice.set(noNotice);
+        this.selectedJourney.set(entry.journeyId);
+        this.loadResults(undefined, authorizedLabels);
+        this.loadFulfillment(false, authorizedLabels);
+      },
+      error: (error: unknown) => {
+        if (current()) this.denyObligationEntry(error);
+      },
+    });
+  }
+
+  retryObligationEntry() {
+    this.openObligationEntry(this.obligationEntry());
+  }
+
+  private denyObligationEntry(error?: unknown) {
+    this.resetJourneys();
+    const notice = error ? queryNotice(error) : { state: 'denied' as const, message: '' };
+    this.entryNotice.set(notice.state === 'denied'
+      ? { state: 'denied', message: 'Obrigação indisponível no contexto atual.' }
+      : notice);
+  }
+
   changeDates() {
     this.reset();
     this.state.set('ready');
@@ -285,8 +381,11 @@ export class AcademicViewComponent {
       generation === this.auth.generation &&
       journeyId === this.selectedJourney();
 
+    const entry = this.obligationEntry();
     this.resultRead = forkJoin({
-      results: this.api.results(journeyId, cursor),
+      results: entry && entry !== 'invalid'
+        ? this.api.resultForObligation(journeyId, entry.obligationId)
+        : this.api.results(journeyId, cursor),
       labels: cursor ? of([...this.obligations().values()]) : initialLabels ?? this.api.obligationLabels(journeyId),
     }).subscribe({
       next: ({ results, labels }) => {
@@ -309,8 +408,11 @@ export class AcademicViewComponent {
         if (!current()) return;
         const notice = queryNotice(error);
         if (notice.state === 'denied' || notice.state === 'expired') {
-          this.resetJourneys();
-          this.journeysNotice.set(notice);
+          if (this.obligationEntry()) this.denyObligationEntry(error);
+          else {
+            this.resetJourneys();
+            this.journeysNotice.set(notice);
+          }
           return;
         }
         this.resultsNotice.set(notice);
@@ -322,7 +424,11 @@ export class AcademicViewComponent {
     return this.manager() ? 'journey' : this.auth.context()?.role === 'student' ? 'own_journey' : 'authorized_obligations';
   }
 
-  loadFulfillment(forDecision = false, initialLabels?: Observable<ObligationLabel[]>) {
+  loadFulfillment(
+    forDecision = false,
+    initialLabels?: Observable<ObligationLabel[]>,
+    confirmedMessage = '',
+  ) {
     const id = this.selectedJourney();
     if (!id || !this.allowed() || (forDecision && !this.manager())) return;
     this.fulfillmentRead?.unsubscribe();
@@ -331,8 +437,10 @@ export class AcademicViewComponent {
     const current = () => revision === this.fulfillmentRevision && generation === this.auth.generation &&
       id === this.selectedJourney() && (!forDecision || (this.decisionOpen() && this.manager()));
     const loading: ReadNotice = { state: 'loading', message: 'Consultando apuração do percurso…' };
-    if (forDecision) {
-      this.decisionNotice.set(loading);
+    if (forDecision || confirmedMessage) {
+      this.decisionNotice.set(confirmedMessage
+        ? { state: 'loading', message: confirmedMessage + ' Consultando a apuração vigente…' }
+        : loading);
     } else {
       this.fulfillmentNotice.set(loading);
     }
@@ -350,17 +458,30 @@ export class AcademicViewComponent {
           seen.add(row.obligationId);
           return true;
         }));
+        const entry = this.obligationEntry();
+        if (entry && entry !== 'invalid' && !seen.has(entry.obligationId)) {
+          this.denyObligationEntry();
+          return;
+        }
         if (!complete || byId.size !== labels.length || seen.size !== byId.size) {
           const notice = queryNotice(new InvalidAcademicResponse());
-          if (forDecision) this.decisionNotice.set({ ...notice, state: 'conflict' });
+          if (confirmedMessage) this.pendingDecisionRead(confirmedMessage);
+          else if (forDecision) this.decisionNotice.set({ ...notice, state: 'conflict' });
           else this.fulfillmentNotice.set(notice);
           return;
         }
+        const sentSnapshot = this.decisionSnapshot();
+        if (confirmedMessage && (!sentSnapshot || result.scope !== 'journey' || result.version <= sentSnapshot.version)) {
+          this.pendingDecisionRead(confirmedMessage);
+          return;
+        }
         this.fulfillmentObligations.set(byId);
-        if (forDecision && result.scope === 'journey') this.decisionSnapshot.set(result);
+        if ((forDecision || confirmedMessage) && result.scope === 'journey') this.decisionSnapshot.set(result);
         this.fulfillment.set(result);
         this.fulfillmentNotice.set(noNotice);
-        if (forDecision) {
+        if (confirmedMessage) {
+          this.finishDecision(confirmedMessage + ' Apuração vigente consultada.');
+        } else if (forDecision) {
           this.decisionNotice.set({
             state: 'ready',
             message: 'Apuração atualizada. Confira os dados antes de confirmar.',
@@ -371,11 +492,15 @@ export class AcademicViewComponent {
         if (!current()) return;
         const notice = queryNotice(error);
         if (notice.state === 'denied' || notice.state === 'expired') {
-          this.resetJourneys();
-          this.journeysNotice.set(notice);
+          if (this.obligationEntry()) this.denyObligationEntry(error);
+          else {
+            this.resetJourneys();
+            this.journeysNotice.set(notice);
+          }
           return;
         }
-        if (forDecision) this.decisionNotice.set({ ...notice, state: 'conflict' });
+        if (confirmedMessage) this.pendingDecisionRead(confirmedMessage);
+        else if (forDecision) this.decisionNotice.set({ ...notice, state: 'conflict' });
         else this.fulfillmentNotice.set(notice);
       },
     });
@@ -459,15 +584,17 @@ export class AcademicViewComponent {
       if (this.decisionPending() !== pending) return;
       const version = response.body?.meta?.version;
       const etag = response.headers.get('ETag');
-      if (version !== snapshot.version + 1 || (etag !== null && etag !== '"' + version + '"') ||
+      if (response.status !== 201 || version !== snapshot.version + 1 ||
+          (etag !== null && etag !== '"' + version + '"') ||
           !this.confirmedDecision(response.body?.data, snapshot, body)) {
         throw new Error('Confirmação inválida.');
       }
-      this.finishDecision('Decisão registrada.');
+      this.confirmDecision('Decisão registrada.');
     } catch (error) {
       if (this.decisionPending() !== pending || this.rejectDecisionAuthority(error)) return;
       const status = statusCode(error);
-      if (!status || status >= 500 || (status >= 200 && status < 300)) {
+      if (!status || status >= 500 || (status >= 200 && status < 300) ||
+          (error instanceof ApiError && error.envelope.body.code === 'OPERATION_PENDING')) {
         this.decisionNotice.set({ state: 'unknown', message: 'Resultado desconhecido. Consulte o recibo do pedido original.' });
         return;
       }
@@ -492,6 +619,11 @@ export class AcademicViewComponent {
     const pending = this.decisionPending();
     const snapshot = this.decisionSnapshot();
     if (!this.manager() || !pending || !snapshot || this.decisionNotice().state !== 'unknown') return;
+    const confirmedMessage = this.confirmedDecisionMessage();
+    if (confirmedMessage) {
+      this.loadFulfillment(false, undefined, confirmedMessage);
+      return;
+    }
     this.decisionNotice.set({ state: 'loading', message: 'Consultando recibo…' });
     try {
       const receipt = await this.awaitContext(this.receipts.lookup(pending.command));
@@ -500,7 +632,8 @@ export class AcademicViewComponent {
           !receipt.resourceIds.includes(snapshot.journeyId) ||
           !this.confirmedDecision(receipt.result, snapshot, pending.body) ||
           !receipt.resourceIds.includes(receipt.result.id)) throw new Error('Recibo incompatível.');
-      this.finishDecision('Decisão confirmada pelo recibo.');
+      const label = this.conclusionLabels[receipt.result.state];
+      this.confirmDecision('Decisão confirmada pelo recibo. Decisão registrada nessa operação: ' + label + '.');
     } catch (error) {
       if (this.decisionPending() !== pending || this.rejectDecisionAuthority(error, true)) return;
       let unchanged = false;
@@ -513,20 +646,13 @@ export class AcademicViewComponent {
           if (this.decisionPending() !== pending || this.rejectDecisionAuthority(readError)) return;
         }
       }
-      this.decisionUnconfirmed.set(unchanged);
       this.decisionNotice.set({
         state: 'unknown',
-        message: unchanged ? 'A versão da apuração permanece igual à versão enviada.' : 'O recibo ainda não confirmou o pedido.',
+        message: unchanged
+          ? 'A versão da apuração permanece igual. O recibo ainda não confirmou o pedido original.'
+          : 'O recibo ainda não confirmou o pedido.',
       });
     }
-  }
-
-  decisionNotApplied() {
-    if (!this.decisionUnconfirmed() || this.decisionNotice().state !== 'unknown') return;
-    this.decisionPending.set(null);
-    this.decisionUnconfirmed.set(false);
-    // Keep the displayed precondition so a late original write prevents duplicates.
-    this.decisionNotice.set(noNotice);
   }
 
   closeDecision() {
@@ -536,25 +662,41 @@ export class AcademicViewComponent {
 
   private rejectDecisionAuthority(error: unknown, receipt = false) {
     if (!(receipt ? [401, 403] : [401, 403, 404]).includes(statusCode(error))) return false;
-    const notice = queryNotice(error);
-    this.resetJourneys();
-    this.journeysNotice.set(notice);
+    if (this.obligationEntry()) this.denyObligationEntry(error);
+    else {
+      const notice = queryNotice(error);
+      this.resetJourneys();
+      this.journeysNotice.set(notice);
+    }
     return true;
   }
 
+  private confirmDecision(message: string) {
+    this.decisionConfirmed.set(true);
+    this.confirmedDecisionMessage.set(message);
+    this.loadFulfillment(false, undefined, message);
+  }
+
+  private pendingDecisionRead(message: string) {
+    this.decisionNotice.set({
+      state: 'unknown',
+      message: message + ' A atualização dos dados vigentes segue pendente.',
+    });
+  }
+
   private finishDecision(message: string) {
+    const historyState = this.conclusionNotice().state;
+    const refreshHistory = this.conclusionHistory().length > 0 || historyState === 'empty' || historyState === 'loading';
     if (this.decisionOpen()) {
       this.decisionPending.set(null);
-      this.decisionUnconfirmed.set(false);
-      this.decisionConfirmed.set(true);
+      this.confirmedDecisionMessage.set('');
       this.decisionDraft.captureBaseline(this.decisionValue());
       this.decisionNotice.set({ state: 'ready', message });
     } else {
       this.resetDecision();
       this.decisionFeedback.set(message);
     }
-    if (this.conclusionHistory().length) this.loadConclusions();
-    this.loadFulfillment();
+    if (refreshHistory) this.loadConclusions();
   }
 
   private resetDecision() {
@@ -562,7 +704,7 @@ export class AcademicViewComponent {
     this.decisionSnapshot.set(null);
     this.decisionConfirmed.set(false);
     this.decisionPending.set(null);
-    this.decisionUnconfirmed.set(false);
+    this.confirmedDecisionMessage.set('');
     this.decisionNotice.set(noNotice);
     this.decisionFeedback.set('');
     this.decisionForm.reset();
