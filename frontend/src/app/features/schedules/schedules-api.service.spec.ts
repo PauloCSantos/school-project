@@ -49,6 +49,17 @@ describe('FEAT-006 canonical schedules transport', () => {
     expect(req.request.params.has('semester')).toBeFalse();
     req.flush({ data: [], page: { next: null } });
   });
+  it('AC-003 requests exactly one calendar page and returns the opaque next cursor', () => {
+    let next: string | null = null;
+    api.journeyCatalogPage('journey', 2026, 2, 'opaque+/=').subscribe((page) => next = page.page.next);
+    const req = http.expectOne((r) => r.url.endsWith('/journeys/journey/eligible-lessons'));
+    expect(req.request.params.get('page[size]')).toBe('5');
+    expect(req.request.params.get('page[after]')).toBe('opaque+/=');
+    expect(req.request.params.get('year')).toBe('2026');
+    expect(req.request.params.get('calendarPeriod')).toBe('2');
+    req.flush({ data: [], page: { next: 'another-cursor' } });
+    expect<string | null>(next).toBe('another-cursor');
+  });
   it('AC-R12-006-05 sends the explicit management participation without removing coverage fields', () => {
     const client = TestBed.inject(AcademicParticipationApi);
     const body = {

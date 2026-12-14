@@ -84,7 +84,7 @@
           @if (!schedule.lessonIds.length) {
             <p class="empty">Ainda não há aulas nesta grade.</p>
           } @else {
-            <div class="scroll">
+            <div class="scroll" role="region" aria-label="Aulas e encontros da grade" tabindex="0">
               <table>
                 <caption class="sr-only">
                   Aulas e encontros da grade
@@ -159,6 +159,15 @@
             }
           </div>
         </div>
+        @if (model.enrollmentMessage()) {
+          <p role="status">
+            @if (model.enrollmentOrigin(); as origin) {
+              {{ curriculum(origin.curriculumId)?.name || origin.curriculumId }} · Ingresso {{ origin.enteredOn }}.
+            }
+            {{ model.enrollmentMessage() }}
+          </p>
+          <ng-container *ngTemplateOutlet="enrollmentRecovery" />
+        }
         @if (model.academicPending() && !model.academicEditor()) {
           <app-state-banner
             state="unknown"
@@ -183,6 +192,7 @@
             >Percurso
             <select
               #selectedJourney
+              aria-label="Percurso"
               [value]="model.journey()?.id || ''"
               (change)="model.selectJourney(selectedJourney.value)"
               [disabled]="model.academicBusy() || !!model.academicPending()"
@@ -228,12 +238,21 @@
               </div>
             }
           </div>
+          @if (student()) {
+            <details>
+              <summary>Horários do percurso</summary>
+              <ng-container *ngTemplateOutlet="journeyHours" />
+            </details>
+          }
           <details>
             <summary>Obrigações do percurso</summary>
             <ul>
               @for (row of model.obligations(); track row.id) {
                 <li>
                   {{ row.subjectName }} · ordinal {{ row.ordinal }} · teto {{ row.gradeCeiling }}
+                  @if (model.fullRecognition(row.id)) {
+                    <small>Reconhecimento externo integral</small>
+                  }
                 </li>
               }
             </ul>
@@ -342,8 +361,12 @@
             @for (row of model.attempts(); track row.id) {
               <li>
                 <span>
-                  {{ lesson(row.lessonId)?.name || 'Aula no histórico' }} ·
+                  {{ model.journeyLesson(row.lessonId)?.name || (row.state === 'ended' ? 'Aula no histórico' : 'Aula indisponível') }} ·
+                  {{ model.obligationName(row.obligationId) }} ·
                   {{ row.state === 'ended' ? 'Encerrada em ' + row.endedOn : 'Ativa' }}
+                  @if (row.coveredEvaluationIds.length) {
+                    <small>Cobertura parcial · {{ row.coveredEvaluationIds.length }} avaliações cobertas</small>
+                  }
                   <small
                     >Origem
                     {{ curriculum(row.originCurriculumId)?.name || row.originCurriculumId }} ·
@@ -381,48 +404,12 @@
             }
           </ul>
           @if (journey.status === 'ongoing') {
-            <form (submit)="$event.preventDefault(); model.loadJourneyCatalog()" class="grid">
-              <label class="field"
-                >Ano
-                <input type="number" min="1" max="9999" [formControl]="model.academicYear" />
-              </label>
-              <label class="field"
-                >Período
-                <select [formControl]="model.academicPeriod">
-                  <option value="1">Primeiro período</option>
-                  <option value="2">Segundo período</option>
-                </select>
-              </label>
-              <button type="submit" [disabled]="model.academicBusy() || !!model.academicPending()">
-                Consultar aulas elegíveis
+            @if (student()) {
+              <button type="button" class="primary" (click)="model.openJourneyCatalog()">
+                Ver aulas elegíveis
               </button>
-            </form>
-            @if (model.academicCatalog().length) {
-              <ul class="composition" aria-label="Aulas elegíveis do percurso">
-                @for (row of model.academicCatalog(); track row.offeringId + ':' + row.lessonId) {
-                  <li>
-                    <span
-                      >{{ row.lessonName }} · {{ row.subjectName
-                      }}<small>
-                        @if (row.offeringContext; as realization) {
-                          {{ realization.curriculumName }} · Turma {{ realization.cohort }} ·
-                          ordinal {{ realization.ordinal }} ·
-                        } @else {
-                          Realização {{ row.offeringId }} ·
-                        }
-                        Teto {{ row.gradeCeiling }}</small
-                      ></span
-                    >
-                    <button
-                      type="button"
-                      (click)="model.enrollInJourney(row)"
-                      [disabled]="model.academicBusy() || !!model.academicPending()"
-                    >
-                      {{ student() ? 'Matricular agora' : 'Configurar matrícula' }}
-                    </button>
-                  </li>
-                }
-              </ul>
+            } @else {
+              <ng-container *ngTemplateOutlet="journeyCatalog; context: { $implicit: journey }" />
             }
           }
         }
@@ -430,6 +417,122 @@
     }
   }
 </section>
+<ng-template #enrollmentRecovery>
+  @if (model.enrollment(); as pending) {
+    <button type="button" (click)="model.checkEnrollment()" [disabled]="model.enrollmentBusy()">
+      {{ pending.outcome === 'unknown' ? 'Consultar recibo' : 'Atualizar matrícula' }}
+    </button>
+  }
+</ng-template>
+<ng-template #journeyCatalog let-journey>
+  <form (submit)="$event.preventDefault(); model.loadJourneyCatalog()" class="grid">
+    <label class="field"
+      >Ano
+      <input type="number" min="1" max="9999" data-modal-initial-focus [formControl]="model.academicYear" />
+    </label>
+    <label class="field"
+      >Período
+      <select [formControl]="model.academicPeriod">
+        <option value="1">Primeiro período</option>
+        <option value="2">Segundo período</option>
+      </select>
+    </label>
+    <button type="submit" [disabled]="model.academicBusy() || model.enrollmentBusy() || !!model.academicPending()">
+      Consultar aulas elegíveis
+    </button>
+  </form>
+  @if (model.academicCatalog().length) {
+    <ul class="composition" aria-label="Aulas elegíveis do percurso">
+      @for (row of model.academicCatalog(); track row.offeringId + ':' + row.lessonId) {
+        <li>
+          <span
+            >{{ row.lessonName }} · {{ row.subjectName
+            }}<small>
+              @if (row.offeringContext; as realization) {
+                Origem {{ realization.curriculumName }} · Turma {{ realization.cohort }} ·
+                ordinal {{ realization.ordinal }} ·
+              } @else {
+                Realização {{ row.offeringId }} ·
+              }
+              Destino {{ curriculum(journey.curriculumId)?.name || journey.curriculumId }} · Teto {{ row.gradeCeiling }}</small
+            ></span
+          >
+          <button
+            type="button"
+            (click)="model.enrollInJourney(row)"
+            [attr.aria-label]="
+              student()
+                ? 'Matricular: ' + row.lessonName + ' · ' + (row.offeringContext?.curriculumName || row.offeringId) +
+                  (row.offeringContext ? ' · Turma ' + row.offeringContext.cohort + ' · ordinal ' + row.offeringContext.ordinal : '')
+                : null
+            "
+            [disabled]="model.academicBusy() || !!model.academicPending() || model.journeyCatalogBusy()
+              || !!model.journeyCatalogError() || model.enrollmentBusy() || !!model.enrollment()"
+          >
+            {{ student() ? 'Matricular' : 'Configurar matrícula' }}
+          </button>
+        </li>
+      }
+    </ul>
+  }
+  @if (student() && model.journeyCatalogPosition(); as position) {
+    @if (!model.academicCatalog().length && !model.journeyCatalogBusy() && !model.journeyCatalogError()) {
+      <p role="status">Nenhuma aula elegível no período selecionado.</p>
+    }
+    <nav class="row" aria-label="Páginas do catálogo">
+      <button type="button" (click)="model.pageJourneyCatalog(-1)"
+        [disabled]="position.index === 0 || model.enrollmentBusy()">Anterior</button>
+      <span role="status">Página {{ position.index + 1 }}</span>
+      <button type="button" (click)="model.pageJourneyCatalog(1)"
+        [disabled]="!model.journeyCatalogHasNext() || model.enrollmentBusy()">Próxima</button>
+    </nav>
+  }
+</ng-template>
+@if (model.journeyCatalogOpen() && model.journey(); as journey) {
+  <app-record-modal
+    identity="journey-catalog"
+    [opened]="true"
+    title="Aulas elegíveis"
+    [context]="(curriculum(journey.curriculumId)?.name || journey.curriculumId) + ' · Ingresso ' + journey.enteredOn"
+    [fallbackFocus]="editorFallback"
+    (closeRequested)="model.closeJourneyCatalog()"
+  >
+    <p role="status">
+      @if (model.journeyCatalogBusy()) {
+        Carregando aulas…
+      } @else if (model.enrollmentOrigin()?.id === journey.id) {
+        {{ model.enrollmentMessage() }}
+      }
+    </p>
+    @if (model.journeyCatalogError()) {
+      <p role="alert">{{ model.journeyCatalogError() }}</p>
+    }
+    <div class="journey-catalog-content" [attr.aria-busy]="model.journeyCatalogBusy() || model.enrollmentBusy()">
+      <ng-container *ngTemplateOutlet="journeyCatalog; context: { $implicit: journey }" />
+    </div>
+    @if (model.enrollmentOrigin()?.id === journey.id) {
+      <ng-container *ngTemplateOutlet="enrollmentRecovery" />
+    }
+    <h3>Horários do percurso</h3>
+    <ng-container *ngTemplateOutlet="journeyHours" />
+  </app-record-modal>
+}
+<ng-template #journeyHours>
+  <ul class="composition journey-hours">
+    @for (item of model.activeJourneyLessons(); track item.id) {
+      <li>
+        <span>{{ item.name }}</span>
+        <span>
+          @for (meeting of item.meetings; track meeting.id) {
+            <span class="meeting">{{ days[meeting.weekday] || meeting.weekday }} · {{ meeting.startTime }}</span>
+          }
+        </span>
+      </li>
+    } @empty {
+      <li>Nenhum horário neste percurso.</li>
+    }
+  </ul>
+</ng-template>
 <ng-template #originFields let-source="source">
   <div [formGroup]="source" class="grid">
     <label class="field">Instituição de origem<input formControlName="institution" maxlength="200" required /></label>
@@ -743,7 +846,7 @@
     }
     @if (mode === 'enroll') {
       <div [attr.aria-busy]="modalLoading() || state() === 'saving'">
-        @if (record && !options().length && !modalLoading() && !catalogError()) {
+        @if (record && period() && !options().length && !modalLoading() && !catalogError()) {
           <p class="empty">Nenhuma aula elegível disponível para este currículo e semestre.</p>
         }
         @if (options().length) {
@@ -796,10 +899,10 @@
           </div>
         }
         <div class="pagination">
-          <button type="button" (click)="page(-1)" [disabled]="locked() || pageIndex() === 0">
+          <button type="button" (click)="page(-1)" [disabled]="!model.canPageLegacy() || pageIndex() === 0">
             Anterior</button
           ><span>Página {{ pageIndex() + 1 }}</span
-          ><button type="button" (click)="page(1)" [disabled]="locked() || !next()">Próxima</button>
+          ><button type="button" (click)="page(1)" [disabled]="!model.canPageLegacy() || !next()">Próxima</button>
         </div>
         @if (!modalLoading() && !pending()) {
           <button type="button" (click)="catalog(pageIndex())" [disabled]="locked()">

@@ -1,4 +1,4 @@
-import { provisionLegacyRole } from '../support/onboarding';
+import { seedAcademicRole } from '../support/academic-identity';
 import request from 'supertest';
 import { randomUUID } from 'crypto';
 import type { createApplication as Factory } from '@/main/app';
@@ -59,29 +59,8 @@ describe('FEAT-006 canonical schedules through app.ts', () => {
         .set('Origin', 'http://localhost:4200')
         .send({ email, password, role, organizationId })
     ).body.accessToken as string;
-  const registration = async (email: string, role: string) => {
-    const r = await provisionLegacyRole(
-      request(server()),
-      token,
-      {
-        mode: 'complete',
-        role,
-        credential: { email, initialPassword: password },
-        person,
-        profile:
-          role === 'student'
-            ? { paymentYear: 1200 }
-            : {
-                graduation: 'Matemática',
-                academicTitle: 'Mestrado',
-                salary: { amount: 5000 },
-              },
-      },
-      randomUUID()
-    );
-    expect(r.status).toBe(201);
-    return r.body.data.profileId as string;
-  };
+  const registration = (email: string, role: 'teacher' | 'student' | 'administrator') =>
+    seedAcademicRole(a, org, role, email, password);
   const payload = () => ({
     name: 'Matemática',
     durationMinutes: 60,
@@ -138,6 +117,11 @@ describe('FEAT-006 canonical schedules through app.ts', () => {
   ) =>
     request(server())
       [method]('/api/v1/schedules/' + scheduleId + '/lessons/' + lessonId)
+      .set('Authorization', 'Bearer ' + access)
+      .set('If-Match', '"' + version + '"');
+  const removeStudent = (lessonId: string, access: string, version: number) =>
+    request(server())
+      .delete('/api/v1/lessons/' + lessonId + '/students/' + studentId)
       .set('Authorization', 'Bearer ' + access)
       .set('If-Match', '"' + version + '"');
   const patchGrade = (id: string, body: object, version = 1, access = token) =>
@@ -344,7 +328,19 @@ describe('FEAT-006 canonical schedules through app.ts', () => {
     expect(JSON.stringify(eligible.body)).not.toMatch(
       /studentIds|studentsList|email|password/
     );
-    expect((await association(id, l.body.data.id)).status).toBe(204);
+    const key = randomUUID();
+    await association(id, l.body.data.id)
+      .set('Idempotency-Key', key)
+      .expect(204)
+      .expect(response => expect(response.headers['operation-receipt']).toBeUndefined());
+    await get('operation-receipts', studentToken)
+      .set('Idempotency-Key', key)
+      .query({
+        method: 'PUT',
+        path: '/api/v1/schedules/' + id + '/lessons/' + l.body.data.id,
+      })
+      .expect(404)
+      .expect(response => expect(response.body.error.code).toBe('RECEIPT_UNAVAILABLE'));
     const enrolled = await get('schedules/' + id, studentToken);
     expect(enrolled.body.data.lessonIds).toEqual([l.body.data.id]);
     expect(enrolled.body.meta.version).toBe(2);
@@ -375,6 +371,73 @@ describe('FEAT-006 canonical schedules through app.ts', () => {
     ]);
     expect((await association(id, l.body.data.id, 3, token, 'delete')).status).toBe(204);
     expect((await get('schedules/' + id)).body.meta.version).toBe(3);
+  });
+  it('FEAT-020 AC-002 removes only the legacy student participation from the lesson', async () => {
+    const email = 'administrator@example.test';
+    await registration(email, 'administrator');
+    const administrator = await login(email, 'administrator');
+    const target = (await lesson().expect(201)).body.data;
+    const schedule = (await grade().expect(201)).body.data;
+    const schedulePath = 'schedules/' + schedule.id;
+    const lessonPath = 'lessons/' + target.id;
+    await association(schedule.id, target.id).expect(204);
+    const beforeLesson = await get(lessonPath, studentToken)
+      .expect(200)
+      .expect('ETag', '"2"');
+    const beforeGrade = await get(schedulePath, studentToken)
+      .expect(200)
+      .expect('ETag', '"2"');
+    expect(beforeLesson.body.data.studentIds).toEqual([studentId]);
+
+    const foreignSchool = await request(server())
+      .post('/registerTenant')
+      .send({
+        email: 'external@example.test',
+        password,
+        role: 'master',
+        cnpj: '12345678000122',
+      })
+      .expect(201);
+    const foreign = await login(
+      'external@example.test',
+      'master',
+      foreignSchool.body.masterId
+    );
+    await removeStudent(target.id, teacherToken, 2).expect(403);
+    await removeStudent(target.id, foreign, 2).expect(404);
+    await get(lessonPath, studentToken).expect(200, beforeLesson.body);
+    await removeStudent(target.id, administrator, 2).expect(204);
+    await get(lessonPath, studentToken)
+      .expect(404)
+      .expect(response => expect(response.body.error.code).toBe('NOT_FOUND'));
+    await get(lessonPath, teacherToken)
+      .expect(200)
+      .expect('ETag', '"3"')
+      .expect(response =>
+        expect(response.body.data).toMatchObject({
+          id: target.id,
+          state: 'active',
+          studentIds: [],
+          meetings: target.meetings,
+        })
+      );
+    await get(schedulePath, studentToken)
+      .expect(200, beforeGrade.body)
+      .expect('ETag', '"2"');
+    await get(schedulePath + '/eligible-lessons', studentToken)
+      .expect(200)
+      .expect(response => expect(response.body.data).toEqual([]));
+    await get('memberships')
+      .expect(200)
+      .expect(response =>
+        expect(response.body.data).toContainEqual(
+          expect.objectContaining({
+            email: 'student@example.test',
+            role: 'student',
+            state: 'active',
+          })
+        )
+      );
   });
   it('AC-FR-008-02 D-036: rejects incompatible creation, add and curriculum change with all retained lessons unchanged', async () => {
     const s = await post('subjects', { name: 'Outra', description: 'Outra disciplina' });
@@ -407,8 +470,26 @@ describe('FEAT-006 canonical schedules through app.ts', () => {
       .set('If-Match', '"1"');
     const s = await post('subjects', { name: 'Fora', description: 'Fora' });
     await lesson({ subjectId: s.body.data.id });
-    const g = await grade(),
-      id = g.body.data.id;
+    const firstGrade = (await grade().expect(201)).body.data;
+    const otherCurriculum = (
+      await post('curricula', {
+        name: 'Currículo alternativo',
+        yearsToComplete: 3,
+        subjectIds: [subjectId],
+      }).expect(201)
+    ).body.data;
+    const otherGrade = (await grade({ curriculumId: otherCurriculum.id }).expect(201))
+      .body.data;
+    const firstGradePage = await get('schedules', studentToken)
+      .query({ 'page[size]': 1 })
+      .expect(200);
+    const nextGradePage = await get('schedules', studentToken)
+      .query({ 'page[size]': 1, 'page[after]': firstGradePage.body.page.next })
+      .expect(200);
+    const id = nextGradePage.body.data[0].id;
+    expect(new Set([firstGradePage.body.data[0].id, id])).toEqual(
+      new Set([firstGrade.id, otherGrade.id])
+    );
     const first = await get(
       'schedules/' + id + '/eligible-lessons?page[size]=1',
       studentToken
@@ -445,9 +526,25 @@ describe('FEAT-006 canonical schedules through app.ts', () => {
       (await get('schedules/' + id + '/eligible-lessons?page[size]=101', studentToken))
         .status
     ).toBe(400);
-    // Cursor remains usable after the previous page's item is enrolled/removed from eligibility.
-    expect((await association(id, first.body.data[0].id)).status).toBe(204);
-    expect((await get(path, studentToken)).status).toBe(200);
+    const nextLesson = second.body.data[0].id;
+    await get('lessons/' + nextLesson, studentToken)
+      .expect(404)
+      .expect(response => expect(response.body.error.code).toBe('NOT_FOUND'));
+    await get('schedules/' + id, studentToken)
+      .expect(200)
+      .expect('ETag', '"1"')
+      .expect(response => expect(response.body.data.lessonIds).toEqual([]));
+    await association(id, nextLesson).expect(204);
+    await get(path, studentToken)
+      .expect(200)
+      .expect(response => expect(response.body.data).toEqual([]));
+    await get('schedules/' + id, studentToken)
+      .expect(200)
+      .expect('ETag', '"2"')
+      .expect(response => expect(response.body.data.lessonIds).toEqual([nextLesson]));
+    await get('lessons/' + nextLesson, studentToken)
+      .expect(200)
+      .expect(response => expect(response.body.data.studentIds).toEqual([studentId]));
   });
   it('D-037: deterministic UTC boundaries and semester changed after listing are revalidated at commit', async () => {
     const l = await lesson(),
@@ -485,6 +582,10 @@ describe('FEAT-006 canonical schedules through app.ts', () => {
     expect(
       (await get('schedules/' + anotherGrade.body.data.id, studentToken)).status
     ).toBe(404);
+    await get(
+      'schedules/' + anotherGrade.body.data.id + '/eligible-lessons',
+      studentToken
+    ).expect(404);
     expect((await association(anotherGrade.body.data.id, l.body.data.id)).status).toBe(
       404
     );
@@ -523,18 +624,22 @@ describe('FEAT-006 canonical schedules through app.ts', () => {
       ).status
     ).toBe(403);
   });
-  it('D-037 NFR-003: rollback discards both versions/associations even after lesson candidate write', async () => {
+  it('D-037 NFR-003: rollback discards both associations after a failure in the candidate write', async () => {
     const l = await lesson(),
       g = await grade(),
       id = g.body.data.id;
     const original = a.lessonRepository.update.bind(a.lessonRepository);
+    let candidateLessons: string[] | undefined;
     const spy = jest
       .spyOn(a.lessonRepository, 'update')
       .mockImplementationOnce(async (tenant, lessonId, value) => {
+        const candidate = await a.scheduleRepository.find(tenant, id);
+        candidateLessons = candidate?.lessonsList;
         await original(tenant, lessonId, value);
         throw Error('private write failure');
       });
     const failed = await association(id, l.body.data.id);
+    expect(candidateLessons).toEqual([l.body.data.id]);
     expect(failed.status).toBe(500);
     expect(JSON.stringify(failed.body)).not.toContain('private write');
     spy.mockRestore();
