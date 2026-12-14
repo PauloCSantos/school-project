@@ -217,11 +217,25 @@ describe('R1.2 closure through the composed HTTP API', () => {
 
   it('EDGE CASES AC-R12-007-06 and AC-R12-011-03/04: shares complete pending classification across summary, list and close', async () => {
     const f = await academicClosureFixture(createApplication, '75');
-    const { data: applied } = (
-      await f
-        .evaluation('Aplicada', '5', '2026-06-01', '2026-06-01T12:00:00Z')
-        .expect(201)
-    ).body;
+    const planned = (await f.evaluation('Aplicada', '5', '2026-06-01').expect(201)).body
+      .data;
+    const applicationPath = '/api/v1/evaluations/' + planned.id;
+    const appliedKey = randomUUID();
+    const application = await f
+      .patch(applicationPath, planned.version, appliedKey)
+      .send({
+        applicationStatus: 'applied',
+        assessedOn: '2026-06-01',
+        appliedAt: '2026-06-01T12:00:00Z',
+      })
+      .expect(200);
+    const applied = application.body.data;
+    await f
+      .get('/api/v1/operation-receipts')
+      .set('Idempotency-Key', appliedKey)
+      .query({ method: 'PATCH', path: applicationPath })
+      .expect(200)
+      .expect(response => expect(response.body.data.result).toEqual(applied));
     const { data: future } = (await f.evaluation('Futura', '5', '2026-06-08').expect(201))
       .body;
     const enrollment = await f.enroll('Bia');
@@ -272,6 +286,79 @@ describe('R1.2 closure through the composed HTTP API', () => {
     });
   });
 
+  it('paginates only the pending items of the responsible teacher in one offering', async () => {
+    const f = await academicClosureFixture(createApplication);
+    await f.evaluation('Prova sem nota', '10', '2026-06-01').expect(201);
+    const enrolled = await f.enroll('Rosa');
+    const otherTeacher = await f.person('Marta', 'teacher');
+    const meeting = { weekday: 'monday', startTime: '10:00' };
+    const otherLesson = (
+      await f
+        .post('/api/v1/lessons')
+        .send({
+          ...f.lessonBody,
+          name: 'Outra aula',
+          teacherId: otherTeacher.id,
+          meetings: [meeting],
+        })
+        .expect(201)
+    ).body.data;
+    const current = (await f.offering()).body.data;
+    await f
+      .put(f.path + '/lessons/' + otherLesson.id, current.version)
+      .send({
+        lessonVersion: otherLesson.version,
+        initialSchedule: {
+          teacherId: otherTeacher.id,
+          durationMinutes: 60,
+          meetings: [
+            {
+              weekday: meeting.weekday,
+              startMinute: 600,
+              endMinute: 660,
+              meetingId: otherLesson.meetings[0].id,
+            },
+          ],
+        },
+      })
+      .expect(200);
+
+    const pendingPath = f.path + '/pending';
+    const scoped = await f.get(f.path + '/pending-summary', f.teacher.token).expect(200);
+    expect(scoped.body.data).toEqual({
+      offeringId: f.offer.id,
+      pendingCount: 2,
+      canClose: false,
+    });
+    const first = await f
+      .get(pendingPath, f.teacher.token)
+      .query({ 'page[size]': 1 })
+      .expect(200);
+    expect(first.body.page.next).toBeTruthy();
+    const last = await f
+      .get(pendingPath, f.teacher.token)
+      .query({ 'page[size]': 1, 'page[after]': first.body.page.next })
+      .expect(200);
+    expect(last.body.page.next).toBeNull();
+    const visible = [...first.body.data, ...last.body.data];
+    expect(visible.map(item => item.code).sort()).toEqual([
+      'GRADE_MISSING',
+      'NO_REALIZED_OCCURRENCES',
+    ]);
+    expect(visible.every(item => item.studentId === enrolled.student.id)).toBe(true);
+    const management = await f.get(pendingPath).expect(200);
+    expect(management.body.data).toEqual(
+      expect.arrayContaining([
+        ...visible,
+        expect.objectContaining({
+          code: 'DISTRIBUTION_INCOMPLETE',
+          resourceId: otherLesson.id,
+        }),
+      ])
+    );
+    await f.close(scoped.headers.etag, undefined, f.teacher.token).expect(403);
+  });
+
   it('REGRESSION: requires a new evaluation only after an explicit selection update', async () => {
     const f = await academicClosureFixture(createApplication);
     const exam = (await f.evaluation('Prova', '9', '2026-06-01').expect(201)).body.data;
@@ -318,6 +405,10 @@ describe('R1.2 closure through the composed HTTP API', () => {
     const first = await f.summary();
     expect(first.body.data.pendingCount).toBe(3);
     await f.close(first.headers.etag).expect(422);
+    const firstItems = await f.get(f.path + '/pending').expect(200);
+    expect(
+      firstItems.body.data.map((item: { code: string }) => item.code).sort()
+    ).toEqual(['ATTENDANCE_MISSING', 'DISTRIBUTION_INCOMPLETE', 'GRADE_MISSING']);
     const { data: extra } = (await f.evaluation('Extra', '1', '2026-06-08').expect(201))
       .body;
     expect((await f.summary()).body.data.pendingCount).toBe(3);

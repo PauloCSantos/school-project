@@ -792,6 +792,21 @@ describe('R1.2 B01 academic grading across the HTTP composition', () => {
       status: 'failed',
     });
 
+    const receiptPath = published.headers['operation-receipt'];
+    const lookup = (token: string) => f.get(api + '/operation-receipts', token)
+      .set('Idempotency-Key', key).query({ method: 'POST', path: batchPath });
+    await lookup(differentTeacher.token).expect(404);
+    await f.withdraw(second.attempt.id).expect(200);
+    await f.get(attempts + '/' + attempt.id, f.teacher.token).expect(200);
+    await f.get(attempts + '/' + second.attempt.id, f.teacher.token).expect(404);
+    const gradesBeforeRefusal = await f.get(grades).query({ evaluationId: a.id }).expect(200);
+    await f.get(receiptPath, f.teacher.token).expect(404);
+    await lookup(f.teacher.token).expect(404).expect(response =>
+      expect(response.body.error.code).toBe('RECEIPT_UNAVAILABLE')
+    );
+    await batch(input, key).expect(404);
+    await f.get(grades).query({ evaluationId: a.id }).expect(200, gradesBeforeRefusal.body);
+
     await f.app.unitOfWork.write(async () => {
       const current = (await f.app.lessonRepository.find(f.schoolId, f.lesson.id))!;
       current.teacher = differentTeacher.id;
