@@ -261,7 +261,23 @@ describe('R1.2 academic recognition through the HTTP composition', () => {
       await f.get(f.entryHistory, token).expect(403);
     }
 
-    const [row] = (await f.results()).body.data;
+    const evaluationPath = api + '/evaluations/' + f.earlier.id;
+    const coveredEvaluation = (await f.get(evaluationPath).expect(200)).body;
+    const resultsBeforeRemoval = (await f.results()).body;
+    await f
+      .remove(evaluationPath, coveredEvaluation.data.version)
+      .expect(409)
+      .expect(response =>
+        expect(response.body.error.code).toBe('DEPENDENT_ACADEMIC_RECORDS')
+      );
+    await f.get(evaluationPath).expect(200, coveredEvaluation);
+    expect((await f.results()).body).toEqual(resultsBeforeRemoval);
+    await f.get(f.entryHistory).expect(200, {
+      data: [confirmed.body.data],
+      page: { next: null },
+    });
+
+    const [row] = resultsBeforeRemoval.data;
     expect(row).toMatchObject({
       sourceKind: 'partial_entry',
       regularFinal: '70.00',
