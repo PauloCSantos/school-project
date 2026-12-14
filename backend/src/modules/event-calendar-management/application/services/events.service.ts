@@ -33,7 +33,10 @@ const days = [
   'friday',
   'saturday',
 ];
-const fields = ['name', 'occurredOn', 'weekday', 'startTime', 'type', 'place'];
+const fields = ['name', 'occurredOn', 'weekday', 'startTime', 'type', 'place'] as const;
+const replayRetentionMs = 24 * 60 * 60 * 1000;
+const unavailableReplay = (): never =>
+  fail(ErrorKindEnum.NOT_FOUND, 'EVENT_REPLAY_UNAVAILABLE', 'Recibo indisponível.');
 export class EventsService {
   private readonly secret = randomBytes(32);
   constructor(
@@ -89,12 +92,16 @@ export class EventsService {
     const part = (kind: string) => parts.find(p => p.type === kind)!.value;
     return `${part('year')}-${part('month')}-${part('day')}`;
   }
-  private input(value: unknown, partial: boolean): Partial<EventInput> {
+  private input(
+    value: unknown,
+    partial: boolean,
+    invalidDateIsUnprocessable = true
+  ): Partial<EventInput> {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return bad();
     const data = value as Record<string, unknown>;
     if (
       !Object.keys(data).length ||
-      Object.keys(data).some(k => !fields.includes(k)) ||
+      Object.keys(data).some(k => !fields.some(field => field === k)) ||
       (!partial && fields.some(k => !(k in data)))
     )
       return bad();
@@ -111,7 +118,7 @@ export class EventsService {
       )
         bad();
     }
-    if ('occurredOn' in data) this.date(data.occurredOn, true);
+    if ('occurredOn' in data) this.date(data.occurredOn, invalidDateIsUnprocessable);
     if ('weekday' in data && !days.includes(data.weekday as string)) bad();
     if (
       'startTime' in data &&
@@ -137,24 +144,17 @@ export class EventsService {
   }
   async create(raw: string, value: unknown, key: unknown, legacyCreator?: unknown) {
     const input = this.input(value, false) as EventInput;
-    if (typeof key !== 'string' || key.length < 16 || key.length > 128) bad();
+    const idempotencyKey = this.idempotencyKey(key);
     return this.unitOfWork.write(async () => {
       const { token, personId } = await this.actor(raw, FunctionCalledEnum.CREATE);
       if (legacyCreator !== undefined && legacyCreator !== personId)
         fail(ErrorKindEnum.FORBIDDEN, 'FORBIDDEN', 'Criador incompatível.');
-      const digest = createHash('sha256')
-        .update(JSON.stringify(fields.map(k => input[k as keyof EventInput])))
-        .digest('hex');
-      const replayKey = JSON.stringify([token.masterId, personId, token.role, key]);
-      const previous = await this.repository.replay(replayKey);
-      if (previous && previous.expires > this.clock().getTime()) {
-        if (previous.digest !== digest)
-          fail(
-            ErrorKindEnum.CONFLICT,
-            'IDEMPOTENCY_CONFLICT',
-            'Chave reutilizada com dados diferentes.'
-          );
-        return structuredClone(previous.result);
+      const replayKey = this.replayKey(token, personId, idempotencyKey);
+      const digest = this.creationDigest(input);
+      const previous = await this.retainedReplay(replayKey);
+      if (previous) {
+        this.requireMatchingDigest(previous.digest, digest);
+        return previous.result;
       }
       const event = CalendarEvent.create(randomUUID(), personId, input, this.today());
       await this.repository.save(token.masterId, event);
@@ -163,10 +163,52 @@ export class EventsService {
       await this.repository.saveReplay(replayKey, {
         digest,
         result: structuredClone(result),
-        expires: this.clock().getTime() + 86400000,
+        expires: this.clock().getTime() + replayRetentionMs,
       });
       return result;
     });
+  }
+  async replayCreation(raw: string, value: unknown, key: unknown) {
+    const input = this.input(value, false, false) as EventInput;
+    const idempotencyKey = this.idempotencyKey(key);
+    return this.unitOfWork.read(async () => {
+      const { token, personId } = await this.actor(raw, FunctionCalledEnum.FIND);
+      const replay = await this.retainedReplay(
+        this.replayKey(token, personId, idempotencyKey)
+      );
+      if (!replay) return unavailableReplay();
+
+      // Detail authority applies to the current event, including inactive events.
+      const event = await this.repository.get(token.masterId, replay.result.data.id);
+      if (!event) return unavailableReplay();
+      this.requireMatchingDigest(replay.digest, this.creationDigest(input));
+      return replay.result;
+    });
+  }
+  private idempotencyKey(value: unknown) {
+    if (typeof value !== 'string' || value.length < 16 || value.length > 128)
+      return bad();
+    return value;
+  }
+  private replayKey(token: TokenData, personId: string, key: string) {
+    return JSON.stringify([token.masterId, personId, token.role, key]);
+  }
+  private creationDigest(input: EventInput) {
+    return createHash('sha256')
+      .update(JSON.stringify(fields.map(field => input[field])))
+      .digest('hex');
+  }
+  private async retainedReplay(key: string) {
+    const replay = await this.repository.replay(key);
+    return replay && replay.expires > this.clock().getTime() ? replay : undefined;
+  }
+  private requireMatchingDigest(previous: string, requested: string) {
+    if (previous !== requested)
+      fail(
+        ErrorKindEnum.CONFLICT,
+        'IDEMPOTENCY_CONFLICT',
+        'Chave reutilizada com dados diferentes.'
+      );
   }
   async patch(
     raw: string,

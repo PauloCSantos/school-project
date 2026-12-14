@@ -12,7 +12,9 @@ export class MemoryCalendarEventRepository implements CalendarEventGateway {
   constructor(
     private readonly records: MemoryEventRepository,
     private readonly database: MemoryDatabase
-  ) {}
+  ) {
+    this.replays();
+  }
 
   private restore(organizationId: string, record: EventMapperProps) {
     return CalendarEvent.restore({
