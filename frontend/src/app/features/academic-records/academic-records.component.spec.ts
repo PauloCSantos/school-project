@@ -1567,6 +1567,8 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     const c = f.componentInstance.model;
     const root = f.nativeElement as HTMLElement;
     await chooseOffering(f, endedAttempt);
+    expect(c.visible('grades')).toEqual([oneGrade]);
+    expect(c.visible('attendance-occurrences')).toEqual([o]);
     const read = c.selectHistoricalAttempt(endedAttempt.id);
     http.expectOne((r) => r.url === requirementUrl(endedAttempt) && !r.params.has('page[after]'))
       .flush({ data: [], page: { next: 'opaque-cursor' } });
@@ -1578,7 +1580,9 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
 
     const staleRead = c.selectHistoricalAttempt(endedAttempt.id);
     const stale = http.expectOne((r) => r.url === requirementUrl(endedAttempt));
-    await chooseOffering(f, secondAttempt);
+    await chooseOffering(f, { ...secondAttempt, participationFrom: '2026-10-20', endedOn: '2026-10-22' });
+    expect(c.visible('grades')).toEqual([]);
+    expect(c.visible('attendance-occurrences')).toEqual([]);
     expect(stale.cancelled).toBeTrue();
     await staleRead;
     expect(c.historicalAttempt()).toBeNull();

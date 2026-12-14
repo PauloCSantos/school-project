@@ -491,6 +491,34 @@ describe('Angular routine component and academic HTTP integration', () => {
     http.expectNone((request) => request.method === 'PUT');
   });
 
+  it('FEAT-021 AC-001 vincula a nota do lote à tentativa da realização selecionada', async () => {
+    const selectedGrade: Grade = {
+      id: id(24), version: 3, state: 'active', studentId, student,
+      evaluationId: evaluation.id, attemptId: attempt.id, score: 7, exactScore: '7',
+    };
+    const otherGrade = {
+      ...selectedGrade, id: id(25), attemptId: id(26), score: 2, exactScore: '2',
+    };
+    f.componentRef.setInput('grades', [selectedGrade, otherGrade]);
+    await openPanel();
+    select('batchEvaluation', evaluation.id);
+    await settle();
+
+    const score = root.querySelector<HTMLInputElement>('#routine-grade-batch-title + form input')!;
+    expect(score).not.toBeNull();
+    score.value = '8';
+    score.dispatchEvent(new Event('input'));
+    button('Salvar lote').click();
+    const command = http.expectOne(batchUrl);
+    expect(command.request.body.items).toEqual([jasmine.objectContaining({
+      attemptId: attempt.id,
+      expected: { kind: 'existing', gradeId: selectedGrade.id, version: selectedGrade.version },
+    })]);
+    command.flush({ error: { code: 'VERSION_CONFLICT', message: 'Versão alterada.' } },
+      { status: 409, statusText: 'Conflict' });
+    await settle();
+  });
+
   it('F01-FR009 relê a nota após conflito de lote e conserva o valor digitado', async () => {
     await openPanel();
     select('batchEvaluation', evaluation.id);
@@ -1004,6 +1032,26 @@ describe('Angular routine component and academic HTTP integration', () => {
     expect(recoveryDialog().open).toBeFalse();
     http.expectNone(recoveriesUrl);
   });
+
+  for (const mode of ['none', 'replace_final'] as const) {
+    it('FEAT-021 AC-001 usa a política histórica do professor com histórico vazio: ' + mode, async () => {
+      TestBed.inject(AuthService).setSession({
+        accessToken: 'synthetic-token', expiresIn: 900,
+        context: { organizationId: id(99), role: 'teacher' },
+      });
+      f.componentRef.setInput('role', 'teacher');
+      await openPanel();
+      await showRecovery(mode);
+
+      if (mode === 'none') {
+        expect(recoveryDialog().textContent).toContain('Sem recuperação');
+        expect(button('Salvar recuperação')).toBeUndefined();
+      } else {
+        expect(button('Salvar recuperação')).toBeDefined();
+      }
+      http.expectNone(recoveriesUrl);
+    });
+  }
 
   it('F01-FR012 respeita política sem recuperação e limpa histórico ao perder autoridade', async () => {
     const other: AcademicAttempt = { ...attempt, id: id(35), journeyId: id(34) };

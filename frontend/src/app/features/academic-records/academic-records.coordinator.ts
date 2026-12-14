@@ -764,12 +764,12 @@ export class AcademicRecordsCoordinator {
   }
   visible(kind: Kind) {
     const lessonId = this.lessonFilter.value;
-    const directed = !!this.entryOffering();
+    const scopedToOffering = !!(this.entryOffering() || this.routineOffering());
     const attempts = this.attempts();
     return this.list(kind).filter((record) => {
       const recordLesson = isGrade(record) ? this.evaluation(record.evaluationId)?.lessonId : record.lessonId;
       if (lessonId && recordLesson !== lessonId) return false;
-      if (!directed) return true;
+      if (!scopedToOffering) return true;
       if (isGrade(record)) return attempts.some((attempt) => attempt.id === record.attemptId);
       if (isAttendance(record)) {
         return attempts.some((attempt) =>

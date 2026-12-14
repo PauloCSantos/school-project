@@ -187,7 +187,7 @@ export class AcademicRoutineCoordinator {
       offering.version === this.policy()?.version &&
       (this.distribution()?.evaluations.length ?? 0) > 0 &&
       this.results().some((result) => result.regularFinal != null) &&
-      this.recoveryMode() !== 'none'
+      (this.recoveryMode() === 'replace_final' || this.recoveryMode() === 'replace_lowest')
     );
   });
   readonly canWrite = computed(
@@ -494,7 +494,7 @@ export class AcademicRoutineCoordinator {
     const grades = new Map(
       this.gradeRecords()
         .filter((grade) => grade.state === 'active' && grade.evaluationId === evaluationId)
-        .map((grade) => [grade.studentId, grade]),
+        .map((grade) => [grade.attemptId, grade]),
     );
     const rows: BatchRow[] = [];
     for (const attempt of this.attempts()) {
@@ -504,8 +504,7 @@ export class AcademicRoutineCoordinator {
         !enrolled.has(attempt.studentId)
       )
         continue;
-      const grade = grades.get(attempt.studentId);
-      if (grade && grade.attemptId !== attempt.id) continue;
+      const grade = grades.get(attempt.id);
       const form = gradeBatchItemForm(
         attempt.studentId,
         attempt.id,
@@ -582,7 +581,6 @@ export class AcademicRoutineCoordinator {
   async loadRecoveryHistory(): Promise<void> {
     const attempt = this.selectedAttempt();
     const offering = this.offering();
-    const role = this.auth.context()?.role;
     if (!this.recoveryOpen() || !attempt || !offering || !this.writer()) return;
     const read = ++this.recoveryRead;
     this.recoveryLoading.set(true);
@@ -591,22 +589,18 @@ export class AcademicRoutineCoordinator {
       const { history, policy } = await this.request(
         forkJoin({
           history: this.api.recoveries(attempt.id),
-          policy:
-            role === 'master' || role === 'administrator'
-              ? this.api.recoveryPolicy(offering.policyId)
-              : of(null),
+          policy: this.api.recoveryPolicy(offering.policyId),
         }),
       );
       if (read !== this.recoveryRead) return;
       if (
-        policy &&
-        (policy.data.id !== offering.policyId ||
-          !['none', 'replace_final', 'replace_lowest'].includes(policy.data.recoveryMode))
+        policy.data.id !== offering.policyId ||
+        !['none', 'replace_final', 'replace_lowest'].includes(policy.data.recoveryMode)
       )
         throw new Error(readError);
       const scoped = history.filter((entry) => entry.attemptId === attempt.id);
       this.recoveryHistory.set(scoped);
-      this.recoveryMode.set(policy?.data.recoveryMode ?? scoped.at(-1)?.mode ?? null);
+      this.recoveryMode.set(policy.data.recoveryMode);
     } catch (error) {
       if (read === this.recoveryRead && !this.rejectAuthority(error)) {
         this.recoveryHistory.set([]);
