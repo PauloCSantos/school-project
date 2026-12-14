@@ -238,6 +238,21 @@ describe('R1.2 corrections through the composed HTTP API', () => {
         }
       }
       expect((await f.get(path).expect(200)).body.data.state).toBe('concluded');
+      for (const receipt of [first, reverted]) {
+        await f.get(receipt.headers['operation-receipt']).expect(200);
+      }
+      await f.app.database.write(async () => {
+        f.app.database.collection<Map<string, Map<string, unknown>>>('note.records', () => new Map())
+          .get(f.schoolId)!.delete(grade.id);
+      });
+      await f.get(path).expect(200);
+      for (const receipt of [first, reverted]) {
+        await f.get(receipt.headers['operation-receipt']).expect(404).expect(response => {
+          expect(response.body.error.code).toBe('RECEIPT_UNAVAILABLE');
+        });
+      }
+      await f.get('/api/v1/operation-receipts').set('Idempotency-Key', key)
+        .query({ method: 'POST', path: reversals }).expect(404);
     }
   );
 
