@@ -184,7 +184,7 @@ export class EventsComponent implements OnInit {
   private pending: Pending | null = null;
   private deleteOpener: HTMLElement | null = null;
   private detailOpener: HTMLElement | null = null;
-  private detailRevision = 0;
+  private detailRequest: { id: string } | null = null;
   private destroyed = false;
   private revision = 0;
   private cursors: (string | undefined)[] = [undefined];
@@ -220,7 +220,7 @@ export class EventsComponent implements OnInit {
       this.identity.set('');
       this.next.set(null);
       this.detail.set(null);
-      this.detailLoading.set(false);
+      this.cancelDetailRequest();
       this.detailOpener = null;
       this.inactiveTarget.set(null);
       this.periodError.set('');
@@ -371,7 +371,8 @@ export class EventsComponent implements OnInit {
     this.ownCreator.set(null);
     this.next.set(null);
     this.detail.set(null);
-    this.detailLoading.set(false);
+    this.cancelDetailRequest();
+    this.detailOpener = null;
     this.state.set('loading');
     this.message.set('Carregando eventos…');
     try {
@@ -410,10 +411,19 @@ export class EventsComponent implements OnInit {
     this.cursors.pop();
     await this.consult(this.cursors[this.page], true);
   }
-  closeDetail() {
-    this.detailRevision++;
-    this.detail.set(null);
+  private cancelDetailRequest() {
+    this.detailRequest = null;
     this.detailLoading.set(false);
+  }
+  private cancelDetailFor(id: string) {
+    if (this.detailRequest?.id === id) {
+      this.cancelDetailRequest();
+      this.detailOpener = null;
+    }
+  }
+  closeDetail() {
+    this.detail.set(null);
+    this.cancelDetailRequest();
     this.returnFocus(this.detailOpener);
     this.detailOpener = null;
   }
@@ -421,26 +431,29 @@ export class EventsComponent implements OnInit {
     if (this.busy()) return;
     this.detail.set(null);
     this.detailLoading.set(true);
-    const detailRevision = ++this.detailRevision;
+    const request = { id: event.id };
+    this.detailRequest = request;
     this.detailOpener =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const revision = this.revision,
       generation = this.auth.generation;
     try {
       const result = await firstValueFrom(this.api.get(event.id));
-      if (this.current(revision, generation) && detailRevision === this.detailRevision) {
+      if (this.current(revision, generation) && this.detailRequest === request) {
         this.detail.set(result);
-        this.focusRendered('#event-detail-heading');
+        this.focusRendered(
+          '#event-detail-heading',
+          () => this.detail() === result && !this.editing() && !this.removing(),
+        );
       }
     } catch (error) {
-      if (this.current(revision, generation) && detailRevision === this.detailRevision) {
+      if (this.current(revision, generation) && this.detailRequest === request) {
         if (this.status(error) === 404 && this.inactiveTarget()?.id === event.id)
           this.inactiveTarget.set(null);
         this.failure(error, false);
       }
     } finally {
-      if (this.current(revision, generation) && detailRevision === this.detailRevision)
-        this.detailLoading.set(false);
+      if (this.detailRequest === request) this.cancelDetailRequest();
     }
   }
   async openEditor(event: SchoolEvent | null = null) {
@@ -690,21 +703,33 @@ export class EventsComponent implements OnInit {
             ? await firstValueFrom(this.api.patch(command.record, command.input))
             : await firstValueFrom(this.api.create(command.input, command.key));
       if (!this.ownsOrigin(command)) return;
+      if (command.kind === 'create' && (!result || !this.isOriginalCreation(result, command)))
+        throw new InvalidEventResponse();
       if (
-        command.kind !== 'delete' &&
+        command.kind === 'edit' &&
         (!result ||
-          result.creatorId !== (command.record?.creatorId ?? origin.personId) ||
-          (command.record && result.id !== command.record.id))
+          result.creatorId !== command.record.creatorId ||
+          result.id !== command.record.id ||
+          result.state !== command.record.state ||
+          result.version !== command.record.version + 1 ||
+          !this.matchesEventFields(result, command.input))
       )
         throw new InvalidEventResponse();
 
       this.pending = null;
       this.blocked.set(false);
+      if (command.record) this.cancelDetailFor(command.record.id);
       if (command.kind === 'delete') {
         const { id, name } = command.record;
+        this.rows.update((rows) => rows.filter((row) => row.id !== id));
+        if (this.detail()?.id === id) {
+          this.detail.set(null);
+          this.detailOpener = null;
+        }
         this.inactiveTarget.set({ id, name });
         this.message.set('Evento inativado. O histórico foi preservado.');
       } else if (result) {
+        if (command.kind === 'edit' && this.detail()?.id === result.id) this.detail.set(result);
         this.operationFeedback(
           command,
           'success',
@@ -803,6 +828,7 @@ export class EventsComponent implements OnInit {
   }
 
   private removeTarget(id: string): void {
+    this.cancelDetailFor(id);
     this.rows.update((rows) => rows.filter((row) => row.id !== id));
     if (this.detail()?.id === id) this.detail.set(null);
     if (this.inactiveTarget()?.id === id) this.inactiveTarget.set(null);
@@ -856,6 +882,7 @@ export class EventsComponent implements OnInit {
     try {
       const current = await firstValueFrom(this.api.get(command.record.id));
       if (!this.ownsOrigin(command)) return;
+      this.cancelDetailFor(command.record.id);
       this.pending = null;
       this.blocked.set(false);
 
@@ -884,9 +911,7 @@ export class EventsComponent implements OnInit {
         return;
       }
 
-      const matches = Object.entries(command.input).every(
-        ([field, value]) => current[field as keyof EventWrite] === value,
-      );
+      const matches = this.matchesEventFields(current, command.input);
       const comparison = matches
         ? 'Os valores vigentes coincidem com os enviados.'
         : 'Os valores vigentes divergem dos enviados.';
@@ -977,6 +1002,21 @@ export class EventsComponent implements OnInit {
     this.saved.set(false);
   }
 
+  private matchesEventFields(result: SchoolEvent, input: Partial<EventWrite>): boolean {
+    return Object.entries(input).every(
+      ([field, value]) => result[field as keyof EventWrite] === value,
+    );
+  }
+
+  private isOriginalCreation(result: SchoolEvent, command: Pending & { kind: 'create' }) {
+    return (
+      result.creatorId === command.origin.personId &&
+      result.state === 'active' &&
+      result.version === 1 &&
+      this.matchesEventFields(result, command.input)
+    );
+  }
+
   private async recoverCreation(command: Pending & { kind: 'create' }) {
     if (Date.now() - command.submittedAt >= receiptRetentionMs) {
       this.operationFeedback(
@@ -989,12 +1029,7 @@ export class EventsComponent implements OnInit {
     try {
       const result = await firstValueFrom(this.api.replayCreation(command.input, command.key));
       if (!this.ownsOrigin(command)) return;
-      if (
-        result.creatorId !== command.origin.personId ||
-        Object.entries(command.input).some(
-          ([field, value]) => result[field as keyof EventWrite] !== value,
-        )
-      )
+      if (!this.isOriginalCreation(result, command))
         throw new EventReceiptError('invalid-response');
 
       this.pending = null;
@@ -1153,7 +1188,7 @@ export class EventsComponent implements OnInit {
       this.rows.set([]);
       this.next.set(null);
       this.detail.set(null);
-      this.detailLoading.set(false);
+      this.cancelDetailRequest();
       this.detailOpener = null;
       this.inactiveTarget.set(null);
       this.identity.set('');

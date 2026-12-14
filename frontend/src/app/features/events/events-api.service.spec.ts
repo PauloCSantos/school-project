@@ -132,16 +132,25 @@ describe('FEAT-009 canonical transport — AC-FR-013-01/03', () => {
       http.expectNone({ method: 'POST', url: '/api/v1/events' });
     }
   });
-  it('validates the resource identity returned by authorized detail', () => {
+  it('accepts authorized detail only for the requested identity and HTTP 200', () => {
     const event = sampleEvent();
+    const path = '/api/v1/events/' + event.id;
+    const next = jasmine.createSpy('next');
     const error = jasmine.createSpy('error');
-    api.get(event.id).subscribe({ error });
-    const detail = http.expectOne({ method: 'GET', url: '/api/v1/events/' + event.id });
-    detail.flush({
+    api.get(event.id).subscribe({ next, error });
+    http.expectOne({ method: 'GET', url: path }).flush({
       data: { ...event, id: '00000000-0000-4000-8000-000000000002' },
       meta: { version: 1 },
     });
-    expect(error).toHaveBeenCalled();
+    api.get(event.id).subscribe({ next, error });
+    http
+      .expectOne({ method: 'GET', url: path })
+      .flush({ data: event, meta: { version: 1 } }, { status: 202, statusText: 'Accepted' });
+    const inactive = { ...event, state: 'inactive', version: 2 };
+    api.get(event.id).subscribe({ next, error });
+    http.expectOne({ method: 'GET', url: path }).flush({ data: inactive, meta: { version: 2 } });
+    expect(error).toHaveBeenCalledTimes(2);
+    expect(next).toHaveBeenCalledOnceWith(inactive);
   });
   it('rejects malformed success, date/day mismatch, bad version and duplicate page rows', () => {
     const e = sampleEvent();

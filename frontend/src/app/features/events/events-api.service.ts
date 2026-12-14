@@ -159,13 +159,15 @@ export class EventsApi {
       .pipe(map(eventPage));
   }
   get(id: string) {
-    return this.http.get<unknown>(this.url + '/' + encodeURIComponent(id)).pipe(
-      map(eventEnvelope),
-      map((event) => {
-        if (event.id !== id) throw new InvalidEventResponse();
-        return event;
-      }),
-    );
+    return this.http
+      .get<unknown>(this.url + '/' + encodeURIComponent(id), { observe: 'response' })
+      .pipe(
+        map((response) => eventOperationResult(response.status, 200, response.body)),
+        map((event) => {
+          if (event.id !== id) throw new InvalidEventResponse();
+          return event;
+        }),
+      );
   }
   create(input: EventWrite, key: string) {
     return this.http

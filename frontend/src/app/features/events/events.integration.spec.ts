@@ -373,6 +373,180 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
       f.destroy();
     }
   });
+  it('FEAT-022 AC-001 refreshes the open detail after PATCH and moves focus to authorized detail after DELETE', async () => {
+    const { f } = await create();
+    const editUrl = '/api/v1/events/' + id(1);
+    f.nativeElement.querySelector('.event-name').click();
+    request('GET', editUrl).flush(envelope());
+    await stable(f);
+    const detail = f.nativeElement.querySelector(
+      '[aria-label="Detalhes do evento"]',
+    ) as HTMLElement;
+    const actions = detail.querySelector('[aria-haspopup="menu"]') as HTMLButtonElement;
+    function choose(label: string) {
+      actions.focus();
+      actions.click();
+      const menu = document.getElementById(actions.getAttribute('aria-controls')!)!;
+      for (const item of menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')) {
+        if (item.textContent?.trim() === label) item.click();
+      }
+    }
+    choose('Editar');
+    request('GET', editUrl).flush(envelope());
+    await stable(f);
+    fill(f, 'name', 'Mostra revisada');
+    await stable(f);
+    save(f);
+    const updated = { ...event(), name: 'Mostra revisada', version: 2 };
+    request('PATCH', editUrl).flush(envelope(updated));
+    await stable(f);
+    const listAfterEdit = request();
+    expect(f.componentInstance.detail()).toEqual(updated);
+    expect(detail.querySelector('h3')?.textContent).toContain(updated.name);
+    listAfterEdit.flush(page([updated]));
+    await stable(f);
+
+    const editor = f.nativeElement.querySelector('#event-modal') as HTMLDialogElement;
+    editor.dispatchEvent(new Event('cancel', { cancelable: true }));
+    await stable(f);
+    expect(document.activeElement).toBe(actions);
+    choose('Inativar');
+    await stable(f);
+    expect(f.nativeElement.querySelector('#confirm-inactivate').textContent).toContain(
+      updated.name,
+    );
+    f.nativeElement.querySelector('#confirm-delete').click();
+    const deletion = request('DELETE', editUrl);
+    expect(deletion.request.headers.get('If-Match')).toBe('"2"');
+    deletion.flush(null, { status: 204, statusText: 'No Content' });
+    await stable(f);
+    const listAfterDelete = request();
+    expect(f.componentInstance.detail()).toBeNull();
+    expect(f.nativeElement.querySelector('[aria-label="Detalhes do evento"]')).toBeNull();
+    expect(f.componentInstance.rows()).toEqual([]);
+    listAfterDelete.flush(page([]));
+    await stable(f);
+
+    const inactiveDetail = f.nativeElement.querySelector(
+      '#inactive-event-detail',
+    ) as HTMLButtonElement;
+    expect(document.activeElement).toBe(inactiveDetail);
+    inactiveDetail.click();
+    request('GET', editUrl).flush(envelope({ ...updated, version: 3, state: 'inactive' }));
+    await stable(f);
+    const reopened = f.nativeElement.querySelector(
+      '[aria-label="Detalhes do evento"]',
+    ) as HTMLElement;
+    expect(reopened.textContent).toContain('Inativo');
+    expect(reopened.querySelector('app-record-actions')).toBeNull();
+    expect(document.activeElement).toBe(reopened.querySelector('h3'));
+  });
+
+  it('FEAT-022 AC-001 leaves the detail of a different event open after another event is edited or inactivated', async () => {
+    const baseline = event();
+    const other = event(2);
+    const { f } = await create([baseline, other]);
+    f.nativeElement.querySelector('.event-name').click();
+    request('GET', '/api/v1/events/' + baseline.id).flush(envelope(baseline));
+    await stable(f);
+    await edit(f, other);
+    fill(f, 'name', 'Outro evento editado');
+    await stable(f);
+    save(f);
+    const revised = { ...other, name: 'Outro evento editado', version: 2 };
+    request('PATCH', '/api/v1/events/' + other.id).flush(envelope(revised));
+    await stable(f);
+    await refresh(f, [baseline, revised]);
+    f.componentInstance.closeEditor();
+    await stable(f);
+    expect(f.componentInstance.detail()).toEqual(baseline);
+
+    f.componentInstance.askDeactivate(revised);
+    await stable(f);
+    f.nativeElement.querySelector('#confirm-delete').click();
+    request('DELETE', '/api/v1/events/' + other.id).flush(null, {
+      status: 204,
+      statusText: 'No Content',
+    });
+    await stable(f);
+    await refresh(f, [baseline]);
+    expect(f.componentInstance.detail()).toEqual(baseline);
+    expect(f.componentInstance.inactiveTarget()?.id).toBe(other.id);
+  });
+
+  it('FEAT-022 AC-001 ignores a pending detail for an inactivated target and preserves a different target', async () => {
+    const first = event();
+    const other = event(2);
+    for (const target of [first, other]) {
+      const { f } = await create([first, other]);
+      const component = f.componentInstance;
+      const opening = component.showDetail(target);
+      const delayed = request('GET', '/api/v1/events/' + target.id);
+      component.askDeactivate(first);
+      await stable(f);
+      f.nativeElement.querySelector('#confirm-delete').click();
+      request('DELETE', '/api/v1/events/' + first.id).flush(null, {
+        status: 204,
+        statusText: 'No Content',
+      });
+      await stable(f);
+      await refresh(f, [other]);
+
+      delayed.flush(envelope(target));
+      await opening;
+      await stable(f);
+
+      if (target.id === first.id) {
+        expect(component.detail()).toBeNull();
+        expect(document.activeElement).toBe(
+          f.nativeElement.querySelector('#inactive-event-detail'),
+        );
+      } else {
+        expect(component.detail()).toEqual(other);
+      }
+      expect(component.detailLoading()).toBeFalse();
+      f.destroy();
+    }
+  });
+
+  it('FEAT-022 AC-003 treats a PATCH response without the committed edit as inconclusive', async () => {
+    const original = event();
+    const update = { ...original, name: 'Mostra revisada', version: 2 };
+    const responses = [
+      { ...update, version: 1 },
+      { ...original, version: 2 },
+      { ...update, state: 'inactive' },
+    ];
+    const url = '/api/v1/events/' + original.id;
+    for (const response of responses) {
+      const { f } = await create();
+      await edit(f);
+      fill(f, 'name', update.name);
+      await stable(f);
+      save(f);
+      request('PATCH', url).flush(envelope(response));
+      await stable(f);
+      const eager = http.match((q) => q.method === 'GET' && q.url === '/api/v1/events');
+      eager.forEach((q) => q.flush(page([original])));
+      await stable(f);
+      expect(eager).toHaveSize(0);
+      expect(f.componentInstance.modalMessage()).toContain('Resultado desconhecido');
+      expect(f.componentInstance.saved()).toBeFalse();
+      expect(f.componentInstance.blocked()).toBeTrue();
+      if (f.componentInstance.blocked()) {
+        const recovery = f.componentInstance.recover();
+        request('GET', url).flush(envelope(update));
+        await stable(f);
+        await refresh(f, [update]);
+        await recovery;
+        expect(f.componentInstance.modalMessage()).toContain('Estado observado');
+        expect(f.componentInstance.modalMessage()).not.toContain('Evento salvo.');
+      }
+      http.expectNone((q) => q.method === 'PATCH');
+      f.destroy();
+    }
+  });
+
   it('AC-FR-015-05 paginates 26 events with inclusive filters and preserves exact creator pairs beyond page one', async () => {
     const records = Array.from({ length: 26 }, (_, n) => event(n + 1, id(90 + n), 'Homônimo'));
     const { f } = await create(records.slice(0, 25), 'opaque +/=');
@@ -532,6 +706,42 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
     );
     expect(f.nativeElement.querySelector('#save-event').disabled).toBeTrue();
     http.expectNone({ method: 'POST', url: '/api/v1/events' });
+  });
+
+  it('FEAT-022 AC-002 rejects current versions or inactive states as creation receipts', async () => {
+    const { f } = await create();
+    await f.componentInstance.openEditor();
+    await stable(f);
+    fill(f, 'name', 'Envio original');
+    fill(f, 'type', 'Cultural');
+    fill(f, 'place', 'Pátio');
+    await stable(f);
+    save(f);
+    const post = request('POST');
+    const original = { ...event(30), ...post.request.body };
+    post.error(new ProgressEvent('error'));
+    await stable(f);
+
+    for (const change of [
+      { version: 2 },
+      { state: 'inactive' },
+      { state: 'inactive', version: 2 },
+    ]) {
+      const recovery = f.componentInstance.recover();
+      request('POST', '/api/v1/events/creation-receipts').flush(
+        envelope({ ...original, ...change }),
+      );
+      await recovery;
+      await stable(f);
+      expect(f.componentInstance.modalMessage()).toContain(
+        'resposta da consulta do recibo é inválida',
+      );
+      expect(f.componentInstance.blocked()).toBeTrue();
+      expect(f.componentInstance.projectionPending()).toBeNull();
+      expect(f.componentInstance.saved()).toBeFalse();
+      http.expectNone({ method: 'GET', url: '/api/v1/events/' + original.id });
+      http.expectNone({ method: 'POST', url: '/api/v1/events' });
+    }
   });
 
   it('FEAT-022 AC-002 keeps post-submission edits when the current projection is pending or changes', async () => {

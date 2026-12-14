@@ -294,7 +294,7 @@ describe('FEAT-010/F03 — proteção compartilhada nos consumidores existentes'
     }));
   });
 
-  it('AC-R12-001-01/02/03 — Eventos usa confirmação nativa e restaura o foco', async () => {
+  it('AC-R12-001-01/02/03 — Eventos usa o diálogo compartilhado e restaura o foco', async () => {
     const fixture = await mount(EventsComponent);
     const root = fixture.nativeElement as HTMLElement;
     const trigger = button(root, 'Criar evento');
@@ -303,19 +303,32 @@ describe('FEAT-010/F03 — proteção compartilhada nos consumidores existentes'
     await render(fixture);
 
     const editor = root.querySelector<HTMLDialogElement>('#event-modal')!;
+    const confirmation = root
+      .querySelector('#event-modal-discard-title')!
+      .closest('dialog')!;
     const name = fixture.componentInstance.form.controls.name;
     name.setValue('Mostra sintética');
     fixture.detectChanges();
-    const confirm = spyOn(window, 'confirm').and.returnValue(false);
-    button(editor, 'Cancelar').click();
-    expect(confirm).toHaveBeenCalledOnceWith('Descartar alterações não salvas?');
+    const cancel = button(editor, 'Cancelar');
+    cancel.focus();
+    cancel.click();
+    await render(fixture);
+
+    expect(confirmation.open).toBeTrue();
+    expect(document.activeElement).toBe(button(confirmation, 'Continuar editando'));
+    confirmation.dispatchEvent(new Event('cancel', { cancelable: true }));
+    await render(fixture);
+    expect(confirmation.open).toBeFalse();
     expect(editor.open).toBeTrue();
     expect(name.value).toBe('Mostra sintética');
+    expect(document.activeElement).toBe(cancel);
 
-    confirm.and.returnValue(true);
     editor.dispatchEvent(new Event('cancel', { cancelable: true }));
     await render(fixture);
-    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirmation.open).toBeTrue();
+    button(confirmation, 'Descartar edição').click();
+    await render(fixture);
+    expect(confirmation.open).toBeFalse();
     expect(editor.open).toBeFalse();
     expect(name.value).toBe('');
     expect(document.activeElement).toBe(trigger);
@@ -323,9 +336,13 @@ describe('FEAT-010/F03 — proteção compartilhada nos consumidores existentes'
     trigger.click();
     await render(fixture);
     name.setValue('Outro rascunho sintético');
+    fixture.detectChanges();
+    button(editor, 'Cancelar').click();
+    await render(fixture);
+    expect(confirmation.open).toBeTrue();
     auth.clearToken();
     await render(fixture);
-    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirmation.open).toBeFalse();
     expect(editor.open).toBeFalse();
     expect(name.value).toBe('');
     http.expectNone((request) => request.method !== 'GET');

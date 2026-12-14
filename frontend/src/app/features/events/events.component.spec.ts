@@ -41,7 +41,7 @@ describe('FEAT-009 interface — AC-FR-013-01/02/03 and D-043/044/045/046', () =
     ]);
     api.list.and.returnValue(of({ data: [sample()], page: { next: null } }));
     api.get.and.returnValue(of(sample()));
-    api.create.and.returnValue(of(sample()));
+    api.create.and.callFake((input) => of({ ...sample(), ...input }));
     api.patch.and.returnValue(of({ ...sample(), version: 2 }));
     api.deactivate.and.returnValue(of(undefined));
     const members = [
@@ -209,6 +209,31 @@ describe('FEAT-009 interface — AC-FR-013-01/02/03 and D-043/044/045/046', () =
     expect(c.form.controls.place.value).toBe('Sala vigente');
     expect(c.blocked()).toBeFalse();
     expect(api.create.calls.count()).toBe(1);
+  });
+  it('FEAT-022 AC-002 blocks the creation at the local receipt retention boundary', async () => {
+    jasmine.clock().install();
+    try {
+      const sent = Date.parse('2026-12-14T12:00:00Z');
+      jasmine.clock().mockDate(new Date(sent));
+      await c.openEditor();
+      c.form.patchValue({ name: 'Envio de origem', type: 'Cultural', place: 'Pátio' });
+      api.create.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+      api.replayCreation.and.returnValue(throwError(() => new EventReceiptError('unavailable')));
+      await c.save();
+      jasmine.clock().mockDate(new Date(sent + 24 * 60 * 60 * 1000 - 1));
+      await c.recover();
+      expect(api.replayCreation).toHaveBeenCalledOnceWith(...api.create.calls.mostRecent().args);
+
+      jasmine.clock().mockDate(new Date(sent + 24 * 60 * 60 * 1000));
+      await c.recover();
+      expect(api.replayCreation).toHaveBeenCalledTimes(1);
+      expect(c.modalMessage()).toContain('O prazo de consulta do recibo terminou');
+      expect(c.blocked()).toBeTrue();
+      await c.save();
+      expect(api.create).toHaveBeenCalledTimes(1);
+    } finally {
+      jasmine.clock().uninstall();
+    }
   });
   it('FEAT-022 AC-003 treats a JSON parsing error after a success status as an unknown write', async () => {
     await c.openEditor();
