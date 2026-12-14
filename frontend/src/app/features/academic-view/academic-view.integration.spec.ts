@@ -549,6 +549,37 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     http.expectNone(journeysPath);
   });
 
+  for (const status of [403, 404]) {
+    it('R1.3 AC-003 reports history access loss on the selected obligation: ' + status, async () => {
+      const harness = await RouterTestingHarness.create();
+      await TestBed.inject(Router).navigateByUrl(
+        '/consulta-academica?journeyId=' + id(810) + '&obligationId=' + id(821),
+      );
+      harness.detectChanges();
+      const root = harness.routeNativeElement!;
+      scopedRequest(selectedPath + '/obligations').flush(responsePage(labels));
+      scopedRequest(selectedPath + '/results').flush(responsePage([result(id(810), id(821))]));
+      http.expectOne(selectedPath + '/fulfillment').flush(fulfillmentResponse(id(810), 'journey'));
+      harness.detectChanges();
+      expect(root.textContent).toContain('Obrigação selecionada · Química');
+
+      const history = root.querySelector<HTMLDetailsElement>('.conclusion-history')!;
+      history.open = true;
+      history.querySelector<HTMLButtonElement>('button')!.click();
+      scopedRequest(selectedPath + '/conclusions').flush(
+        { error: { code: status === 403 ? 'FORBIDDEN' : 'NOT_FOUND', message: 'Acesso retirado.' } },
+        { status, statusText: 'Unavailable' },
+      );
+      harness.detectChanges();
+
+      expect(root.textContent).toContain('Obrigação indisponível no contexto atual.');
+      expect(root.textContent).not.toContain('Obrigação selecionada');
+      expect(root.textContent).not.toContain('Química');
+      expect(root.querySelector('.conclusion-history')).toBeNull();
+      http.expectNone(req => req.method !== 'GET');
+    });
+  }
+
   it('R1.3 AC-002: clears an inaccessible pair and ignores previous reads as route or context changes', async () => {
     session('student');
     const harness = await RouterTestingHarness.create();

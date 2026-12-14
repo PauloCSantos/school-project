@@ -523,8 +523,11 @@ export class AcademicViewComponent {
         if (generation !== this.auth.generation || id !== this.selectedJourney()) return;
         const notice = queryNotice(error);
         if (notice.state === 'denied' || notice.state === 'expired') {
-          this.resetJourneys();
-          this.journeysNotice.set(notice);
+          if (this.obligationEntry()) this.denyObligationEntry(error);
+          else {
+            this.resetJourneys();
+            this.journeysNotice.set(notice);
+          }
           return;
         }
         this.conclusionNotice.set(notice);
