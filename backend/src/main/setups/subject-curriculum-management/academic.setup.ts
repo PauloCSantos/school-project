@@ -9,7 +9,10 @@ import type { AcademicStateGateway } from '@/modules/subject-curriculum-manageme
 import { AcademicStructureOperations } from '@/modules/subject-curriculum-management/application/services/academic-structure-operations';
 import { AcademicCurriculumService } from '@/modules/subject-curriculum-management/application/services/academic-curriculum.service';
 import { AcademicShiftsService } from '@/modules/subject-curriculum-management/application/services/academic-shifts.service';
-import { AcademicOfferingsService, type StudentOfferingAttempts } from '@/modules/subject-curriculum-management/application/services/academic-offerings.service';
+import {
+  AcademicOfferingsService,
+  type StudentOfferingAttempts,
+} from '@/modules/subject-curriculum-management/application/services/academic-offerings.service';
 import { AcademicOfferingsRoute } from '@/modules/subject-curriculum-management/interface/route/academic-offerings.route';
 import { CurriculumActivationCoordinator } from '@/application/coordination/curriculum-activation.coordinator';
 import { HttpServer } from '@/modules/@shared/infraestructure/http/http.interface';

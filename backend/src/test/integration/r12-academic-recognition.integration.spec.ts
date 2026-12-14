@@ -334,8 +334,9 @@ describe('R1.2 academic recognition through the HTTP composition', () => {
       .expect(response =>
         expect(response.body.error.code).toBe('INVALID_EVALUATION_COVERAGE')
       );
-    const planned = (await f.evaluation('Prova planejada', '20', '2026-04-20')
-      .expect(201)).body.data;
+    const planned = (
+      await f.evaluation('Prova planejada', '20', '2026-04-20').expect(201)
+    ).body.data;
     await f
       .put(f.attemptPath + '/participation', original.body.meta.version)
       .send({

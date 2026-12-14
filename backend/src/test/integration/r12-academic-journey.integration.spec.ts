@@ -672,9 +672,11 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
     await read(offers + '/' + own.id + '/lessons', student.access).expect(404);
     await read(offers + '/' + external.id + '/lessons', student.access)
       .expect(200)
-      .expect(response => expect(response.body.data).toEqual([
-        expect.objectContaining({ offeringId: external.id, lessonId: firstLesson }),
-      ]));
+      .expect(response =>
+        expect(response.body.data).toEqual([
+          expect.objectContaining({ offeringId: external.id, lessonId: firstLesson }),
+        ])
+      );
     await read(first.headers['operation-receipt'], student.access)
       .expect(200)
       .expect(response => expect(response.body.data.result).toEqual(first.body.data));
@@ -724,9 +726,11 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
     expect(second.body.data.id).not.toBe(first.body.data.id);
     await read(offers + '/' + own.id + '/lessons', student.access)
       .expect(200)
-      .expect(response => expect(response.body.data).toEqual([
-        expect.objectContaining({ offeringId: own.id, lessonId: secondLesson }),
-      ]));
+      .expect(response =>
+        expect(response.body.data).toEqual([
+          expect.objectContaining({ offeringId: own.id, lessonId: secondLesson }),
+        ])
+      );
     const listed = (
       await read(attempts, student.access).query({ journeyId: journey.id }).expect(200)
     ).body.data;

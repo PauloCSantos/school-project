@@ -332,7 +332,9 @@ export class AcademicOfferingsService {
     if (context.role === 'student') {
       const lessonIds = new Set(rows.map(lesson => lesson.id));
       const attempts = await this.studentOfferingAttempts(context);
-      return new Set(attempts.filter(row => lessonIds.has(row.lessonId)).map(row => row.offeringId));
+      return new Set(
+        attempts.filter(row => lessonIds.has(row.lessonId)).map(row => row.offeringId)
+      );
     }
     return new Set(
       rows.flatMap(lesson => this.state.offerIds(context.masterId, lesson.id))
@@ -424,13 +426,20 @@ export class AcademicOfferingsService {
       const offering = await this.get(context, id);
       const associated = new Set(this.state.lessonIds(context.masterId, offering.id));
       const visible = await this.visibleLessons(context);
-      const studentLessons = context.role === 'student'
-        ? new Set((await this.studentOfferingAttempts(context))
-            .filter(row => row.offeringId === offering.id).map(row => row.lessonId))
-        : null;
+      const studentLessons =
+        context.role === 'student'
+          ? new Set(
+              (await this.studentOfferingAttempts(context))
+                .filter(row => row.offeringId === offering.id)
+                .map(row => row.lessonId)
+            )
+          : null;
       const rows = [];
       for (const lesson of visible) {
-        if (!associated.has(lesson.id) || (studentLessons && !studentLessons.has(lesson.id)))
+        if (
+          !associated.has(lesson.id) ||
+          (studentLessons && !studentLessons.has(lesson.id))
+        )
           continue;
         const subject = offering.subjects.find(row => row.subjectId === lesson.subjectId);
         if (!subject) continue;

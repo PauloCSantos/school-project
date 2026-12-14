@@ -267,7 +267,8 @@ export class AcademicJourneyService
 
   async studentOfferingAttempts(context: TokenData) {
     const student = await this.d.people.ownParticipant(context);
-    return this.d.journeys.listAttempts(context.masterId)
+    return this.d.journeys
+      .listAttempts(context.masterId)
       .filter(row => row.studentId === student.profileId);
   }
 
@@ -1155,9 +1156,12 @@ export class AcademicJourneyService
       );
     const covered = new Set(input.coveredEvaluationIds);
     if (
-      active.some(row =>
-        covered.has(row.id) &&
-        (row.applicationStatus !== 'applied' || !row.assessedOn || row.assessedOn >= participationFrom)
+      active.some(
+        row =>
+          covered.has(row.id) &&
+          (row.applicationStatus !== 'applied' ||
+            !row.assessedOn ||
+            row.assessedOn >= participationFrom)
       )
     )
       return academicInvalid(
