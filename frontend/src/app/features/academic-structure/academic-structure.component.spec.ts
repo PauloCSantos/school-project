@@ -443,7 +443,14 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
       else lookup.flush(error(status, code), { status, statusText: 'Not confirmed' });
       await stable(f);
       http.expectNone((request) => request.method !== 'GET');
-      if (code === 'updateCurriculum') flushLists([active, inactive], [published]);
+      if (status === 404) {
+        http.expectOne({ method: 'GET', url: origin + path }).flush(envelope(linkedCourse));
+      }
+      if (code === 'updateCurriculum') {
+        http.expectOne({ method: 'GET', url: origin + path }).flush(envelope(published));
+        await stable(f);
+        flushLists([active, inactive], [published]);
+      }
       await checking;
       await stable(f);
       expect(c.state()).toBe(code === 'updateCurriculum' ? 'success' : 'unknown');
@@ -499,6 +506,65 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
     expect(c.curriculumForm.controls.name.value).toBe('Novo nome local');
   });
 
+  it('rebases a confirmed curriculum receipt against the current read and keeps the later draft', async () => {
+    const f = await load([active, inactive], [linkedCourse]);
+    const c = f.componentInstance;
+    await begin(f, 'curricula', 'edit', linkedCourse);
+    c.curriculumForm.controls.name.setValue('Nome enviado');
+    const writing = c.submit();
+    const path = origin + '/api/v1/curricula/' + linkedCourse.id;
+    const write = http.expectOne({ method: 'PATCH', url: path });
+    c.curriculumForm.controls.name.setValue(linkedCourse.name);
+    write.error(new ProgressEvent('error'));
+    await writing;
+
+    const published = { ...linkedCourse, name: 'Nome enviado', version: 2 };
+    const check = c.check();
+    http.expectOne((request) => request.url === origin + receiptPath)
+      .flush(curriculumReceipt('updateCurriculum', published));
+    await stable(f);
+    http.expectOne(path).flush(error(503, 'UNAVAILABLE'), { status: 503, statusText: 'Unavailable' });
+    await check;
+    expect(c.message()).toContain('Operação confirmada. Atualização');
+    expect(c.model.hasDraftChanges()).toBeTrue();
+
+    const current = { ...published, yearsToComplete: 4, version: 3 };
+    const refresh = c.check();
+    http.expectOne(path).flush(envelope(current));
+    await stable(f);
+    flushLists([active, inactive], [current]);
+    await refresh;
+    expect(c.record).toEqual(current);
+    expect(c.curriculumForm.controls.name.value).toBe(linkedCourse.name);
+    expect(c.curriculumForm.controls.yearsToComplete.value).toBe(4);
+    expect(c.model.hasDraftChanges()).toBeTrue();
+    http.expectNone((request) => request.method !== 'GET' || request.url === origin + receiptPath);
+  });
+
+  it('keeps the original curriculum recovery out of a different editor with a failed read', async () => {
+    const f = await load([active, inactive], [linkedCourse]);
+    const c = f.componentInstance;
+    await begin(f, 'curricula', 'edit', linkedCourse);
+    c.curriculumForm.controls.name.setValue('Currículo enviado');
+    const writing = c.submit();
+    http.expectOne({ method: 'PATCH', url: origin + '/api/v1/curricula/' + linkedCourse.id })
+      .error(new ProgressEvent('error'));
+    await writing;
+    c.close();
+
+    const opening = c.begin('subjects', 'edit', active);
+    http.expectOne(origin + '/api/v1/subjects/' + active.id)
+      .flush(error(503, 'UNAVAILABLE'), { status: 503, statusText: 'Unavailable' });
+    await opening;
+    await stable(f);
+    expect(c.state()).toBe('conflict');
+    expect(c.model.operationAvailableHere()).toBeFalse();
+    expect(f.nativeElement.querySelector('#academic-editor').textContent).not.toContain('Consultar recibo');
+    await c.check();
+    http.expectNone((request) => request.url === origin + receiptPath);
+    expect(c.pending()?.record?.id).toBe(linkedCourse.id);
+  });
+
   it('REGRESSION: PATCH that discovers a concurrent curriculum mapping needs a matching receipt', async () => {
     const f = await load();
     const c = f.componentInstance;
@@ -517,6 +583,9 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
     expect(lookup.request.headers.get('Idempotency-Key'))
       .toBe(write.request.headers.get('Idempotency-Key'));
     lookup.flush(curriculumReceipt('updateCurriculum', published));
+    await stable(f);
+    http.expectOne({ method: 'GET', url: origin + '/api/v1/curricula/' + course.id })
+      .flush(envelope(published));
     await stable(f);
     flushLists([active, inactive], [published]);
     await checking;
@@ -1352,7 +1421,7 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
     flushCatalog([{ ...shift, version: 2 }]);
     await stable(f);
     expect(dialog.textContent).toContain('A faixa vigente está protegida');
-    expect(endTime.value).toBe('720');
+    expect(endTime.value).toBe('750');
     expect(endTime.matches(':disabled')).toBeTrue();
     expect(button(dialog, 'Salvar')).toBeUndefined();
     button(dialog, 'Concluir').click();
@@ -1459,7 +1528,12 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
       apiRequest('PUT', 'academic/shifts/' + unused.id).error(new ProgressEvent('error'));
       await writing;
       model.closeCatalogEditor();
-      await model.beginCatalog('shift', undefined, unused);
+      const reopening = model.beginCatalog('shift', undefined, unused);
+      apiRequest('GET', 'academic/shifts/' + unused.id).flush({
+        data: unused,
+        meta: { version: unused.version },
+      });
+      await reopening;
       expect(model.catalogState()).toBe('unknown');
       expect(model.catalogFieldsLocked()).toBeFalse();
 
@@ -1994,7 +2068,7 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
     expect(model.catalogEditorOpen()).toBeFalse();
     expect(model.shiftForm.controls.name.value).toBe('');
     await stable(f);
-    expect(f.nativeElement.textContent).toContain('Cadastro do turno Novo turno — Recusa sintética');
+    expect(f.nativeElement.textContent).toContain('Cadastro do turno Novo turno — Operação original recusada. Recusa sintética');
   });
 
   it('AC-R12-002 REGRESSION: forbidden clears the page and cancels an older scoped read', async () => {

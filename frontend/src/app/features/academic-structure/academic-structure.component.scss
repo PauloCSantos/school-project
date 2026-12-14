@@ -186,6 +186,10 @@ legend {
   flex-wrap: wrap;
   gap: 0.75rem;
 }
+.actions > button {
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
 .relations {
   padding-left: 1.2rem;
 }

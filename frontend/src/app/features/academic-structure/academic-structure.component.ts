@@ -149,7 +149,8 @@ export class AcademicStructureComponent implements OnInit {
     const catalogEditorDisabled = !!this.pending() || this.loading() || this.modalLoading();
     const disabled = catalogEditorDisabled || this.model.catalogBlocked();
     return [
-      { id: 'edit', label: 'Editar', disabled },
+      { id: 'edit', label: 'Editar', disabled: this.loading() || this.modalLoading() ||
+        this.model.catalogBlocked() || !this.model.canEditWhileRecovering(kind, item.id) },
       ...(kind === 'curricula'
         ? [
             { id: 'relations', label: 'Disciplinas', disabled },

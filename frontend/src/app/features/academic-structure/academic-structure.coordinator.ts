@@ -9,6 +9,7 @@ import {
   forkJoin,
   from,
   map,
+  merge,
   mergeMap,
   of,
   takeUntil,
@@ -72,7 +73,7 @@ type Creation =
 type Editing =
   | { kind: 'subjects'; body: SubjectPatch; record: Subject }
   | { kind: 'curricula'; body: CurriculumPatch; record: Curriculum };
-export type Pending = { acknowledged?: boolean; command?: AcademicCommand; receiptRequired?: boolean } & (
+export type Pending = { acknowledged?: boolean; confirmedVersion?: number; command?: AcademicCommand; receiptRequired?: boolean } & (
   | (Creation & { mode: 'create'; record: null; key: string })
   | (Editing & { mode: 'edit' })
   | { mode: 'deactivate'; kind: Kind; record: RecordData }
@@ -132,7 +133,6 @@ export class AcademicStructureCoordinator {
   readonly canResumePending = computed(
     () =>
       !!this.pending() &&
-      !this.pendingReceiptLookup() &&
       this.state() !== 'saving' &&
       this.state() !== 'checking',
   );
@@ -148,6 +148,40 @@ export class AcademicStructureCoordinator {
   readonly contextCleared = this.contextReset.asObservable();
   private loadVersion = 0;
   private modalGeneration = 0;
+  private operationModal = 0;
+  private operationRevision = 0;
+  private detachedFeedback: { state: State; message: string } | null = null;
+  private submittedDraft: DraftValue;
+
+  private ownsOperationEditor(): boolean {
+    return this.open() && this.modalGeneration === this.operationModal;
+  }
+
+  operationAvailableHere(): boolean {
+    return !this.open() || this.ownsOperationEditor();
+  }
+
+  private operationFeedback(state: State, message: string, operation = this.pending()): void {
+    if (!this.ownsOperationEditor() && operation?.record)
+      message = operation.record.name + ' · ' + operation.record.id + ' — ' + message;
+    if (this.open() && !this.ownsOperationEditor()) {
+      this.detachedFeedback = { state, message };
+    } else {
+      this.state.set(state);
+      this.message.set(message);
+    }
+  }
+
+  canEditWhileRecovering(kind: Kind, id: string): boolean {
+    const pending = this.pending();
+    return !pending || pending.mode === 'create' ||
+      (pending.mode === 'edit' && (pending.kind !== kind || pending.record.id !== id));
+  }
+
+  editorFieldsLocked(): boolean {
+    return this.modalLoading() || this.state() === 'success' ||
+      (this.state() !== 'ready' && !this.ownsOperationEditor());
+  }
 
   private readonly receipts = inject(AcademicOperationReceipts);
   private readonly lessonsApi = inject(LessonsApi);
@@ -217,6 +251,16 @@ export class AcademicStructureCoordinator {
     this.auth.contextChanged.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
       this.clearContext();
     });
+    merge(this.subjectForm.valueChanges, this.curriculumForm.valueChanges)
+      .pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+        if (this.state() === 'ready' && this.message().startsWith('Operação confirmada.')) this.message.set('');
+      });
+    merge(this.shiftForm.valueChanges, this.structureForm.valueChanges,
+      this.policyForm.valueChanges, this.offeringForm.valueChanges)
+      .pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+        if (this.catalogState() === 'ready' && this.catalogMessage().startsWith('Operação confirmada.'))
+          this.catalogMessage.set('');
+      });
   }
 
   private clearContext(): void {
@@ -224,6 +268,7 @@ export class AcademicStructureCoordinator {
     this.loadVersion++;
     this.subjects.set([]);
     this.curricula.set([]);
+    this.detachedFeedback = null;
     this.pending.set(null);
     this.canStopTracking.set(false);
     this.close();
@@ -284,6 +329,11 @@ export class AcademicStructureCoordinator {
       }
       this.subjects.set(data.subjects);
       this.curricula.set(data.curricula);
+      const pending = this.pending();
+      if (pending?.record && !data[pending.kind].some(row => row.id === pending.record?.id)) {
+        this.rejectAuthority({ status: 404 }, true, pending);
+        return;
+      }
       if (this.manager()) void this.loadStructureSummaries(data.curricula, generation, version);
     } catch (e) {
       if (generation === this.generation && version === this.loadVersion && !this.clearOnDenial(e))
@@ -331,7 +381,7 @@ export class AcademicStructureCoordinator {
   async begin(kind: Kind, mode: Mode, record: RecordData | null = null): Promise<void> {
     if (
       !this.manager() ||
-      this.pending() ||
+      (this.pending() && (mode !== 'edit' || !record || !this.canEditWhileRecovering(kind, record.id))) ||
       this.loading() ||
       this.modalLoading() ||
       this.catalogEditorOpen() ||
@@ -340,6 +390,7 @@ export class AcademicStructureCoordinator {
       return;
     const generation = this.generation,
       modalGeneration = ++this.modalGeneration;
+    if (this.pending()) this.detachedFeedback = { state: this.state(), message: this.message() };
     this.kind = kind;
     this.mode = mode;
     this.record = null;
@@ -359,6 +410,12 @@ export class AcademicStructureCoordinator {
       this.draft.captureBaseline(this.draftValue());
     } catch (e) {
       if (generation === this.generation && modalGeneration === this.modalGeneration) {
+        if (this.detachedFeedback && [403, 404].includes(this.status(e))) {
+          this.removeUnavailableRecord(record);
+          this.close();
+          this.error.set('O registro solicitado não está disponível no contexto atual.');
+          return;
+        }
         if (this.rejectAuthority(e, true)) return;
         this.message.set(this.errorText(e));
         this.state.set('conflict');
@@ -370,7 +427,10 @@ export class AcademicStructureCoordinator {
   }
 
   hasDraftChanges(): boolean {
-    return this.state() !== 'success' && this.draft.hasChanges(this.draftValue());
+    const draft = this.draftValue();
+    const edited = this.ownsOperationEditor() &&
+      JSON.stringify(draft) !== JSON.stringify(this.submittedDraft);
+    return this.draft.hasChanges(draft, edited);
   }
 
   private draftValue(): DraftValue {
@@ -422,7 +482,7 @@ export class AcademicStructureCoordinator {
   }
 
   async submit(): Promise<void> {
-    if (!this.manager() || this.locked() || !['create', 'edit'].includes(this.mode)) return;
+    if (!this.manager() || this.pending() || this.locked() || !['create', 'edit'].includes(this.mode)) return;
     const form = this.kind === 'subjects' ? this.subjectForm : this.curriculumForm;
     form.markAllAsTouched();
     if (form.invalid) {
@@ -607,12 +667,17 @@ export class AcademicStructureCoordinator {
       modalGeneration = this.modalGeneration;
     let confirmedRecord: RecordData;
     let mutationConfirmed = false;
+    const operation = ++this.operationRevision;
+    const currentOperation = () => generation === this.generation &&
+      operation === this.operationRevision && this.pending() !== null;
+    this.operationModal = modalGeneration;
+    this.submittedDraft = this.draftValue();
     this.pending.set(p);
     this.state.set('saving');
     this.message.set('Salvando…');
     try {
       const received = prepared ? await this.request(prepared.response) : undefined;
-      if (generation !== this.generation) return;
+      if (!currentOperation()) return;
       if (p.mode === 'create' || p.mode === 'edit') {
         let response: Envelope<RecordData> | undefined;
         if (prepared) {
@@ -625,7 +690,7 @@ export class AcademicStructureCoordinator {
               : this.api.patch(p.kind, p.record.id, p.body, p.record.version),
           );
         }
-        if (generation !== this.generation) return;
+        if (!currentOperation()) return;
         if (!this.valid(response, p.kind, p.record?.id) || !response)
           throw new Error('Resposta sem confirmação válida.');
         p = this.recognizeCurriculumMapping(p, response.data);
@@ -643,19 +708,19 @@ export class AcademicStructureCoordinator {
         if (received?.status !== 204) throw new Error('Resposta sem confirmação válida.');
         mutationConfirmed = true;
         confirmedRecord = await this.readCurriculumReceipt(p);
-        if (generation !== this.generation) return;
+        if (!currentOperation()) return;
       } else {
         if (prepared) {
           if (received?.status !== 204) throw new Error('Resposta sem confirmação válida.');
         } else if (p.mode === 'deactivate') {
           await this.request(this.api.deactivate(p.kind, p.record.id, p.record.version));
         }
-        if (generation !== this.generation) return;
+        if (!currentOperation()) return;
         mutationConfirmed = true;
         p = { ...p, acknowledged: true };
         this.pending.set(p);
         const current = await this.request(this.api.get(p.kind, p.record.id));
-        if (generation !== this.generation) return;
+        if (!currentOperation()) return;
         if (!this.valid(current, p.kind, p.record.id))
           throw new Error('Consulta inválida.');
         p = this.recognizeCurriculumMapping(p, current.data);
@@ -668,31 +733,30 @@ export class AcademicStructureCoordinator {
       this.success(confirmedRecord, modalGeneration);
       await this.refreshAfterWrite(p);
     } catch (e) {
-      if (generation !== this.generation) return;
+      if (!currentOperation()) return;
       const linked = this.usesCurriculumReceipt(p);
-      if (this.rejectAuthority(e, linked ? !mutationConfirmed : mutationConfirmed)) return;
+      if (this.rejectAuthority(e, p.mode === 'edit' || (linked ? !mutationConfirmed : mutationConfirmed), p)) return;
       const status = mutationConfirmed ? 0 : this.status(e);
       const code = e instanceof ApiError ? e.envelope.body.code : '';
       const pendingReceipt = !!p.command && code === 'OPERATION_PENDING';
       if (pendingReceipt || !status || status >= 500 || (status >= 200 && status < 300)) {
         if (pendingReceipt) this.pending.set({ ...p, receiptRequired: true });
-        this.state.set('unknown');
-        this.message.set(
+        this.operationFeedback('unknown',
           linked || pendingReceipt
             ? 'Resultado desconhecido. Consulte o recibo da operação.'
             : 'Resultado desconhecido. Consulte a situação vigente antes de repetir.',
         );
       } else if (
         status === 409 &&
-        (!linked || code === 'VERSION_CONFLICT') &&
-        (!linked || modalGeneration === this.modalGeneration)
+        (!linked || code === 'VERSION_CONFLICT')
       ) {
-        this.state.set('conflict');
-        this.message.set('Conflito. Consulte a situação vigente antes de revisar o rascunho.');
+        const detached = this.open() && !this.ownsOperationEditor();
+        if (detached) this.pending.set(null);
+        this.operationFeedback(detached ? 'ready' : 'conflict',
+          'Conflito. Consulte a situação vigente antes de revisar o rascunho.', p);
       } else {
         this.pending.set(null);
-        this.state.set('ready');
-        this.message.set(this.errorText(e));
+        this.operationFeedback('ready', 'Operação recusada. ' + this.errorText(e), p);
       }
     }
   }
@@ -752,31 +816,53 @@ export class AcademicStructureCoordinator {
       return false;
     return true;
   }
+  private captureLaterDraft(): () => void {
+    const current = this.draftValue() as Record<string, DraftValue> | undefined;
+    const submitted = this.submittedDraft as Record<string, DraftValue> | undefined;
+    const subject = this.subjectForm.getRawValue();
+    const curriculum = this.curriculumForm.getRawValue();
+    const changed = (field: string) => JSON.stringify(current?.[field]) !== JSON.stringify(submitted?.[field]);
+    return () => {
+      if (this.kind === 'subjects') {
+        if (changed('name')) this.subjectForm.controls.name.setValue(subject.name);
+        if (changed('description')) this.subjectForm.controls.description.setValue(subject.description);
+        if (changed('gradeCeiling')) this.subjectForm.controls.gradeCeiling.setValue(subject.gradeCeiling);
+      } else {
+        if (changed('name')) this.curriculumForm.controls.name.setValue(curriculum.name);
+        if (changed('yearsToComplete')) this.curriculumForm.controls.yearsToComplete.setValue(curriculum.yearsToComplete);
+        if (changed('subjectIds')) this.curriculumForm.controls.subjectIds.setValue(curriculum.subjectIds);
+      }
+    };
+  }
+
   private success(record: RecordData, modalGeneration: number): void {
-    this.pending.set(null);
-    if (this.open() && modalGeneration === this.modalGeneration) {
+    const pending = this.pending();
+    const visible = this.ownsOperationEditor() && modalGeneration === this.modalGeneration;
+    if (visible) {
+      const restoreLaterDraft = this.captureLaterDraft();
       this.record = record;
       this.fill(record);
       this.relationControl.reset();
       this.draft.captureBaseline(this.draftValue());
+      if (pending?.mode === 'create' || pending?.mode === 'edit') restoreLaterDraft();
     }
-    this.state.set('success');
-    this.message.set(
-      this.open() ? 'Operação confirmada. Feche esta janela para continuar.' : 'Operação confirmada.',
-    );
+    this.pending.set(null);
+    const dirty = visible && this.draft.hasChanges(this.draftValue());
+    this.operationFeedback(dirty && pending?.mode !== 'create' ? 'ready' : 'success',
+      dirty ? 'Operação confirmada. Há alterações posteriores no rascunho.' :
+        visible ? 'Operação confirmada. Feche esta janela para continuar.' : 'Operação confirmada.', pending);
   }
 
   private reportUnconfirmedObservation(): void {
     this.canStopTracking.set(true);
-    this.state.set('unknown');
-    this.message.set(
+    this.operationFeedback('unknown',
       'A consulta encontrou a situação esperada. O resultado do pedido segue sem confirmação.',
     );
   }
 
   async check(): Promise<void> {
     const p = this.pending();
-    if (!p || !['unknown', 'conflict', 'verified'].includes(this.state()) || !this.manager())
+    if (!p || !this.operationAvailableHere() || !['unknown', 'conflict', 'verified'].includes(this.state()) || !this.manager())
       return;
     const generation = this.generation,
       modalGeneration = this.modalGeneration;
@@ -787,9 +873,14 @@ export class AcademicStructureCoordinator {
     this.message.set(lookupReceipt ? 'Consultando recibo…' : 'Consultando a situação vigente…');
     try {
       if (lookupReceipt) {
-        const confirmed = await this.readCurriculumReceipt(p);
-        if (generation !== this.generation) return;
-        this.success(confirmed, modalGeneration);
+        if (!p.acknowledged) p.confirmedVersion = (await this.readCurriculumReceipt(p)).version;
+        if (generation !== this.generation || this.pending() !== p) return;
+        p.acknowledged = true;
+        const result = await this.request(this.api.get(p.kind, p.record!.id));
+        if (generation !== this.generation || this.pending() !== p) return;
+        if (!this.valid(result, p.kind, p.record!.id) || result.data.version < (p.confirmedVersion ?? 0))
+          throw new Error('Consulta inválida.');
+        this.success(result.data, modalGeneration);
         await this.refreshAfterWrite(p);
         return;
       }
@@ -800,17 +891,15 @@ export class AcademicStructureCoordinator {
         if (!this.valid(result, p.kind, p.record.id)) throw new Error('Consulta inválida.');
         current = result.data;
       }
-      if (generation !== this.generation) return;
+      if (generation !== this.generation || this.pending() !== p) return;
       const currentLinked =
         !!p.command && !!current && 'academicStructureId' in current && !!current.academicStructureId;
       if (currentLinked && previousState === 'unknown') {
         this.pending.set({ ...p, receiptRequired: true });
-        this.state.set('unknown');
-        this.message.set('Resultado desconhecido. Consulte o recibo da operação.');
+        this.operationFeedback('unknown', 'Resultado desconhecido. Consulte o recibo da operação.');
         return;
       }
-      const linkedConflict =
-        previousState === 'conflict' && (this.usesCurriculumReceipt(p) || currentLinked);
+      const linkedConflict = previousState === 'conflict';
       if (current && this.satisfied(p, current) && !linkedConflict) {
         if (p.acknowledged) this.success(current, modalGeneration);
         else this.reportUnconfirmedObservation();
@@ -827,58 +916,59 @@ export class AcademicStructureCoordinator {
         else if (p.mode === 'relations' && 'subjectIds' in current)
           this.pending.set({ ...p, record: current });
       }
-      this.state.set('verified');
-      this.message.set(
+      this.operationFeedback('verified',
         p.mode === 'create'
           ? 'Consulta concluída. A criação continua sem confirmação. Retome com a mesma chave para recuperar o resultado com segurança.'
           : 'Consulta concluída: a alteração não está confirmada. Revise o rascunho e retome explicitamente sobre a versão atual.',
       );
       await this.load();
     } catch (e) {
-      if (generation === this.generation) {
-        if (this.rejectAuthority(e, !lookupReceipt && p.mode !== 'create')) return;
+      if (generation === this.generation && this.pending() === p) {
+        if (this.rejectAuthority(e, (!lookupReceipt || !!p.acknowledged) && p.mode !== 'create', p)) return;
         if (lookupReceipt) {
-          this.state.set('unknown');
-          this.message.set(
+          if (!p.acknowledged && this.status(e) === 404 && p.record) {
+            try {
+              const current = await this.request(this.api.get(p.kind, p.record.id));
+              if (generation !== this.generation || this.pending() !== p) return;
+              if (!this.valid(current, p.kind, p.record.id)) throw new Error('Consulta inválida.');
+            } catch (readError) {
+              if (generation !== this.generation || this.pending() !== p) return;
+              if (this.rejectAuthority(readError, true, p)) return;
+              this.operationFeedback('unknown', 'O recibo segue inconclusivo. A releitura do registro está pendente.');
+              return;
+            }
+          }
+          if (p.acknowledged && this.ownsOperationEditor()) this.draft.markBaselinePending();
+          this.operationFeedback('unknown',
+            p.acknowledged ? 'Operação confirmada. Atualização dos dados vigentes pendente.' :
             e instanceof ApiError && e.envelope.body.code === 'OPERATION_PENDING'
               ? 'A operação ainda está pendente. Consulte o recibo novamente quando desejar.'
               : 'O resultado continua desconhecido. O recibo pode ser consultado novamente.',
           );
-        } else if (previousState === 'conflict' && this.usesCurriculumReceipt(p)) {
-          this.state.set('conflict');
-          this.message.set(this.errorText(e));
+        } else if (previousState !== 'unknown') {
+          this.operationFeedback('conflict', this.errorText(e));
         } else {
-          this.state.set('unknown');
-          this.message.set(
+          this.operationFeedback('unknown',
             'A consulta falhou. O resultado continua desconhecido. ' + this.errorText(e),
           );
         }
-      }
-    } finally {
-      if (
-        generation === this.generation &&
-        modalGeneration !== this.modalGeneration &&
-        previousState === 'conflict' &&
-        this.usesCurriculumReceipt(this.pending())
-      ) {
-        this.pending.set(null);
-        this.state.set('ready');
-        this.message.set('');
       }
     }
   }
   review(): void {
     const p = this.pending();
-    if (!p || this.state() !== 'verified') return;
+    if (!p || !this.ownsOperationEditor() || this.state() !== 'verified') return;
     if (p.mode === 'create') {
       void this.write(p);
       return;
     }
     this.record = p.record;
     if (p.mode === 'edit') {
+      const restoreLaterDraft = this.captureLaterDraft();
       this.fill(p.record);
       this.draft.captureBaseline(this.draftValue());
       this.restoreIntent(p);
+      restoreLaterDraft();
     }
     this.pending.set(null);
     this.state.set('ready');
@@ -893,22 +983,68 @@ export class AcademicStructureCoordinator {
     }
   }
 
-  resume(): void {
+  async resume(): Promise<void> {
     const p = this.pending();
-    if (!p || !this.canResumePending()) return;
-    this.record = p.record;
-    if (p.record) this.fill(p.record);
+    if (!p || !this.canResumePending() || this.open()) return;
+    let record = p.record;
+    if (record) {
+      const generation = this.generation;
+      const modal = this.modalGeneration;
+      const state = this.state();
+      this.state.set('checking');
+      this.modalLoading.set(true);
+      try {
+        const response = await this.request(this.api.get(p.kind, record.id));
+        if (generation !== this.generation || this.pending() !== p || modal !== this.modalGeneration) return;
+        if (!this.valid(response, p.kind, record.id)) throw new Error('Consulta inválida.');
+        record = response.data;
+        if (state === 'verified') {
+          // A conflict review must use the latest authorized read.
+          const current = this.recognizeCurriculumMapping(p, record);
+          if (current.mode === 'edit' && current.kind === 'subjects' && 'description' in record)
+            this.pending.set({ ...current, record });
+          else if (current.mode === 'edit' && current.kind === 'curricula' && 'subjectIds' in record)
+            this.pending.set({ ...current, record });
+          else if (current.mode === 'relations' && 'subjectIds' in record)
+            this.pending.set({ ...current, record });
+          else if (current.mode === 'deactivate')
+            this.pending.set({ ...current, record });
+        }
+        this.state.set(state);
+      } catch (error) {
+        if (generation !== this.generation || this.pending() !== p || modal !== this.modalGeneration) return;
+        if (this.rejectAuthority(error, true, p)) return;
+        this.operationFeedback(state === 'unknown' ? 'unknown' : 'conflict', 'A releitura do registro está pendente.');
+        return;
+      } finally {
+        if (generation === this.generation && modal === this.modalGeneration) this.modalLoading.set(false);
+      }
+    }
+    this.kind = p.kind;
+    this.mode = p.mode;
+    this.operationModal = this.modalGeneration;
+    this.record = record;
+    if (record) this.fill(record);
     this.draft.captureBaseline(this.draftValue());
     this.restoreIntent(p);
+    this.submittedDraft = this.draftValue();
+    if (p.acknowledged && this.usesCurriculumReceipt(p)) this.draft.markBaselinePending();
     this.open.set(true);
   }
   close(): void {
+    const detached = this.detachedFeedback;
+    this.detachedFeedback = null;
     this.modalGeneration++;
     this.modalLoading.set(false);
     this.open.set(false);
     this.draft.clear();
     this.record = null;
     this.resetForms();
+    if (detached) {
+      this.state.set(detached.state);
+      this.message.set(detached.message);
+      return;
+    }
     if (this.usesCurriculumReceipt(this.pending()) && ['conflict', 'verified'].includes(this.state()))
       this.pending.set(null);
     if (!this.pending()) {
@@ -923,13 +1059,23 @@ export class AcademicStructureCoordinator {
     this.close();
   }
 
-  private rejectAuthority(error: unknown, readingResource = false): boolean {
+  private removeUnavailableRecord(record: RecordData): void {
+    this.loadVersion++;
+    this.loading.set(false);
+    if ('subjectIds' in record) this.clearCatalogResourceOnDenial({ status: 404 }, record.id);
+    else this.subjects.update(rows => rows.filter(row => row.id !== record.id));
+  }
+
+  private rejectAuthority(error: unknown, readingResource = false, operation?: Pending): boolean {
     const status = this.status(error);
-    if (this.clearOnDenial(error)) return true;
-    if (status !== 404 || !readingResource) return false;
+    if (status === 401 || (status === 403 && !operation?.record)) return this.clearOnDenial(error);
+    if (status !== 403 && (status !== 404 || !readingResource)) return false;
+    const record = operation?.record ?? this.record;
+    if (record) this.removeUnavailableRecord(record);
     this.pending.set(null);
     this.canStopTracking.set(false);
-    this.close();
+    if (this.open() && (!operation || this.ownsOperationEditor())) this.close();
+    this.operationFeedback('ready', 'A edição não está autorizada no contexto atual.');
     this.error.set('A edição não está autorizada no contexto atual.');
     return true;
   }
@@ -1003,7 +1149,7 @@ export class AcademicStructureCoordinator {
       }
     } catch (error) {
       if (read === this.offeringRead && !this.clearOnDenial(error)) {
-        if (this.status(error) === 404) {
+        if ([403, 404].includes(this.status(error))) {
           this.invalidateCatalogRead();
           const wasSelected = this.offering()?.id === offering.id;
           this.offering.set(null);
@@ -1058,6 +1204,31 @@ export class AcademicStructureCoordinator {
     )
       return;
     const pending = this.catalogPending();
+    const target = this.expectedResult;
+    if (pending && editor === 'shift' && shift &&
+      target?.operation === 'updateUnusedAcademicShift' && target.targetId === shift.id) {
+      const generation = this.generation;
+      const version = this.catalogEditorVersion;
+      try {
+        const projection = await this.readCatalogTarget(target);
+        if (generation !== this.generation || version !== this.catalogEditorVersion ||
+          pending !== this.catalogPending()) return;
+        if (!projection?.shift) throw new Error('Consulta do turno incompatível.');
+        shift = projection.shift;
+      } catch (error) {
+        if (generation !== this.generation || version !== this.catalogEditorVersion ||
+          pending !== this.catalogPending()) return;
+        if ([403, 404].includes(this.status(error))) {
+          this.invalidateCatalogRead();
+          this.shifts.update(rows => rows.filter(row => row.id !== target.targetId));
+          this.clearPendingCatalogOperation();
+          this.catalogError.set('O turno está indisponível no contexto atual.');
+        } else if (!this.clearOnDenial(error)) {
+          this.catalogError.set('A releitura do turno está pendente.');
+        }
+        return;
+      }
+    }
     if (pending) {
       this.backgroundCatalogFeedback = { state: this.catalogState(), message: this.catalogMessage() };
     }
@@ -1659,7 +1830,7 @@ export class AcademicStructureCoordinator {
         throw new Error('Resposta sem confirmação válida.');
       await this.catalogSuccess(body.data);
     } catch (error) {
-      if (!current() || this.clearOnDenial(error)) return;
+      if (!current() || this.rejectCatalogOperationAuthority(error, expected)) return;
       const status = this.status(error);
       const code = error instanceof ApiError ? error.envelope.body.code : '';
       if (
@@ -1693,7 +1864,9 @@ export class AcademicStructureCoordinator {
       if (this.catalogEditorOpen() && this.ownsCatalogOperation()) {
         this.reportCatalogOperation(needsCurrentData ? 'conflict' : 'ready', this.errorText(error));
       } else {
-        this.reportCatalogOperation('ready', this.errorText(error));
+        const outcome = needsCurrentData ? 'Conflito na operação original.' :
+          status === 400 ? 'Campos do pedido original recusados.' : 'Operação original recusada.';
+        this.reportCatalogOperation('ready', outcome + ' ' + this.errorText(error));
       }
       this.resetCatalogRecovery();
     }
@@ -1721,7 +1894,7 @@ export class AcademicStructureCoordinator {
           ) throw new Error('Recibo sem confirmação válida.');
           this.confirmedCatalogReceipt = receipt.result;
         } catch (error) {
-          if (!current() || this.clearOnDenial(error)) return;
+          if (!current() || this.rejectCatalogOperationAuthority(error, expected)) return;
           receiptUnavailable = this.status(error) === 404;
           if (!receiptUnavailable) {
             this.reportCatalogOperation('unknown',
@@ -1767,7 +1940,7 @@ export class AcademicStructureCoordinator {
         await this.catalogSuccess(this.confirmedCatalogReceipt, true);
       }
     } catch (error) {
-      if (!current() || this.clearOnDenial(error)) return;
+      if (!current() || this.rejectCatalogOperationAuthority(error, expected)) return;
       const confirmedId = this.confirmedCatalogReceipt?.id;
       const targetId = confirmedId ?? expected.targetId;
       if (this.status(error) === 404 && targetId) {
@@ -1799,6 +1972,29 @@ export class AcademicStructureCoordinator {
         ? 'Operação confirmada. Atualização dos dados vigentes pendente.'
         : 'O resultado continua desconhecido. A leitura do alvo está pendente.');
     }
+  }
+
+  private rejectCatalogOperationAuthority(error: unknown, target: CatalogTarget): boolean {
+    const id = this.confirmedCatalogReceipt?.id ?? target.targetId;
+    if (this.status(error) !== 403 || !id) return this.clearOnDenial(error);
+    const closeOperationEditor = this.catalogEditorOpen() && this.ownsCatalogOperation();
+    this.invalidateCatalogRead();
+    if (id && (target.operation === 'configureAcademicStructure' ||
+      (target.operation === 'createAcademicOffering' && !this.confirmedCatalogReceipt))) {
+      this.clearCatalogResourceOnDenial({ status: 404 }, id);
+    } else if (id && (target.operation === 'createAcademicShift' || target.operation === 'updateUnusedAcademicShift')) {
+      this.shifts.update(rows => rows.filter(row => row.id !== id));
+    } else if (id && target.operation === 'createAcademicPolicy') {
+      this.policies.update(rows => rows.filter(row => row.id !== id));
+      if (this.currentPolicy()?.id === id) this.currentPolicy.set(null);
+    } else if (id) {
+      if (this.offering()?.id === id) this.clearOfferingSelection();
+      this.offerings.update(rows => rows.filter(row => row.id !== id));
+    }
+    this.clearPendingCatalogOperation();
+    if (closeOperationEditor) this.closeCatalogEditor();
+    this.catalogError.set('O alvo da operação anterior está indisponível no contexto atual.');
+    return true;
   }
 
   private async readCatalogTarget(target: CatalogTarget, confirmedId?: string) {
@@ -1900,8 +2096,7 @@ export class AcademicStructureCoordinator {
         const current = this.shifts().find(({ id }) => id === shift.id);
         if (!current) throw new Error('O turno está indisponível para edição.');
         if (current.frozen) {
-          this.selectedShift.set(current);
-          this.shiftForm.reset(current);
+          this.rebaseShift(shift, current);
           this.catalogState.set('ready');
           this.catalogMessage.set('A faixa vigente está protegida pelo uso do turno.');
           return;
