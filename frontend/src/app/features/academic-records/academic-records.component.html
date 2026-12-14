@@ -2,7 +2,7 @@
   <header class="top">
     <div>
       <p class="eyebrow">Vida acadêmica</p>
-      <h2 #editorFallback tabindex="-1">Avaliações, notas e presenças</h2>
+      <h2 #editorFallback data-routine-heading tabindex="-1">Avaliações, notas e presenças</h2>
       <p class="muted">Mantenha os registros nas aulas pertinentes.</p>
       <app-context-badge
         [organization]="auth.context()?.organizationId ?? ''"
@@ -10,7 +10,7 @@
       />
     </div>
     <div class="row">
-      <button type="button" class="refresh" (click)="model.refresh()" [disabled]="model.loading()">
+      <button type="button" class="refresh" (click)="model.refreshEntry()" [disabled]="model.loading() || model.entryState() === 'loading' || !!model.pending() || model.closurePending() || model.routineBusy()">
         Atualizar
       </button>
       <button type="button" (click)="changeContext()">Trocar contexto</button>
@@ -21,6 +21,10 @@
       state="denied"
       message="Seu papel não permite consultar registros acadêmicos."
     />
+  } @else if (model.entryState() === 'loading') {
+    <app-state-banner state="loading" message="Carregando a rotina da aula…" />
+  } @else if (model.entryState() === 'unavailable') {
+    <app-state-banner state="denied" message="A rotina solicitada está indisponível neste contexto." />
   } @else {
     @if (model.error()) {
       <app-state-banner state="error" [message]="model.error()" />
@@ -33,39 +37,48 @@
         (recoveryRequested)="model.resume()"
       />
     }
-    <app-list-filter [disabled]="model.loading() || !!model.closureCommand()" (clearRequested)="model.lessonFilter.reset()">
-      <label class="field filter"
-        >Aula pertinente<select name="lessonFilter" [formControl]="model.lessonFilter">
-          <option value="">Todas as aulas pertinentes</option>
-          @for (item of model.lessons(); track item.id) {
-            <option [value]="item.id">{{ item.name }} · {{ item.id }}</option>
-          }
-        </select></label
-      >
-    </app-list-filter>
-    <app-academic-routine-panel
-      [lesson]="model.lesson(model.lessonFilterId()) ?? null"
-      [role]="auth.context()?.role ?? null"
-      [evaluations]="model.evaluations()"
-      [grades]="model.grades()"
-      [recordsVersion]="model.routineRecordsVersion()"
-      [administrationPending]="!!model.closureCommand()"
-      (routineBusy)="model.routineBusy.set($event)"
-      (routineCommitted)="model.load()"
-      (evaluationAction)="runAction('evaluations', $event.action, $event.evaluation)"
-      (routineScope)="model.setRoutineScope($event)"
-      (routineWritable)="model.setRoutineWritable($event)"
-    />
+    @if (model.routeEntry().kind === 'menu') {
+      <app-list-filter [disabled]="model.loading() || model.closurePending()" (clearRequested)="model.lessonFilter.reset()">
+        <label class="field filter"
+          >Aula pertinente<select name="lessonFilter" [formControl]="model.lessonFilter">
+            <option value="">Todas as aulas pertinentes</option>
+            @for (item of model.lessons(); track item.id) {
+              <option [value]="item.id">{{ item.name }} · {{ item.id }}</option>
+            }
+          </select></label
+        >
+      </app-list-filter>
+    } @else if (model.lesson(model.lessonFilterId()); as lesson) {
+      <p class="selected-lesson">{{ lesson.name }}</p>
+    }
+    @if (model.routeEntry().kind === 'menu' || model.entryOffering()) {
+      <app-academic-routine-panel
+        [entryOffering]="model.entryOffering()"
+        [lesson]="model.lesson(model.lessonFilterId()) ?? null"
+        [role]="auth.context()?.role ?? null"
+        [evaluations]="model.evaluations()"
+        [grades]="model.grades()"
+        [recordsVersion]="model.routineRecordsVersion()"
+        [administrationPending]="model.closurePending()"
+        (routineBusy)="model.routineBusy.set($event)"
+        (routineCommitted)="model.load()"
+        (evaluationAction)="runAction('evaluations', $event.action, $event.evaluation)"
+        (routineScope)="model.setRoutineScope($event)"
+        (routineWritable)="model.setRoutineWritable($event)"
+        (entryUnavailable)="model.markEntryUnavailable()"
+        (scopeUnavailable)="model.rejectRoutineScope($event)"
+      />
+    }
     @if (model.closureNotice()) {
       <app-state-banner state="ready" [message]="model.closureNotice()" />
     }
     @if (!model.closureOpen() && model.closureState() === 'loading' && !model.closureCommand()) {
       <app-state-banner state="loading" message="Consultando o registro da realização…" />
     }
-    @if (model.closureCommand() && !model.closureOpen()) {
+    @if ((model.closureCommand() || model.confirmedClosure()) && !model.closureOpen()) {
       <app-state-banner
         state="unknown"
-        message="Há uma operação de realização aguardando confirmação."
+        [message]="model.confirmedClosure() ? 'Há dados vigentes para atualizar.' : 'Há uma operação de realização aguardando confirmação.'"
         recoveryLabel="Retomar operação"
         (recoveryRequested)="model.resumeClosure()"
       />
@@ -75,12 +88,12 @@
         <p><strong>Realização {{ offering.cohort }} · {{ offering.calendar.year }}/{{ offering.calendar.calendarPeriod }}</strong>
           · {{ offering.state === 'concluded' ? 'Concluída' : 'Aberta' }}</p>
         @if (model.writer() && offering.state === 'open') {
-          <button type="button" [disabled]="!!model.closureCommand() || model.routineBusy()" (click)="model.beginClosure('pending')">
+          <button type="button" [disabled]="model.closurePending() || model.routineBusy()" (click)="model.beginClosure('pending')">
             {{ model.manager() ? 'Conferir e concluir realização' : 'Consultar pendências' }}
           </button>
         }
         @if (model.manager() && offering.state === 'concluded') {
-          <button type="button" [disabled]="!!model.closureCommand() || model.routineBusy()" (click)="model.beginClosure('history')">
+          <button type="button" [disabled]="model.closurePending() || model.routineBusy()" (click)="model.beginClosure('history')">
             Histórico de ajustes
           </button>
         }
@@ -164,7 +177,7 @@
                 type="button"
                 class="primary"
                 (click)="begin(kind, 'create')"
-                [disabled]="model.loading() || !!model.pending() || !!model.closureCommand()"
+                [disabled]="model.loading() || !!model.pending() || model.closurePending()"
               >
                 {{
                   kind === 'evaluations'
@@ -253,7 +266,10 @@
     [state]="closurePresentation()"
     [tone]="model.closureState() === 'success' ? 'success' : undefined"
     [message]="model.closureMessage()"
-    [recoveryLabel]="model.closureState() === 'unknown' ? 'Consultar recibo' : model.closureState() === 'conflict' ? 'Consultar dados vigentes' : ''"
+    [recoveryLabel]="model.closureState() === 'unknown'
+      ? model.confirmedClosure() ? 'Atualizar dados vigentes' : 'Consultar recibo'
+      : model.closureState() === 'conflict' ? 'Consultar dados vigentes' : ''"
+    [focusRecovery]="model.closureState() === 'unknown'"
     (recoveryRequested)="model.recoverClosure()"
     (closeRequested)="model.closeClosure()"
   >
@@ -301,7 +317,7 @@
       @case ('correction') {
         @if (model.closureTarget(); as record) {
           <form id="academic-concluded-form" [formGroup]="model.closureForm" novalidate (ngSubmit)="model.submitClosure()">
-            <fieldset [disabled]="model.closureState() !== 'ready'">
+            <fieldset [disabled]="model.closureFieldsLocked()">
               <p>{{ model.displayName(record.student) }} · {{ record.id }}</p>
               @if (isGrade(record)) {
                 <p>Nota atual {{ record.exactScore ?? record.score }}</p>
@@ -332,7 +348,7 @@
       @case ('reversal') {
         @if (model.closureTarget(); as record) {
           <form id="academic-reversal-form" [formGroup]="model.closureForm" novalidate (ngSubmit)="model.submitClosure()">
-            <fieldset [disabled]="model.closureState() !== 'ready'">
+            <fieldset [disabled]="model.closureFieldsLocked()">
               <p>{{ model.displayName(record.student) }} · {{ intent.event.targetId }}</p>
               <label class="field">Valor do histórico
                 <select data-modal-initial-focus name="reversalValueSide" [formControl]="model.closureForm.controls.side">
@@ -351,9 +367,6 @@
             [disabled]="model.closureState() !== 'ready'">Registrar reversão</button>
         }
       }
-    }
-    @if (model.closureState() === 'unknown' && model.closureUnconfirmed()) {
-      <button modalActions type="button" (click)="model.closureNotApplied()">Não aplicado</button>
     }
     @if (model.closureState() !== 'success') {
       <button modalActions type="button" data-modal-cancel (click)="closureEditor.requestClose()">Cancelar</button>
@@ -381,6 +394,10 @@
     [state]="presentation()"
     [message]="model.message()"
     [tone]="model.state() === 'success' ? 'success' : undefined"
+    [recoveryLabel]="model.state() === 'unknown' && model.pending()?.academic
+      ? model.pending()?.acknowledged ? 'Atualizar dados vigentes' : 'Consultar recibo' : ''"
+    [focusRecovery]="model.state() === 'unknown'"
+    (recoveryRequested)="model.check()"
     (closeRequested)="model.close()"
   >
     @if (model.modalLoading()) {
@@ -388,7 +405,7 @@
     }
     @if (model.mode === 'create' || model.mode === 'edit') {
       <form #htmlForm (submit)="$event.preventDefault(); model.submit(htmlForm)">
-        <fieldset [disabled]="model.locked()">
+        <fieldset [disabled]="model.fieldsLocked()">
           <div class="grid">
             @if (model.kind === 'evaluations') {
               @if (!model.confirmingApplication()) {
@@ -662,9 +679,9 @@
     }
     <div modalActions>
       @if (model.pending() && ['unknown', 'conflict', 'verified'].includes(model.state())) {
-        <button type="button" (click)="model.check()">
-          {{ model.pending()?.academic && !model.pending()?.refused ? 'Consultar recibo' : 'Consultar situação vigente' }}
-        </button>
+        @if (model.state() !== 'unknown' || !model.pending()?.academic) {
+          <button type="button" (click)="model.check()">Consultar situação vigente</button>
+        }
         @if (model.canStopTracking()) {
           <button type="button" (click)="model.stopTracking()">Encerrar acompanhamento</button>
         }

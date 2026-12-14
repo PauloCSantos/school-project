@@ -103,6 +103,7 @@ export class AcademicRoutineCoordinator {
   private readonly destroyRef = inject(DestroyRef);
 
   readonly lesson = signal<Lesson | null>(null);
+  readonly inaccessibleLesson = signal<string | null>(null);
   readonly distribution = signal<AcademicDistribution | null>(null);
   private readonly lessonVersion = signal<number | null>(null);
   readonly offerings = computed(() => this.distribution()?.offerings ?? []);
@@ -158,6 +159,7 @@ export class AcademicRoutineCoordinator {
   readonly attemptsLoading = signal(false);
   readonly resultsLoading = signal(false);
   readonly state = signal<WriteState>('ready');
+  readonly currentReadPending = signal(false);
   readonly error = signal('');
   readonly message = signal('');
   readonly writer = computed(() =>
@@ -299,6 +301,7 @@ export class AcademicRoutineCoordinator {
     this.occurrenceForm.reset();
     this.occurrenceStateForm.reset();
     this.pending = null;
+    this.currentReadPending.set(false);
     this.state.set('ready');
     this.loading.set(false);
     this.attemptsLoading.set(false);
@@ -315,7 +318,8 @@ export class AcademicRoutineCoordinator {
     this.rebuildBatch(true);
   }
 
-  async selectLesson(lesson: Lesson | null): Promise<void> {
+  async selectLesson(lesson: Lesson | null, entryOffering: Offering | null = null): Promise<void> {
+    if (!lesson) this.inaccessibleLesson.set(null);
     if (lesson?.id === this.lesson()?.id) {
       this.lesson.set(lesson);
       return;
@@ -323,17 +327,18 @@ export class AcademicRoutineCoordinator {
     if (!this.canSwitchScope()) return;
     this.clearSelection();
     this.lesson.set(lesson);
-    if (lesson) await this.reloadScope(false);
+    if (lesson) await this.reloadScope(false, false, entryOffering);
   }
 
   async refresh(): Promise<void> {
-    if (this.pending?.recovery) return;
+    if (this.pending) return;
     await this.reloadScope(true);
   }
 
   private async reloadScope(
     preserveDraft: boolean,
     preserveDraftOnError = false,
+    entryOffering: Offering | null = null,
   ): Promise<void> {
     const id = this.lesson()?.id;
     if (!id) return;
@@ -351,33 +356,38 @@ export class AcademicRoutineCoordinator {
       const { distribution, occurrences } = response;
       if (distribution.data.lessonId !== id || !version(distribution.meta.version))
         throw new Error(readError);
+      const requests = (distribution.data.offerings ?? []).map((entry) =>
+        entryOffering?.id === entry.offeringId
+          ? of({ data: entryOffering })
+          : this.api.offering(entry.offeringId),
+      );
+      const details = await this.request(requests.length ? forkJoin(requests) : of([]));
+      if (read !== this.lessonRead) return;
       this.distribution.set(distribution.data);
       this.lessonVersion.set(distribution.meta.version);
       this.occurrences.set(occurrences.filter((entry) => entry.lessonId === id));
       this.replaceDistributionDraft(distribution.data.evaluations, preserveDraft);
-      const requests = this.offerings().map((entry) => this.api.offering(entry.offeringId));
-      const details = await this.request(requests.length ? forkJoin(requests) : of([]));
-      if (read !== this.lessonRead) return;
       this.offeringDetails.set(
         details
           .map((entry) => entry.data)
           .filter((entry) => this.offerings().some((known) => known.offeringId === entry.id)),
       );
       const previous = this.offeringId();
-      const offering = this.offeringDetails().some((entry) => entry.id === previous)
-        ? previous
-        : this.offeringDetails().length === 1
+      const preferred = entryOffering?.id ?? previous;
+      const offering = this.offeringDetails().some((entry) => entry.id === preferred)
+        ? preferred
+        : !entryOffering && this.offeringDetails().length === 1
           ? this.offeringDetails()[0].id
           : '';
       await Promise.all([
         this.loadOffering(offering, preserveDraft, preserveDraftOnError),
-        this.loadRoster(this.occurrenceId()),
+        this.loadRoster(this.occurrenceId(), preserveDraftOnError),
       ]);
     } catch (error) {
       if (read !== this.lessonRead) return;
       if (!this.rejectAuthority(error)) {
         this.error.set(this.errorText(error));
-        this.offeringDetails.set([]);
+        if (!preserveDraftOnError) this.offeringDetails.set([]);
       }
     } finally {
       if (read === this.lessonRead) this.loading.set(false);
@@ -449,7 +459,7 @@ export class AcademicRoutineCoordinator {
         ),
       );
       this.rebuildBatch(preserveDraft && selected === previous);
-      await this.loadResult(this.selectedAttemptId());
+      await this.loadResult(this.selectedAttemptId(), preserveDraftOnError);
     } catch (error) {
       if (read !== this.attemptRead) return;
       if (!this.rejectAuthority(error)) {
@@ -513,10 +523,11 @@ export class AcademicRoutineCoordinator {
     await this.loadRoster(id);
   }
 
-  private async loadRoster(id: string): Promise<void> {
+  private async loadRoster(id: string, preserveDraftOnError = false): Promise<void> {
     const read = ++this.rosterRead;
-    this.occurrenceId.set(this.occurrences().some((entry) => entry.id === id) ? id : '');
-    this.roster.set([]);
+    const selected = this.occurrences().some((entry) => entry.id === id) ? id : '';
+    if (!preserveDraftOnError || !selected || selected !== this.occurrenceId()) this.roster.set([]);
+    this.occurrenceId.set(selected);
     this.rosterLoading.set(false);
     if (!this.occurrenceId() || !this.writer()) return;
     this.rosterLoading.set(true);
@@ -536,12 +547,13 @@ export class AcademicRoutineCoordinator {
     await this.loadResult(id);
   }
 
-  private async loadResult(id: string): Promise<void> {
+  private async loadResult(id: string, preserveDraftOnError = false): Promise<void> {
     const read = ++this.resultRead;
     const attempt = this.attempts().find((entry) => entry.id === id);
-    if ((attempt?.id ?? '') !== this.selectedAttemptId()) this.clearRecovery();
+    const changed = (attempt?.id ?? '') !== this.selectedAttemptId();
+    if (changed) this.clearRecovery();
+    if (!preserveDraftOnError || !attempt || changed) this.results.set([]);
     this.selectedAttemptId.set(attempt?.id ?? '');
-    this.results.set([]);
     this.resultsLoading.set(false);
     if (!attempt) return;
     this.resultsLoading.set(true);
@@ -800,8 +812,6 @@ export class AcademicRoutineCoordinator {
               sameDecimal(grade['exactScore'] ?? grade['score'], item.score),
           ),
         ),
-      afterCommit: () =>
-        this.batchForm.controls.items.controls.forEach((control) => control.controls.score.reset()),
     });
   }
 
@@ -961,21 +971,18 @@ export class AcademicRoutineCoordinator {
     const context = this.contextVersion;
     this.state.set('checking');
     this.error.set('');
+    if (this.currentReadPending()) {
+      await this.readAfterConfirmation(pending, context);
+      return;
+    }
     if (state === 'conflict') {
       this.message.set('Consultando a situação vigente…');
       try {
         const evaluationId = pending.batchEvaluationId;
         await this.reloadScope(true, evaluationId !== undefined);
         if (context !== this.contextVersion || this.pending !== pending) return;
-        if (!this.error() && evaluationId) {
-          const grades = await this.request(this.api.gradesForEvaluation(evaluationId));
-          if (context !== this.contextVersion || this.pending !== pending) return;
-          this.gradeRecords.update((records) => [
-            ...records.filter((grade) => grade.evaluationId !== evaluationId),
-            ...grades.filter((grade) => grade.evaluationId === evaluationId),
-          ]);
-          this.rebuildBatch(true);
-        }
+        if (!this.error() && evaluationId) await this.readBatchGrades(evaluationId, pending, context, true);
+        if (context !== this.contextVersion || this.pending !== pending) return;
       } catch (error) {
         if (context !== this.contextVersion || this.rejectAuthority(error)) return;
         this.error.set(this.errorText(error));
@@ -1015,19 +1022,55 @@ export class AcademicRoutineCoordinator {
   private async confirm(pending: PendingWrite, context: number, value: unknown): Promise<void> {
     pending.afterCommit?.(value);
     this.batchErrors.set(new Map());
-    this.message.set('Operação confirmada.');
-    await this.reloadScope(true);
+    this.currentReadPending.set(true);
+    await this.readAfterConfirmation(pending, context);
+  }
+
+  private async readAfterConfirmation(pending: PendingWrite, context: number): Promise<void> {
+    this.message.set('Operação confirmada. Consultando os dados vigentes…');
+    await this.reloadScope(true, true);
     if (context !== this.contextVersion || this.pending !== pending) return;
+    const evaluationId = pending.batchEvaluationId;
+    if (!this.error() && evaluationId) {
+      try {
+        await this.readBatchGrades(evaluationId, pending, context, false);
+      } catch (error) {
+        if (context !== this.contextVersion || this.rejectAuthority(error)) return;
+        this.error.set(this.errorText(error));
+      }
+    }
+    if (context !== this.contextVersion || this.pending !== pending) return;
+    if (this.error()) {
+      this.state.set('unknown');
+      this.message.set('Operação confirmada. A atualização dos dados vigentes segue pendente.');
+      return;
+    }
+    this.currentReadPending.set(false);
     this.pending = null;
+    this.message.set('Operação confirmada.');
     this.state.set('ready');
     this.committed.update((count) => count + 1);
     if (pending.recovery && this.recoveryOpen()) await this.loadRecoveryHistory();
+  }
+
+  private async readBatchGrades(
+    evaluationId: string, pending: PendingWrite, context: number, preserveDraft: boolean,
+  ) {
+    const grades = await this.request(this.api.gradesForEvaluation(evaluationId));
+    if (context !== this.contextVersion || this.pending !== pending) return;
+    this.gradeRecords.update((records) => [
+      ...records.filter((grade) => grade.evaluationId !== evaluationId),
+      ...grades.filter((grade) => grade.evaluationId === evaluationId),
+    ]);
+    if (!preserveDraft) this.batchForm.controls.items.controls.forEach((row) => row.controls.score.reset());
+    this.rebuildBatch(preserveDraft);
   }
 
   private rejectAuthority(error: unknown, treatNotFound = true): boolean {
     const status = error instanceof ApiError ? error.envelope.statusCode : 0;
     if (status !== 401 && status !== 403 && !(treatNotFound && status === 404)) return false;
     this.contextVersion++;
+    this.inaccessibleLesson.set(this.lesson()?.id ?? null);
     this.lesson.set(null);
     this.clearSelection();
     this.error.set('O acesso ao recurso acadêmico não está disponível no contexto atual.');

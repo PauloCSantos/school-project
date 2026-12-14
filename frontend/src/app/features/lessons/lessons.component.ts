@@ -1,7 +1,7 @@
-import { Component, DestroyRef, OnInit, computed, inject } from '@angular/core';
+import { Component, DestroyRef, ElementRef, OnInit, afterNextRender, computed, inject, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
+import { PRIMARY_OUTLET, Router } from '@angular/router';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { AuthService } from '../../core/services/auth.service';
 import { ContextBadgeComponent } from '../../shared/ui/context-badge/context-badge.component';
@@ -41,6 +41,7 @@ export class LessonsComponent implements OnInit {
   readonly model = inject(LessonsCoordinator);
   readonly auth = inject(AuthService);
   private readonly router = inject(Router);
+  private readonly heading = viewChild<ElementRef<HTMLElement>>('editorFallback');
   readonly allowed = this.model.allowed;
   readonly manager = this.model.manager;
   readonly writer = this.model.writer;
@@ -77,6 +78,10 @@ export class LessonsComponent implements OnInit {
           : 'ready',
   );
   constructor() {
+    const previous = this.router.currentNavigation()?.previousNavigation?.finalUrl;
+    if (previous?.root.children[PRIMARY_OUTLET]?.segments[0]?.path === 'academic-records') {
+      afterNextRender(() => this.heading()?.nativeElement.focus());
+    }
     this.searchControl.valueChanges
       .pipe(takeUntilDestroyed(inject(DestroyRef)))
       .subscribe(() => this.model.cancelRoutine());

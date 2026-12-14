@@ -34,6 +34,13 @@
           </label>
         </header>
 
+        @if (sharedClosure()) {
+          <app-state-banner
+            state="ready"
+            message="Uma realização vinculada já foi concluída. Avaliações e ocorrências compartilhadas permanecem preservadas."
+          />
+        }
+
         @if (routine.message() && !routine.recoveryOpen()) {
           <app-state-banner
             [state]="
@@ -48,7 +55,7 @@
               routine.canResumeRecovery()
                 ? ''
                 : routine.state() === 'unknown'
-                  ? 'Consultar recibo'
+                  ? routine.currentReadPending() ? 'Atualizar dados vigentes' : 'Consultar recibo'
                   : routine.state() === 'conflict'
                     ? 'Recarregar e revisar'
                     : ''
@@ -455,7 +462,7 @@
                   {{
                     routine.canResumeRecovery()
                       ? routine.state() === 'unknown'
-                        ? 'Consultar recibo'
+                        ? routine.currentReadPending() ? 'Atualizar dados vigentes' : 'Consultar recibo'
                         : 'Recarregar e revisar'
                       : 'Recuperação'
                   }}
@@ -494,13 +501,14 @@
               [message]="routine.recoveryError() || routine.error() || routine.message()"
               [recoveryLabel]="
                 routine.state() === 'unknown'
-                  ? 'Consultar recibo'
+                  ? routine.currentReadPending() ? 'Atualizar dados vigentes' : 'Consultar recibo'
                   : routine.state() === 'conflict'
                     ? 'Recarregar e revisar'
                     : routine.recoveryError()
                       ? 'Atualizar histórico'
                       : ''
               "
+              [focusRecovery]="routine.state() === 'unknown'"
               (recoveryRequested)="
                 routine.recoveryError() && routine.state() === 'ready'
                   ? routine.loadRecoveryHistory()

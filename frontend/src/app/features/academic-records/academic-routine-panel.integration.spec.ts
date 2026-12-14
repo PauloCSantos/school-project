@@ -199,7 +199,7 @@ describe('Angular routine component and academic HTTP integration', () => {
     failAttempts = false,
   ) {
     let rosterReads = 0;
-    for (let wave = 0; wave < 5; wave++) {
+    for (let wave = 0; wave < 7; wave++) {
       await settle();
       for (const request of http.match((candidate) => candidate.method === 'GET')) {
         const path = request.request.url;
@@ -346,7 +346,10 @@ describe('Angular routine component and academic HTTP integration', () => {
   });
 
   it('F01-FR010 seleciona os mínimos vinculados a cada realização', async () => {
-    const other = { ...offering, id: id(27), version: 3, cohort: 'Turma B', policyId: id(28) };
+    const other: Offering = {
+      ...offering, id: id(27), version: 3, cohort: 'Turma B', policyId: id(28),
+      state: 'concluded', closedAt: '2026-12-02T12:00:00Z',
+    };
     f.detectChanges();
     http.expectOne(distributionUrl).flush({
       data: {
@@ -368,6 +371,10 @@ describe('Angular routine component and academic HTTP integration', () => {
     await settle();
     expect(root.textContent).toContain('65.00%');
     expect(root.textContent).not.toContain('80.00%');
+    expect(root.textContent).toContain('Uma realização vinculada já foi concluída');
+    const occurrenceStart = root.querySelector<HTMLFieldSetElement>('fieldset[aria-label="Nova ocorrência"]');
+    expect(occurrenceStart?.disabled).toBeTrue();
+    http.expectNone((request) => request.method !== 'GET');
     select('routineOffering', other.id);
     const selected = http.expectOne((request) => request.url === attemptUrl);
     expect(selected.request.params.get('offeringId')).toBe(other.id);
@@ -597,7 +604,10 @@ describe('Angular routine component and academic HTTP integration', () => {
       },
       { headers: { 'Operation-Receipt': '/api/v1/operation-receipts/' + receiptId } },
     );
-    await refreshMarking([], { ...offering, version: 8 });
+    await refreshMarking([], { ...offering, version: 8 }, [occurrence], [{
+      id: id(25), version: 1, state: 'active', studentId, student, evaluationId: evaluation.id,
+      attemptId: attempt.id, score: 0, exactScore: '0',
+    }]);
     expect(root.textContent).toContain('Operação confirmada.');
     const savedScore = root.querySelector<HTMLInputElement>(
       '#routine-grade-batch-title + form input',
@@ -640,6 +650,38 @@ describe('Angular routine component and academic HTTP integration', () => {
     expect(button('Consultar recibo')).toBeDefined();
     http.expectNone(batchUrl);
     http.expectNone(url('grades'));
+
+    button('Consultar recibo').click();
+    const confirmed = http.expectOne((request) => request.url === receiptsUrl);
+    const original: Grade = {
+      id: id(25), version: 1, state: 'active', studentId, student, evaluationId: evaluation.id,
+      attemptId: attempt.id, score: 0, exactScore: '0',
+    };
+    confirmed.flush({ data: {
+      receiptId: id(26), state: 'committed', operationId: 'writeAtomicGradeBatch',
+      committedAt: '2026-11-28T12:00:00Z', expiresAt: '2026-11-29T12:00:00Z',
+      resourceIds: [evaluation.id, attempt.id], result: { evaluationId: evaluation.id, grades: [original] },
+    }, meta: { version: 1 } });
+    await settle();
+    http.expectOne((request) => request.url === occurrencesUrl).flush(page([occurrence]));
+    http.expectOne(distributionUrl).flush(
+      { error: { code: 'TEMPORARY', message: 'Falha temporária.' } },
+      { status: 503, statusText: 'Service Unavailable' },
+    );
+    await settle();
+    await settle();
+    expect(root.textContent).toContain('Operação confirmada. A atualização dos dados vigentes segue pendente.');
+    expect(score.value).toBe('0');
+    expect(button('Salvar lote').matches(':disabled')).toBeTrue();
+    button('Atualizar dados vigentes').click();
+    await refreshMarking([], { ...offering, version: 8 }, [occurrence], [{
+      ...original, version: 2, score: 3, exactScore: '3',
+    }]);
+    const current = root.querySelector<HTMLInputElement>('#routine-grade-batch-title + form input')!;
+    expect(current.value).toBe('');
+    expect(current.placeholder).toBe('Nota registrada: 3');
+    http.expectNone(receiptsUrl);
+    http.expectNone(batchUrl);
   });
 
   const regularResult: AcademicResult = {

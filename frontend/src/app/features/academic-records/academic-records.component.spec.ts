@@ -1,7 +1,8 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideRouter } from '@angular/router';
+import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import { BehaviorSubject } from 'rxjs';
 import { routes } from '../../app.routes';
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
 import { apiErrorInterceptor } from '../../core/interceptors/api-error.interceptor';
@@ -92,14 +93,17 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     present: true,
   };
   let http: HttpTestingController, auth: AuthService;
+  let params: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
   const url = (path: string) => origin + '/api/v1/' + path;
   const env = (data: AcademicRecord | Lesson) => ({ data, meta: { version: data.version } });
   const page = (data: unknown[]) => ({ data, page: { next: null } });
   beforeEach(async () => {
+    params = new BehaviorSubject(convertToParamMap({}));
     await TestBed.configureTestingModule({
       imports: [AcademicRecordsComponent],
       providers: [
         provideRouter(routes),
+        { provide: ActivatedRoute, useValue: { queryParamMap: params } },
         provideHttpClient(withInterceptors([apiErrorInterceptor, authInterceptor])),
         provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: origin },
@@ -121,9 +125,9 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     await f.whenStable();
     f.detectChanges();
   }
-  function lists(es = [e], gs = [g], os = [o], lessons = [l]) {
+  function lists(es = [e], gs = [g], os = [o], lessons: Lesson[] | null = [l]) {
     for (const [path, data] of [
-      ['lessons', lessons],
+      ...(lessons ? [['lessons', lessons]] : []),
       ['evaluations', es],
       ['grades', gs],
       ['attendance-occurrences', os],
@@ -963,9 +967,121 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     };
   }
 
+  it('R1.3 AC-001: revalidates the exact offering and keeps the titular view scoped to that attempt', async () => {
+    session('student');
+    const closed: Offering = { ...secondOffering, state: 'concluded', closedAt: '2026-12-01T12:00:00Z' };
+    params.next(convertToParamMap({ lessonId: l.id, offeringId: closed.id }));
+    const f = TestBed.createComponent(AcademicRecordsComponent);
+    f.detectChanges();
+    expect(f.nativeElement.textContent).toContain('Carregando a rotina da aula');
+    expect(f.nativeElement.textContent).not.toContain(e.type);
+    http.expectOne(url('lessons/' + l.id)).flush(env(retiredLesson));
+    await stable(f);
+    http.expectOne(url('academic/offerings/' + closed.id)).flush({ data: closed, meta: { version: closed.version } });
+    http.expectOne((r) => r.url === url('academic/offerings/' + closed.id + '/lessons'))
+      .flush(page([{ lessonId: l.id }]));
+    await stable(f);
+    const foreignGrade: Grade = { ...g, attemptId: endedAttempt.id, exactScore: '4' };
+    const ownGrade: Grade = { ...g, id: id(84), attemptId: secondAttempt.id, score: 3, exactScore: '3' };
+    lists([planned], [foreignGrade, ownGrade], [], null);
+    await stable(f);
+    await stable(f);
+    expect(f.componentInstance.model.entryState()).toBe('ready');
+    expect(f.componentInstance.model.lessonFilterId()).toBe(l.id);
+    expect(f.nativeElement.querySelector('app-academic-routine-panel')).not.toBeNull();
+    http.expectOne(distributionUrl).flush(distribution(planned, [offering, closed]));
+    http.expectOne((r) => r.url === url('academic/occurrences')).flush(page([]));
+    await stable(f);
+    http.expectOne(url('academic/offerings/' + offering.id)).flush({ data: offering, meta: { version: offering.version } });
+    await stable(f);
+    const read = http.expectOne((r) => r.url === attemptUrl);
+    expect(read.request.params.get('offeringId')).toBe(closed.id);
+    read.flush(page([endedAttempt, secondAttempt]));
+    await stable(f);
+    const model = f.componentInstance.model;
+    expect(model.entryState()).toBe('ready');
+    expect(model.routineOffering()?.state).toBe('concluded');
+    expect(model.attempts().map((item) => item.id)).toEqual([secondAttempt.id]);
+    expect(model.visible('grades')).toEqual([ownGrade]);
+    expect(f.nativeElement.textContent).toContain('Turma B');
+    expect(f.nativeElement.textContent).not.toContain(endedAttempt.id);
+    expect(f.nativeElement.textContent).not.toContain('Criar avaliação');
+  });
+
+  it('R1.3 AC-001: discards a stale route read, refuses invalid parameters and clears entry on the menu', async () => {
+    params.next(convertToParamMap({ lessonId: l.id, offeringId: offering.id }));
+    const f = TestBed.createComponent(AcademicRecordsComponent);
+    f.detectChanges();
+    const late = http.expectOne(url('lessons/' + l.id));
+    for (const input of [
+      { offeringId: offering.id },
+      { lessonId: '', offeringId: offering.id },
+      { lessonId: [l.id, l.id], offeringId: offering.id },
+      { lessonId: l.id, offeringId: [offering.id, offering.id] },
+      { lessonId: l.id, offeringId: 'invalido' },
+    ]) {
+      params.next(convertToParamMap(input));
+      await stable(f);
+      expect(f.componentInstance.model.entryState()).toBe('unavailable');
+      http.expectNone((r) => r.method === 'GET');
+    }
+    late.flush(env(l));
+    await stable(f);
+    http.expectNone((r) => r.method === 'GET');
+    expect(f.nativeElement.textContent).toContain('indisponível neste contexto');
+    params.next(convertToParamMap({}));
+    await stable(f);
+    lists();
+    await stable(f);
+    expect(f.componentInstance.model.entryState()).toBe('menu');
+    expect(f.componentInstance.model.lessonFilter.value).toBe('');
+    expect(f.nativeElement.querySelector('select[name="lessonFilter"]')).not.toBeNull();
+  });
+
+  it('R1.3 AC-001: discards the original context read and checks the new context before exposing the pair', async () => {
+    params.next(convertToParamMap({ lessonId: l.id, offeringId: offering.id }));
+    const f = TestBed.createComponent(AcademicRecordsComponent);
+    f.detectChanges();
+    const original = http.expectOne(url('lessons/' + l.id));
+    session('student');
+    expect(original.cancelled).toBeTrue();
+    await stable(f);
+    http.expectOne(url('lessons/' + l.id)).flush({
+      error: { code: 'NOT_FOUND', message: 'Indisponível', requestId: id(95) },
+    }, { status: 404, statusText: 'Not Found' });
+    await stable(f);
+    expect(f.componentInstance.model.entryState()).toBe('unavailable');
+    expect(f.componentInstance.model.evaluations()).toEqual([]);
+    expect(f.nativeElement.querySelector('app-academic-routine-panel')).toBeNull();
+    http.expectNone((r) => r.url.includes('/academic/offerings/'));
+  });
+
+  it('R1.3 AC-001: accepts only the genuinely legacy lesson without an offering', async () => {
+    params.next(convertToParamMap({ lessonId: l.id }));
+    const f = TestBed.createComponent(AcademicRecordsComponent);
+    f.detectChanges();
+    http.expectOne(url('lessons/' + l.id)).flush(env(l));
+    await stable(f);
+    http.expectOne(distributionUrl).flush(distribution(e, [offering]));
+    await stable(f);
+    expect(f.componentInstance.model.entryState()).toBe('unavailable');
+    const retry = f.componentInstance.model.refreshEntry();
+    http.expectOne(url('lessons/' + l.id)).flush(env(l));
+    await stable(f);
+    http.expectOne(distributionUrl).flush(distribution(e, []));
+    await stable(f);
+    lists([e], [g], [o], null);
+    await retry;
+    await stable(f);
+    expect(f.componentInstance.model.entryState()).toBe('ready');
+    expect(f.componentInstance.model.visible('grades')).toEqual([g]);
+    expect(f.nativeElement.textContent).toContain('Criar avaliação');
+    expect(f.nativeElement.querySelector('select[name="routineOffering"]')).toBeNull();
+  });
+
   async function openRoutine(
     current: Evaluation, grades: Grade[], offers: Offering[] = [offering],
-    occurrences: AcademicOccurrence[] = [],
+    occurrences: AcademicOccurrence[] = [], attempts: AcademicAttempt[] = [endedAttempt],
   ) {
     const f = TestBed.createComponent(AcademicRecordsComponent);
     f.detectChanges();
@@ -983,7 +1099,7 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     }
     await stable(f);
     if (offers.length === 1) {
-      http.expectOne((r) => r.url === attemptUrl).flush(page([endedAttempt]));
+      http.expectOne((r) => r.url === attemptUrl).flush(page(attempts));
       await stable(f);
     }
     return f;
@@ -1088,6 +1204,83 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     f.destroy();
   });
 
+  it('R1.3 AC-001: creates an applied evaluation with the declared civil date and instant', async () => {
+    const f = await openRoutine(planned, []);
+    await begin(f, 'evaluations', 'create');
+    const c = f.componentInstance.model;
+    c.evaluationForm.patchValue({
+      type: 'Prova aplicada', maxScore: 5, ...declaredApplication,
+    });
+    const saving = c.submit(form);
+    const command = http.expectOne({ method: 'POST', url: url('evaluations') });
+    expect(command.request.body).toEqual({
+      lessonId: l.id, teacherId: l.teacherId, type: 'Prova aplicada', maxScore: 5,
+      ...declaredApplication,
+    });
+    const applied = { ...planned, id: id(85), type: 'Prova aplicada', ...declaredApplication };
+    command.flush(env(applied), { status: 201, statusText: 'Created' });
+    await stable(f);
+    lists([planned, applied], [], []);
+    await saving;
+    await refreshedClosure(f, offering, applied, []);
+    expect(c.state()).toBe('success');
+    expect(c.evaluations()).toContain(applied);
+    f.destroy();
+  });
+
+  it('R1.3 AC-001: associates a late application refusal with the original send and keeps the corrected draft', async () => {
+    const f = await openRoutine(planned, []);
+    const c = f.componentInstance.model;
+    f.componentInstance.runAction('evaluations', 'confirmApplication', planned);
+    http.expectOne((r) => r.url === url('lessons')).flush(page([retiredLesson]));
+    await stable(f);
+    http.expectOne(applicationUrl).flush(env(planned));
+    await stable(f);
+    c.evaluationForm.patchValue(declaredApplication);
+    const original = c.submit(form);
+    const request = http.expectOne({ method: 'PATCH', url: applicationUrl });
+    await stable(f);
+    const dialog = f.nativeElement.querySelector('dialog[open]') as HTMLDialogElement;
+    const date = dialog.querySelector('input[name="assessedOn"]') as HTMLInputElement;
+    const instant = dialog.querySelector('input[name="appliedAt"]') as HTMLInputElement;
+    expect(date.matches(':disabled')).toBeFalse();
+    date.value = '2026-10-18';
+    date.dispatchEvent(new Event('input'));
+    instant.value = '2026-10-18T09:00:00-03:00';
+    instant.dispatchEvent(new Event('input'));
+    const firstKey = request.request.headers.get('Idempotency-Key');
+    request.flush({
+      error: { code: 'APPLICATION_INSTANT_INVALID', message: 'O instante do primeiro envio foi recusado.', requestId: id(93) },
+    }, { status: 422, statusText: 'Unprocessable Entity' });
+    await original;
+    await stable(f);
+    expect(c.state()).toBe('ready');
+    expect(c.message()).toContain('O envio anterior foi recusado');
+    expect(date.getAttribute('aria-invalid')).toBeNull();
+    expect(date.value).toBe('2026-10-18');
+    expect(c.evaluations()[0].applicationStatus).toBe('planned');
+    http.expectNone((req) => req.method === 'PATCH');
+
+    const sending = c.submit(form);
+    const corrected = http.expectOne({ method: 'PATCH', url: applicationUrl });
+    expect(corrected.request.headers.get('Idempotency-Key')).not.toBe(firstKey);
+    expect(corrected.request.body).toEqual({
+      applicationStatus: 'applied', assessedOn: date.value, appliedAt: instant.value,
+    });
+    const applied = { ...planned, ...corrected.request.body, version: 2 };
+    corrected.flush(env(applied));
+    await stable(f);
+    http.expectOne({ method: 'GET', url: applicationUrl }).flush(env(applied));
+    await stable(f);
+    lists([applied], [], []);
+    await sending;
+    await refreshedClosure(f, offering, applied, []);
+    expect(c.evaluations()[0]).toEqual(jasmine.objectContaining({
+      id: planned.id, type: planned.type, maxScore: planned.maxScore,
+    }));
+    f.destroy();
+  });
+
   it('F01-FR007 confirma a aplicação pelo instante real e recupera a mesma operação por recibo', async () => {
     const physicalGrade = { ...g, exactScore: '0', attemptId: endedAttempt.id };
     const f = await openRoutine(planned, [physicalGrade]);
@@ -1121,7 +1314,10 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     expect(command.request.body).toEqual(declaredApplication);
     expect(command.request.headers.get('If-Match')).toBe('"1"');
     const key = command.request.headers.get('Idempotency-Key');
-    command.error(new ProgressEvent('network'));
+    command.flush(
+      { error: { code: 'OPERATION_PENDING', message: 'Processando o comando.', requestId: id(93) } },
+      { status: 409, statusText: 'Conflict' },
+    );
     await confirming;
     expect(c.state()).toBe('unknown');
     await c.submit(form);
@@ -1141,6 +1337,8 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
       },
       meta: { version: 1 },
     });
+    await stable(f);
+    http.expectOne({ method: 'GET', url: applicationUrl }).flush(env(applied));
     await settleRoutineRefresh(f, applied, [physicalGrade], endedAttempt, 'required_recorded');
     await reading;
     expect(c.state()).toBe('success');
@@ -1276,6 +1474,67 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     expect(root.querySelector('select[name="routineResultAttempt"]')).toBeNull();
     http.expectNone((req) => req.method !== 'GET');
   });
+  it('R1.3 AC-003: clears the routine and nested discard when a confirmed batch loses access before reread', async () => {
+    session('teacher');
+    const active: AcademicAttempt = { ...endedAttempt, studentId: other.id, state: 'active' };
+    const applied = { ...planned, ...declaredApplication };
+    const f = await openRoutine(applied, [], [offering], [], [active]);
+    const root = f.nativeElement as HTMLElement;
+    const model = f.componentInstance.model;
+    const batch = root.querySelector<HTMLSelectElement>('select[name="batchEvaluation"]')!;
+    batch.value = applied.id;
+    batch.dispatchEvent(new Event('change'));
+    await stable(f);
+    const score = root.querySelector<HTMLInputElement>('#routine-grade-batch-title + form input')!;
+    score.value = '3';
+    score.dispatchEvent(new Event('input'));
+    button(root, 'Salvar lote').click();
+    const command = http.expectOne(url('evaluations/' + applied.id + '/grade-batches'));
+    const key = command.request.headers.get('Idempotency-Key');
+    command.error(new ProgressEvent('network'));
+    await stable(f);
+    button(root, 'Consultar recibo').click();
+    const receipt = http.expectOne((req) => req.url === url('operation-receipts'));
+    expect(receipt.request.headers.get('Idempotency-Key')).toBe(key);
+
+    const editor = model.begin('evaluations', 'edit', applied);
+    http.expectOne((req) => req.url === url('lessons')).flush(page([retiredLesson]));
+    await stable(f);
+    http.expectOne(applicationUrl).flush(env(applied));
+    await editor;
+    await stable(f);
+    model.evaluationForm.controls.type.setValue('Dado local protegido');
+    await stable(f);
+    root.querySelector<HTMLButtonElement>('#academic-record-modal .close-button')!.click();
+    await stable(f);
+    expect(root.querySelector('#academic-record-modal dialog[open]')).not.toBeNull();
+
+    receipt.flush({ data: {
+      receiptId: id(96), state: 'committed', operationId: 'writeAtomicGradeBatch',
+      committedAt: '2026-11-28T12:00:00Z', expiresAt: '2026-11-29T12:00:00Z',
+      resourceIds: [applied.id, active.id],
+      result: { evaluationId: applied.id, grades: [
+        { ...g, attemptId: active.id, studentId: active.studentId, score: 3, exactScore: '3' },
+      ] },
+    }, meta: { version: 1 } });
+    await stable(f);
+    http.expectOne((req) => req.url === url('academic/occurrences')).flush(page([]));
+    http.expectOne(distributionUrl).flush(
+      { error: { code: 'FORBIDDEN', message: 'Acesso à aula retirado', requestId: id(99) } },
+      { status: 403, statusText: 'Forbidden' },
+    );
+    await stable(f);
+    expect(auth.context()?.role).toBe('teacher');
+    expect(model.lessonFilter.value).toBe('');
+    expect(model.evaluations()).toEqual([]);
+    expect(model.grades()).toEqual([]);
+    expect(model.record).toBeNull();
+    expect(model.evaluationForm.controls.type.value).toBe('');
+    expect(root.querySelector('dialog[open]')).toBeNull();
+    expect(root.textContent).not.toContain('Dado local protegido');
+    http.expectNone((req) => req.method !== 'GET');
+  });
+
   const closurePath = url('academic/offerings/' + offering.id);
   const closureDetail = (data: Offering) => ({ data, meta: { version: data.version } });
 
@@ -1303,6 +1562,7 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
 
   async function refreshedClosure(
     f: ComponentFixture<AcademicRecordsComponent>, data: Offering, current: Evaluation, grades: Grade[],
+    attendance: AttendanceOccurrence[] = [o], history: unknown[] = [],
   ) {
     for (let wave = 0; wave < 6; wave++) {
       await stable(f);
@@ -1315,8 +1575,17 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
         else if (target === url('lessons')) read.flush(page([retiredLesson]));
         else if (target === url('evaluations')) read.flush(page([current]));
         else if (target === url('grades')) read.flush(page(grades));
-        else if (target === url('attendance-occurrences')) read.flush(page([o]));
-        else fail('GET inesperado: ' + target);
+        else if (target === url('attendance-occurrences')) read.flush(page(attendance));
+        else if (target === closurePath + '/corrections') read.flush(page(history));
+        else if (target.startsWith(url('grades/'))) {
+          const grade = grades.find(({ id }) => target === url('grades/' + id));
+          if (grade) read.flush(env(grade));
+          else fail('Nota inesperada: ' + target);
+        } else if (target.startsWith(url('attendance-occurrences/'))) {
+          const occurrence = attendance.find(({ id }) => target === url('attendance-occurrences/' + id));
+          if (occurrence) read.flush(env(occurrence));
+          else fail('Presença inesperada: ' + target);
+        } else fail('GET inesperado: ' + target);
       }
     }
     await stable(f);
@@ -1483,6 +1752,89 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
     http.expectNone(closurePath + '/corrections');
   });
 
+  for (const temporaryFailure of [false, true]) {
+    it('R1.3 AC-003: preserves the current closed grade and draft after the original receipt' +
+        (temporaryFailure ? ' and a failed reread' : ''), async () => {
+      const current = { ...planned, ...declaredApplication, maxScore: 100, exactMaxScore: '100' };
+      const linked = { ...g, attemptId: endedAttempt.id, score: 40, exactScore: '40' };
+      const closed: Offering = { ...offering, state: 'concluded' };
+      const f = await openRoutine(current, [linked], [closed]);
+      const root = f.nativeElement as HTMLElement;
+      const model = f.componentInstance.model;
+      const opening = model.beginConcludedCorrection(linked);
+      http.expectOne(closurePath).flush(closureDetail(closed));
+      await stable(f);
+      http.expectOne(url('grades/' + linked.id)).flush(env(linked));
+      await opening;
+      await stable(f);
+      model.closureForm.patchValue({ score: '50', reason: 'Ajuste original' });
+      const sending = model.submitClosure();
+      const write = http.expectOne({ method: 'POST', url: closurePath + '/corrections' });
+      const key = write.request.headers.get('Idempotency-Key');
+      expect(write.request.body.target.score).toBe('50');
+      write.error(new ProgressEvent('network'));
+      await sending;
+      await stable(f);
+      await stable(f);
+      expect(document.activeElement).toBe(button(root, 'Consultar recibo'));
+      model.closureForm.patchValue({ score: '40' });
+
+      button(root, 'Consultar recibo').click();
+      const receipt = http.expectOne((request) => request.url === url('operation-receipts'));
+      expect(receipt.request.headers.get('Idempotency-Key')).toBe(key);
+      const result = {
+        id: id(96), offeringId: closed.id, targetKind: 'grade', targetId: linked.id,
+        version: 1, previousVersion: 1, newVersion: 2, before: '40', after: '50',
+        reason: 'Ajuste original', actorId: id(99), recordedAt: '2026-11-28T12:00:00Z',
+      };
+      receipt.flush({ data: {
+        receiptId: id(98), state: 'committed', operationId: 'correctConcludedAcademicRecord',
+        committedAt: '2026-11-28T12:00:00Z', expiresAt: '2026-11-29T12:00:00Z',
+        resourceIds: [closed.id, result.id], result,
+      }, meta: { version: 1 } });
+      await stable(f);
+
+      if (temporaryFailure) {
+        http.expectOne(closurePath).flush(
+          { error: { code: 'TEMPORARY', message: 'Tente novamente', requestId: id(99) } },
+          { status: 503, statusText: 'Unavailable' },
+        );
+        await stable(f);
+        expect(model.closureState()).toBe('unknown');
+        expect(model.closureTarget()).toEqual(linked);
+        expect(model.closureForm.controls.score.value).toBe('40');
+        expect(model.closureDraftChanged()).toBeTrue();
+        expect(model.closureMessage()).toContain('Nota registrada nessa operação: 50.');
+        await stable(f);
+        expect(document.activeElement).toBe(button(root, 'Atualizar dados vigentes'));
+        const editor = root.querySelector<HTMLDialogElement>('#academic-offering-editor')!;
+        for (const close of [
+          () => editor.querySelector<HTMLButtonElement>('.close-button')!.click(),
+          () => editor.dispatchEvent(new Event('cancel', { cancelable: true })),
+        ]) {
+          close();
+          await stable(f);
+          expect(editor.querySelector('dialog[open]')?.textContent).toContain('Descartar alterações não salvas?');
+          button(editor, 'Continuar editando').click();
+          await stable(f);
+          expect(editor.open).toBeTrue();
+          expect(model.closureForm.controls.score.value).toBe('40');
+        }
+        button(root, 'Atualizar dados vigentes').click();
+      }
+      const latest = { ...linked, score: 60, exactScore: '60', version: 3 };
+      await refreshedClosure(f, { ...closed, version: closed.version + 2 }, current, [latest]);
+      expect(model.closureTarget()).toEqual(latest);
+      expect(model.closureState()).toBe('ready');
+      expect(model.closureForm.controls.score.value).toBe('40');
+      expect(model.closureDraftChanged()).toBeTrue();
+      expect(model.routineOffering()?.state).toBe('concluded');
+      expect(root.textContent).toContain('Nota atual 60');
+      expect(root.textContent).toContain('Nota registrada nessa operação: 50.');
+      http.expectNone((request) => request.method !== 'GET');
+    });
+  }
+
   it('REGRESSION: presença corrige somente ocorrência realizada no intervalo e usa o histórico da realização', async () => {
     const closed: Offering = { ...offering, state: 'concluded' };
     const occurrence: AcademicOccurrence = {
@@ -1548,7 +1900,13 @@ describe('FEAT-007 HTTP integration, projected names and contextual actions', ()
       meta: { version: 5 },
     }, { status: 201, statusText: 'Created', headers: { ETag: '"5"' } });
     await submission;
-    await refreshedClosure(f, { ...closed, version: 5 }, planned, []);
+    const changed = { ...mark, version: 4, present: true };
+    const confirmed = {
+      ...prior, id: id(100), previousVersion: 3, newVersion: 4, before: false, after: true,
+      reason: 'Conferência individual',
+    };
+    await refreshedClosure(f, { ...closed, version: 5 }, planned, [], [changed], [prior, confirmed]);
+    expect(model.closureTarget()).toEqual(changed);
     expect(model.closureState()).toBe('success');
   });
 
