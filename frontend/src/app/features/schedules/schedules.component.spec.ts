@@ -252,6 +252,74 @@ describe('FEAT-006 schedules interface', () => {
     expect(feedback.getAttribute('data-tone')).toBe('error');
     expect(feedback.getAttribute('data-tone')).not.toBe('success');
   });
+  it('clears a legacy enrollment editor and its recovery when refreshing grades is forbidden', async () => {
+    await open();
+    api.lesson.and.returnValue(failure(0));
+    await c.enroll(lesson);
+    expect(c.pending()).not.toBeNull();
+    api.all.and.returnValue(failure(403));
+    await c.load();
+    expect(c.open()).toBeFalse();
+    expect(c.pending()).toBeNull();
+    expect(c.record).toBeNull();
+    expect(c.schedules()).toEqual([]);
+  });
+
+  it('honors a grades-list refusal that arrives after the confirmed enrollment updates the grade', async () => {
+    await open();
+    const gradesRefresh = new Stream<Schedule[]>();
+    api.all.and.returnValue(gradesRefresh);
+    const refresh = c.load();
+    const current = { ...grade, lessonIds: [lesson.id], version: 2 };
+    api.get.and.returnValue(of(env(current)));
+    api.eligible.and.returnValue(of(page([])));
+
+    await c.enroll(lesson);
+    expect(c.schedules()).toEqual([current]);
+    expect(c.message()).toContain('Operação confirmada');
+
+    gradesRefresh.error(new HttpErrorResponse({ status: 403 }));
+    await refresh;
+    expect(c.open()).toBeFalse();
+    expect(c.schedules()).toEqual([]);
+    expect(c.pending()).toBeNull();
+  });
+
+  it('preserves the confirmed lesson detail against a list begun before enrollment', async () => {
+    await open();
+    const gradesRefresh = new Stream<Schedule[]>();
+    api.all.and.returnValue(gradesRefresh);
+    lessons.all.and.returnValue(of([]));
+    const refresh = c.load();
+    const current = { ...grade, lessonIds: [lesson.id], version: 2 };
+    api.get.and.returnValue(of(env(current)));
+    api.eligible.and.returnValue(of(page([])));
+
+    await c.enroll(lesson);
+    gradesRefresh.next([grade]);
+    gradesRefresh.complete();
+    await refresh;
+
+    expect(c.schedules()).toEqual([current]);
+    expect(c.model.lesson(lesson.id)).toEqual(lesson);
+  });
+
+  it('ignores a late detail when the grades list removes the grade during opening', async () => {
+    const detail = new Stream<Envelope<Schedule>>();
+    api.get.and.returnValue(detail);
+    const opening = c.begin('enroll', grade);
+
+    api.all.and.returnValue(of([]));
+    await c.load();
+
+    detail.next(env(grade));
+    detail.complete();
+    await opening;
+    expect(c.open()).toBeFalse();
+    expect(c.record).toBeNull();
+    expect(api.eligible).not.toHaveBeenCalled();
+  });
+
   it('D037/D038 unknown persists across close/reopen and recovers through BOTH real resources without rewriting', async () => {
     await open();
     api.lesson.and.returnValue(failure(0));
@@ -1395,8 +1463,8 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
       .expectOne(api('lessons/' + option.id))
       .flush({ data: { ...lessonRow, id: option.id }, meta: { version: 1 } });
     await stable(f);
-    lists([current]);
-    await stable(f);
+    expect(f.componentInstance.schedules()).toEqual([current]);
+    http.expectNone(api('schedules'));
     http.expectOne((r) => r.url.endsWith('/eligible-lessons')).flush(catalog([]));
     await stable(f);
     http.expectOne((r) => r.url.endsWith('/eligible-lessons')).flush(catalog([]));

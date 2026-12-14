@@ -249,6 +249,7 @@ export class SchedulesCoordinator {
   };
   mode: Mode = 'create';
   record: Schedule | null = null;
+  private openingGrade: Schedule | null = null;
   readonly form = new FormGroup({
     studentId: new FormControl('', { nonNullable: true, validators: Validators.required }),
     curriculumId: new FormControl('', { nonNullable: true, validators: Validators.required }),
@@ -258,6 +259,8 @@ export class SchedulesCoordinator {
   private readonly localDraft = new DraftCloseState();
   private generation = 0;
   private loadVersion = 0;
+  private latestListRequest = 0;
+  private legacyObservationVersion = 0;
   private modalVersion = 0;
   private catalogVersion = 0;
   constructor() {
@@ -285,6 +288,7 @@ export class SchedulesCoordinator {
     this.canStopTracking.set(false);
     this.observedAbsentLesson.set(null);
     this.record = null;
+    this.openingGrade = null;
     this.schedules.set([]);
     this.curricula.set([]);
     this.subjects.set([]);
@@ -336,7 +340,6 @@ export class SchedulesCoordinator {
   async loadJourneys() {
     if ((!this.manager() && !this.student()) || this.academicBusy() || this.academicPending())
       return;
-    this.academicLoaded.set(true);
     const epoch = ++this.academicEpoch,
       generation = this.generation;
     this.academicBusy.set(true);
@@ -349,6 +352,7 @@ export class SchedulesCoordinator {
         }),
       );
       if (!this.academicCurrent(generation, epoch)) return;
+      this.academicLoaded.set(true);
       this.journeys.set(data.journeys);
       const displayed = this.journey();
       const recovering = this.enrollmentOrigin();
@@ -1661,6 +1665,8 @@ export class SchedulesCoordinator {
     if (!this.allowed()) return;
     const generation = this.generation,
       version = ++this.loadVersion;
+    const observation = this.legacyObservationVersion;
+    const request = ++this.latestListRequest;
     this.loading.set(true);
     this.error.set('');
     try {
@@ -1676,22 +1682,37 @@ export class SchedulesCoordinator {
         }),
       );
       if (generation !== this.generation || version !== this.loadVersion) return;
-      this.schedules.set(data.schedules);
+      const newerLessons = new Set<string>();
+      const schedules = observation === this.legacyObservationVersion ? data.schedules :
+        data.schedules.map(row => {
+          const current = this.schedules().find(item => item.id === row.id &&
+            item.studentId === row.studentId && item.state === row.state &&
+            item.version > row.version);
+          if (!current) return row;
+          current.lessonIds.forEach(id => newerLessons.add(id));
+          return current;
+        });
+      this.schedules.set(schedules);
       this.curricula.set(data.curricula);
       this.subjects.set(data.subjects);
-      this.lessons.set(data.lessons);
+      const listedLessons = new Map(data.lessons.map(row => [row.id, row]));
+      for (const row of this.lessons()) {
+        if (newerLessons.has(row.id) && (listedLessons.get(row.id)?.version ?? 0) < row.version)
+          listedLessons.set(row.id, row);
+      }
+      this.lessons.set([...listedLessons.values()]);
       this.profiles.set(data.profiles);
       this.members.set(data.members);
-      this.reconcileLegacyEnrollment(data.schedules);
+      this.reconcileLegacyEnrollment(schedules);
     } catch (e) {
-      if (generation === this.generation && version === this.loadVersion) {
-        this.schedules.set([]);
-        this.curricula.set([]);
-        this.subjects.set([]);
-        this.lessons.set([]);
-        this.profiles.set([]);
-        this.members.set([]);
-        this.error.set(this.errorText(e));
+      if (generation === this.generation && request === this.latestListRequest) {
+        if (this.status(e) === 401 || this.status(e) === 403) {
+          this.forgetLegacyEnrollment(this.pending());
+          this.clear();
+          this.error.set(this.errorText(e));
+        } else if (version === this.loadVersion) {
+          this.error.set(this.errorText(e));
+        }
       }
     } finally {
       if (generation === this.generation && version === this.loadVersion) this.loading.set(false);
@@ -1768,6 +1789,7 @@ export class SchedulesCoordinator {
     this.catalogError.set(false);
     this.mode = mode;
     this.record = null;
+    this.openingGrade = mode === 'enroll' ? record : null;
     this.form.reset();
     this.message.set('');
     this.state.set('ready');
@@ -1848,6 +1870,9 @@ export class SchedulesCoordinator {
       this.pageIndex.set(target);
       this.cursors = cursors.slice(0, target + 1);
       if (page.page.next) this.cursors[target + 1] = page.page.next;
+      if (this.state() === 'success' && this.mode === 'enroll' && this.messageTone() === 'error') {
+        this.say('Matrícula confirmada. Aulas disponíveis atualizadas.', 'success');
+      }
       return true;
     } catch (e) {
       if (current()) {
@@ -1952,7 +1977,8 @@ export class SchedulesCoordinator {
 
   private reconcileLegacyEnrollment(schedules: Schedule[]): void {
     const pending = this.pending();
-    const original = pending?.mode === 'enroll' ? pending.record : null;
+    const original = pending?.mode === 'enroll' ? pending.record :
+      this.mode === 'enroll' && this.open() ? this.record ?? this.openingGrade : null;
     if (original && !schedules.some(row => row.id === original.id &&
       row.studentId === original.studentId && row.state === 'active')) {
       this.forgetLegacyEnrollment(pending);
@@ -2072,23 +2098,15 @@ export class SchedulesCoordinator {
     if (p.mode === 'enroll') {
       const lesson = await this.readLegacyParticipation(p, result.data);
       if (generation !== this.generation || this.pending() !== p) return;
-      if (!lesson || !result.data.lessonIds.includes(p.target!)) {
-        await this.finishLegacyObservation(p, result.data, lesson, generation, modal);
-        return;
-      }
-    } else if (!(await this.satisfied(p, result.data))) {
+      await this.finishLegacyObservation(p, result.data, lesson, generation, modal);
+      return;
+    }
+    if (!(await this.satisfied(p, result.data))) {
       throw new Error('A consulta não confirmou a operação.');
     }
     if (generation !== this.generation || this.pending() !== p) return;
     this.success(result.data, modal);
     await this.load();
-    if (
-      generation === this.generation &&
-      modal === this.modalVersion &&
-      this.mode === 'enroll' &&
-      this.open()
-    )
-      await this.catalog(this.pageIndex());
   }
   private success(record: Schedule, modal: number): void {
     this.forgetLegacyEnrollment(this.pending());
@@ -2182,8 +2200,7 @@ export class SchedulesCoordinator {
   ) {
     const present = current.lessonIds.includes(pending.target!);
     const applied = !!lesson;
-    this.loadVersion++;
-    this.loading.set(false);
+    this.legacyObservationVersion++;
     this.lessons.update(rows => [
       ...rows.filter(row => row.id !== pending.target),
       ...(lesson ? [lesson] : []),
@@ -2193,6 +2210,14 @@ export class SchedulesCoordinator {
     this.schedules.update((rows) => rows.map((row) => row.id === current.id ? current : row));
     const sameModal = this.open() && modal === this.modalVersion;
     if (sameModal) this.record = current;
+    if (present && applied && pending.acknowledged) {
+      this.success(current, modal);
+      if (sameModal && !await this.catalog(this.pageIndex()) &&
+        generation === this.generation && modal === this.modalVersion) {
+        this.say('Matrícula confirmada. Não foi possível consultar as aulas disponíveis.', 'error');
+      }
+      return;
+    }
     const catalogUpdated = sameModal && await this.catalog(this.pageIndex());
     if (generation !== this.generation || this.pending() !== observed) return;
     if (!catalogUpdated || modal !== this.modalVersion) {
@@ -2203,18 +2228,14 @@ export class SchedulesCoordinator {
     }
     if (present) {
       this.options.update((rows) => rows.filter((row) => row.id !== pending.target));
-      if (applied && pending.acknowledged) {
-        this.success(current, modal);
+      this.canStopTracking.set(true);
+      this.state.set('unknown');
+      if (pending.acknowledged) {
+        this.say('Matrícula confirmada. A aula permanece na grade e a participação atual segue sem confirmação.', 'info');
       } else {
-        this.canStopTracking.set(true);
-        this.state.set('unknown');
-        if (pending.acknowledged) {
-          this.say('Matrícula confirmada. A aula permanece na grade e a participação atual segue sem confirmação.', 'info');
-        } else {
-          this.say(applied
-            ? 'Matrícula vigente. O resultado do pedido segue sem confirmação.'
-            : 'A aula permanece na grade. A participação atual e o envio seguem sem confirmação.', 'info');
-        }
+        this.say(applied
+          ? 'Matrícula vigente. O resultado do pedido segue sem confirmação.'
+          : 'A aula permanece na grade. A participação atual e o envio seguem sem confirmação.', 'info');
       }
       return;
     }
@@ -2288,6 +2309,7 @@ export class SchedulesCoordinator {
     this.modalLoading.set(false);
     this.localDraft.clear();
     this.record = null;
+    this.openingGrade = null;
     this.form.reset();
     this.options.set([]);
     this.period.set(null);
@@ -2348,6 +2370,7 @@ export class SchedulesCoordinator {
       this.clear();
     } else {
       if (id) this.schedules.update((rows) => rows.filter((row) => row.id !== id));
+      this.forgetLegacyEnrollment(this.pending());
       this.pending.set(null);
       this.canStopTracking.set(false);
       this.close();
