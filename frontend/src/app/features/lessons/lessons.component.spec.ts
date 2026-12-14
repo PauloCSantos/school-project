@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { of, Subject as Stream, throwError } from 'rxjs';
-import { HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpHeaders, HttpResponse, HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { routes } from '../../app.routes';
@@ -62,6 +62,10 @@ const members = profiles.map(
   (p) => ({ id: 'm' + p.id, personId: p.personId, role: p.role, state: 'active' }) as Membership,
 );
 const envelope = (data: Lesson): Envelope<Lesson> => ({ data, meta: { version: data.version } });
+const patchResponse = (row: Lesson) => new HttpResponse({
+  body: envelope(row),
+  headers: new HttpHeaders({ ETag: '"' + row.version + '"' }),
+});
 const failure = (status: number) => throwError(() => new HttpErrorResponse({ status }));
 describe('FEAT-005 lessons interface', () => {
   let fixture: ComponentFixture<LessonsComponent>,
@@ -88,13 +92,14 @@ describe('FEAT-005 lessons interface', () => {
     api.all.and.returnValue(of([lesson]));
     api.get.and.returnValue(of(envelope(lesson)));
     api.create.and.returnValue(of(envelope(lesson)));
-    api.patch.and.returnValue(of(envelope(lesson)));
+    api.patch.and.returnValue(of(patchResponse(lesson)));
     api.student.and.returnValue(of(undefined));
     api.removeMeeting.and.returnValue(of(undefined));
     api.meeting.and.returnValue(of({ data: lesson.meetings[0] }));
     api.deactivate.and.returnValue(of(undefined));
     api.evaluations.and.returnValue(of([]));
-    academic = jasmine.createSpyObj<AcademicApi>('academic', ['all']);
+    academic = jasmine.createSpyObj<AcademicApi>('academic', ['all', 'offerings']);
+    academic.offerings.and.returnValue(of([]));
     academic.all.and.returnValue(of([subject]));
     people = jasmine.createSpyObj<PeopleApi>('people', ['profiles', 'memberships', 'people']);
     people.profiles.and.callFake((role) => of(profiles.filter((x) => x.role === role)));
@@ -176,7 +181,7 @@ describe('FEAT-005 lessons interface', () => {
     await component.begin('edit', lesson);
     component.form.controls.teacherId.setValue('t2');
     const transferred = { ...lesson, teacherId: 't2', version: 2 };
-    api.patch.and.returnValue(of(envelope(transferred)));
+    api.patch.and.returnValue(of(patchResponse(transferred)));
     api.get.and.returnValue(of(envelope(transferred)));
     api.evaluations.and.returnValue(of([{ id: 'e', teacher: 't', lesson: 'l' }]));
     await component.submit();
@@ -199,7 +204,7 @@ describe('FEAT-005 lessons interface', () => {
     expect(component.form.controls.durationMinutes.value).toBe(60);
     expect(component.form.controls.name.value).toBe('Novo nome');
     const updated = { ...concurrent, name: 'Novo nome', version: 3 };
-    api.patch.and.returnValue(of(envelope(updated)));
+    api.patch.and.returnValue(of(patchResponse(updated)));
     api.get.and.returnValue(of(envelope(updated)));
     await component.submit();
     expect(api.patch.calls.mostRecent().args).toEqual([
@@ -511,9 +516,28 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     await stable(f);
     await loadRoutineOfferings(f, []);
     await stable(f);
+    http.expectOne(origin + '/api/v1/lessons/' + row.id + '/academic-distribution')
+      .flush({ data: { lessonId: row.id, offerings: [] }, meta: { version: row.version } });
+    await stable(f);
     button(f.nativeElement, 'Abrir rotina da aula').click();
     await stable(f);
     expect(TestBed.inject(Router).url).toBe('/academic-records?lessonId=' + row.id);
+  });
+
+  it('withholds legacy navigation when the lesson is visible but its academic scope is unavailable', async () => {
+    session('student');
+    const f = await load();
+    startRoutine(f).flush(envelope(row));
+    await stable(f);
+    await loadRoutineOfferings(f, []);
+    await stable(f);
+    http.expectOne(origin + '/api/v1/lessons/' + row.id + '/academic-distribution')
+      .flush(error('NOT_FOUND'), { status: 404, statusText: 'Not Found' });
+    await stable(f);
+    expect(f.nativeElement.textContent).toContain('Nenhuma realização disponível');
+    expect(f.nativeElement.textContent).not.toContain('Abrir rotina da aula');
+    f.componentInstance.model.goToRoutine();
+    expect(TestBed.inject(Router).url).not.toContain('lessonId');
   });
 
   it('FEAT-020 AC-002 clears refused and late routine details', async () => {
@@ -924,6 +948,8 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     http
       .expectOne((r) => r.url === origin + '/api/v1/academic/offerings/' + realization + '/lessons')
       .flush({ data: [{ lessonId: row.id }], page: { next: null } });
+    await stable(f);
+    http.expectOne(detail).flush(envelope(row));
     await check;
     expect(c.state()).toBe('unknown');
     await c.review();
@@ -947,6 +973,97 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     await confirm(f, current, confirmation);
     expect(c.state()).toBe('success');
   });
+  it('recovers a linked PATCH with invalid metadata and keeps its confirmation through a failed refresh', async () => {
+    const f = await load();
+    await begin(f, 'edit');
+    const c = f.componentInstance;
+    const detail = origin + '/api/v1/lessons/' + row.id;
+    const submitted = { ...row, durationMinutes: 55, version: 2 };
+    c.form.controls.durationMinutes.setValue(submitted.durationMinutes);
+    const write = c.submit();
+    const patch = http.expectOne({ url: detail, method: 'PATCH' });
+    c.form.controls.durationMinutes.setValue(60);
+    const receiptId = id(39);
+    patch.flush(envelope(submitted), {
+      headers: { ETag: '"1"', 'Operation-Receipt': '/api/v1/operation-receipts/' + receiptId },
+    });
+    await write;
+    expect(c.state()).toBe('unknown');
+    expect(c.form.controls.durationMinutes.value).toBe(60);
+    http.expectNone({ url: detail, method: 'GET' });
+
+    const recovery = c.check();
+    http.expectOne(origin + '/api/v1/operation-receipts/' + receiptId).flush({
+      data: {
+        receiptId, operationId: 'updateLesson', state: 'committed',
+        committedAt: '2026-12-10T12:00:00Z', expiresAt: '2026-12-11T12:00:00Z',
+        resourceIds: [row.id], result: submitted,
+      },
+      meta: { version: 1 },
+    });
+    await stable(f);
+    http.expectOne(detail).flush(error('UNAVAILABLE'), { status: 503, statusText: 'Unavailable' });
+    await recovery;
+    expect(c.message()).toContain('Operação confirmada. Atualização');
+    expect(c.record?.version).toBe(row.version);
+
+    const current = { ...submitted, durationMinutes: 65, version: 3 };
+    const refresh = c.check();
+    await confirm(f, current, refresh);
+    expect(c.record).toEqual(current);
+    expect(c.form.controls.durationMinutes.value).toBe(60);
+    expect(c.model.hasDraftChanges()).toBeTrue();
+    expect(c.message()).toContain('Operação confirmada');
+    http.expectNone((r) => r.method === 'PATCH' || r.url.includes('/operation-receipts'));
+  });
+
+  it('keeps a different lesson editor independent of a late PATCH refusal', async () => {
+    const f = await load();
+    await begin(f, 'edit');
+    const c = f.componentInstance;
+    const replacement = { ...row, id: id(60), name: 'Outra aula' };
+    c.form.controls.name.setValue('Nome enviado');
+    const write = c.submit();
+    const patch = http.expectOne({ url: origin + '/api/v1/lessons/' + row.id, method: 'PATCH' });
+    c.close();
+    const opening = c.begin('edit', replacement);
+    http.expectOne(origin + '/api/v1/lessons/' + replacement.id).flush(envelope(replacement));
+    await opening;
+    c.form.controls.name.setValue('Nome enviado');
+    patch.flush(error('SEMANTIC_VALIDATION'), { status: 422, statusText: 'Unprocessable Entity' });
+    await write;
+    expect(c.record).toEqual(replacement);
+    expect(c.form.controls.name.value).toBe('Nome enviado');
+    expect(c.message()).toBe('');
+    expect(c.model.hasDraftChanges()).toBeTrue();
+    c.close();
+    expect(c.message()).toContain('Operação recusada');
+  });
+
+  it('does not let a failed detail read make another lesson editor recover the first PATCH', async () => {
+    const f = await load();
+    await begin(f, 'edit');
+    const c = f.componentInstance;
+    c.form.controls.name.setValue('Nome enviado');
+    const writing = c.submit();
+    http.expectOne({ url: origin + '/api/v1/lessons/' + row.id, method: 'PATCH' })
+      .error(new ProgressEvent('error'));
+    await writing;
+    c.close();
+
+    const replacement = { ...row, id: id(60), name: 'Outra aula' };
+    const opening = c.begin('edit', replacement);
+    http.expectOne(origin + '/api/v1/lessons/' + replacement.id)
+      .flush(error('UNAVAILABLE'), { status: 503, statusText: 'Unavailable' });
+    await opening;
+    await stable(f);
+    expect(c.state()).toBe('conflict');
+    expect(c.model.operationAvailableHere()).toBeFalse();
+    await c.check();
+    http.expectNone((r) => r.url.includes('/operation-receipts'));
+    expect(c.pending()?.record?.id).toBe(row.id);
+  });
+
   it('FR015/007: renders authorized relation names as text without people directory, handles null, homonyms and detail freshness', async () => {
     const f = await load();
     const text = f.nativeElement.textContent;
@@ -1263,7 +1380,10 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     expect(req.request.headers.get('Content-Type')).toBe('application/merge-patch+json');
     expect(req.request.body).toEqual({ teacherId: otherTeacher.id });
     const next = { ...row, teacherId: otherTeacher.id, teacher: otherTeacher, version: 2 };
-    req.flush(envelope(next));
+    req.flush(envelope(next), { headers: { ETag: '"2"' } });
+    await stable(f);
+    http.expectOne((r) => r.url.endsWith('/academic/offerings'))
+      .flush({ data: [], page: { next: null } });
     await stable(f);
     http.expectOne(origin + '/api/v1/lessons/' + row.id).flush(envelope(next));
     await stable(f);

@@ -73,6 +73,11 @@ export class LessonsApi {
   get(id: string) {
     return this.http.get<Envelope<Lesson>>(this.base + '/' + id);
   }
+  academicDistribution(id: string) {
+    return this.http.get<Envelope<{ lessonId: string; offerings: { offeringId: string }[] }>>(
+      this.base + '/' + encodeURIComponent(id) + '/academic-distribution',
+    );
+  }
   create(body: LessonWrite, key: string) {
     return this.http.post<Envelope<Lesson>>(this.base, this.writeBody(body, true), {
       headers: { 'Idempotency-Key': key },
@@ -80,6 +85,7 @@ export class LessonsApi {
   }
   patch(id: string, body: Partial<LessonPatch>, version: number, key?: string) {
     return this.http.patch<Envelope<Lesson>>(this.base + '/' + id, this.writeBody(body), {
+      observe: 'response',
       headers: {
         'If-Match': '"' + version + '"',
         'Content-Type': 'application/merge-patch+json',

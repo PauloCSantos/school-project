@@ -20,11 +20,7 @@
   @if (pending() && !open()) {
     <app-state-banner
       state="unknown"
-      [message]="
-        pending()?.academic?.confirmed
-          ? 'Operação confirmada. Atualização dos dados vigentes pendente.'
-          : 'Existe uma operação pendente de confirmação.'
-      "
+      [message]="message() || 'Existe uma operação pendente de confirmação.'"
       [recoveryLabel]="
         model.canResumePending()
           ? pending()?.academic
@@ -144,7 +140,7 @@
               </li>
             }
           </ul>
-        } @else {
+        } @else if (model.routineLegacy()) {
           <button type="button" data-modal-initial-focus (click)="model.goToRoutine()">
             Abrir rotina da aula
           </button>
@@ -155,7 +151,7 @@
     }
     @if (mode === 'create' || mode === 'edit') {
       <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
-        <fieldset [disabled]="locked()">
+        <fieldset [disabled]="model.editorFieldsLocked()">
           <div class="grid">
             <label class="field"
               >Nome da aula<input
@@ -278,7 +274,7 @@
           ><button
             type="submit"
             class="primary"
-            [disabled]="locked() || (mode === 'edit' && !record)"
+            [disabled]="locked() || !!pending() || (mode === 'edit' && !record)"
           >
             {{ mode === 'create' ? 'Criar' : 'Salvar alterações' }}
           </button>
@@ -435,19 +431,19 @@
         </button>
       </div>
     }
-    @if (state() === 'verified' && pending()?.record) {
+    @if (model.operationAvailableHere() && state() === 'verified' && pending()?.record) {
       <p class="muted">
         Base vigente: {{ pending()?.record?.name }} · Versão {{ pending()?.record?.version }} ·
         Professor {{ displayName(pending()?.record?.teacher) }} · {{ pending()?.record?.teacherId }}
       </p>
     }
-    @if (pending() && (state() === 'unknown' || state() === 'conflict' || state() === 'verified')) {
+    @if (model.operationAvailableHere() && pending() && (state() === 'unknown' || state() === 'conflict' || state() === 'verified')) {
       <div class="actions">
         <button (click)="check()">
           {{
-            pending()?.academic?.confirmed
+            pending()?.academic?.confirmed || (pending()?.mode === 'edit' && pending()?.acknowledged)
               ? 'Atualizar dados vigentes'
-              : pending()?.academic
+              : pending()?.academic || pending()?.receiptRequired
                 ? 'Consultar recibo'
                 : 'Consultar situação vigente'
           }}

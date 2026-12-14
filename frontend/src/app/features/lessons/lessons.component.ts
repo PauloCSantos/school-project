@@ -115,7 +115,8 @@ export class LessonsComponent implements OnInit {
     const routine = { id: 'routine', label: 'Ver rotina', disabled };
     if (!this.writer()) return [routine];
     return [
-      { id: 'edit', label: 'Editar', disabled },
+      { id: 'edit', label: 'Editar', disabled: this.loading() || this.modalLoading() ||
+        !this.model.canEditWhileRecovering(item.id) },
       { id: 'relations', label: 'Alunos e encontros', disabled },
       routine,
       ...(this.manager() && item.state === 'active'
