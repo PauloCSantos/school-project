@@ -609,8 +609,12 @@ describe('R1.2 B01 academic grading across the HTTP composition', () => {
       offerings: [{ offeringId: f.offer.id, minimumGradePercent: '70' }],
     });
     expect(before.data.offerings[0]).not.toHaveProperty('minimumAttendancePercent');
-    await f.get(policies + '/' + f.policy.id, f.teacher.token).expect(403);
+    const linkedPolicy = policies + '/' + f.policy.id;
+    await f.get(linkedPolicy, f.teacher.token).expect(200).expect(response => {
+      expect(response.body.data.id).toBe(f.policy.id);
+    });
     const differentTeacher = await f.person('José', 'teacher');
+    await f.get(linkedPolicy, differentTeacher.token).expect(404);
     await f.get(f.distribution, differentTeacher.token).expect(404);
 
     const batchPath = evaluations + '/' + a.id + '/grade-batches';
