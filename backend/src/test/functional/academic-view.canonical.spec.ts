@@ -1,3 +1,4 @@
+import { provisionLegacyRole } from '../support/onboarding';
 import request from 'supertest';
 import { randomUUID } from 'crypto';
 import type { createApplication as Factory } from '@/main/app';
@@ -56,24 +57,29 @@ describe('FEAT-008 B1 academic view through the real app.ts composition', () => 
     return r.body.accessToken as string;
   };
   const register = async (email: string, role: string) => {
-    const r = await post('people/registrations', {
-      mode: 'complete',
-      role,
-      credential: { email, initialPassword: password },
-      person,
-      profile:
-        role === 'student'
-          ? { paymentYear: 1200 }
-          : role === 'worker'
-            ? { salary: { amount: 5000 } }
-            : role === 'administrator'
-              ? { graduation: 'Matemática', salary: { amount: 5000 } }
-              : {
-                  graduation: 'Matemática',
-                  academicTitle: 'Mestrado',
-                  salary: { amount: 5000 },
-                },
-    });
+    const r = await provisionLegacyRole(
+      request(server()),
+      token,
+      {
+        mode: 'complete',
+        role,
+        credential: { email, initialPassword: password },
+        person,
+        profile:
+          role === 'student'
+            ? { paymentYear: 1200 }
+            : role === 'worker'
+              ? { salary: { amount: 5000 } }
+              : role === 'administrator'
+                ? { graduation: 'Matemática', salary: { amount: 5000 } }
+                : {
+                    graduation: 'Matemática',
+                    academicTitle: 'Mestrado',
+                    salary: { amount: 5000 },
+                  },
+      },
+      randomUUID()
+    );
     expect(r.status).toBe(201);
     return r.body.data.profileId as string;
   };
@@ -191,12 +197,24 @@ describe('FEAT-008 B1 academic view through the real app.ts composition', () => 
     expect(rows(result).find(r => r.evaluation?.id === e2)?.grade).toBeNull();
     for (const row of rows(result))
       expect(row.attendance).toEqual({ occurrenceCount: 2, presentCount: 1 });
-    const single = await get(
-      { dateFrom: '2026-10-05', dateTo: '2026-10-05' },
+    const day = { dateFrom: '2026-10-05', dateTo: '2026-10-05', 'page[size]': 1 };
+    const single = await get(day, studentToken);
+    expect(single.status).toBe(200);
+    expect(rows(single)).toHaveLength(1);
+    expect(single.body.page.next).toBeTruthy();
+    const singleRest = await get(
+      { ...day, 'page[after]': single.body.page.next },
       studentToken
     );
-    for (const row of rows(single))
-      expect(row.attendance).toEqual({ occurrenceCount: 1, presentCount: 1 });
+    expect(singleRest.status).toBe(200);
+    expect(singleRest.body.page.next).toBeNull();
+    const singleRows = [...rows(single), ...rows(singleRest)];
+    expect(singleRows).toEqual(
+      rows(result).map(row => ({
+        ...row,
+        attendance: { occurrenceCount: 1, presentCount: 1 },
+      }))
+    );
     const noOccurrence = await get(
       { dateFrom: '2000-01-01', dateTo: '2000-01-01' },
       studentToken

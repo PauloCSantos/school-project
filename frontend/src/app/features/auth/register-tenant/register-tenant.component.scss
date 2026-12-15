@@ -1,37 +1,9 @@
 :host {
-  --color-primary: #2855d9;
-  --color-background: #f5f7fc;
-  --color-surface: #ffffff;
-  --color-text: #17243e;
-  --color-muted: #5d6b82;
-  --color-border: #d5ddeb;
-  --color-error: #b82e44;
-  --color-warning: #8a5b0d;
-  --color-focus: #2855d9;
-}
-:host {
-  --spacing-md: 1rem;
-  --spacing-lg: 1.5rem;
-  --spacing-xl: 2rem;
-  --spacing-xxl: 3rem;
-  --radii-sm: 0.625rem;
-  --radii-lg: 1.5rem;
-  --font-family: 'Segoe UI', Inter, system-ui, -apple-system, sans-serif;
-  --font-caption: 0.8125rem;
-  --font-body: 0.9375rem;
-  --font-heading: 1.875rem;
-  --weight-regular: 400;
-  --weight-medium: 500;
-  --weight-semibold: 600;
-  --weight-bold: 700;
-}
-:host {
   display: block;
   min-height: 100dvh;
   font: var(--weight-regular) var(--font-body) / 1.55 var(--font-family);
   color: var(--color-text);
   background: var(--color-background);
-  color-scheme: light;
 }
 * {
   box-sizing: border-box;
@@ -74,7 +46,7 @@ input:focus-visible {
 }
 button[type='submit'] {
   background: var(--color-primary);
-  color: var(--color-surface);
+  color: var(--color-on-primary);
   border-color: var(--color-primary);
 }
 button[type='submit']:hover {
@@ -115,6 +87,8 @@ svg {
 .brand {
   display: inline-flex;
   align-items: center;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
   gap: 0.65rem;
   font-size: 1.15rem;
   font-weight: var(--weight-bold);
@@ -122,6 +96,7 @@ svg {
 }
 .brand-mark {
   display: inline-grid;
+  flex: none;
   place-items: center;
   width: 38px;
   height: 38px;
@@ -227,6 +202,7 @@ svg {
 }
 .visual-caption .visual-tag {
   font-size: 0.68rem;
+  overflow-wrap: anywhere;
   letter-spacing: 0.14em;
   font-weight: 700;
   color: #2855d9;
@@ -375,57 +351,6 @@ small.error:empty {
     flex-direction: column;
     gap: 0.25rem;
   }
-}
-@media (prefers-color-scheme: dark) {
-  :host {
-    --color-primary: #97b2ff;
-    --color-background: #111827;
-    --color-surface: #1a2538;
-    --color-text: #edf2ff;
-    --color-muted: #adbbd2;
-    --color-border: #53647f;
-    --color-error: #ffa0ad;
-    --color-warning: #f2c56c;
-    --color-focus: #bcd0ff;
-    color-scheme: dark;
-  }
-  button[type='submit'] {
-    color: var(--color-background);
-  }
-}
-:host-context([data-theme='light']) {
-  --color-primary: #2855d9;
-  --color-background: #f5f7fc;
-  --color-surface: #ffffff;
-  --color-text: #17243e;
-  --color-muted: #5d6b82;
-  --color-border: #d5ddeb;
-  --color-error: #b82e44;
-  --color-warning: #8a5b0d;
-  --color-focus: #2855d9;
-}
-:host-context([data-theme='light']) {
-  color-scheme: light;
-}
-:host-context([data-theme='dark']) {
-  --color-primary: #97b2ff;
-  --color-background: #111827;
-  --color-surface: #1a2538;
-  --color-text: #edf2ff;
-  --color-muted: #adbbd2;
-  --color-border: #53647f;
-  --color-error: #ffa0ad;
-  --color-warning: #f2c56c;
-  --color-focus: #bcd0ff;
-}
-:host-context([data-theme='dark']) {
-  color-scheme: dark;
-}
-:host-context([data-theme='dark']) button[type='submit'] {
-  color: var(--color-background);
-}
-:host-context([data-theme='light']) button[type='submit'] {
-  color: var(--color-surface);
 }
 @media (prefers-reduced-motion: reduce) {
   * {

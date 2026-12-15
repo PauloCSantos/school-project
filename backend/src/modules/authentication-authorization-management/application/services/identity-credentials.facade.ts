@@ -1,5 +1,7 @@
+import { createHmac, randomBytes } from 'node:crypto';
 import { ErrorKindEnum } from '@/modules/@shared/enums/enums';
 import type {
+  AssistedCredentialVerification,
   IdentityMaintenanceFacade,
   PreparedCredential,
   CredentialReference,
@@ -12,7 +14,10 @@ import { AppError } from '@/modules/@shared/errors/errors';
 import { SessionError } from '../errors/session.error';
 import { InternalError } from '@/modules/@shared/application/errors/internal.error';
 
-export class IdentityCredentials implements IdentityMaintenanceFacade {
+export class IdentityCredentials
+  implements IdentityMaintenanceFacade, AssistedCredentialVerification
+{
+  private readonly assistedIdentitySecret = randomBytes(32);
   private readonly candidates = new WeakMap<PreparedCredential, AuthUser>();
   constructor(
     private readonly repository: AuthUserGateway,
@@ -93,6 +98,29 @@ export class IdentityCredentials implements IdentityMaintenanceFacade {
       throw new ConflictError('E-mail in use');
     return { email: user.email };
   }
+  private assistedBinding(user: AuthUser): string {
+    return createHmac('sha256', this.assistedIdentitySecret)
+      .update(JSON.stringify([user.email, user.state, user.password]))
+      .digest('base64url');
+  }
+
+  async assistedIdentity(email: string): Promise<string | null> {
+    const user = await this.repository.find(email);
+    return user ? this.assistedBinding(user) : null;
+  }
+
+  async verifyAssistedIdentity(email: string, password: string): Promise<string | null> {
+    const user = await this.repository.find(email);
+    if (
+      !user?.isActive ||
+      user.isPending ||
+      !password.trim() ||
+      !(await user.comparePassword(password))
+    )
+      return null;
+    return this.assistedBinding(user);
+  }
+
   async prepareNew(input: {
     email: string;
     password: string;

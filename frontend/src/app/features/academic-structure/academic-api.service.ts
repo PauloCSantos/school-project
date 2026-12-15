@@ -117,8 +117,20 @@ export class AcademicApi {
     return this.list<Shift>('academic/shifts');
   }
 
+  shift(shiftId: string) {
+    return this.http.get<Envelope<Shift>>(this.base + 'academic/shifts/' + encodeURIComponent(shiftId));
+  }
+
+  offering(offeringId: string) {
+    return this.http.get<Envelope<Offering>>(this.base + this.offeringPath(offeringId));
+  }
+
   policies() {
     return this.list<Policy>('academic/policies');
+  }
+
+  policy(policyId: string) {
+    return this.http.get<Envelope<Policy>>(this.base + 'academic/policies/' + encodeURIComponent(policyId));
   }
 
   currentPolicy() {

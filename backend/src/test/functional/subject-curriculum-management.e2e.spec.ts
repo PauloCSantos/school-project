@@ -1,3 +1,4 @@
+import { provisionLegacyRole } from '../support/onboarding';
 import type { Application } from 'express';
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import { MemoryUnitOfWork } from '@/modules/@shared/infraestructure/memory/memory-unit-of-work';
@@ -1104,11 +1105,10 @@ describe('FEAT-004 canonical composition through app.ts', () => {
     };
     for (const role of ['administrator', 'teacher', 'student', 'worker']) {
       const email = role + '@example.test';
-      const registration = await supertest(app)
-        .post('/api/v1/people/registrations')
-        .set(headers())
-        .set('Idempotency-Key', new Id().value)
-        .send({
+      const registration = await provisionLegacyRole(
+        supertest(app),
+        access,
+        {
           mode: 'complete',
           role,
           credential: { email, initialPassword: 'Password123!' },
@@ -1123,7 +1123,9 @@ describe('FEAT-004 canonical composition through app.ts', () => {
                     : {}),
                   ...(role === 'teacher' ? { academicTitle: 'Mestrado' } : {}),
                 },
-        });
+        },
+        new Id().value
+      );
       expect(registration.status).toBe(201);
       const login = await supertest(app)
         .post('/api/v1/auth/sessions')

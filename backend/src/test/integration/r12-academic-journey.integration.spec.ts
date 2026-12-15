@@ -1,3 +1,4 @@
+import { seedAcademicRole } from '../support/academic-identity';
 import { randomUUID } from 'crypto';
 import request from 'supertest';
 import { MemoryAcademicJourneyRepository } from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/academic-journey.repository';
@@ -82,36 +83,15 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
   };
   const person = async (name: string, role: 'student' | 'teacher' | 'administrator') => {
     const email = name + '@journey.example.test';
-    const response = await publish(base + '/people/registrations', {
-      mode: 'complete',
+    const id = await seedAcademicRole(
+      app,
+      schoolId,
       role,
-      credential: { email, initialPassword: password },
-      person: {
-        name: { firstName: name, lastName: 'Martins' },
-        address: {
-          street: 'Rua Escola',
-          avenue: 'Centro',
-          city: 'São Paulo',
-          zip: '01001000',
-          number: 12,
-          state: 'SP',
-        },
-        birthday: '1990-01-30',
-      },
-      profile:
-        role === 'student'
-          ? { paymentYear: 1200 }
-          : {
-              graduation: 'Matemática',
-              ...(role === 'teacher' ? { academicTitle: 'Mestrado' } : {}),
-              salary: { amount: 5000 },
-            },
-    }).expect(201);
-    return {
-      id: response.body.data.profileId as string,
-      membershipId: response.body.data.membershipId as string,
-      access: await login(email, role, schoolId),
-    };
+      email,
+      password,
+      name + ' Martins'
+    );
+    return { id, access: await login(email, role, schoolId) };
   };
   const subject = async (name: string) =>
     (
@@ -125,7 +105,7 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
     const id = (
       await publish(base + '/curricula', {
         name,
-        yearsToComplete: subjects.length / 2,
+        yearsToComplete: Math.ceil(Math.max(...subjects.map(row => row.ordinal)) / 2),
         subjectIds: [],
       }).expect(201)
     ).body.data.id as string;
@@ -300,7 +280,10 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
     )
       .expect(201)
       .expect('Operation-Receipt', /operation-receipts/);
-    for (const target of [{ id: first.id, version: 2 }, { ...targets[0], id: first.id }]) {
+    for (const target of [
+      { id: first.id, version: 2 },
+      { ...targets[0], id: first.id },
+    ]) {
       await publish(
         additions,
         { journeys: [target], subjects: [member(subjects[7], 6)], reason },
@@ -326,6 +309,184 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
     repository.saveJourney(schoolId, { ...stored, status: 'completed' });
     await publish(path + '/adjustments', input, { version: stored.version }).expect(409);
     expect((await read(path + '/obligations').expect(200)).body.data).toEqual(after);
+  });
+
+  it('FEAT-020 AC-003 uses the origin period and the exact destination obligation in August', async () => {
+    today = '2026-08-03';
+    const [student, teacher, alternate] = await Promise.all([
+      person('Isa', 'student'),
+      person('Leo', 'teacher'),
+      person('Nina', 'teacher'),
+    ]);
+    const [intro, practice, calculus, physics, project, seminar, lab] = await Promise.all(
+      [
+        'Introdução',
+        'Prática',
+        'Cálculo',
+        'Física',
+        'Projeto',
+        'Seminário',
+        'Laboratório',
+      ].map(subject)
+    );
+    const destination = await curriculum('Destino', [
+      member(intro, 1),
+      member(practice, 2),
+      member(calculus, 3),
+      member(physics, 3),
+      member(project, 4),
+      member(seminar, 5),
+      member(await subject('Estágio'), 6),
+    ]);
+    const origin = await curriculum('Origem', [
+      member(intro, 1),
+      member(practice, 2),
+      member(lab, 2),
+      member(project, 3),
+      member(calculus, 4),
+    ]);
+    const second = await offer(origin, 2, 2026);
+    const fourth = await offer(origin, 4, 2026);
+    const odd = await offer(origin, 3, 2026);
+    const older = await offer(origin, 4, 2025);
+    const practiceLesson = await lesson(
+      second.id,
+      practice,
+      teacher.id,
+      2,
+      540,
+      'Prática'
+    );
+    const calculusLesson = await lesson(
+      fourth.id,
+      calculus,
+      teacher.id,
+      2,
+      480,
+      'Cálculo'
+    );
+    const oddLesson = await lesson(odd.id, project, teacher.id, 1, 480, 'Projeto');
+    const olderLesson = await lesson(
+      older.id,
+      calculus,
+      teacher.id,
+      2,
+      480,
+      'Cálculo anterior'
+    );
+    const journey = await createJourney(student.id, destination, '2024-08-01');
+    const secondJourney = await createJourney(student.id, origin, '2024-08-01');
+    expect(journey.currentOrdinal).toBe(5);
+    const path = journeys + '/' + journey.id;
+    const obligations = (await read(path + '/obligations', student.access).expect(200))
+      .body.data as { id: string; subjectId: string; ordinal: number }[];
+    const calculusObligation = obligations.find(row => row.subjectId === calculus)!;
+    const physicsObligation = obligations.find(row => row.subjectId === physics)!;
+    expect(calculusObligation.ordinal).toBe(3);
+    expect(physicsObligation.ordinal).toBe(3);
+    expect(obligations.find(row => row.subjectId === project)?.ordinal).toBe(4);
+    const selection = async (
+      target: { id: string; version: number },
+      offeringId: string,
+      lessonId: string
+    ) => ({
+      journeyId: target.id,
+      journeyVersion: target.version,
+      offeringId,
+      lessonId,
+      lessonVersion: (await read(base + '/lessons/' + lessonId).expect(200)).body.data
+        .version as number,
+    });
+    const prior = await publish(
+      attempts,
+      await selection(journey, older.id, olderLesson),
+      { access: student.access }
+    ).expect(201);
+    const catalog = path + '/eligible-lessons';
+    const filters = { year: '2026', calendarPeriod: '2', 'page[size]': '1' };
+    const page = (after?: string, journeyPath = path) =>
+      read(journeyPath + '/eligible-lessons', student.access).query({
+        ...filters,
+        ...(after ? { 'page[after]': after } : {}),
+      });
+    const firstPage = (await page().expect(200)).body;
+    const lastPage = (await page(firstPage.page.next).expect(200)).body;
+    expect(lastPage.page.next).toBeNull();
+    expect([...firstPage.data, ...lastPage.data]).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          lessonId: practiceLesson,
+          offeringId: second.id,
+          offeringContext: expect.objectContaining({ ordinal: 2 }),
+        }),
+        expect.objectContaining({
+          lessonId: calculusLesson,
+          offeringId: fourth.id,
+          offeringContext: expect.objectContaining({ ordinal: 4 }),
+        }),
+      ])
+    );
+    expect([...firstPage.data, ...lastPage.data]).not.toContainEqual(
+      expect.objectContaining({ lessonId: oddLesson })
+    );
+    await page(firstPage.page.next, journeys + '/' + secondJourney.id).expect(400);
+
+    const current = { id: journey.id, version: journey.version + 1 };
+    const practiceSelection = await selection(current, second.id, practiceLesson);
+    const conflictingOffer = await offer(origin, 2, 2026, 'B');
+    const conflictingLesson = await lesson(
+      conflictingOffer.id,
+      lab,
+      alternate.id,
+      2,
+      540,
+      'Prática em outro percurso'
+    );
+    await publish(
+      attempts,
+      await selection(secondJourney, conflictingOffer.id, conflictingLesson),
+      { access: student.access }
+    ).expect(201);
+    const journeyBefore = await read(path, student.access).expect(200);
+    await publish(attempts, practiceSelection, { access: student.access })
+      .expect(409)
+      .expect(response => expect(response.body.error.code).toBe('ATTEMPT_NOT_ELIGIBLE'));
+    await read(path, student.access).expect(200, journeyBefore.body);
+    await read(attempts, student.access)
+      .query({ journeyId: journey.id })
+      .expect(200, { data: [prior.body.data], page: { next: null } });
+    await page(firstPage.page.next)
+      .expect(409)
+      .expect(response => expect(response.body.error.code).toBe('CURSOR_STALE'));
+    const restarted = await read(catalog, student.access).query(filters).expect(200);
+    expect(restarted.body).toMatchObject({
+      data: [{ lessonId: calculusLesson }],
+      page: { next: null },
+    });
+
+    const enrolled = await publish(
+      attempts,
+      await selection(current, fourth.id, calculusLesson),
+      { access: student.access }
+    ).expect(201);
+    expect(enrolled.body.data).toMatchObject({
+      journeyId: journey.id,
+      lessonId: calculusLesson,
+      offeringId: fourth.id,
+      originCurriculumId: origin,
+      destinationCurriculumId: destination,
+      obligationId: calculusObligation.id,
+    });
+    await read(offers + '/' + fourth.id)
+      .expect(200)
+      .expect(response => expect(response.body.data.ordinal).toBe(4));
+    await read(path + '/obligations', student.access)
+      .expect(200)
+      .expect(response => expect(response.body.data).toEqual(obligations));
+    await read(attempts + '/' + prior.body.data.id, student.access).expect(
+      200,
+      prior.body
+    );
   });
 
   it('AC-R12-005-02 and AC-R12-006-02/03/04 authorize an unenrolled student catalog and retain attempts across offerings', async () => {
@@ -465,6 +626,17 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       lessonId: firstLesson,
       lessonVersion: expected.lessonVersion,
     };
+    await publish(
+      attempts,
+      { ...selection, studentId: student.id },
+      { access: student.access }
+    ).expect(400);
+    const incomplete = { ...firstInput, participationFrom: undefined };
+    await publish(attempts, incomplete).expect(400);
+    await read(attempts, student.access)
+      .query({ journeyId: journey.id })
+      .expect(200, { data: [], page: { next: null } });
+    await read(path, student.access).expect('ETag', '"1"');
     await publish(attempts, selection, { access: other.access }).expect(404);
     await publish(
       attempts,
@@ -494,6 +666,17 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       localEvaluationIds: [evaluation.body.data.id],
       coveredEvaluationIds: [],
     });
+    const visibleOfferings = (await read(offers, student.access).expect(200)).body.data;
+    expect(visibleOfferings.map(({ id }: { id: string }) => id)).toEqual([external.id]);
+    await read(offers + '/' + own.id, student.access).expect(404);
+    await read(offers + '/' + own.id + '/lessons', student.access).expect(404);
+    await read(offers + '/' + external.id + '/lessons', student.access)
+      .expect(200)
+      .expect(response =>
+        expect(response.body.data).toEqual([
+          expect.objectContaining({ offeringId: external.id, lessonId: firstLesson }),
+        ])
+      );
     await read(first.headers['operation-receipt'], student.access)
       .expect(200)
       .expect(response => expect(response.body.data.result).toEqual(first.body.data));
@@ -505,6 +688,15 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       201,
       first.body
     );
+    await publish(
+      attempts,
+      { ...selection, lessonId: secondLesson },
+      { access: student.access, key }
+    )
+      .expect(409)
+      .expect(response =>
+        expect(response.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED')
+      );
     await publish(attempts, selection, { access: student.access })
       .expect(409)
       .expect(response => expect(response.body.error.code).toBe('VERSION_CONFLICT'));
@@ -532,6 +724,13 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       { access: student.access }
     ).expect(201);
     expect(second.body.data.id).not.toBe(first.body.data.id);
+    await read(offers + '/' + own.id + '/lessons', student.access)
+      .expect(200)
+      .expect(response =>
+        expect(response.body.data).toEqual([
+          expect.objectContaining({ offeringId: own.id, lessonId: secondLesson }),
+        ])
+      );
     const listed = (
       await read(attempts, student.access).query({ journeyId: journey.id }).expect(200)
     ).body.data;
@@ -554,6 +753,10 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
       currentOrigin.version
     ).expect(200);
     expect(partialOrigin.body.data.readiness).toBe('partial');
+    await recover()
+      .expect(200)
+      .expect('Cache-Control', 'no-store')
+      .expect(response => expect(response.body.data.result).toEqual(first.body.data));
     const otherJourney = await createJourney(other.id, destination, '2026-01-01');
     const otherPath = journeys + '/' + otherJourney.id;
     const stillEligible = (
@@ -596,10 +799,10 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
         .version,
       localEvaluationIds: [evaluation.body.data.id],
     }).expect(201);
-    const withdraw = (attemptId: string) =>
+    const withdraw = (attemptId: string, access = bearer) =>
       http()
         .delete(attempts + '/' + attemptId + '/participation')
-        .auth(bearer, { type: 'bearer' })
+        .auth(access, { type: 'bearer' })
         .set('Idempotency-Key', randomUUID())
         .set('If-Match', etag(1));
     const scheduledLesson = (await read(base + '/lessons/' + firstLesson).expect(200))
@@ -617,14 +820,68 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
     const roster = base + '/academic/occurrences/' + occurrence.id + '/roster';
     expect((await read(roster).expect(200)).body.data).toHaveLength(2);
     today = '2026-07-26';
-    await withdraw(first.body.data.id).expect(200);
+    await withdraw(first.body.data.id, teacher.access).expect(403);
+    await withdraw(first.body.data.id, foreign.access).expect(404);
+    const lessonPath = base + '/lessons/' + firstLesson;
+    await http()
+      .delete(lessonPath + '/students/' + student.id)
+      .auth(bearer, { type: 'bearer' })
+      .set('If-Match', etag(scheduledLesson.version))
+      .expect(422)
+      .expect(response =>
+        expect(response.body.error.code).toBe('ACADEMIC_MAPPING_REQUIRED')
+      );
+    await read(attempts + '/' + first.body.data.id, student.access).expect(
+      200,
+      first.body
+    );
+    await read(attempts + '/' + shared.body.data.id, student.access).expect(
+      200,
+      shared.body
+    );
+    const ended = await withdraw(first.body.data.id).expect(200).expect('ETag', '"2"');
+    expect(ended.body.data).toMatchObject({
+      id: first.body.data.id,
+      state: 'ended',
+      endedOn: today,
+    });
+    const originalReceipt = async () => {
+      const expected = (response: request.Response) => {
+        expect(response.body.data.result).toEqual(first.body.data);
+        expect(response.body.data.result).not.toHaveProperty('closure');
+      };
+      await read(first.headers['operation-receipt'], student.access)
+        .expect(200)
+        .expect('Cache-Control', 'no-store')
+        .expect(expected);
+      await recover().expect(200).expect('Cache-Control', 'no-store').expect(expected);
+    };
+    await originalReceipt();
+    await publish(attempts, selection, { access: student.access, key }).expect(
+      201,
+      first.body
+    );
+    await read(attempts + '/' + first.body.data.id, student.access).expect(
+      200,
+      ended.body
+    );
+    const gradeRows = () =>
+      read(attempts, student.access).query({ journeyId: journey.id });
+    const currentGrade = (await gradeRows().expect(200)).body.data;
+    expect(
+      currentGrade.filter(
+        (row: { lessonId: string; state: string }) =>
+          row.lessonId === firstLesson && row.state === 'active'
+      )
+    ).toEqual([shared.body.data]);
     expect((await read(roster).expect(200)).body.data).toEqual([
       { studentId: student.id, attemptId: shared.body.data.id, status: 'pending' },
     ]);
     const offeringVersions = () =>
       Promise.all(
-        [external.id, own.id].map(async id =>
-          (await read(offers + '/' + id).expect(200)).body.data.version as number
+        [external.id, own.id].map(
+          async id =>
+            (await read(offers + '/' + id).expect(200)).body.data.version as number
         )
       );
     const versionsBeforeMark = await offeringVersions();
@@ -685,6 +942,49 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
     await read(attempts + '/' + shared.body.data.id, teacher.access).expect(404);
     await read(base + '/lessons/' + firstLesson, student.access).expect(404);
     await read(base + '/lessons/' + secondLesson, student.access).expect(200);
+    await originalReceipt();
+    const afterWithdrawal = (await gradeRows().expect(200)).body.data;
+    expect(afterWithdrawal).toContainEqual(
+      expect.objectContaining({
+        id: first.body.data.id,
+        obligationId: first.body.data.obligationId,
+        offeringId: external.id,
+        participationFrom: first.body.data.participationFrom,
+        participationTo: first.body.data.participationTo,
+        state: 'ended',
+      })
+    );
+    expect(
+      afterWithdrawal.filter((row: { state: string }) => row.state === 'active')
+    ).toEqual([second.body.data]);
+    await read(path + '/obligations', student.access)
+      .expect(200)
+      .expect(response =>
+        expect(response.body.data).toContainEqual(
+          expect.objectContaining({ id: first.body.data.obligationId })
+        )
+      );
+    await read(path + '/results', student.access)
+      .expect(200)
+      .expect(response =>
+        expect(response.body.data).toContainEqual(
+          expect.objectContaining({
+            attemptId: second.body.data.id,
+            obligationId: first.body.data.obligationId,
+          })
+        )
+      );
+    await read(path + '/results', student.access)
+      .query({ attemptId: first.body.data.id })
+      .expect(200)
+      .expect(response =>
+        expect(response.body.data).toEqual([
+          expect.objectContaining({
+            attemptId: first.body.data.id,
+            obligationId: first.body.data.obligationId,
+          }),
+        ])
+      );
   });
 
   it('AC-R12-006-02/05 considers complete meeting intervals only after the current journey starts', async () => {
@@ -749,187 +1049,202 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
     expect((await catalog().expect(200)).body.data).not.toContainEqual(candidate);
   });
 
-  it.each([false, true])('AC-R12-007-01/05 rejects legacy grade clashes (linked: %s)', async associated => {
-    const [student, firstTeacher, secondTeacher] = await Promise.all([
-      person('Helena', 'student'),
-      person('Lino', 'teacher'),
-      person('Marta', 'teacher'),
-    ]);
-    const [physics, algebra] = await Promise.all([subject('Física'), subject('Álgebra')]);
-    const legacy = await curriculum('Grade histórica', [
-      member(physics, 1),
-      member(algebra, 2),
-    ]);
-    const destination = await curriculum('Percurso atual', [
-      member(algebra, 1),
-      member(physics, 2),
-    ]);
-    const candidateOffer = await offer(destination, 1, 2026);
-    const occupied = (
-      await publish(base + '/lessons', {
-        name: 'Física já na grade',
-        subjectId: physics,
-        teacherId: firstTeacher.id,
-        durationMinutes: 60,
-        semester: 1,
-        meetings: [{ weekday: 'monday', startTime: '08:00' }],
-      }).expect(201)
-    ).body.data;
-    const grade = await publish(base + '/schedules', {
-      studentId: student.id,
-      curriculumId: legacy,
-      lessonIds: [occupied.id],
-    }).expect(201);
-    if (associated) {
-      const legacyOffer = await offer(legacy, 1, 2026);
-      await put(
-        offers + '/' + legacyOffer.id + '/lessons/' + occupied.id,
+  it.each([false, true])(
+    'AC-R12-007-01/05 rejects legacy grade clashes (linked: %s)',
+    async associated => {
+      const [student, firstTeacher, secondTeacher] = await Promise.all([
+        person('Helena', 'student'),
+        person('Lino', 'teacher'),
+        person('Marta', 'teacher'),
+      ]);
+      const [physics, algebra] = await Promise.all([
+        subject('Física'),
+        subject('Álgebra'),
+      ]);
+      const legacy = await curriculum('Grade histórica', [
+        member(physics, 1),
+        member(algebra, 2),
+      ]);
+      const destination = await curriculum('Percurso atual', [
+        member(algebra, 1),
+        member(physics, 2),
+      ]);
+      const candidateOffer = await offer(destination, 1, 2026);
+      const occupied = (
+        await publish(base + '/lessons', {
+          name: 'Física já na grade',
+          subjectId: physics,
+          teacherId: firstTeacher.id,
+          durationMinutes: 60,
+          semester: 1,
+          meetings: [{ weekday: 'monday', startTime: '08:00' }],
+        }).expect(201)
+      ).body.data;
+      const grade = await publish(base + '/schedules', {
+        studentId: student.id,
+        curriculumId: legacy,
+        lessonIds: [occupied.id],
+      }).expect(201);
+      if (associated) {
+        const legacyOffer = await offer(legacy, 1, 2026);
+        await put(
+          offers + '/' + legacyOffer.id + '/lessons/' + occupied.id,
+          {
+            lessonVersion: occupied.version,
+            initialSchedule: {
+              teacherId: firstTeacher.id,
+              durationMinutes: 60,
+              meetings: [
+                {
+                  weekday: 'monday',
+                  startMinute: 480,
+                  endMinute: 540,
+                  meetingId: occupied.meetings[0].id,
+                },
+              ],
+            },
+          },
+          1
+        ).expect(200);
+      }
+      expect(
+        (await read(base + '/lessons/' + occupied.id).expect(200)).body.data.studentIds
+      ).toEqual([]);
+      const candidate = await lesson(candidateOffer.id, algebra, secondTeacher.id, 1);
+      const journey = await createJourney(student.id, destination, '2026-01-01');
+      await read(journeys + '/' + journey.id + '/eligible-lessons', student.access)
+        .query({ year: '2026', calendarPeriod: '1' })
+        .expect(200)
+        .expect(response =>
+          expect(response.body.data).not.toContainEqual(
+            expect.objectContaining({
+              lessonId: candidate,
+              offeringId: candidateOffer.id,
+            })
+          )
+        );
+      const version = (await read(base + '/lessons/' + candidate).expect(200)).body.data
+        .version;
+      await publish(
+        attempts,
         {
-          lessonVersion: occupied.version,
-          initialSchedule: {
-            teacherId: firstTeacher.id,
+          journeyId: journey.id,
+          journeyVersion: journey.version,
+          offeringId: candidateOffer.id,
+          lessonId: candidate,
+          lessonVersion: version,
+        },
+        { access: student.access }
+      )
+        .expect(409)
+        .expect(response =>
+          expect(response.body.error.code).toBe('ATTEMPT_NOT_ELIGIBLE')
+        );
+      await read(attempts, student.access)
+        .query({ journeyId: journey.id })
+        .expect(200, { data: [], page: { next: null } });
+
+      const schedulePath = base + '/lessons/' + candidate + '/academic-schedule';
+      const moveMeeting = async (
+        startMinute: number,
+        lessonVersion: number,
+        status: number
+      ) => {
+        const { body } = await read(offers + '/' + candidateOffer.id).expect(200);
+        return put(
+          schedulePath,
+          {
+            teacherId: secondTeacher.id,
             durationMinutes: 60,
-            meetings: [
-              {
-                weekday: 'monday',
-                startMinute: 480,
-                endMinute: 540,
-                meetingId: occupied.meetings[0].id,
-              },
+            meetings: [{ weekday: 'monday', startMinute, endMinute: startMinute + 60 }],
+            offeringVersions: [
+              { resourceId: candidateOffer.id, version: body.data.version },
             ],
           },
-        },
-        1
-      ).expect(200);
-    }
-    expect(
-      (await read(base + '/lessons/' + occupied.id).expect(200)).body.data.studentIds
-    ).toEqual([]);
-    const candidate = await lesson(candidateOffer.id, algebra, secondTeacher.id, 1);
-    const journey = await createJourney(student.id, destination, '2026-01-01');
-    await read(journeys + '/' + journey.id + '/eligible-lessons', student.access)
-      .query({ year: '2026', calendarPeriod: '1' })
-      .expect(200)
-      .expect(response =>
-        expect(response.body.data).not.toContainEqual(
-          expect.objectContaining({ lessonId: candidate, offeringId: candidateOffer.id })
-        )
-      );
-    const version = (await read(base + '/lessons/' + candidate).expect(200)).body.data
-      .version;
-    await publish(
-      attempts,
-      {
-        journeyId: journey.id,
-        journeyVersion: journey.version,
-        offeringId: candidateOffer.id,
-        lessonId: candidate,
-        lessonVersion: version,
-      },
-      { access: student.access }
-    )
-      .expect(409)
-      .expect(response => expect(response.body.error.code).toBe('ATTEMPT_NOT_ELIGIBLE'));
-    await read(attempts, student.access)
-      .query({ journeyId: journey.id })
-      .expect(200, { data: [], page: { next: null } });
-
-    const schedulePath = base + '/lessons/' + candidate + '/academic-schedule';
-    const moveMeeting = async (
-      startMinute: number,
-      lessonVersion: number,
-      status: number
-    ) => {
-      const { body } = await read(offers + '/' + candidateOffer.id).expect(200);
-      return put(
-        schedulePath,
+          lessonVersion
+        ).expect(status);
+      };
+      const moved = await moveMeeting(540, version, 200);
+      await publish(
+        attempts,
         {
-          teacherId: secondTeacher.id,
-          durationMinutes: 60,
-          meetings: [{ weekday: 'monday', startMinute, endMinute: startMinute + 60 }],
-          offeringVersions: [
-            { resourceId: candidateOffer.id, version: body.data.version },
-          ],
+          journeyId: journey.id,
+          journeyVersion: journey.version,
+          offeringId: candidateOffer.id,
+          lessonId: candidate,
+          lessonVersion: moved.body.data.version,
         },
-        lessonVersion
-      ).expect(status);
-    };
-    const moved = await moveMeeting(540, version, 200);
-    await publish(
-      attempts,
-      {
-        journeyId: journey.id,
-        journeyVersion: journey.version,
-        offeringId: candidateOffer.id,
+        { access: student.access }
+      ).expect(201);
+      const optionsPath = base + '/academic/meeting-options';
+      const filters = {
+        teacherId: secondTeacher.id,
+        durationMinutes: '60',
+        offeringIds: candidateOffer.id,
         lessonId: candidate,
-        lessonVersion: moved.body.data.version,
-      },
-      { access: student.access }
-    ).expect(201);
-    const optionsPath = base + '/academic/meeting-options';
-    const filters = {
-      teacherId: secondTeacher.id,
-      durationMinutes: '60',
-      offeringIds: candidateOffer.id,
-      lessonId: candidate,
-      'page[size]': '100',
-    };
-    let cursor: string | null = null;
-    let adjacentAvailable = false;
-    do {
-      const response: request.Response = await read(optionsPath)
-        .query({ ...filters, ...(cursor ? { 'page[after]': cursor } : {}) })
-        .expect(200);
-      const slots = response.body.data;
-      expect(slots).not.toContainEqual(
-        expect.objectContaining({ weekday: 'monday', startMinute: 480 })
-      );
-      adjacentAvailable = slots.some(
-        (slot: { weekday: string; startMinute: number }) =>
-          slot.weekday === 'monday' && slot.startMinute === 540
-      );
-      cursor = response.body.page.next;
-    } while (cursor && !adjacentAvailable);
-    expect(adjacentAvailable).toBe(true);
+        'page[size]': '100',
+      };
+      let cursor: string | null = null;
+      let adjacentAvailable = false;
+      do {
+        const response: request.Response = await read(optionsPath)
+          .query({ ...filters, ...(cursor ? { 'page[after]': cursor } : {}) })
+          .expect(200);
+        const slots = response.body.data;
+        expect(slots).not.toContainEqual(
+          expect.objectContaining({ weekday: 'monday', startMinute: 480 })
+        );
+        adjacentAvailable = slots.some(
+          (slot: { weekday: string; startMinute: number }) =>
+            slot.weekday === 'monday' && slot.startMinute === 540
+        );
+        cursor = response.body.page.next;
+      } while (cursor && !adjacentAvailable);
+      expect(adjacentAvailable).toBe(true);
 
-    const before = await read(schedulePath).expect(200);
-    const rejected = await moveMeeting(480, before.body.data.version, 409);
-    expect(rejected.body.error.code).toBe('SCHEDULE_CONFLICT');
-    await read(schedulePath).expect(200, before.body);
+      const before = await read(schedulePath).expect(200);
+      const rejected = await moveMeeting(480, before.body.data.version, 409);
+      expect(rejected.body.error.code).toBe('SCHEDULE_CONFLICT');
+      await read(schedulePath).expect(200, before.body);
 
-    if (!associated) {
-      await http()
-        .patch(base + '/lessons/' + occupied.id)
-        .auth(bearer, { type: 'bearer' })
-        .set('Content-Type', 'application/merge-patch+json')
-        .set('Idempotency-Key', randomUUID())
-        .set('If-Match', etag(occupied.version))
-        .send({ durationMinutes: 61 })
-        .expect(409)
-        .expect(response => expect(response.body.error.code).toBe('SCHEDULE_CONFLICT'));
+      if (!associated) {
+        await http()
+          .patch(base + '/lessons/' + occupied.id)
+          .auth(bearer, { type: 'bearer' })
+          .set('Content-Type', 'application/merge-patch+json')
+          .set('Idempotency-Key', randomUUID())
+          .set('If-Match', etag(occupied.version))
+          .send({ durationMinutes: 61 })
+          .expect(409)
+          .expect(response => expect(response.body.error.code).toBe('SCHEDULE_CONFLICT'));
 
-      const oldMeeting = { id: randomUUID(), weekday: 'monday', startTime: '23:30' } as const;
-      await app.database.write(async () => {
-        const legacyLesson = (await app.lessonRepository.find(schoolId, occupied.id))!;
-        legacyLesson.addMeeting(oldMeeting);
-        await app.lessonRepository.update(schoolId, occupied.id, legacyLesson);
-      });
-      await read(optionsPath)
-        .query(filters)
-        .expect(200)
-        .expect(response => {
-          expect(response.body.data).toContainEqual(
-            expect.objectContaining({ weekday: 'monday', startMinute: 540 })
-          );
-          expect(response.body.data).not.toContainEqual(
-            expect.objectContaining({ weekday: 'monday', startMinute: 480 })
-          );
+        const oldMeeting = {
+          id: randomUUID(),
+          weekday: 'monday',
+          startTime: '23:30',
+        } as const;
+        await app.database.write(async () => {
+          const legacyLesson = (await app.lessonRepository.find(schoolId, occupied.id))!;
+          legacyLesson.addMeeting(oldMeeting);
+          await app.lessonRepository.update(schoolId, occupied.id, legacyLesson);
         });
-      const legacyLesson = await app.lessonRepository.find(schoolId, occupied.id);
-      expect(legacyLesson?.meetings).toContainEqual(oldMeeting);
+        await read(optionsPath)
+          .query(filters)
+          .expect(200)
+          .expect(response => {
+            expect(response.body.data).toContainEqual(
+              expect.objectContaining({ weekday: 'monday', startMinute: 540 })
+            );
+            expect(response.body.data).not.toContainEqual(
+              expect.objectContaining({ weekday: 'monday', startMinute: 480 })
+            );
+          });
+        const legacyLesson = await app.lessonRepository.find(schoolId, occupied.id);
+        expect(legacyLesson?.meetings).toContainEqual(oldMeeting);
+      }
+      await read(base + '/schedules/' + grade.body.data.id).expect(200, grade.body);
     }
-    await read(base + '/schedules/' + grade.body.data.id).expect(200, grade.body);
-  });
+  );
 
   it('AC-R12-006-05 keeps partial participation explicit and leaves existing R1 schedules without inferred journeys', async () => {
     const [student, teacher] = await Promise.all([
@@ -1020,6 +1335,15 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
     for (const coveredEvaluationIds of [[randomUUID()], [local], []]) {
       await publish(attempts, { ...partial, coveredEvaluationIds }).expect(422);
     }
+    await publish(attempts, {
+      ...partial,
+      localEvaluationIds: [prior],
+      coveredEvaluationIds: [local],
+    })
+      .expect(422)
+      .expect(response =>
+        expect(response.body.error.code).toBe('INVALID_EVALUATION_COVERAGE')
+      );
     expect((await read(journeys + '/' + journey.id).expect(200)).body.data.version).toBe(
       1
     );
@@ -1087,21 +1411,28 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
     await put(path, changes, 1).expect(409);
     const grade = await publish(
       base + '/grades',
-      { evaluationId: local, studentId: student.id, score: 4, attemptId: created.body.data.id },
+      {
+        evaluationId: local,
+        studentId: student.id,
+        score: 4,
+        attemptId: created.body.data.id,
+      },
       { access: teacher.access }
     ).expect(201);
     await read(journeys + '/' + journey.id + '/results', student.access)
       .expect(200)
-      .expect(response => expect(response.body.data).toEqual([
-        expect.objectContaining({
-          attemptId: created.body.data.id,
-          sourceKind: 'partial_entry',
-          regularFinal: null,
-          currentFinal: null,
-          gradePercent: null,
-          status: 'pending',
-        }),
-      ]));
+      .expect(response =>
+        expect(response.body.data).toEqual([
+          expect.objectContaining({
+            attemptId: created.body.data.id,
+            sourceKind: 'partial_entry',
+            regularFinal: null,
+            currentFinal: null,
+            gradePercent: null,
+            status: 'pending',
+          }),
+        ])
+      );
 
     const key = randomUUID();
     const end = (version: number, access = bearer, commandKey: string = key) =>
@@ -1161,12 +1492,30 @@ describe('R1.2 academic journeys and enrollment attempts', () => {
     await end(2, administrator.access)
       .expect(200, ended.body)
       .expect('Operation-Receipt', ended.headers['operation-receipt']);
-    await end(3, bearer, randomUUID()).expect(409);
+    await end(3, administrator.access)
+      .expect(409)
+      .expect(response =>
+        expect(response.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED')
+      );
+    await end(2, bearer, randomUUID())
+      .expect(409)
+      .expect(response => expect(response.body.error.code).toBe('VERSION_CONFLICT'));
+    await end(3, bearer, randomUUID())
+      .expect(409)
+      .expect(response => expect(response.body.error.code).toBe('ATTEMPT_ENDED'));
     expect(repository.getAttempt(schoolId, created.body.data.id)).toEqual(stored);
     await read(ended.headers['operation-receipt'], administrator.access)
       .expect(200)
       .expect(response => expect(response.body.data.result).toEqual(ended.body.data));
-    const membershipPath = base + '/memberships/' + administrator.membershipId;
+    const profile = await read(
+      base + '/profiles/administrator/' + administrator.id
+    ).expect(200);
+    const memberships = await read(base + '/memberships').expect(200);
+    const administratorMembership = memberships.body.data.find(
+      (row: { personId: string; role: string }) =>
+        row.personId === profile.body.data.personId && row.role === 'administrator'
+    );
+    const membershipPath = base + '/memberships/' + administratorMembership.id;
     const membership = (await read(membershipPath).expect(200)).body.data;
     await http()
       .patch(membershipPath)

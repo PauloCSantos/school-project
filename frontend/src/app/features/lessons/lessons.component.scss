@@ -254,3 +254,9 @@ legend {
 .item p small {
   display: block;
 }
+
+.relations button {
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}

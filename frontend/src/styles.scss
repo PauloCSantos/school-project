@@ -9,6 +9,7 @@ body {
 }
 
 :root {
+  color-scheme: light;
   --color-primary: #2855d9;
   --color-on-primary: #ffffff;
   --color-secondary: #7245c4;
@@ -24,6 +25,7 @@ body {
   --color-focus: #2855d9;
 }
 :root[data-theme='dark'] {
+  color-scheme: dark;
   --color-primary: #97b2ff;
   --color-on-primary: #111827;
   --color-secondary: #c2a3ff;
@@ -67,13 +69,6 @@ body {
     sans-serif;
   color: var(--color-text);
   background: var(--color-background);
-}
-
-html {
-  color-scheme: light;
-}
-html[data-theme='dark'] {
-  color-scheme: dark;
 }
 
 /* Projected content of the shared foundation; business-specific fields stay in features. */

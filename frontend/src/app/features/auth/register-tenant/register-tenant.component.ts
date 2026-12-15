@@ -112,8 +112,10 @@ export class RegisterTenantComponent {
               : err instanceof HttpErrorResponse
                 ? err.status
                 : undefined;
-          if (status === undefined || status === 0 || status >= 500) {
+          if (status === undefined || status === 0 || status === 408 || status >= 500) {
             this.outcomeUnknown.set(true);
+            this.f.password.reset();
+            this.f.confirmPassword.reset();
             this.apiError.set(
               'Não foi possível confirmar o resultado do cadastro. Antes de repetir, entre para conferir seus vínculos. O cadastro não será reenviado automaticamente.',
             );
@@ -126,6 +128,12 @@ export class RegisterTenantComponent {
           }
         },
       });
+  }
+
+  get loginState(): { registrationUnknown: boolean; email?: string } {
+    return this.outcomeUnknown()
+      ? { registrationUnknown: true, email: this.f.email.value.trim().toLowerCase() }
+      : { registrationUnknown: false };
   }
 
   get f() {

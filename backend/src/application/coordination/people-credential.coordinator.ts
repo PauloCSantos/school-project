@@ -5,12 +5,30 @@ import type { IdentityMaintenanceFacade } from '@/modules/authentication-authori
 import {
   PeopleError,
   validatePerson,
+  registrationPath,
+  type AssistedRegistrationReservations,
+  type AssistedProfileInput,
   type PeopleMaintenanceFacade,
 } from '@/modules/user-management/application/public';
 
 export interface PeopleAccessTokens {
   validateToken(raw: string): Promise<TokenData | null>;
 }
+export async function authenticatePeople(
+  raw: string,
+  people: Pick<PeopleMaintenanceFacade, 'verifyContext'>,
+  tokens: PeopleAccessTokens
+): Promise<TokenData> {
+  const token = await tokens.validateToken(raw);
+  if (!token)
+    throw new PeopleError(
+      ErrorKindEnum.UNAUTHORIZED,
+      'UNAUTHORIZED',
+      'Sessão inválida. Entre novamente.'
+    );
+  return people.verifyContext(token);
+}
+
 const normalize = (email: string) => email.trim().toLowerCase();
 const object = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -28,17 +46,11 @@ export class PeopleCredentialCoordinator {
     private readonly people: PeopleMaintenanceFacade,
     private readonly identity: IdentityMaintenanceFacade,
     private readonly tokens: PeopleAccessTokens,
-    private readonly unitOfWork: UnitOfWork
+    private readonly unitOfWork: UnitOfWork,
+    private readonly assistedRegistrations?: AssistedRegistrationReservations
   ) {}
-  async authenticate(raw: string): Promise<TokenData> {
-    const token = await this.tokens.validateToken(raw);
-    if (!token)
-      throw new PeopleError(
-        ErrorKindEnum.UNAUTHORIZED,
-        'UNAUTHORIZED',
-        'Sessão inválida. Entre novamente.'
-      );
-    return this.people.verifyContext(token);
+  authenticate(raw: string) {
+    return authenticatePeople(raw, this.people, this.tokens);
   }
   private read<T>(raw: string, work: (token: TokenData) => Promise<T>) {
     return this.unitOfWork.read(async () => work(await this.authenticate(raw)));
@@ -49,25 +61,29 @@ export class PeopleCredentialCoordinator {
   resolveAuthenticatedPerson(raw: string) {
     return this.read(raw, token => this.people.resolveAuthenticatedPerson(token));
   }
-  register(
-    raw: string,
-    value: unknown,
-    key: unknown,
-    route = '/api/v1/people/registrations'
-  ) {
+  register(raw: string, value: unknown, key: unknown, route = registrationPath) {
     return this.write(raw, async token => {
       this.people.requireManager(token);
-      const request = this.people.registrationRequest(token, value, key, route);
+      const request = this.people.registrationRequest(value, key, route);
       const { email, initialPassword } = request.input.credential;
-      await this.people.authorizeRegistration(token, email);
-      const replay = await this.people.replayRegistration(
-        token,
-        request.replayKey,
-        request.digest
-      );
+      const hasLocalMembership = await this.people.authorizeRegistration(token, email);
+      const replay = await this.people.replayRegistration(token, request);
       if (replay) return replay;
-      const existing = await this.identity.lookup(email);
-      const result = await this.people.register(token, request, Boolean(existing));
+      this.assistedRegistrations?.assertOrdinaryRegistrationAvailable(
+        token.masterId,
+        request.input.role,
+        email
+      );
+      const existing =
+        !request.localOnly || hasLocalMembership
+          ? await this.identity.lookup(email)
+          : null;
+      const result = await this.people.register(
+        token,
+        request,
+        Boolean(existing),
+        hasLocalMembership
+      );
       if (!existing && initialPassword !== undefined) {
         const candidate = await this.identity.prepareNew({
           email,
@@ -76,6 +92,46 @@ export class PeopleCredentialCoordinator {
         await this.identity.publish(candidate);
       }
       return result;
+    });
+  }
+  publishAssisted(
+    organizationId: string,
+    submitted: AssistedProfileInput,
+    password?: string
+  ) {
+    return this.unitOfWork.write(async () => {
+      const candidate =
+        password === undefined
+          ? undefined
+          : await this.identity.prepareNew({ email: submitted.email, password });
+      const membership = await this.people.publishAssistedMembership(
+        organizationId,
+        submitted,
+        password
+      );
+      if (candidate) await this.identity.publish(candidate);
+      return membership;
+    });
+  }
+
+  assistedMembershipEligible(
+    ...address: Parameters<PeopleMaintenanceFacade['assistedMembershipEligible']>
+  ) {
+    return this.people.assistedMembershipEligible(...address);
+  }
+
+  recoverRegistration(raw: string, value: unknown, key: unknown) {
+    return this.read(raw, async token => {
+      this.people.requireManager(token);
+      const registration = this.people.registrationRequest(value, key, registrationPath);
+      const receipt = await this.people.replayRegistration(token, registration);
+      if (!receipt)
+        throw new PeopleError(
+          ErrorKindEnum.NOT_FOUND,
+          'NOT_FOUND',
+          'Recurso não encontrado.'
+        );
+      return receipt;
     });
   }
   getPerson(raw: string, id: string) {
@@ -116,8 +172,14 @@ export class PeopleCredentialCoordinator {
       value,
       expectedVersion
     );
-    if (normalize(previousEmail) !== normalize(result.data.email))
+    if (normalize(previousEmail) !== normalize(result.data.email)) {
+      if (this.assistedRegistrations)
+        this.assistedRegistrations.assertIdentityRenameAvailable(
+          normalize(result.data.email),
+          await this.people.membershipContexts(result.data.email)
+        );
       await this.identity.rename(previousEmail, result.data.email);
+    }
     return result;
   }
   updateLegacyProfile(
@@ -244,6 +306,11 @@ export class PeopleCredentialCoordinator {
       }
       if (patch.email !== undefined) {
         const next = normalize(patch.email as string);
+        if (next !== email && this.assistedRegistrations)
+          this.assistedRegistrations.assertIdentityRenameAvailable(
+            next,
+            await this.people.membershipContexts(email)
+          );
         await this.people.renameIdentity(members[0].personId, email, next);
         await this.identity.rename(email, next);
       }

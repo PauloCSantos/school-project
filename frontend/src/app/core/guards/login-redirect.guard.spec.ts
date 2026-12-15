@@ -10,6 +10,7 @@ import { authInterceptor } from '../interceptors/auth.interceptor';
 import { baseUrlInterceptor } from '../interceptors/base-url.interceptor';
 import { apiErrorInterceptor } from '../interceptors/api-error.interceptor';
 import { RegisterTenantComponent } from '../../features/auth/register-tenant/register-tenant.component';
+import { LoginComponent } from '../../features/auth/login/login.component';
 
 const base = 'http://localhost:3003';
 const organizationId = 'b431ed2b-c952-4564-a908-e63948fb9020';
@@ -27,6 +28,21 @@ describe('REGRESSION — AC-FR-001-01 / AUD-001: public router', () => {
     }),
   );
   afterEach(() => TestBed.inject(HttpTestingController).verify());
+
+  it('AC-001: an inconclusive registration returns to sign-in without restoring an expired session', async () => {
+    const auth = TestBed.inject(AuthService);
+    auth.setSession({
+      accessToken: 'expired-token',
+      expiresIn: -1,
+      context: { organizationId, role: 'master' },
+    });
+    const harness = await RouterTestingHarness.create('/register');
+    const router = TestBed.inject(Router);
+    await router.navigate(['/login'], { state: { registrationUnknown: true } });
+    expect(harness.routeDebugElement?.componentInstance).toBeInstanceOf(LoginComponent);
+    TestBed.inject(HttpTestingController).expectNone(base + '/api/v1/auth/sessions/refresh');
+    TestBed.inject(HttpTestingController).expectNone(base + '/registerTenant');
+  });
 
   for (const activeSession of [false, true]) {
     it(`keeps /register public with existing session=${activeSession}, without restoring a session`, async () => {

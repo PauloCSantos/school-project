@@ -1,21 +1,37 @@
 import { HttpBackend, HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, Injectable, NgZone, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Observable, finalize, map, of, shareReplay, switchMap, takeUntil } from 'rxjs';
+import { Observable, catchError, map, of, switchMap, takeUntil, tap, throwError } from 'rxjs';
 import { Role } from '../../domain/users/role.type';
-import { mapHttpError } from '../mappers/http-error.mapper';
 import { API_BASE_URL } from '../tokens/api-base-url.token';
-import { AuthService, SessionResponse } from './auth.service';
+import { AuthService, ContextOptions, SessionResponse, SessionSelection } from './auth.service';
 
 type Destination = SessionResponse['context'];
+type SelectorSource = {
+  context: Destination | null;
+  token?: string;
+  expiresAt: number;
+  selection: SessionSelection;
+};
 type ContextOption = { organizationId: string; roles: Role[] };
 type ReceiptIdentity = { operationId: string; destination: Destination; expiresAt: string };
 type Preparation = ReceiptIdentity & { state: 'prepared'; proof: string; authExpiresAt: string };
 type Receipt =
-  | (ReceiptIdentity & { state: 'committed'; session: SessionResponse & { authExpiresAt: string } })
+  | (ReceiptIdentity & { state: 'committed'; committedAt: string })
   | (ReceiptIdentity & { state: 'prepared' })
   | (ReceiptIdentity & { state: 'rejected'; error: { message: string } });
-type Phase = 'idle' | 'loading' | 'selecting' | 'submitting' | 'unknown' | 'checking';
+type Committed = Extract<Receipt, { state: 'committed' }> & {
+  refreshSlot: string;
+  session: SessionResponse;
+};
+type Operation = { preparation: Preparation; selection: SessionSelection };
+type Phase =
+  | 'idle' | 'loading' | 'selecting' | 'submitting' | 'unknown' | 'checking'
+  | 'committed' | 'revalidating' | 'another-tab';
+
+const inconclusive = 'A troca ficou inconclusiva.';
+const remoteLogoutUnknown =
+  'O acesso local foi encerrado. Não foi possível confirmar o encerramento no servidor.';
 
 @Injectable({ providedIn: 'root' })
 export class ContextTransitionService {
@@ -27,171 +43,255 @@ export class ContextTransitionService {
   private readonly currentPhase = signal<Phase>('idle');
   private readonly visibleOptions = signal<ContextOption[]>([]);
   private readonly currentMessage = signal('');
-  private preparation: Preparation | null = null;
-  private entering?: Observable<boolean>;
+  private readonly visibleOrigin = signal<Destination | null>(null);
+  private operation?: Operation;
+  private originSelection?: SessionSelection;
   private expiryTimer?: ReturnType<typeof setTimeout>;
+  private originTimer?: ReturnType<typeof setTimeout>;
+  private returning = false;
 
   readonly phase = this.currentPhase.asReadonly();
   readonly options = this.visibleOptions.asReadonly();
   readonly message = this.currentMessage.asReadonly();
+  readonly origin = this.visibleOrigin.asReadonly();
 
   constructor() {
     const destroy = inject(DestroyRef);
     this.auth.contextChanged.pipe(takeUntilDestroyed(destroy)).subscribe(() => {
       if (!this.auth.transitioning()) this.reset();
     });
+    this.auth.browserSelectionChanged.pipe(takeUntilDestroyed(destroy)).subscribe(() => {
+      const origin = this.originSelection;
+      if (origin && !this.auth.isCurrent(origin)) this.invalidateProof(origin);
+    });
     destroy.onDestroy(() => this.reset());
   }
 
   enter(): Observable<boolean> {
-    if (this.entering) return this.entering;
-    if (this.auth.transitioning()) {
-      const valid = this.preparation
-        ? this.proofExpiry(this.preparation) > Date.now()
-        : !!this.auth.contextTransitionSource();
-      if (!valid) this.auth.expire();
-      return of(valid);
-    }
-    const entering = this.auth.ensureSession().pipe(
-      switchMap((active) => active ? this.auth.beginContextTransition() : of(false)),
-      map((started) => {
-        const source = this.auth.contextTransitionSource();
-        if (!started || !source) {
-          if (this.auth.transitioning()) this.auth.expire();
-          return false;
-        }
-        this.scheduleExpiry(source.expiresAt);
-        return true;
-      }),
-      finalize(() => { this.entering = undefined; }),
-      shareReplay({ bufferSize: 1, refCount: false }),
-    );
-    this.entering = entering;
-    return entering;
+    if (this.auth.transitioning()) return of(!!this.originSelection || this.openSelector());
+    return this.auth.beginContextTransition().pipe(map((started) => {
+      if ((started || this.auth.contextRestoration()) && this.openSelector()) return true;
+      this.auth.closeLocalSession(inconclusive + ' Entre novamente.');
+      return false;
+    }));
   }
 
   loadOptions(): void {
-    if (this.phase() !== 'idle' && this.phase() !== 'selecting') return;
-    const source = this.auth.contextTransitionSource();
-    if (!source) {
-      this.auth.expire();
+    if (!['idle', 'selecting', 'revalidating'].includes(this.phase())) return;
+    const restoration = this.auth.contextRestoration();
+    if (restoration?.kind === 'retry') {
+      this.currentPhase.set('revalidating');
+      this.currentMessage.set('Não foi possível revalidar os vínculos. Tente novamente ou saia.');
       return;
     }
+    const source = this.source();
+    if (!source) return this.sourceUnavailable();
+    const cached = this.phase() === 'idle' && restoration?.kind === 'selection'
+      ? restoration.options : undefined;
     this.currentPhase.set('loading');
-    this.getOptions(source.token).pipe(takeUntil(this.auth.contextChanged)).subscribe({
-      next: ({ data }) => {
-        this.visibleOptions.set(data);
-        this.currentPhase.set('selecting');
+    const options = cached ? of(cached) : this.auth.contextOptions(source.selection, source.token);
+    options.pipe(takeUntil(this.auth.contextChanged)).subscribe({
+      next: (result) => {
+        if (!this.auth.isCurrent(source.selection)) return this.invalidateProof(source.selection);
+        this.updateOptions(source, result);
       },
-      error: (error: unknown) => {
-        if (this.lostAuthority(error)) {
-          this.auth.expire();
-          return;
-        }
-        this.currentPhase.set('selecting');
-        this.currentMessage.set(this.errorMessage(error, 'Não foi possível carregar os vínculos.'));
-      },
+      error: (error: unknown) => this.optionFailure(error, source.selection),
     });
   }
 
   select(destination: Destination): void {
     if (this.phase() !== 'selecting' || !this.matches(this.options(), destination)) return;
-    const source = this.auth.contextTransitionSource();
-    if (!source) {
-      this.auth.expire();
-      return;
-    }
+    const source = this.source();
+    if (!source) return this.sourceUnavailable();
+    if (source.context && this.sameDestination(source.context, destination)) return;
+
     this.currentMessage.set('');
     this.currentPhase.set('submitting');
-    this.http
-      .post<Preparation>(this.operations, destination, {
-        headers: { ...this.bearer(source.token), 'Idempotency-Key': crypto.randomUUID() },
-      })
-      .pipe(
-        switchMap((preparation) => {
-          if (!this.sameDestination(preparation.destination, destination) ||
-            !(this.proofExpiry(preparation) > Date.now()))
-            throw new Error('Destino divergente.');
-          this.preparation = preparation;
-          this.scheduleExpiry(this.proofExpiry(preparation));
-          return this.http.post<Receipt>(this.operationUrl(preparation) + '/confirm', null, {
-            headers: { ...this.bearer(source.token), ...this.proofHeader(preparation) },
+    this.http.post<Preparation>(this.operations, destination, {
+      headers: { ...this.selectionHeaders(source), 'Idempotency-Key': crypto.randomUUID() },
+      withCredentials: !!source.selection.refreshSlot,
+    }).pipe(
+      switchMap((preparation) => {
+        if (!this.sameDestination(preparation.destination, destination) ||
+          !(this.proofExpiry(preparation) > Date.now())) {
+          return throwError(() => new Error('A preparação não corresponde ao destino.'));
+        }
+        return this.auth.coordinateSession(source.selection, () => {
+          if (!this.source()) {
+            return throwError(() => new Error('A autorização de origem terminou.'));
+          }
+          const operation = { preparation, selection: source.selection };
+          this.operation = operation;
+          this.auth.retainProofSuspension();
+          this.expiryTimer = this.schedule(this.proofExpiry(preparation), () => this.invalidateProof(source.selection));
+          return this.http.post<Committed>(this.operationUrl(preparation) + '/confirm', null, {
+            headers: { ...this.selectionHeaders(source), ...this.proofHeader(preparation) },
             withCredentials: true,
-          });
-        }),
-        takeUntil(this.auth.contextChanged),
-      )
-      .subscribe({
-        next: (receipt) => this.acceptReceipt(receipt),
-        error: (error: unknown) => this.handleSubmissionError(error),
-      });
+          }).pipe(tap((result) => this.applyCommit(result, operation)));
+        });
+      }),
+      takeUntil(this.auth.contextChanged),
+    ).subscribe({ error: (error: unknown) => this.handleSubmissionError(error, source.selection) });
   }
 
   recover(): void {
-    const preparation = this.preparation;
-    if (this.phase() !== 'unknown' || !preparation) return;
-    if (this.proofExpiry(preparation) <= Date.now()) {
-      this.auth.expire();
-      return;
-    }
+    const operation = this.operation;
+    if (this.phase() !== 'unknown' || !operation || !this.usable(operation)) return;
+
     this.currentPhase.set('checking');
-    this.getReceipt(preparation).pipe(takeUntil(this.auth.contextChanged)).subscribe({
-      next: (receipt) => this.acceptReceipt(receipt),
-      error: (error: unknown) => {
-        if (error instanceof HttpErrorResponse && [401, 403, 404, 409].includes(error.status)) {
-          this.auth.expire();
-          return;
+    const { preparation } = operation;
+    this.http.get<Receipt>(this.operationUrl(preparation), {
+      headers: this.proofHeader(preparation),
+      credentials: 'omit',
+    }).pipe(takeUntil(this.auth.contextChanged)).subscribe({
+      next: (receipt) => {
+        if (!this.usable(operation)) return;
+        if (this.belongsTo(receipt, preparation) && receipt.state === 'committed') {
+          this.currentPhase.set('committed');
+          this.currentMessage.set('Troca confirmada. Retome a sessão para abrir o destino.');
+        } else if (this.belongsTo(receipt, preparation) && receipt.state === 'rejected') {
+          this.returnToSelection(receipt.error.message);
+        } else {
+          this.unknown('Resultado ainda não confirmado. Consulte o recibo antes de continuar.');
         }
-        this.unknown('Não foi possível consultar o resultado. Consulte novamente ou saia.');
+      },
+      error: (error: unknown) => {
+        if (!this.usable(operation)) return;
+        if (this.permanentProofFailure(error)) this.invalidateProof(operation.selection);
+        else this.unknown('Não foi possível consultar o resultado. Consulte novamente ou saia.');
+      },
+    });
+  }
+
+  resume(): void {
+    const operation = this.operation;
+    if (this.phase() !== 'committed' || !operation || !this.usable(operation)) return;
+    this.currentPhase.set('checking');
+    const { preparation, selection } = operation;
+    this.auth.coordinateSession(selection, () => this.http.post<Committed>(
+      this.operationUrl(preparation) + '/session', null, {
+        headers: { ...this.proofHeader(preparation), ...this.auth.slotHeaders(selection) },
+        withCredentials: true,
+      },
+    ).pipe(tap((result) => this.applyCommit(result, operation))))
+      .pipe(takeUntil(this.auth.contextChanged)).subscribe({
+        error: (error: unknown) => {
+          if (!this.usable(operation)) return;
+          if (this.permanentProofFailure(error)) this.invalidateProof(selection);
+          else {
+            this.currentPhase.set('committed');
+            this.currentMessage.set('Não foi possível retomar o destino. Tente novamente ou saia.');
+          }
+        },
+      });
+  }
+
+  resumeAnotherTab(): void {
+    const origin = this.originSelection;
+    if (this.phase() !== 'another-tab' || !origin) return;
+    this.currentPhase.set('checking');
+    this.auth.resumeFromAnotherTab(origin).pipe(takeUntil(this.auth.contextChanged)).subscribe({
+      error: (error: unknown) => {
+        if (this.permanentProofFailure(error) || !this.auth.canResumeFromAnotherTab(origin)) {
+          this.auth.expire(inconclusive + ' Entre novamente.');
+        } else {
+          this.currentPhase.set('another-tab');
+          this.currentMessage.set(inconclusive + ' Não foi possível revalidar o vínculo atual.');
+        }
       },
     });
   }
 
   cancel(): void {
-    if (this.phase() !== 'selecting') return;
-    const source = this.auth.contextTransitionSource();
-    if (!source) {
-      this.auth.expire();
-      return;
-    }
+    if (this.phase() !== 'selecting' && !(this.phase() === 'revalidating' && this.returning)) return;
+    const source = this.source();
+    if (!source) return this.sourceUnavailable();
+    if (!source.context) return;
+    this.returning = true;
     this.currentPhase.set('loading');
-    this.getOptions(source.token).pipe(takeUntil(this.auth.contextChanged)).subscribe({
-      next: ({ data }) => {
-        if (!this.matches(data, source.context) || !this.auth.resumeContextTransition()) {
-          this.auth.expire();
-          return;
-        }
-        this.reset();
+    this.auth.contextOptions(source.selection, source.token).pipe(takeUntil(this.auth.contextChanged)).subscribe({
+      next: (result) => {
+        if (!this.auth.isCurrent(source.selection)) return this.invalidateProof(source.selection);
+        const originAvailable = this.updateOptions(source, result);
+        if (!originAvailable) {
+          this.currentMessage.set('O vínculo de origem ficou indisponível. Escolha outro vínculo.');
+          this.returning = false;
+        } else if (this.auth.resumeContextTransition()) this.reset();
+        else this.sourceUnavailable();
       },
-      error: (error: unknown) => {
-        if (this.lostAuthority(error)) this.auth.expire();
-        else {
-          this.currentPhase.set('selecting');
-          this.currentMessage.set('Não foi possível revalidar o contexto anterior.');
-        }
-      },
+      error: (error: unknown) => this.optionFailure(error, source.selection),
     });
+  }
+
+  retryRevalidation(): void {
+    if (this.auth.contextRestoration()?.kind === 'retry') {
+      if (this.phase() !== 'revalidating') return;
+      this.currentPhase.set('loading');
+      this.auth.retryContextRestoration().pipe(takeUntil(this.auth.contextChanged)).subscribe((restored) => {
+        if (restored) return this.reset();
+        if (!this.auth.contextRestoration()) return this.auth.expire();
+        if (!this.openSelector()) return this.sourceUnavailable();
+        this.currentPhase.set('idle');
+        this.loadOptions();
+      });
+    } else if (this.returning) this.cancel();
+    else this.loadOptions();
   }
 
   logout(): Observable<boolean> {
-    const preparation = this.preparation;
-    return this.auth.logout(preparation ? () =>
-      this.getReceipt(preparation).pipe(
-        map((receipt) => this.validCommit(receipt, preparation) ? receipt.session.accessToken : null),
-      ) : undefined);
+    const operation = this.operation;
+    if (!operation) return this.auth.logout();
+    this.auth.closeLocalSession();
+    const logoutSelection = this.auth.sessionSelection();
+    return this.http.delete(this.operationUrl(operation.preparation) + '/session', {
+      headers: this.proofHeader(operation.preparation),
+      credentials: 'omit',
+    }).pipe(
+      map(() => true),
+      catchError(() => {
+        if (logoutSelection.version === this.auth.sessionSelection().version) {
+          this.auth.message.set(remoteLogoutUnknown);
+        }
+        return of(false);
+      }),
+    );
   }
 
-  private getOptions(token: string): Observable<{ data: ContextOption[] }> {
-    return this.http.get<{ data: ContextOption[] }>(this.base + '/context-options', {
-      headers: this.bearer(token),
-    });
+  private source(): SelectorSource | null {
+    const restoration = this.auth.contextRestoration();
+    if (!restoration) return this.auth.contextTransitionSource();
+    const selection = this.auth.sessionSelection();
+    const expiresAt = restoration.kind === 'selection' ? restoration.expiresAt : Infinity;
+    if (!this.auth.isCurrent(selection) || expiresAt <= Date.now()) return null;
+    return { context: null, expiresAt, selection };
   }
 
-  private getReceipt(preparation: Preparation): Observable<Receipt> {
-    return this.http.get<Receipt>(this.operationUrl(preparation), {
-      headers: this.proofHeader(preparation),
-      withCredentials: true,
+  private openSelector(): boolean {
+    const source = this.source();
+    if (!source) return false;
+    this.originSelection = source.selection;
+    this.visibleOrigin.set(source.context);
+    clearTimeout(this.originTimer);
+    if (Number.isFinite(source.expiresAt)) this.originTimer = this.schedule(source.expiresAt, () => {
+      this.visibleOrigin.set(null);
+      if (!this.operation && this.phase() !== 'another-tab') this.auth.expire();
     });
+    return true;
+  }
+
+  private updateOptions(source: SelectorSource, options: ContextOptions): boolean {
+    const originAvailable = options.originStatus !== 'ineligible' && !!source.context &&
+      this.matches(options.data, source.context);
+    if (options.originStatus === 'ineligible') this.auth.markOriginIneligible(source.selection);
+    this.visibleOrigin.set(originAvailable ? source.context : null);
+    this.visibleOptions.set(options.data);
+    this.currentPhase.set('selecting');
+    return originAvailable;
+  }
+
+  private selectionHeaders(source: SelectorSource): Record<string, string> {
+    return source.selection.refreshSlot ? this.auth.slotHeaders(source.selection) :
+      source.token ? { Authorization: `Bearer ${source.token}` } : {};
   }
 
   private operationUrl(preparation: Preparation): string {
@@ -200,10 +300,6 @@ export class ContextTransitionService {
 
   private proofHeader(preparation: Preparation) {
     return { 'X-Context-Transition-Proof': preparation.proof };
-  }
-
-  private bearer(token: string) {
-    return { Authorization: `Bearer ${token}` };
   }
 
   private matches(options: ContextOption[], destination: Destination): boolean {
@@ -216,61 +312,91 @@ export class ContextTransitionService {
     return left.organizationId === right.organizationId && left.role === right.role;
   }
 
-  private validCommit(receipt: Receipt, preparation: Preparation): receipt is Extract<Receipt, { state: 'committed' }> {
-    return receipt.state === 'committed' && receipt.operationId === preparation.operationId &&
+  private belongsTo(receipt: Receipt, preparation: Preparation): boolean {
+    return receipt.operationId === preparation.operationId &&
       this.sameDestination(receipt.destination, preparation.destination) &&
-      this.sameDestination(receipt.session.context, preparation.destination) &&
-      Date.parse(receipt.session.authExpiresAt) > Date.now() && receipt.session.expiresIn > 0;
+      Date.parse(receipt.expiresAt) > Date.now();
   }
 
-  private acceptReceipt(receipt: Receipt): void {
-    const preparation = this.preparation;
-    if (!preparation) return;
-    if (this.validCommit(receipt, preparation)) {
-      this.auth.setSession(receipt.session);
-      return;
+  private applyCommit(result: Committed, operation: Operation): void {
+    if (!this.usable(operation)) return;
+    if (result.state !== 'committed' || !this.belongsTo(result, operation.preparation) ||
+      !result.session || !this.sameDestination(result.session.context, operation.preparation.destination) ||
+      !result.session.accessToken || result.session.expiresIn <= 0) {
+      throw new Error('A confirmação não corresponde ao destino preparado.');
     }
-    if (receipt.state === 'rejected' && receipt.operationId === preparation.operationId &&
-      this.sameDestination(receipt.destination, preparation.destination)) {
-      this.returnToSelection(receipt.error.message);
-      return;
-    }
-    this.unknown('Resultado ainda não confirmado. Consulte o recibo antes de continuar.');
+    this.auth.adoptContextSession(operation.selection, {
+      ...result.session, refreshSlot: result.refreshSlot,
+    });
   }
 
-  private handleSubmissionError(error: unknown): void {
-    if (this.preparation && (!(error instanceof HttpErrorResponse) || error.status === 0 ||
-      error.status === 408 || error.status >= 500)) {
-      this.unknown('Resultado desconhecido. Consulte o recibo antes de continuar.');
+  private usable(operation: Operation): boolean {
+    if (this.operation !== operation) return false;
+    if (this.proofExpiry(operation.preparation) > Date.now() &&
+      this.auth.isCurrent(operation.selection)) return true;
+    this.invalidateProof(operation.selection);
+    return false;
+  }
+
+  private invalidateProof(selection: SessionSelection): void {
+    this.clearOperation();
+    this.visibleOrigin.set(null);
+    this.visibleOptions.set([]);
+    this.currentMessage.set(inconclusive);
+    if (this.auth.canResumeFromAnotherTab(selection)) {
+      this.currentPhase.set('another-tab');
+    } else if (this.source()) {
+      this.returning = false;
+      this.currentPhase.set('revalidating');
+    } else {
+      this.auth.expire(inconclusive + ' Entre novamente.');
+    }
+  }
+
+  private sourceUnavailable(): void {
+    if (this.originSelection) this.invalidateProof(this.originSelection);
+    else this.auth.expire();
+  }
+
+  private handleSubmissionError(error: unknown, selection: SessionSelection): void {
+    if (!this.auth.isCurrent(selection)) return this.invalidateProof(selection);
+    if (this.operation) {
+      if (error instanceof HttpErrorResponse && error.status === 403) {
+        const code = error.error?.error?.code;
+        if (code === 'FORBIDDEN') {
+          this.returnToSelection('O destino ficou indisponível. Confira os vínculos para escolher novamente.');
+        } else {
+          this.unknown('Consulte o resultado da confirmação ou saia.');
+        }
+      } else if (this.permanentProofFailure(error)) {
+        this.invalidateProof(selection);
+      } else {
+        this.unknown('Resultado desconhecido. Consulte o recibo antes de continuar.');
+      }
       return;
     }
-    if (error instanceof HttpErrorResponse &&
-      (error.status === 401 || mapHttpError(error).body.code === 'TRANSITION_SUPERSEDED')) {
+    this.returnToSelection('A confirmação não foi enviada. Confira os vínculos antes de escolher novamente.');
+  }
+
+  private optionFailure(error: unknown, selection: SessionSelection): void {
+    if (!this.auth.isCurrent(selection)) return this.invalidateProof(selection);
+    if (error instanceof HttpErrorResponse && error.status === 401) {
       this.auth.expire();
       return;
     }
-    this.returnToSelection(this.errorMessage(error, 'Não foi possível trocar o contexto.'));
+    this.currentPhase.set('revalidating');
+    this.currentMessage.set('Não foi possível revalidar os vínculos. Tente novamente ou saia.');
   }
 
   private returnToSelection(message: string): void {
-    this.preparation = null;
-    const source = this.auth.contextTransitionSource();
-    if (!source) {
-      this.auth.expire();
-      return;
-    }
-    this.scheduleExpiry(source.expiresAt);
+    this.clearOperation();
     this.currentPhase.set('selecting');
     this.currentMessage.set(message);
     this.loadOptions();
   }
 
-  private lostAuthority(error: unknown): boolean {
-    return error instanceof HttpErrorResponse && [401, 403].includes(error.status);
-  }
-
-  private errorMessage(error: unknown, fallback: string): string {
-    return error instanceof HttpErrorResponse && error.status !== 0 ? mapHttpError(error).body.message : fallback;
+  private permanentProofFailure(error: unknown): boolean {
+    return error instanceof HttpErrorResponse && [400, 401, 403, 404, 409].includes(error.status);
   }
 
   private unknown(message: string): void {
@@ -282,19 +408,25 @@ export class ContextTransitionService {
     return Math.min(Date.parse(preparation.expiresAt), Date.parse(preparation.authExpiresAt));
   }
 
-  private scheduleExpiry(deadline: number): void {
-    clearTimeout(this.expiryTimer);
-    this.expiryTimer = this.zone.runOutsideAngular(() => setTimeout(
-      () => this.zone.run(() => this.auth.expire()),
-      Math.max(0, deadline - Date.now()),
+  private schedule(deadline: number, action: () => void): ReturnType<typeof setTimeout> {
+    return this.zone.runOutsideAngular(() => setTimeout(
+      () => this.zone.run(action), Math.max(0, deadline - Date.now()),
     ));
   }
 
-  private reset(): void {
+  private clearOperation(): void {
     clearTimeout(this.expiryTimer);
-    this.preparation = null;
+    this.operation = undefined;
+  }
+
+  private reset(): void {
+    this.clearOperation();
+    clearTimeout(this.originTimer);
+    this.originSelection = undefined;
+    this.returning = false;
     this.currentPhase.set('idle');
     this.visibleOptions.set([]);
+    this.visibleOrigin.set(null);
     this.currentMessage.set('');
   }
 }

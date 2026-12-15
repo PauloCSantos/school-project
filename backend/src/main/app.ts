@@ -45,7 +45,7 @@ import initializeEvaluation from './setups/evaluation-note-attendance-management
 import { LegacyEvaluationCommands } from '@/modules/evaluation-note-attendance-management/application/services/legacy-evaluation.commands';
 import { AcademicGradingQueryService, AcademicRoutineService } from '@/modules/evaluation-note-attendance-management/application/services/academic-routine.facade';
 import { MemoryRecordsState } from '@/modules/evaluation-note-attendance-management/infrastructure/repositories/memory-repository/records-state.repository';
-import { PeopleCredentialCoordinator } from '@/application/coordination/people-credential.coordinator';
+import { authenticatePeople, PeopleCredentialCoordinator } from '@/application/coordination/people-credential.coordinator';
 import { IdentityCredentials } from '@/modules/authentication-authorization-management/application/services/identity-credentials.facade';
 import { MemoryPeopleStore } from '@/modules/user-management/infrastructure/repositories/memory-repository/people-store.repository';
 import { PeopleReferencesService } from '@/modules/user-management/application/services/people-references.facade';
@@ -88,6 +88,11 @@ import { MemoryAcademicStateRepository } from '@/modules/subject-curriculum-mana
 import { MemoryDatabase } from '@/modules/@shared/infraestructure/memory/memory-database';
 import { PeopleService } from '@/modules/user-management/application/services/people.service';
 import { PeopleRoute } from '@/modules/user-management/interface/route/people.route';
+import { AssistedFirstAccessCoordinator } from '@/application/coordination/assisted-first-access.coordinator';
+import { AssistedFirstAccessRoute } from '@/modules/authentication-authorization-management/interface/route/assisted-first-access.route';
+import { AssistedRegistrationRoute } from '@/modules/user-management/interface/route/assisted-registration.route';
+import { AssistedRegistrationService } from '@/modules/user-management/application/services/assisted-registration.service';
+import { MemoryAssistedRegistrationStore } from '@/modules/user-management/infrastructure/repositories/memory-repository/assisted-registration-store.repository';
 import { ContextualAuthorizationService } from '@/modules/@shared/application/services/contextual-authorization.service';
 import { config, isProd } from '@/main/config/env';
 import { ExpressAdapter } from '@/modules/@shared/infraestructure/http/express.adapter';
@@ -177,16 +182,6 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     tokenService.validateToken(bearer)
   ).routes();
   const academicPolicyRepository = new MemoryAcademicPolicyRepository(database);
-  const academicPolicies = new AcademicPolicyService(
-    unitOfWork,
-    academicPolicyRepository,
-    academicOperationReceipts,
-    activePersonId,
-    options.clock
-  );
-  new AcademicPolicyRoute(expressHttp, academicPolicies, bearer =>
-    tokenService.validateToken(bearer)
-  ).routes();
   const resourceAuthorization = new ContextualAuthorizationService(peopleReferences);
   policiesService.configureResources(resourceAuthorization);
   for (const [module, gateway] of Object.entries({
@@ -232,12 +227,33 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     userService
   );
 
+  const peopleData = new PeopleService(peopleStore, tenantRepository, unitOfWork);
+  const assistedRegistration = new AssistedRegistrationService(
+    new MemoryAssistedRegistrationStore(database),
+    unitOfWork,
+    access => authenticatePeople(access, peopleData, tokenService),
+    activePersonId,
+    peopleData,
+    options.clock
+  );
   const people = new PeopleCredentialCoordinator(
-    new PeopleService(peopleStore, tenantRepository, unitOfWork),
+    peopleData,
     identityCredentials,
     tokenService,
-    unitOfWork
+    unitOfWork,
+    assistedRegistration
   );
+  new AssistedRegistrationRoute(expressHttp, assistedRegistration).routes();
+  new AssistedFirstAccessRoute(
+    expressHttp,
+    new AssistedFirstAccessCoordinator(
+      assistedRegistration,
+      identityCredentials,
+      people,
+      unitOfWork,
+      options.clock
+    )
+  ).routes();
   new PeopleRoute(expressHttp, people).routes();
   initializeUserMaster(
     expressHttp,
@@ -336,6 +352,25 @@ export function createApplication(options: { clock?: () => Date } = {}) {
     new UpdateLesson(lessonRepository, policiesService),
     unitOfWork
   );
+  const academicPolicies = new AcademicPolicyService(
+    unitOfWork,
+    academicPolicyRepository,
+    academicOperationReceipts,
+    activePersonId,
+    options.clock,
+    async (context, policyId) => {
+      const school = context.masterId;
+      const lessons = await lessonStructure.listOfferingLessons(context);
+      return lessons.some(lesson =>
+        academicState.offerIds(school, lesson.id).some(offeringId =>
+          academicState.findOffering(school, offeringId)?.policyId === policyId
+        )
+      );
+    }
+  );
+  new AcademicPolicyRoute(expressHttp, academicPolicies, bearer =>
+    tokenService.validateToken(bearer)
+  ).routes();
   const evaluationTransfer = new EvaluationTransferFacade(
     evaluationRepository,
     lessonStructure,
@@ -444,6 +479,8 @@ export function createApplication(options: { clock?: () => Date } = {}) {
       policies: academicPolicies,
       lessons: lessonStructure,
       routine: academicRoutine,
+      studentOfferingAttempts: context =>
+        academicJourneys.studentOfferingAttempts(context),
       advanceFulfillment,
       validateSchedule: (context, lessonId) =>
         academicSchedule.verifyAssociation(context, lessonId),

@@ -1,6 +1,8 @@
-import { Component, OnInit, ElementRef, afterRenderEffect, computed, inject } from '@angular/core';
+import { Component, OnInit, DestroyRef, ElementRef, Injector, afterNextRender, afterRenderEffect, computed, inject } from '@angular/core';
 import { ReactiveFormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
+import { ActivatedRoute, ParamMap, PRIMARY_OUTLET, Router } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { distinctUntilChanged, map } from 'rxjs';
 import { AuthService } from '../../core/services/auth.service';
 import { ContextBadgeComponent } from '../../shared/ui/context-badge/context-badge.component';
 import { RecordListComponent } from '../../shared/ui/record-list/record-list.component';
@@ -15,7 +17,7 @@ import {
   StateBannerComponent,
 } from '../../shared/ui/state-banner/state-banner.component';
 import { AcademicRoutinePanelComponent } from './academic-routine-panel.component';
-import { AcademicRecordsCoordinator, Mode } from './academic-records.coordinator';
+import { AcademicRecordsCoordinator, Mode, RoutineEntry } from './academic-records.coordinator';
 import {
   AcademicRecord,
   Kind,
@@ -23,6 +25,21 @@ import {
   isEvaluation,
   isGrade,
 } from './academic-records.models';
+
+const canonicalId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+function routineEntry(params: ParamMap): RoutineEntry {
+  const lessons = params.getAll('lessonId');
+  const offerings = params.getAll('offeringId');
+  if (!lessons.length && !offerings.length) return { kind: 'menu' };
+  if (
+    lessons.length !== 1 ||
+    !canonicalId.test(lessons[0]) ||
+    offerings.length > 1 ||
+    (offerings.length === 1 && !canonicalId.test(offerings[0]))
+  ) return { kind: 'invalid' };
+  return { kind: 'lesson', lessonId: lessons[0], offeringId: offerings[0] ?? null };
+}
 
 @Component({
   selector: 'app-academic-records',
@@ -45,6 +62,9 @@ export class AcademicRecordsComponent implements OnInit {
   readonly model = inject(AcademicRecordsCoordinator);
   readonly auth = inject(AuthService);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
+  private readonly injector = inject(Injector);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly kinds: Kind[] = ['evaluations', 'grades', 'attendance-occurrences'];
   readonly isEvaluation = isEvaluation;
@@ -79,7 +99,33 @@ export class AcademicRecordsComponent implements OnInit {
     });
   }
   ngOnInit() {
-    void this.model.load();
+    this.route.queryParamMap.pipe(
+      map(routineEntry),
+      distinctUntilChanged((first, second) => JSON.stringify(first) === JSON.stringify(second)),
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe((entry) => {
+      void this.model.openEntry(entry);
+      const next = this.router.currentNavigation()?.finalUrl;
+      if (
+        this.router.url.startsWith('/academic-records') ||
+        next?.root.children[PRIMARY_OUTLET]?.segments[0]?.path === 'academic-records'
+      ) {
+        afterNextRender(() => {
+          if (this.model.routeEntry() === entry) {
+            this.element.nativeElement.querySelector<HTMLElement>('[data-routine-heading]')?.focus();
+          }
+        }, { injector: this.injector });
+      }
+    });
+    this.auth.contextChanged.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      const entry = this.model.routeEntry();
+      if (entry.kind !== 'lesson') return;
+      queueMicrotask(() => {
+        if (!this.destroyRef.destroyed && entry === this.model.routeEntry()) {
+          void this.model.openEntry(entry);
+        }
+      });
+    });
   }
   changeContext() {
     this.auth.logout().subscribe();
@@ -96,11 +142,13 @@ export class AcademicRecordsComponent implements OnInit {
 
   availableActions(kind: Kind, item: AcademicRecord): RecordAction[] {
     if (!this.model.writer() || item.state !== 'active') return [];
-    const disabled = this.model.loading() || this.model.modalLoading() || !!this.model.pending() || !!this.model.closureCommand();
+    const disabled = this.model.loading() || this.model.modalLoading() || !!this.model.pending() ||
+      this.model.closurePending() || (this.model.detachedEdit()?.pending.kind === kind &&
+        this.model.detachedEdit()?.pending.record?.id === item.id);
     if (this.model.routineOffering()?.state === 'concluded') {
       return this.model.canCorrectConcluded(item)
         ? [{ id: 'correctConcluded', label: isGrade(item) ? 'Corrigir nota concluída' : 'Corrigir presença concluída',
-             disabled: disabled || !!this.model.closureCommand() }]
+             disabled: disabled || this.model.closurePending() }]
         : [];
     }
     const planned = isEvaluation(item) && item.applicationStatus === 'planned';

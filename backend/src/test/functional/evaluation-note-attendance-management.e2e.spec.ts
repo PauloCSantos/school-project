@@ -1,3 +1,4 @@
+import { provisionLegacyRole } from '../support/onboarding';
 import request from 'supertest';
 import { randomUUID } from 'crypto';
 import type { createApplication as Factory } from '@/main/app';
@@ -50,20 +51,25 @@ describe('FEAT-007 canonical records through app.ts', () => {
         .send({ email, password, role, organizationId })
     ).body.accessToken as string;
   const registration = async (email: string, role: string) => {
-    const r = await post('people/registrations', {
-      mode: 'complete',
-      role,
-      credential: { email, initialPassword: password },
-      person,
-      profile:
-        role === 'student'
-          ? { paymentYear: 1200 }
-          : {
-              graduation: 'Matemática',
-              academicTitle: 'Mestrado',
-              salary: { amount: 5000 },
-            },
-    });
+    const r = await provisionLegacyRole(
+      request(server()),
+      token,
+      {
+        mode: 'complete',
+        role,
+        credential: { email, initialPassword: password },
+        person,
+        profile:
+          role === 'student'
+            ? { paymentYear: 1200 }
+            : {
+                graduation: 'Matemática',
+                academicTitle: 'Mestrado',
+                salary: { amount: 5000 },
+              },
+      },
+      randomUUID()
+    );
     expect(r.status).toBe(201);
     return r.body.data.profileId as string;
   };

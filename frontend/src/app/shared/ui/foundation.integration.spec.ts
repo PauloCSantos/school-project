@@ -1,4 +1,6 @@
-import { Component, signal } from '@angular/core';
+import { HttpClient, provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { Component, inject, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { ContextBadgeComponent } from './context-badge/context-badge.component';
@@ -31,10 +33,18 @@ import {
     <app-context-badge organization="Escola sintética" role="master" />
     <app-list-filter
       [disabled]="filterDisabled()"
+      [busy]="filterBusy()"
       (filterSubmitted)="submitted = filter.value"
       (clearRequested)="filter.setValue('')"
     >
-      <label>Nome <input [formControl]="filter" /></label>
+      <label>
+        Nome
+        <input
+          [formControl]="filter"
+          [attr.aria-invalid]="filterInvalid() || null"
+          [readOnly]="filterReadonly()"
+        />
+      </label>
     </app-list-filter>
     <app-record-list label="Registros sintéticos" [state]="listState()">
       <h2 listHeader>Registros</h2>
@@ -59,9 +69,25 @@ import {
           </tr>
         </tbody>
       </table>
-      <span listState>{{
-        listState() === 'loading' ? 'Carregando registros.' : 'Sem registros disponíveis.'
-      }}</span>
+      <span listState>
+        @switch (listState()) {
+          @case ('loading') {
+            Carregando registros.
+          }
+          @case ('empty') {
+            Sem registros disponíveis.
+          }
+          @case ('error') {
+            A consulta falhou.
+          }
+          @case ('denied') {
+            A consulta foi recusada.
+          }
+          @case ('expired') {
+            A consulta expirou.
+          }
+        }
+      </span>
       <button listPagination type="button" (click)="page = page + 1">Próxima página</button>
     </app-record-list>
     <button class="opener" type="button" (click)="open.set(true)">Editar Ana</button>
@@ -108,6 +134,9 @@ class FoundationConsumer {
   readonly filter = new FormControl('', { nonNullable: true });
   readonly draft = new FormControl('Ana Martins', { nonNullable: true });
   readonly filterDisabled = signal(false);
+  readonly filterBusy = signal(false);
+  readonly filterInvalid = signal(false);
+  readonly filterReadonly = signal(false);
   readonly actions = signal<readonly RecordAction[]>([
     { id: 'view', label: 'Consultar' },
     { id: 'edit', label: 'Editar', disabled: true },
@@ -181,6 +210,59 @@ describe('PRD — F0 real presentation components composed by a typed consumer',
     expect(host.filter.value).toBe('');
     query<HTMLButtonElement>('[listPagination]').click();
     expect(host.page).toBe(1);
+  });
+  it('reflects projected field state and stops filtering while busy', async () => {
+    const input = query<HTMLInputElement>('app-list-filter input');
+    host.filterInvalid.set(true);
+    await stable();
+    const error = getComputedStyle(input).getPropertyValue('--color-error').trim();
+    const sample = document.createElement('span');
+    sample.style.color = error;
+    fixture.nativeElement.append(sample);
+    expect(getComputedStyle(input).borderTopColor).toBe(getComputedStyle(sample).color);
+    sample.remove();
+
+    host.filterInvalid.set(false);
+    host.filterReadonly.set(true);
+    await stable();
+    expect(getComputedStyle(input).borderTopStyle).toBe('dashed');
+    host.filterReadonly.set(false);
+    host.filterBusy.set(true);
+    await stable();
+    const form = query<HTMLFormElement>('app-list-filter form');
+    expect(form.getAttribute('aria-busy')).toBe('true');
+    expect(input.matches(':disabled')).toBeTrue();
+    host.filter.setValue('Não enviar');
+    form.requestSubmit();
+    query<HTMLButtonElement>('app-list-filter button[type=button]').click();
+    expect(host.submitted).toBe('');
+    expect(host.filter.value).toBe('Não enviar');
+  });
+  it('projects consumer selection and prevents a pending action from being invoked', async () => {
+    host.actions.set([{ id: 'toggle', label: 'Fixar', pressed: false }]);
+    await stable();
+    const direct = query<HTMLButtonElement>('app-record-actions button');
+    expect(direct.getAttribute('aria-pressed')).toBe('false');
+
+    host.actions.set([{ id: 'toggle', label: 'Fixar', pressed: true, pending: true }]);
+    await stable();
+    expect(direct.getAttribute('aria-pressed')).toBe('true');
+    expect(direct.getAttribute('aria-busy')).toBe('true');
+    expect(direct.disabled).toBeTrue();
+    direct.click();
+    expect(host.selected).toBe('');
+
+    host.actions.set([
+      { id: 'toggle', label: 'Fixar', pressed: true },
+      { id: 'blocked', label: 'Aguardando', pending: true },
+    ]);
+    await stable();
+    query<HTMLButtonElement>('.action-trigger').click();
+    const selected = query('[role=menuitemcheckbox]');
+    expect(selected.getAttribute('aria-checked')).toBe('true');
+    expect(document.activeElement).toBe(selected);
+    expect(query<HTMLButtonElement>('[role=menuitem]').disabled).toBeTrue();
+    expect(query('.record-scroll').tabIndex).toBe(0);
   });
   it('uses native modal layer, accessible title/context and initial field focus', async () => {
     const dialog = await openModal();
@@ -367,17 +449,27 @@ describe('PRD — F0 real presentation components composed by a typed consumer',
     expect(query('[role=menu]').matches(':popover-open')).toBeFalse();
     expect(document.activeElement).toBe(query('.action-trigger'));
   });
-  it('withdraws list rows for loading/empty/denied/expired and preserves state projection', async () => {
-    for (const state of ['loading', 'empty', 'denied', 'expired'] as const) {
+  it('announces loading independently of the busy region and shows only the resolved list state', async () => {
+    const status = query('app-record-list [role=status]');
+    const results = query('app-record-list section');
+    expect(status.textContent?.trim()).toBe('');
+    expect(results.contains(status)).toBeFalse();
+    for (const [state, message] of [
+      ['loading', 'Carregando registros.'],
+      ['empty', 'Sem registros disponíveis.'],
+      ['loading', 'Carregando registros.'],
+      ['ready', ''],
+      ['error', 'A consulta falhou.'],
+      ['denied', 'A consulta foi recusada.'],
+      ['expired', 'A consulta expirou.'],
+    ] as const) {
       host.listState.set(state);
       await stable();
-      expect(query('app-record-list table')).toBeNull();
-      expect(query('app-record-list [role=status]').textContent).toContain(
-        state === 'loading' ? 'Carregando' : 'Sem registros',
-      );
-      expect(query('app-record-list section').getAttribute('aria-busy')).toBe(
-        String(state === 'loading'),
-      );
+      expect(query('app-record-list [role=status]')).toBe(status);
+      expect(query('app-record-list table') !== null).toBe(state === 'ready');
+      expect(status.getAttribute('data-state')).toBe(state);
+      expect(status.textContent?.trim()).toBe(message);
+      expect(results.getAttribute('aria-busy')).toBe(String(state === 'loading'));
     }
   });
   it('presents approved states with text/live roles while leaving modal policy to the consumer', async () => {
@@ -464,4 +556,178 @@ describe('PRD — F0 real presentation components composed by a typed consumer',
       expect(host.selected).toBe('');
     });
   });
+});
+
+
+const receiptScenarios = [
+  {
+    writeUrl: '/api/v1/people/registrations',
+    receiptUrl: '/api/v1/people/registrations/replay',
+    key: 'synthetic-registration-receipt',
+    unavailableCode: 'NOT_FOUND',
+    request: {
+      mode: 'partial',
+      role: 'teacher',
+      credential: { email: 'docente@example.test' },
+      person: {
+        name: { firstName: 'Docente', lastName: 'Exemplo' },
+        address: {
+          street: 'Rua Sintética',
+          avenue: 'Bloco A',
+          city: 'São Paulo',
+          zip: '01001000',
+          number: 10,
+          state: 'SP',
+        },
+        birthday: '1990-01-01',
+      },
+    },
+  },
+  {
+    writeUrl: '/api/v1/events',
+    receiptUrl: '/api/v1/events/creation-receipts',
+    key: 'synthetic-event-receipt',
+    unavailableCode: 'EVENT_REPLAY_UNAVAILABLE',
+    request: {
+      name: 'Evento sintético',
+      occurredOn: '2035-01-01',
+      weekday: 'monday',
+      startTime: '09:00',
+      type: 'Encontro',
+      place: 'Escola sintética',
+    },
+  },
+] as const;
+
+@Component({
+  selector: 'app-receipt-consumer',
+  imports: [RecordActionsComponent, StateBannerComponent],
+  template: `
+    <app-record-actions
+      identity="synthetic-command"
+      recordLabel="Registro sintético"
+      [actions]="[{ id: 'send', label: 'Salvar', disabled: state() !== 'ready' }]"
+      (actionSelected)="write()"
+    />
+    <app-state-banner
+      [state]="state()"
+      [message]="message()"
+      [tone]="tone()"
+      [recoveryLabel]="authorized() && state() === 'unknown' ? 'Consultar recibo' : ''"
+      [recoveryDisabled]="lookingUp()"
+      (recoveryRequested)="recover()"
+    />
+  `,
+})
+class ReceiptConsumer {
+  private readonly http = inject(HttpClient);
+  readonly state = signal<PresentationState>('ready');
+  readonly tone = signal<NoticeTone | undefined>(undefined);
+  readonly message = signal('');
+  readonly authorized = signal(true);
+  readonly lookingUp = signal(false);
+  scenario!: (typeof receiptScenarios)[number];
+
+  write(): void {
+    this.state.set('loading');
+    this.post(this.scenario.writeUrl).subscribe({
+      next: () => {
+        this.state.set('ready');
+        this.tone.set('success');
+        this.message.set('Escrita confirmada.');
+      },
+      error: () => {
+        this.state.set('unknown');
+        this.message.set('O resultado da escrita ainda é desconhecido.');
+      },
+    });
+  }
+
+  recover(): void {
+    if (!this.authorized() || this.lookingUp()) return;
+    this.lookingUp.set(true);
+    this.post(this.scenario.receiptUrl).subscribe({
+      next: () => {
+        this.lookingUp.set(false);
+        this.state.set('ready');
+        this.tone.set('success');
+        this.message.set('Escrita confirmada pelo recibo.');
+      },
+      error: () => {
+        this.lookingUp.set(false);
+        this.message.set('Recibo indisponível. O resultado continua desconhecido.');
+      },
+    });
+  }
+
+  private post(url: string) {
+    return this.http.post(url, this.scenario.request, {
+      headers: { 'Idempotency-Key': this.scenario.key },
+    });
+  }
+}
+
+describe('FEAT-017 — presentation of a consumer-authorized receipt action', () => {
+  for (const scenario of receiptScenarios) {
+    it(`keeps the write blocked when the receipt lookup for ${scenario.writeUrl} is unavailable`, () => {
+      TestBed.configureTestingModule({
+        imports: [ReceiptConsumer],
+        providers: [provideHttpClient(), provideHttpClientTesting()],
+      });
+      const fixture = TestBed.createComponent(ReceiptConsumer);
+      const host = fixture.componentInstance;
+      const http = TestBed.inject(HttpTestingController);
+      host.scenario = scenario;
+      fixture.detectChanges();
+
+      const root: HTMLElement = fixture.nativeElement;
+      const write = root.querySelector<HTMLButtonElement>('app-record-actions button')!;
+      const receipt = () => root.querySelector<HTMLButtonElement>('app-state-banner button');
+      write.click();
+      fixture.detectChanges();
+      expect(write.disabled).toBeTrue();
+      const original = http.expectOne({ url: scenario.writeUrl, method: 'POST' });
+      expect(original.request.headers.get('Idempotency-Key')).toBe(scenario.key);
+      expect(original.request.body).toEqual(scenario.request);
+      original.error(new ProgressEvent('error'));
+
+      host.tone.set('success'); // A stale presentation hint cannot confirm the current write.
+      fixture.detectChanges();
+      const notice = root.querySelector<HTMLElement>('app-state-banner .notice')!;
+      expect(notice.dataset['state']).toBe('unknown');
+      expect(notice.dataset['tone']).toBe('warning');
+      http.expectNone(() => true);
+      const recover = receipt()!;
+      recover.click();
+      fixture.detectChanges();
+      expect(recover.disabled).toBeTrue();
+      recover.click();
+      const lookup = http.expectOne({ url: scenario.receiptUrl, method: 'POST' });
+      expect(lookup.request.headers.get('Idempotency-Key')).toBe(scenario.key);
+      expect(lookup.request.body).toEqual(scenario.request);
+      lookup.flush(
+        {
+          error: {
+            code: scenario.unavailableCode,
+            message: 'Recibo indisponível.',
+            requestId: '00000000-0000-4000-8000-000000000003',
+          },
+        },
+        { status: 404, statusText: 'Not Found', headers: { 'Cache-Control': 'no-store' } },
+      );
+      fixture.detectChanges();
+      expect(notice.textContent).toContain('Recibo indisponível');
+      expect(notice.dataset['state']).toBe('unknown');
+      expect(notice.dataset['tone']).toBe('warning');
+      expect(write.disabled).toBeTrue();
+      write.click();
+      http.expectNone(() => true);
+
+      host.authorized.set(false);
+      fixture.detectChanges();
+      expect(receipt()).toBeNull();
+      expect(write.disabled).toBeTrue();
+      http.verify();
+    });
+  }
 });

@@ -1,3 +1,4 @@
+import { provisionLegacyRole } from '../support/onboarding';
 import { randomUUID } from 'crypto';
 import request from 'supertest';
 import {
@@ -272,8 +273,9 @@ describe('R1.2 B01 academic receipts in the real application', () => {
     const master = await login(email, 'master');
     const teacherIds: string[] = [];
     for (const teacher of [operator, other]) {
-      const response = await post(
-        '/people/registrations',
+      const response = await provisionLegacyRole(
+        request(server()),
+        master,
         {
           mode: 'complete',
           role: 'teacher',
@@ -285,8 +287,9 @@ describe('R1.2 B01 academic receipts in the real application', () => {
             salary: { amount: 5000 },
           },
         },
-        master
-      ).expect(201);
+        randomUUID()
+      );
+      expect(response.status).toBe(201);
       teacherIds.push(response.body.data.profileId);
     }
     const [teacherId, otherTeacher] = teacherIds;

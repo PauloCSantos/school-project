@@ -13,6 +13,7 @@ export type ProfileInput = {
   paymentYear?: number;
   cnpj?: string;
 };
+export const registrationPath = '/api/v1/people/registrations';
 export type RegistrationInput = {
   role: Exclude<RoleUsers, 'master'>;
   credential: { email: string; initialPassword?: string };

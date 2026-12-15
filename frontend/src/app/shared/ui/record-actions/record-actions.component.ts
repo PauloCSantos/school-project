@@ -15,6 +15,8 @@ export type RecordAction = {
   id: string;
   label: string;
   disabled?: boolean;
+  pending?: boolean;
+  pressed?: boolean;
   tone?: 'neutral' | 'danger';
 };
 
@@ -28,7 +30,9 @@ export type RecordAction = {
         type="button"
         class="record-action"
         [attr.data-tone]="actions()[0].tone ?? 'neutral'"
-        [disabled]="actions()[0].disabled"
+        [disabled]="actions()[0].disabled || actions()[0].pending"
+        [attr.aria-busy]="actions()[0].pending || null"
+        [attr.aria-pressed]="actions()[0].pressed ?? null"
         [attr.aria-label]="actions()[0].label + ': ' + recordLabel()"
         (click)="choose(actions()[0])"
       >
@@ -62,9 +66,11 @@ export type RecordAction = {
         @for (action of actions(); track action.id) {
           <button
             type="button"
-            role="menuitem"
+            [attr.role]="action.pressed === undefined ? 'menuitem' : 'menuitemcheckbox'"
             tabindex="-1"
-            [disabled]="action.disabled"
+            [disabled]="action.disabled || action.pending"
+            [attr.aria-busy]="action.pending || null"
+            [attr.aria-checked]="action.pressed ?? null"
             [attr.data-tone]="action.tone ?? 'neutral'"
             (click)="choose(action)"
           >
@@ -108,7 +114,7 @@ export class RecordActionsComponent {
     this.menuOpen.set(true);
     this.position();
     const buttons = this.buttons();
-    buttons[last ? buttons.length - 1 : 0]?.focus();
+    (buttons[last ? buttons.length - 1 : 0] ?? menu).focus();
   }
 
   close(returnFocus = true): void {
@@ -123,7 +129,7 @@ export class RecordActionsComponent {
   }
 
   choose(action: RecordAction): void {
-    if (action.disabled) return;
+    if (action.disabled || action.pending) return;
     this.close();
     this.actionSelected.emit(action.id);
   }

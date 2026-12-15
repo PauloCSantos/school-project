@@ -81,6 +81,8 @@ export class AcademicRoutineService
       teacherId: row.teacherId!,
       type: row.type!,
       maxScore: row.maxScore!,
+      assessedOn: row.assessedOn,
+      applicationStatus: row.applicationStatus,
     }));
   }
   async listGrades(context: TokenData): Promise<GradeReference[]> {

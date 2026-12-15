@@ -8,6 +8,7 @@ import {
 } from '../../core/services/academic-operation-receipts.service';
 import type { Offering, OfferingLesson, Structure } from '../academic-structure';
 import { DisplayReference } from '../users';
+import type { AcademicResult } from '../../shared/academic-result';
 import { Meeting } from '../lessons';
 export type Schedule = {
   id: string;
@@ -154,6 +155,22 @@ export class SchedulesApi {
       year,
       calendarPeriod,
     });
+  }
+  journeyCatalogPage(id: string, year: number, calendarPeriod: 1 | 2, cursor?: string) {
+    return this.http.get<Page<JourneyOfferingLesson>>(
+      this.api + this.journeyPath(id) + '/eligible-lessons',
+      {
+        params: {
+          year,
+          calendarPeriod,
+          'page[size]': 5,
+          ...(cursor ? { 'page[after]': cursor } : {}),
+        },
+      },
+    );
+  }
+  journeyResults(id: string) {
+    return this.list<AcademicResult>(this.journeyPath(id) + '/results');
   }
   offering(id: string) {
     return this.http.get<Envelope<Offering>>(
