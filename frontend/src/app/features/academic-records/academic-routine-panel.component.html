@@ -18,13 +18,14 @@
             <select
               #offeringSelect
               name="routineOffering"
-              [value]="routine.offeringId()"
               [disabled]="routine.loading() || !routine.canSwitchScope()"
               (change)="routine.selectOffering(offeringSelect.value)"
             >
-              <option value="">Selecione a realização</option>
+              <option value="" [selected]="!routine.offeringId()">
+                Selecione a realização
+              </option>
               @for (offering of routine.offeringDetails(); track offering.id) {
-                <option [value]="offering.id">
+                <option [value]="offering.id" [selected]="offering.id === routine.offeringId()">
                   {{ offering.cohort }} · {{ offering.calendar.year }}/{{
                     offering.calendar.calendarPeriod
                   }}

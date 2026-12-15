@@ -345,6 +345,45 @@ describe('Angular routine component and academic HTTP integration', () => {
     }
   });
 
+  it('AC-001 mantém selecionada a realização aberta recebida de Aulas', async () => {
+    const closed: Offering = {
+      ...offering,
+      id: id(27),
+      cohort: 'Turma concluída',
+      state: 'concluded',
+      closedAt: '2026-12-02T12:00:00Z',
+    };
+    f.componentRef.setInput('entryOffering', offering);
+    f.detectChanges();
+    http.expectOne(distributionUrl).flush({
+      data: {
+        ...distribution,
+        offerings: [
+          { offeringId: closed.id, version: closed.version },
+          ...distribution.offerings!,
+        ],
+      },
+      meta: { version: lesson.version },
+    });
+    http.expectOne((request) => request.url === occurrencesUrl).flush(page([occurrence]));
+    await settle();
+
+    http.expectOne(url('academic/offerings/' + closed.id)).flush(envelope(closed));
+    await settle();
+    const read = http.expectOne((request) => request.url === attemptUrl);
+    expect(read.request.params.get('lessonId')).toBe(lesson.id);
+    expect(read.request.params.get('offeringId')).toBe(offering.id);
+    read.flush(page([attempt]));
+    await settle();
+
+    const control = root.querySelector<HTMLSelectElement>('select[name="routineOffering"]')!;
+    expect(Array.from(control.options, (option) => option.value)).toEqual([
+      '', closed.id, offering.id,
+    ]);
+    expect(control.value).toBe(offering.id);
+    expect(control.selectedOptions[0]?.textContent).toContain(offering.cohort);
+  });
+
   it('F01-FR010 seleciona os mínimos vinculados a cada realização', async () => {
     const other: Offering = {
       ...offering, id: id(27), version: 3, cohort: 'Turma B', policyId: id(28),
