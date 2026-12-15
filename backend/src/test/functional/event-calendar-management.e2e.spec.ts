@@ -1,8 +1,9 @@
+import { provisionLegacyRole } from '../support/onboarding';
 import { EventsService } from '@/modules/event-calendar-management/application/services/events.service';
 import { MemoryCalendarEventRepository } from '@/modules/event-calendar-management/infrastructure/repositories/memory-repository/calendar-event.repository';
 import { MemoryPeopleReferencesRepository } from '@/modules/user-management/infrastructure/repositories/memory-repository/people-references.repository';
 import { PoliciesService } from '@/modules/@shared/application/services/policies.service';
-import request from 'supertest';
+import request, { type Response } from 'supertest';
 import { randomUUID } from 'crypto';
 import { PeopleReferencesService } from '@/modules/user-management/application/services/people-references.facade';
 import type { createApplication as Factory } from '@/main/app';
@@ -50,6 +51,29 @@ describe('FEAT-009 B1 real app institutional events', () => {
       .set('Authorization', 'Bearer ' + token)
       .set('Idempotency-Key', key)
       .send(body);
+  const replay = (key: string, body: object = event, token = master) =>
+    request(server())
+      .post('/api/v1/events/creation-receipts')
+      .set('Authorization', 'Bearer ' + token)
+      .set('Idempotency-Key', key)
+      .send(body);
+  const receiptError = (response: Response, status: number, code: string) => {
+    expect(response.status).toBe(status);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.body).toEqual({
+      error: {
+        code,
+        message: expect.any(String),
+        requestId: response.headers['x-request-id'],
+      },
+    });
+  };
+  const eventStorage = () =>
+    structuredClone({
+      rows: app.eventRepository.records(org),
+      versions: app.database.collection('eventVersions', () => new Map()),
+      replays: app.database.collection('eventReplays', () => new Map()),
+    });
   const get = (token = master, query: object = {}) =>
     request(server())
       .get('/api/v1/events')
@@ -87,31 +111,35 @@ describe('FEAT-009 B1 real app institutional events', () => {
                 academicTitle: 'Mestrado',
                 salary: { amount: 5000 },
               };
-    const r = await request(server())
-      .post('/api/v1/people/registrations')
-      .set('Authorization', 'Bearer ' + master)
-      .set('Idempotency-Key', randomUUID())
-      .send({
+    const r = await provisionLegacyRole(
+      request(server()),
+      master,
+      {
         mode: 'complete',
         role,
         credential: { email, initialPassword: password },
         person,
         profile,
-      });
+      },
+      randomUUID()
+    );
     expect(r.status).toBe(201);
     return r.body.data;
+  };
+  const registerSchool = async (email: string, cnpj: string) => {
+    const r = await request(server()).post('/registerTenant').send({
+      email,
+      password,
+      role: 'master',
+      cnpj,
+    });
+    expect(r.status).toBe(201);
+    return r.body.masterId as string;
   };
   beforeEach(async () => {
     now = new Date('2026-10-17T15:00:00Z');
     app = createApplication({ clock: () => now });
-    const r = await request(server()).post('/registerTenant').send({
-      email: 'master@events.test',
-      password,
-      role: 'master',
-      cnpj: '12345678000111',
-    });
-    expect(r.status).toBe(201);
-    org = r.body.masterId;
+    org = await registerSchool('master@events.test', '12345678000111');
     master = await login('master@events.test', 'master');
     for (const [email, role] of [
       ['teacher', 'teacher'],
@@ -447,7 +475,8 @@ describe('FEAT-009 B1 real app institutional events', () => {
     ).toBe(403);
   });
   it('D-043/D-045 rename and another current role preserve person identity without granting author authority', async () => {
-    const created = await post(event, teacher);
+    const key = randomUUID();
+    const created = await post(event, teacher, key);
     const id = created.body.data.id,
       personId = created.body.data.creatorId;
     const extra = await request(server())
@@ -464,6 +493,9 @@ describe('FEAT-009 B1 real app institutional events', () => {
     expect(extra.status).toBe(201);
     expect(extra.body.data.personId).toBe(personId);
     const asWorker = await login('teacher@events.test', 'worker');
+    const beforeRoleCheck = eventStorage();
+    receiptError(await replay(key, event, asWorker), 404, 'EVENT_REPLAY_UNAVAILABLE');
+    expect(eventStorage()).toEqual(beforeRoleCheck);
     expect((await patch(id, { name: 'Novo papel' }, asWorker)).status).toBe(403);
     const before = await request(server())
       .get('/api/v1/people/' + personId)
@@ -581,6 +613,215 @@ describe('FEAT-009 B1 real app institutional events', () => {
     }
     expect((await post(event, master, failedKey)).status).toBe(201);
   });
+  it('FEAT-022 AC-002 returns the original representation through civil-date change, edits and inactivation', async () => {
+    const key = randomUUID();
+    const created = await post(event, teacher, key);
+    expect(created.status).toBe(201);
+
+    now = new Date('2026-10-18T03:00:00Z');
+    const id = created.body.data.id;
+    const edited = await patch(id, { name: 'Nome atualizado' }, teacher);
+    expect(edited.status).toBe(200);
+    const { name, ...otherFields } = event;
+    const original = { ...otherFields, name };
+    const editedStorage = eventStorage();
+    expect((await replay(key, original, teacher)).body).toEqual(created.body);
+    expect(eventStorage()).toEqual(editedStorage);
+
+    const deactivated = await request(server())
+      .delete('/api/v1/events/' + id)
+      .set('Authorization', 'Bearer ' + admin)
+      .set('If-Match', '"2"');
+    expect(deactivated.status).toBe(204);
+    const inactiveStorage = eventStorage();
+    const retained = await replay(key, original, teacher);
+    expect(retained.status).toBe(200);
+    expect(retained.headers['cache-control']).toBe('no-store');
+    expect(retained.body).toEqual(created.body);
+    const observed = await detail(id, teacher);
+    expect(observed.status).toBe(200);
+    expect(observed.body.data).toMatchObject({
+      id,
+      name: 'Nome atualizado',
+      state: 'inactive',
+      version: 3,
+    });
+    expect((await get()).body.data).toEqual([]);
+    expect(eventStorage()).toEqual(inactiveStorage);
+  });
+  it('FEAT-022 AC-002 honors the 24-hour boundary and never renews the receipt', async () => {
+    const key = randomUUID();
+    const started = now.getTime();
+    const created = await post(event, master, key);
+    expect(created.status).toBe(201);
+    const before = eventStorage();
+
+    now = new Date(started + 24 * 60 * 60 * 1000 - 1);
+    expect((await replay(key)).body).toEqual(created.body);
+    expect(eventStorage()).toEqual(before);
+    now = new Date(now.getTime() + 1);
+    receiptError(await replay(key), 404, 'EVENT_REPLAY_UNAVAILABLE');
+    receiptError(
+      await replay(key, { ...event, name: 'Divergente' }),
+      404,
+      'EVENT_REPLAY_UNAVAILABLE'
+    );
+    expect(eventStorage()).toEqual(before);
+  });
+  it('FEAT-022 AC-002 discloses a key conflict only to the authorized origin', async () => {
+    const key = randomUUID();
+    const created = await post(event, teacher, key);
+    expect(created.status).toBe(201);
+    const changed = { ...event, name: 'Divergente' };
+    const before = eventStorage();
+
+    receiptError(await replay(key, changed, teacher), 409, 'IDEMPOTENCY_CONFLICT');
+    for (const token of [other, admin]) {
+      for (const body of [event, changed]) {
+        receiptError(await replay(key, body, token), 404, 'EVENT_REPLAY_UNAVAILABLE');
+      }
+    }
+    expect(eventStorage()).toEqual(before);
+  });
+  it('FEAT-022 AC-002 scopes the receipt to its school even for the same person and role', async () => {
+    const key = randomUUID();
+    const created = await post(event, master, key);
+    expect(created.status).toBe(201);
+    const secondOrg = await registerSchool('master@events.test', '98765432000199');
+    const secondSession = await login('master@events.test', 'master', secondOrg);
+    const second = await post(event, secondSession);
+    expect(second.status).toBe(201);
+    expect(second.body.data.creatorId).toBe(created.body.data.creatorId);
+
+    const before = eventStorage();
+    receiptError(
+      await replay(key, event, secondSession),
+      404,
+      'EVENT_REPLAY_UNAVAILABLE'
+    );
+    receiptError(
+      await replay(key, { ...event, name: 'Divergente' }, secondSession),
+      404,
+      'EVENT_REPLAY_UNAVAILABLE'
+    );
+    expect((await detail(second.body.data.id, secondSession)).body).toEqual(second.body);
+    expect((await detail(created.body.data.id)).body).toEqual(created.body);
+    expect(eventStorage()).toEqual(before);
+  });
+  it('FEAT-022 AC-002 validates malformed receipt requests without initializing storage on lookup', async () => {
+    const collection = app.database.collection.bind(app.database);
+    let initialized = false;
+    const observed = jest
+      .spyOn(app.database, 'collection')
+      .mockImplementation((name, init) =>
+        collection(name, () => {
+          initialized ||= name === 'eventReplays';
+          return init();
+        })
+      );
+    try {
+      const write = jest.spyOn(app.database, 'write');
+      try {
+        receiptError(await replay(randomUUID()), 404, 'EVENT_REPLAY_UNAVAILABLE');
+        receiptError(await replay('short'), 400, 'BAD_REQUEST');
+        receiptError(
+          await replay(randomUUID(), { ...event, occurredOn: '2027-02-29' }),
+          400,
+          'BAD_REQUEST'
+        );
+        expect(write).not.toHaveBeenCalled();
+      } finally {
+        write.mockRestore();
+      }
+      expect(initialized).toBe(false);
+    } finally {
+      observed.mockRestore();
+    }
+    receiptError(
+      await post({ ...event, occurredOn: '2027-02-29' }),
+      422,
+      'INVALID_EVENT_DATE'
+    );
+    expect((await get()).body.data).toEqual([]);
+    expect(eventStorage().replays.size).toBe(0);
+  });
+  it('FEAT-022 AC-002 treats a lost receipt as unavailable despite the current event', async () => {
+    const key = randomUUID();
+    const created = await post(event, teacher, key);
+    expect(created.status).toBe(201);
+    await app.database.write(async () => {
+      app.database.collection('eventReplays', () => new Map()).clear();
+    });
+    const before = eventStorage();
+    receiptError(await replay(key, event, teacher), 404, 'EVENT_REPLAY_UNAVAILABLE');
+    expect((await detail(created.body.data.id, teacher)).body).toEqual(created.body);
+    expect(eventStorage()).toEqual(before);
+  });
+  it('FEAT-022 AC-002 leaves a previous process receipt unavailable after fresh startup', async () => {
+    const key = randomUUID();
+    const created = await post(event, master, key);
+    expect(created.status).toBe(201);
+    expect((await replay(key)).body).toEqual(created.body);
+
+    app = createApplication({ clock: () => now });
+    org = await registerSchool('master@events.test', '12345678000111');
+    master = await login('master@events.test', 'master');
+    const before = eventStorage();
+    receiptError(await replay(key), 404, 'EVENT_REPLAY_UNAVAILABLE');
+    expect(eventStorage()).toEqual(before);
+    expect(before.rows).toHaveLength(0);
+  });
+  it('FEAT-022 AC-002 sees only the committed event and receipt in a creation race', async () => {
+    let entered!: () => void;
+    let release!: () => void;
+    const ready = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    const paused = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const original = MemoryCalendarEventRepository.prototype.saveReplay;
+    const save = jest.spyOn(MemoryCalendarEventRepository.prototype, 'saveReplay');
+    save.mockImplementationOnce(async function (
+      this: MemoryCalendarEventRepository,
+      key,
+      result
+    ) {
+      await original.call(this, key, result);
+      entered();
+      await paused;
+    });
+    const before = eventStorage();
+    const key = randomUUID();
+    const pending = post(event, master, key).then(response => response);
+    try {
+      await Promise.race([
+        ready,
+        pending.then(() => {
+          throw new Error('Creation completed before the receipt was staged.');
+        }),
+      ]);
+      receiptError(
+        await replay(key).timeout({ deadline: 2000 }),
+        404,
+        'EVENT_REPLAY_UNAVAILABLE'
+      );
+      expect(eventStorage()).toEqual(before);
+    } finally {
+      release();
+      await pending;
+      save.mockRestore();
+    }
+    const created = await pending;
+    expect(created.status).toBe(201);
+    const after = eventStorage();
+    expect(after.rows).toHaveLength(1);
+    expect(after.replays.size).toBe(1);
+    const recovered = await replay(key);
+    expect(recovered.status).toBe(200);
+    expect(recovered.body).toEqual(created.body);
+    expect(eventStorage()).toEqual(after);
+  });
   it('D-043 replay revalidates active membership and canonical boundaries', async () => {
     const key: string = randomUUID();
     expect((await post(event, teacher, key)).status).toBe(201);
@@ -599,6 +840,14 @@ describe('FEAT-009 B1 real app institutional events', () => {
       .send({ state: 'inactive', reason: 'Revalidar replay' });
     expect(response.status).toBe(200);
     expect((await post(event, teacher, key)).status).toBe(401);
+    const beforeRevokedCheck = eventStorage();
+    receiptError(await replay(key, event, teacher), 401, 'UNAUTHORIZED');
+    receiptError(
+      await replay(key, { ...event, name: 'Divergente' }, teacher),
+      401,
+      'UNAUTHORIZED'
+    );
+    expect(eventStorage()).toEqual(beforeRevokedCheck);
     expect((await post(event, master, 'short')).status).toBe(400);
     expect((await post({ ...event, occurredOn: 'bad-date' })).status).toBe(400);
     expect((await get(master, { dateFrom: '2027-02-29' })).status).toBe(400);

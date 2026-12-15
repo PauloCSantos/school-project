@@ -49,6 +49,7 @@ describe('FEAT-002 LoginComponent', () => {
         password: 'password123',
         organizationId: 'org-a',
         role: 'master',
+        sessionMode: 'slot',
       });
       expect(component.loading()).toBeTrue();
     });

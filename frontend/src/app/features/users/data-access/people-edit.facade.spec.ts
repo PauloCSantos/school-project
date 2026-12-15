@@ -142,6 +142,17 @@ describe('FEAT-003 PeopleEditFacade', () => {
     expect(api.patchProfile).toHaveBeenCalledTimes(1);
   });
   describe('EDGE CASES', () => {
+    it('AC-003: a profile read for another person removes the original recovery', async () => {
+      facade.openProfile(profile);
+      api.patchProfile.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+      api.profile.and.returnValue(of(e({ ...profile, personId: 'another-person', version: 2 })));
+      await facade.save({}, { academicTitle: 'Doutorado' });
+      await expectAsync(facade.check()).toBeRejectedWithError('O cadastro selecionado não está mais disponível.');
+      expect(facade.profile).toBeNull();
+      expect(facade.currentBaseRead()).toBeFalse();
+      expect(api.patchProfile).toHaveBeenCalledTimes(1);
+    });
+
     it('AC-FR-004-08: failed verification remains unknown and forbids retry', async () => {
       api.patchProfile.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
       api.profile.and.returnValue(throwError(() => new HttpErrorResponse({ status: 500 })));

@@ -1,0 +1,94 @@
+.first-access {
+  inline-size: min(100% - 2rem, 44rem);
+  margin-inline: auto;
+  padding-block: clamp(1.5rem, 5vw, 4rem);
+}
+
+.card,
+form,
+label,
+dl {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.card {
+  padding: clamp(1rem, 4vw, 2rem);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radii-md);
+  background: var(--color-surface);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+dl,
+dd,
+h2,
+p {
+  margin: 0;
+}
+
+dt {
+  font-weight: 650;
+}
+
+button,
+input {
+  box-sizing: border-box;
+  min-block-size: var(--target-min, 44px);
+  max-inline-size: 100%;
+  padding: 0.65rem 1rem;
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radii-sm);
+  color: var(--color-text);
+  background: var(--color-surface);
+  font: inherit;
+}
+
+button {
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+button:is(.primary, [type='submit']) {
+  border-color: var(--color-primary);
+  color: var(--color-on-primary);
+  background: var(--color-primary);
+}
+
+.actions a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--target-min, 44px);
+  color: var(--color-primary);
+  text-underline-offset: 3px;
+}
+
+:is(button, input, a):focus-visible {
+  outline: var(--focus-width, 3px) solid var(--color-focus);
+  outline-offset: var(--focus-offset, 3px);
+}
+
+input {
+  min-inline-size: 0;
+}
+
+.wait-status:not(:empty) {
+  margin-block-end: 0.75rem;
+  color: var(--color-muted);
+}
+
+.reference,
+dd {
+  overflow-wrap: anywhere;
+}

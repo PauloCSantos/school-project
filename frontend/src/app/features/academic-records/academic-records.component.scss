@@ -13,6 +13,8 @@ select {
 button {
   cursor: pointer;
   min-height: 44px;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
   padding: 0.65rem 1rem;
   border: 1px solid var(--color-border);
   border-radius: var(--radii-sm);
@@ -30,7 +32,8 @@ button:disabled {
 }
 button:focus-visible,
 input:focus-visible,
-select:focus-visible {
+select:focus-visible,
+[data-routine-heading]:focus-visible {
   outline: 3px solid var(--color-focus);
   outline-offset: 3px;
 }
@@ -189,7 +192,7 @@ legend {
 }
 @media (max-width: 600px) {
   .grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .top {
     flex-direction: column;
@@ -255,4 +258,8 @@ legend {
   display: grid;
   gap: 12px;
   overflow-wrap: anywhere;
+}
+
+.selected-lesson {
+  font-weight: 600;
 }

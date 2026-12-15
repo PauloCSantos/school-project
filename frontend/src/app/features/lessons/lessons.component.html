@@ -20,11 +20,11 @@
   @if (pending() && !open()) {
     <app-state-banner
       state="unknown"
-      message="Existe uma operação pendente de confirmação."
+      [message]="message() || 'Existe uma operação pendente de confirmação.'"
       [recoveryLabel]="
         model.canResumePending()
           ? pending()?.academic
-            ? 'Consultar recibo'
+            ? (pending()?.academic?.confirmed ? 'Atualizar dados vigentes' : 'Consultar recibo')
             : 'Retomar operação'
           : ''
       "
@@ -33,7 +33,7 @@
   } @else if (!open() && message()) {
     <app-state-banner [message]="message()" [tone]="state() === 'success' ? 'success' : 'error'" />
   }
-  @if (error()) {
+  @if (error() && model.listState() !== 'denied') {
     <app-state-banner
       state="error"
       [message]="error()"
@@ -49,14 +49,14 @@
   <app-record-list
     label="Aulas"
     [state]="
-      loading() ? 'loading' : error() ? 'error' : visibleLessons().length ? 'ready' : 'empty'
+      model.listState() !== 'ready' ? model.listState() : visibleLessons().length ? 'ready' : 'empty'
     "
   >
     <div listHeader class="list-head">
       <h3>
         Aulas <small>({{ visibleLessons().length }})</small>
       </h3>
-      @if (writer()) {
+      @if (writer() && model.listState() !== 'denied') {
         <button class="primary" (click)="begin('create')" [disabled]="loading() || !!pending()">
           Criar aula
         </button>
@@ -66,8 +66,10 @@
       {{
         loading()
           ? 'Carregando aulas e referências pertinentes…'
-          : error()
-            ? 'Não foi possível consultar as aulas.'
+          : model.listState() === 'denied'
+            ? error() || 'Consulte as aulas no contexto atual.'
+            : model.listState() === 'error'
+              ? 'Não foi possível consultar as aulas.'
             : 'Nenhuma aula encontrada neste recorte.'
       }}
     </p>
@@ -111,17 +113,45 @@
     [draftChanged]="model.hasDraftChanges()"
     [fallbackFocus]="editorFallback"
     [opened]="true"
+    [deferInitialFocus]="modalLoading() || (mode === 'routine' && !model.offeringsLoaded())"
     [title]="title()"
     [context]="modalContext()"
     [variant]="mode === 'deactivate' ? 'confirmation' : mode === 'create' ? 'create' : 'edit'"
-    [state]="presentation()"
-    [message]="modalLoading() ? 'Consultando aula vigente…' : message()"
+    [state]="model.loadingRoster() ? 'loading' : presentation()"
+    [message]="
+      modalLoading()
+        ? 'Consultando aula vigente…'
+        : model.loadingRoster()
+          ? 'Consultando dados da aula…'
+          : message()
+    "
     [tone]="state() === 'success' ? 'success' : undefined"
     (closeRequested)="close()"
   >
+    @if (mode === 'routine' && record) {
+      @if (model.offeringsLoaded()) {
+        @if (model.offerings().length) {
+          <ul class="relations" aria-label="Realizações da aula">
+            @for (item of model.offerings(); track item.id) {
+              <li>
+                <button type="button" data-modal-initial-focus (click)="model.goToRoutine(item.id)">
+                  {{ model.offeringLabel(item) }}
+                </button>
+              </li>
+            }
+          </ul>
+        } @else if (model.routineLegacy()) {
+          <button type="button" data-modal-initial-focus (click)="model.goToRoutine()">
+            Abrir rotina da aula
+          </button>
+        }
+      } @else if (!model.loadingRoster()) {
+        <button type="button" (click)="model.loadOfferings()">Tentar consulta novamente</button>
+      }
+    }
     @if (mode === 'create' || mode === 'edit') {
       <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
-        <fieldset [disabled]="locked()">
+        <fieldset [disabled]="model.editorFieldsLocked()">
           <div class="grid">
             <label class="field"
               >Nome da aula<input
@@ -244,7 +274,7 @@
           ><button
             type="submit"
             class="primary"
-            [disabled]="locked() || (mode === 'edit' && !record)"
+            [disabled]="locked() || !!pending() || (mode === 'edit' && !record)"
           >
             {{ mode === 'create' ? 'Criar' : 'Salvar alterações' }}
           </button>
@@ -266,7 +296,7 @@
               [value]="model.selectedOffering()"
               (change)="model.selectOffering(offering.value)"
             >
-              <option value="">Todas as realizações</option>
+              <option value="">Selecione uma realização</option>
               @for (item of model.offerings(); track item.id) {
                 <option [value]="item.id">{{ model.offeringLabel(item) }}</option>
               }
@@ -274,29 +304,33 @@
           </label>
         }
         <h4>Alunos participantes</h4>
-        <ul class="relations">
-          @for (id of model.rosterIds(); track id) {
-            <li>
-              <span
-                >{{ name(id) }}
-                @if (manager()) {
-                  <small>{{ id }}</small>
+        @if (model.canShowRoster()) {
+          <ul class="relations">
+            @for (id of model.rosterIds(); track id) {
+              <li>
+                <span
+                  >{{ name(id) }}
+                  @if (manager()) {
+                    <small>{{ id }}</small>
+                  }
+                </span>
+                @if (model.canWithdraw()) {
+                  <button type="button" (click)="model.prepareWithdrawal(id)">
+                    Encerrar participação <span class="sr-only">de {{ name(id) }}</span>
+                  </button>
+                } @else if (model.legacyParticipation()) {
+                  <button (click)="student(id, false)">
+                    Remover aluno <span class="sr-only">{{ name(id) }} · {{ id }}</span>
+                  </button>
                 }
-              </span>
-              @if (model.canWithdraw()) {
-                <button type="button" (click)="model.prepareWithdrawal(id)">
-                  Encerrar participação <span class="sr-only">de {{ name(id) }}</span>
-                </button>
-              } @else if (model.legacyParticipation()) {
-                <button (click)="student(id, false)">
-                  Remover aluno <span class="sr-only">{{ name(id) }} · {{ id }}</span>
-                </button>
-              }
-            </li>
-          } @empty {
-            <li>Nenhum aluno associado.</li>
-          }
-        </ul>
+              </li>
+            } @empty {
+              <li>Nenhum aluno associado.</li>
+            }
+          </ul>
+        } @else if (model.offerings().length && !model.selectedOffering()) {
+          <p>Selecione uma realização para consultar seus participantes.</p>
+        }
         @if (model.withdrawal(); as target) {
           <section class="selection" aria-label="Confirmação de encerramento">
             <p>
@@ -337,16 +371,19 @@
               <span
                 >{{ day(meeting.weekday) }} {{ meeting.startTime
                 }}<small>{{ meeting.id }}</small></span
-              ><button (click)="removeMeeting(meeting.id)">
-                Remover encontro
-                <span class="sr-only">{{ day(meeting.weekday) }} {{ meeting.startTime }}</span>
-              </button>
+              >
+              @if (model.canChangeOrdinaryMeetings() || model.canChangeMappedSchedule()) {
+                <button type="button" (click)="removeMeeting(meeting.id)">
+                  Remover encontro
+                  <span class="sr-only">{{ day(meeting.weekday) }} {{ meeting.startTime }}</span>
+                </button>
+              }
             </li>
           } @empty {
             <li>Nenhum encontro associado.</li>
           }
         </ul>
-        @if (!manager() || !model.offerings().length) {
+        @if (model.canChangeOrdinaryMeetings()) {
           <div class="grid">
             <label class="field"
               >Dia da semana<select [formControl]="meetingForm.controls.weekday">
@@ -361,7 +398,7 @@
           </div>
           <button (click)="addDraftMeeting()">Adicionar encontro</button>
         }
-        @if (manager() && model.offerings().length) {
+        @if (model.canChangeMappedSchedule()) {
           <div class="actions">
             <button type="button" (click)="model.loadSlots()">
               Consultar horários compatíveis
@@ -394,16 +431,22 @@
         </button>
       </div>
     }
-    @if (state() === 'verified' && pending()?.record) {
+    @if (model.operationAvailableHere() && state() === 'verified' && pending()?.record) {
       <p class="muted">
         Base vigente: {{ pending()?.record?.name }} · Versão {{ pending()?.record?.version }} ·
         Professor {{ displayName(pending()?.record?.teacher) }} · {{ pending()?.record?.teacherId }}
       </p>
     }
-    @if (pending() && (state() === 'unknown' || state() === 'conflict' || state() === 'verified')) {
+    @if (model.operationAvailableHere() && pending() && (state() === 'unknown' || state() === 'conflict' || state() === 'verified')) {
       <div class="actions">
         <button (click)="check()">
-          {{ pending()?.academic ? 'Consultar recibo' : 'Consultar situação vigente' }}
+          {{
+            pending()?.academic?.confirmed || (pending()?.mode === 'edit' && pending()?.acknowledged)
+              ? 'Atualizar dados vigentes'
+              : pending()?.academic || pending()?.receiptRequired
+                ? 'Consultar recibo'
+                : 'Consultar situação vigente'
+          }}
         </button>
         @if (model.canStopTracking()) {
           <button type="button" (click)="model.stopTracking()">Encerrar acompanhamento</button>

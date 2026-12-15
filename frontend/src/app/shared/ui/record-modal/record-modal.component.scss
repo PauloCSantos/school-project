@@ -87,6 +87,11 @@ h2 {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .record-modal,
+  .record-modal::backdrop {
+    animation: none;
+    transition: none;
+  }
   .record-modal::backdrop {
     backdrop-filter: none;
   }

@@ -1,5 +1,5 @@
 <header class="top">
-  <h2>Consulta acadêmica</h2>
+  <h2 data-academic-view-title tabindex="-1">Consulta acadêmica</h2>
   <p>Acompanhe a situação acadêmica no seu recorte.</p>
   @if (auth.context(); as context) {
     <app-context-badge [organization]="context.organizationId" [role]="context.role" />
@@ -102,6 +102,17 @@
   </button>
   <section class="card journey-query" aria-labelledby="journey-result-title">
     <h3 id="journey-result-title" #decisionFallback tabindex="-1">Resultado vigente por percurso</h3>
+    @if (obligationEntry()) {
+      <app-state-banner
+        [state]="entryNotice().state"
+        [message]="entryNotice().message"
+        [recoveryLabel]="entryNotice().state === 'error' ? 'Consultar obrigação novamente' : ''"
+        (recoveryRequested)="retryObligationEntry()"
+      />
+      @if (selectedObligation(); as obligation) {
+        <p><strong>Obrigação selecionada</strong> · {{ obligation.subjectName }} · Ordinal {{ obligation.ordinal }}</p>
+      }
+    } @else {
     <button
       type="button"
       (click)="loadJourneys()"
@@ -131,6 +142,7 @@
       @if (journeysNext()) {
         <button type="button" (click)="nextJourneys()">Mais percursos</button>
       }
+    }
     }
     @if (selectedJourney()) {
       <app-state-banner
@@ -204,7 +216,7 @@
               <app-state-banner state="ready" tone="success" [message]="decisionFeedback()" />
             }
           }
-          @if (apuration.periods.length) {
+          @if (displayedPeriods().length) {
             <app-record-list label="Cumprimento por obrigação">
               <table>
                 <caption class="sr-only">Apuração sob os critérios históricos de cada obrigação</caption>
@@ -212,7 +224,7 @@
                   <tr><th scope="col">Período</th><th scope="col">Obrigação</th><th scope="col">Cumprimento</th></tr>
                 </thead>
                 <tbody>
-                  @for (period of apuration.periods; track period.ordinal) {
+                  @for (period of displayedPeriods(); track period.ordinal) {
                     @for (obligation of period.obligations; track obligation.obligationId) {
                       <tr>
                         <td>{{ period.ordinal }}</td>
@@ -258,12 +270,19 @@
           [state]="decisionNotice().state"
           [tone]="decisionConfirmed() ? 'success' : undefined"
           [message]="decisionNotice().message"
-          [recoveryLabel]="decisionNotice().state === 'conflict' ? 'Consultar apuração atual' : decisionNotice().state === 'unknown' ? 'Consultar recibo' : ''"
+          [recoveryLabel]="decisionNotice().state === 'conflict' ? 'Consultar apuração atual'
+            : decisionNotice().state === 'unknown'
+              ? confirmedDecisionMessage() ? 'Atualizar dados vigentes' : 'Consultar recibo' : ''"
+          [focusRecovery]="decisionNotice().state === 'unknown'"
           (recoveryRequested)="recoverDecision()"
           (closeRequested)="closeDecision()"
         >
           @if (decisionNotice().state !== 'loading' && decisionNotice().state !== 'conflict') {
-            <p><strong>Apuração atual</strong> · {{ fulfillmentLabels[snapshot.status] }}</p>
+            <p><strong>{{ confirmedDecisionMessage() ? 'Última apuração autorizada' : 'Apuração atual' }}</strong>
+              · {{ fulfillmentLabels[snapshot.status] }}</p>
+            @if (decisionConfirmed()) {
+              <p><strong>Validade da apuração exibida</strong> · {{ conclusionLabels[snapshot.conclusionState] }}</p>
+            }
             <ul class="decision-periods">
               @for (period of snapshot.periods; track period.ordinal) {
                 <li>
@@ -289,9 +308,6 @@
               <textarea id="academic-conclusion-reason" formControlName="reason" rows="3" maxlength="500" required></textarea>
             </fieldset>
           </form>
-          @if (decisionNotice().state === 'unknown' && decisionUnconfirmed()) {
-            <button modalActions type="button" (click)="decisionNotApplied()">Não aplicado</button>
-          }
           @if (!decisionConfirmed()) {
             <button modalActions type="button" data-modal-cancel (click)="decisionEditor.requestClose()">Cancelar</button>
           }

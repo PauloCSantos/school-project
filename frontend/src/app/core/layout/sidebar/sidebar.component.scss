@@ -5,16 +5,21 @@
   box-sizing: border-box;
   width: 76px;
   min-height: 100dvh;
-  padding: 1rem 0.65rem;
+  padding: var(--spacing-md) 0.65rem;
   border-right: 1px solid var(--color-border);
   background: var(--color-surface);
   overflow: hidden;
-  transition: width 0.18s;
+  transition: width 180ms ease;
 }
-.side:hover,
 .side:focus-within,
 .side.is-pinned {
-  width: 240px;
+  width: clamp(240px, 16rem, 38vw);
+}
+
+@media (hover: hover) {
+  .side:hover {
+    width: clamp(240px, 16rem, 38vw);
+  }
 }
 .side-head {
   padding: 0.3rem 0 1.25rem;
@@ -38,14 +43,21 @@
 .side-label {
   visibility: hidden;
   opacity: 0;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.side:hover .side-label,
 .side:focus-within .side-label,
 .side.is-pinned .side-label {
   visibility: visible;
   opacity: 1;
 }
+@media (hover: hover) {
+  .side:hover .side-label {
+    visibility: visible;
+    opacity: 1;
+  }
+}
+
 .side nav {
   display: grid;
   gap: 0.3rem;
@@ -86,44 +98,41 @@ a:focus-visible {
   outline: 3px solid var(--color-focus);
   outline-offset: 3px;
 }
-@media (max-width: 900px) {
+@media (prefers-reduced-motion: reduce) {
   .side {
-    width: 100%;
-    min-height: 0;
-    border-right: 0;
-    border-bottom: 1px solid var(--color-border);
-    padding: 0.6rem 1rem;
-    display: flex;
-    align-items: center;
-    gap: 1rem;
+    transition: none;
   }
+}
+
+@media (max-width: 48rem) {
+  .side,
   .side:hover,
   .side:focus-within,
   .side.is-pinned {
     width: 100%;
+    min-height: 0;
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border);
+    padding: var(--spacing-sm) var(--spacing-md);
   }
+
   .side-head {
     padding: 0;
     margin: 0;
     border: 0;
   }
+
   .side nav {
     display: none;
   }
-  .side.is-pinned {
-    flex-wrap: wrap;
-  }
-  .side.is-pinned nav {
+
+  .side.is-open nav {
     display: grid;
-    width: 100%;
+    margin-top: var(--spacing-sm);
   }
-  .side-label {
-    display: none;
-  }
-  .side.is-pinned .side-label {
-    display: block;
-  }
-  .side.is-pinned .side-head .side-label {
-    display: none;
+
+  .side .side-label {
+    visibility: visible;
+    opacity: 1;
   }
 }

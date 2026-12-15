@@ -1,25 +1,29 @@
 :host {
   display: inline-block;
+  max-inline-size: 100%;
 }
 .record-action,
 .action-menu button {
   box-sizing: border-box;
-  min-height: 44px;
-  padding: 8px 14px;
+  min-block-size: var(--target-min, 44px);
+  min-inline-size: var(--target-min, 44px);
+  max-inline-size: 100%;
+  padding: var(--spacing-sm) calc(var(--spacing-md) - 2px);
   border: 1px solid var(--color-control-border);
   border-radius: var(--radii-sm);
   color: var(--color-text);
   background: var(--color-surface);
   font: inherit;
   cursor: pointer;
+  overflow-wrap: anywhere;
 }
 .record-action:focus-visible,
 .action-menu button:focus-visible {
-  outline: 3px solid var(--color-focus);
-  outline-offset: 3px;
+  outline: var(--focus-width, 3px) solid var(--color-focus);
+  outline-offset: var(--focus-offset, 3px);
 }
-.record-action:hover,
-.action-menu button:hover {
+.record-action:enabled:hover,
+.action-menu button:enabled:hover {
   background: var(--color-background);
   border-color: var(--color-primary);
 }
@@ -28,12 +32,26 @@
   color: var(--color-error);
   border-color: var(--color-error);
 }
+button[aria-pressed='true'],
+button[aria-checked='true'] {
+  background: var(--color-selected, var(--color-background));
+  border-color: var(--color-primary);
+  font-weight: var(--weight-semibold);
+}
+button:enabled:active {
+  background: var(--color-selected, var(--color-background));
+  box-shadow: inset 0 0 0 1px currentColor;
+}
 button:disabled {
-  opacity: 0.6;
+  color: var(--color-muted);
+  border-color: var(--color-border);
+  background: var(--color-background);
   cursor: default;
 }
+button[aria-busy='true'] {
+  cursor: progress;
+}
 .action-trigger {
-  min-width: 44px;
   font-size: 1.5rem;
   line-height: 1;
 }
@@ -42,7 +60,7 @@ button:disabled {
   position: fixed;
   inset: auto;
   margin: 0;
-  padding: 8px;
+  padding: var(--spacing-sm);
   min-width: min(200px, calc(100vw - 16px));
   max-width: calc(100vw - 16px);
   max-height: calc(100dvh - 16px);
@@ -51,7 +69,7 @@ button:disabled {
   border-radius: var(--radii-sm);
   background: var(--color-surface);
   color: var(--color-text);
-  box-shadow: 0 8px 24px #0003;
+  box-shadow: var(--elevation-overlay, 0 8px 24px #0003);
 }
 .action-menu button {
   display: block;

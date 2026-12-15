@@ -63,12 +63,33 @@ export class AcademicStructureComponent implements OnInit {
   readonly filters = new FormGroup({
     search: new FormControl('', { nonNullable: true }),
     lifecycle: new FormControl('', { nonNullable: true }),
+    catalogScope: new FormControl('', { nonNullable: true }),
   });
   private readonly filterValue = toSignal(this.filters.valueChanges, {
     initialValue: this.filters.getRawValue(),
   });
   readonly visibleSubjects = computed(() => this.subjects().filter((x) => this.matches(x)));
   readonly visibleCurricula = computed(() => this.curricula().filter((x) => this.matches(x)));
+  readonly visiblePolicies = computed(() =>
+    this.model
+      .policies()
+      .filter((policy) => this.matchesCatalog(policy.id === this.model.currentPolicy()?.id)),
+  );
+  readonly visibleOfferings = computed(() =>
+    this.model.offerings().filter((offering) => this.matchesCatalog(offering.state === 'open')),
+  );
+  readonly visibleOffering = computed(() => {
+    const selected = this.model.offering();
+    return selected && this.visibleOfferings().some(({ id }) => id === selected.id)
+      ? selected
+      : null;
+  });
+  readonly availableCurricula = computed(
+    () => new Map(this.model.readyCurricula().map((item) => [item.curriculumId, item])),
+  );
+  readonly shiftsById = computed(
+    () => new Map(this.model.shifts().map((shift) => [shift.id, shift])),
+  );
   readonly presentation = computed<PresentationState>(() =>
     this.modalLoading() || ['saving', 'checking'].includes(this.state())
       ? 'loading'
@@ -103,7 +124,18 @@ export class AcademicStructureComponent implements OnInit {
     void this.router.navigate(['/login'], { replaceUrl: true });
   }
   clearFilters(): void {
-    this.filters.reset({ search: '', lifecycle: '' });
+    this.filters.reset({ search: '', lifecycle: '', catalogScope: '' });
+  }
+  private matchesCatalog(current: boolean): boolean {
+    const { catalogScope } = this.filterValue();
+    return !catalogScope || (catalogScope === 'current' ? current : !current);
+  }
+
+  filterCatalog(): void {
+    const selected = this.model.offering();
+    if (!selected || !this.visibleOfferings().some(({ id }) => id === selected.id)) {
+      this.model.clearOfferingSelection();
+    }
   }
   private matches(item: RecordData): boolean {
     const { search = '', lifecycle = '' } = this.filterValue();
@@ -114,14 +146,16 @@ export class AcademicStructureComponent implements OnInit {
   }
   availableActions(kind: Kind, item: RecordData): RecordAction[] {
     if (!this.manager()) return [];
-    const disabled =
-      !!this.pending() || this.loading() || this.modalLoading() || this.model.catalogBlocked();
+    const catalogEditorDisabled = !!this.pending() || this.loading() || this.modalLoading();
+    const disabled = catalogEditorDisabled || this.model.catalogBlocked();
     return [
-      { id: 'edit', label: 'Editar', disabled },
+      { id: 'edit', label: 'Editar', disabled: this.loading() || this.modalLoading() ||
+        this.model.catalogBlocked() || !this.model.canEditWhileRecovering(kind, item.id) },
       ...(kind === 'curricula'
         ? [
             { id: 'relations', label: 'Disciplinas', disabled },
-            { id: 'structure', label: 'Períodos e turno', disabled },
+            { id: 'composition', label: 'Ver composição', disabled: catalogEditorDisabled },
+            { id: 'structure', label: 'Períodos e turno', disabled: catalogEditorDisabled },
           ]
         : []),
       ...(item.state === 'active'
@@ -134,9 +168,9 @@ export class AcademicStructureComponent implements OnInit {
   }
   runAction(kind: Kind, action: string, item: RecordData): void {
     if (!this.availableActions(kind, item).some((x) => x.id === action && !x.disabled)) return;
-    if (action === 'structure' && 'subjectIds' in item) {
-      void this.model.loadCatalog();
-      void this.model.beginCatalog('structure', item);
+    if ((action === 'structure' || action === 'composition') && 'subjectIds' in item) {
+      if (!this.model.catalogOpen()) void this.model.loadCatalog();
+      void this.model.beginCatalog('structure', item, undefined, action === 'composition');
     }
     if (action === 'edit' || action === 'relations' || action === 'deactivate')
       void this.begin(kind, action, item);
@@ -220,6 +254,16 @@ export class AcademicStructureComponent implements OnInit {
     const name =
       this.curricula().find(({ id }) => id === offer.curriculumId)?.name ?? offer.curriculumId;
     return `${name} · ${offer.ordinal}º período · ${offer.calendar.year}/${offer.calendar.calendarPeriod} · ${offer.cohort}`;
+  }
+
+  policy(id: string): Policy | undefined {
+    return this.model.policies().find((policy) => policy.id === id);
+  }
+
+  policyStatus(id: string): string {
+    const current = this.model.currentPolicy();
+    if (!current) return 'Política vinculada';
+    return id === current.id ? 'Política vigente' : 'Política histórica';
   }
 
   policySummary(policy: Policy): string {

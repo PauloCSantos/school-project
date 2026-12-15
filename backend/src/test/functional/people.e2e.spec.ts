@@ -1,3 +1,4 @@
+import { provisionLegacyRole } from '../support/onboarding';
 import { PeopleCredentialCoordinator } from '@/application/coordination/people-credential.coordinator';
 import { IdentityCredentials } from '@/modules/authentication-authorization-management/application/services/identity-credentials.facade';
 import { MemoryPeopleStore } from '@/modules/user-management/infrastructure/repositories/memory-repository/people-store.repository';
@@ -120,12 +121,20 @@ describe('FEAT-003 HTTP', () => {
       .post('/api/v1/auth/sessions')
       .set('Origin', origin)
       .send({ email, password, organizationId: org ?? organization, role });
-  const register = (body: object, key = randomUUID(), token?: string) =>
+  const canonicalRegistration = (body: object, key = randomUUID(), token?: string) =>
     request(app)
       .post('/api/v1/people/registrations')
       .set('Authorization', 'Bearer ' + (token ?? access))
       .set('Idempotency-Key', key)
       .send(body);
+  const legacyRegistration = (body: object, key = randomUUID(), token = access) =>
+    provisionLegacyRole(request(app), token, body, key);
+  const register = (body: object, key = randomUUID(), token = access) => {
+    const input = body as { role: string; credential: { initialPassword?: string } };
+    return input.credential.initialPassword !== undefined && input.role !== 'master'
+      ? legacyRegistration(body, key, token)
+      : canonicalRegistration(body, key, token);
+  };
   const get = (path: string, token?: string) =>
     request(app)
       .get('/api/v1/' + path)
@@ -454,9 +463,144 @@ describe('FEAT-003 HTTP', () => {
       expect(session.status).toBe(201);
       return { org, token: session.body.accessToken };
     };
+    it('AC-001: membership searches and cadastral reads stay within the active school', async () => {
+      const foreign = await otherOrganization();
+      await register(complete('administrator'));
+      const admin = (await login('administrator@example.test', 'administrator')).body
+        .accessToken;
+      const filter = 'memberships?state=active&page[size]=5';
+      const before = await get(filter, admin);
+      expect(before.status).toBe(200);
+      const external = await register(complete('teacher'), randomUUID(), foreign.token);
+      expect(external.status).toBe(201);
+      const after = await get(filter, admin);
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(before.body);
+      expect(after.body.data.map((member: { id: string }) => member.id)).not.toContain(
+        external.body.data.membershipId
+      );
+      const compareNotFound = async (externalPath: string, missingPath: string) => {
+        const responses = await Promise.all([
+          get(externalPath, admin),
+          get(missingPath, admin),
+        ]);
+        for (const response of responses) {
+          expect(response.status).toBe(404);
+          expect(response.headers['cache-control']).toBe('no-store');
+          expect(Object.keys(response.body)).toEqual(['error']);
+          expect(response.body.error).toEqual({
+            code: 'NOT_FOUND',
+            message: 'Recurso não encontrado.',
+            requestId: response.headers['x-request-id'],
+          });
+        }
+      };
+      await compareNotFound(
+        'memberships/' + external.body.data.membershipId + '/registration-data',
+        'memberships/' + randomUUID() + '/registration-data'
+      );
+      await compareNotFound(
+        'profiles/teacher/' + external.body.data.profileId,
+        'profiles/teacher/' + randomUUID()
+      );
+    });
+    it('AC-002: legacy no-local protected master cannot be attached by an administrator', async () => {
+      const protectedEmail = 'foreign-master@example.test';
+      const foreign = await otherOrganization(protectedEmail);
+      await register(complete('administrator'));
+      const admin = (await login('administrator@example.test', 'administrator')).body
+        .accessToken;
+      const before = await get('memberships', admin);
+      for (const email of [protectedEmail, 'absent@example.test']) {
+        const unavailable = await legacyRegistration(
+          complete('student', email, false),
+          randomUUID(),
+          admin
+        );
+        expect(unavailable.status).toBe(409);
+        expect(unavailable.body).toEqual({
+          error: {
+            code: 'LOCAL_MEMBERSHIP_UNAVAILABLE',
+            message:
+              'Nenhum vínculo local autorizado está disponível para este cadastro.',
+            requestId: unavailable.headers['x-request-id'],
+          },
+        });
+      }
+      expect((await get('memberships', admin)).body).toEqual(before.body);
+      expect((await get('people', foreign.token)).body.data).toEqual([]);
+    });
+    it('AC-002: local and foreign master bases stay protected while the ordinary profile can be edited', async () => {
+      const foreignEmail = 'foreign-master@example.test';
+      const foreign = await otherOrganization(foreignEmail);
+      await register(complete('administrator'));
+      const admin = (await login('administrator@example.test', 'administrator')).body
+        .accessToken;
+      for (const [email, masterToken] of [
+        ['master@example.test', access],
+        [foreignEmail, foreign.token],
+      ]) {
+        const master = await request(app)
+          .post('/user-master')
+          .set('Authorization', 'Bearer ' + masterToken)
+          .send({ creationMode: 'full', email, ...person });
+        expect(master.status).toBe(201);
+        const local = await legacyRegistration(complete('teacher', email, false));
+        expect(local.status).toBe(201);
+        const { personId, profileId, membershipId } = local.body.data;
+        const sharedPath = 'people/' + personId;
+        const masterPath = 'profiles/master/' + master.body.id;
+        const commonPath = 'profiles/teacher/' + profileId;
+        const shared = await get(sharedPath, access);
+        const masterProfile = await get(masterPath, masterToken);
+        expect(shared.status).toBe(200);
+        expect(masterProfile.status).toBe(200);
+        const snapshotPath = 'memberships/' + membershipId + '/registration-data';
+        const blocked = [
+          await get(snapshotPath, admin),
+          await get(sharedPath, admin),
+          await legacyPatch(email, { email: 'unavailable@example.test' }, admin),
+          await legacyRegistration(complete('worker', email, false), randomUUID(), admin),
+          await patch(
+            sharedPath,
+            { email: 'unavailable@example.test' },
+            shared.body.meta.version,
+            admin
+          ),
+        ];
+        for (const response of blocked) {
+          expect(response.status).toBe(403);
+          expect(Object.keys(response.body)).toEqual(['error']);
+          expect(response.body.error).toEqual({
+            code: 'FORBIDDEN',
+            message: 'Cadastro master protegido.',
+            requestId: response.headers['x-request-id'],
+          });
+        }
+        const listing = await get('people', admin);
+        expect(listing.status).toBe(200);
+        expect(listing.body.data.map((item: { id: string }) => item.id)).not.toContain(
+          personId
+        );
+        const common = await get(commonPath, admin);
+        expect(common.status).toBe(200);
+        const updated = await patch(
+          commonPath,
+          { salary: { amount: 6000 } },
+          common.body.meta.version,
+          admin
+        );
+        expect(updated.status).toBe(200);
+        expect(updated.body.data.salary.amount).toBe(6000);
+        expect((await get(sharedPath, access)).body).toEqual(shared.body);
+        expect((await get(masterPath, masterToken)).body).toEqual(masterProfile.body);
+      }
+    });
     it('D-027/AC-FR-005-03/AC-FR-014-03: legacy DELETE by administrator A preserves shared credential, teacher A and master B sessions', async () => {
       const foreign = await otherOrganization('shared@example.test');
-      const student = await register(complete('student', 'shared@example.test', false));
+      const student = await legacyRegistration(
+        complete('student', 'shared@example.test', false)
+      );
       await register(complete('teacher', 'shared@example.test', false));
       await register(complete('administrator'));
       const admin = (await login('administrator@example.test', 'administrator')).body
@@ -488,7 +632,9 @@ describe('FEAT-003 HTTP', () => {
     });
     it('D-027/AC-FR-005-03/AC-FR-014-03: legacy DELETE without role targets the single student A and preserves master B refresh', async () => {
       const foreign = await otherOrganization('shared@example.test');
-      const student = await register(complete('student', 'shared@example.test', false));
+      const student = await legacyRegistration(
+        complete('student', 'shared@example.test', false)
+      );
       await register(complete('administrator'));
       const admin = (await login('administrator@example.test', 'administrator')).body
         .accessToken;
@@ -547,7 +693,7 @@ describe('FEAT-003 HTTP', () => {
         const foreign = await otherOrganization();
         const student = await register(complete('student', 'shared@example.test'));
         const teacher = await register(complete('teacher', 'shared@example.test', false));
-        const external = await register(
+        const external = await legacyRegistration(
           complete('teacher', 'shared@example.test', false),
           randomUUID(),
           foreign.token
@@ -591,7 +737,7 @@ describe('FEAT-003 HTTP', () => {
     it('AC-FR-004-08: legacy rename collision or publication failure rolls back all identity indexes', async () => {
       const foreign = await otherOrganization();
       const student = await register(complete('student', 'shared@example.test'));
-      await register(
+      await legacyRegistration(
         complete('teacher', 'shared@example.test', false),
         randomUUID(),
         foreign.token

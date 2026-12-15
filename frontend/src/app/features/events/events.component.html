@@ -7,11 +7,32 @@
   <p>Consulte os eventos da sua organização. O criador é registrado automaticamente.</p>
 </section>
 <form class="card filters" [formGroup]="filterForm" (ngSubmit)="consult()">
-  <label>De<input name="dateFrom" type="date" formControlName="dateFrom" /></label
-  ><label>Até<input name="dateTo" type="date" formControlName="dateTo" /></label
-  ><button id="consult-events" type="submit" [disabled]="busy() || state() === 'loading'">
+  <label
+    >De<input
+      id="event-date-from"
+      name="dateFrom"
+      type="date"
+      formControlName="dateFrom"
+      (input)="clearPeriodError()"
+      [attr.aria-describedby]="periodError() ? 'event-period-error' : null"
+      [attr.aria-invalid]="periodError() ? 'true' : null"
+  /></label>
+  <label
+    >Até<input
+      id="event-date-to"
+      name="dateTo"
+      type="date"
+      formControlName="dateTo"
+      (input)="clearPeriodError()"
+      [attr.aria-describedby]="periodError() ? 'event-period-error' : null"
+      [attr.aria-invalid]="periodError() ? 'true' : null"
+  /></label>
+  <button id="consult-events" type="submit" [disabled]="busy() || state() === 'loading'">
     Consultar eventos
   </button>
+  @if (periodError()) {
+    <p id="event-period-error" class="period-error" role="alert">{{ periodError() }}</p>
+  }
 </form>
 <app-state-banner [state]="presentation()" [message]="message()" />
 <div class="actions">
@@ -26,12 +47,25 @@
       Criar evento
     </button>
   }
-  @if (blocked()) {
-    <button type="button" (click)="recover()" [disabled]="busy()">
-      Consultar situação vigente
+  @if (recoveryLabel()) {
+    <button type="button" id="event-operation-recovery" (click)="recover()" [disabled]="busy()">
+      {{ recoveryLabel() }}
+    </button>
+  }
+  @if (inactiveTarget(); as target) {
+    <button
+      type="button"
+      id="inactive-event-detail"
+      (click)="showDetail(target)"
+      [disabled]="busy()"
+    >
+      Consultar evento inativo: {{ target.name }}
     </button>
   }
 </div>
+@if (detailLoading()) {
+  <app-state-banner state="loading" message="Carregando detalhes do evento…" />
+}
 @if (rows().length) {
   <app-record-list label="Eventos da organização">
     <table>
@@ -42,6 +76,7 @@
           <th>Data e dia</th>
           <th>Horário</th>
           <th>Local</th>
+          <th>Situação</th>
           <th>Ações</th>
         </tr>
       </thead>
@@ -68,10 +103,11 @@
             </td>
             <td>{{ event.startTime }}</td>
             <td>{{ event.place }}</td>
+            <td>{{ eventState(event) }}</td>
             <td>
               <app-record-actions
                 [identity]="'event-actions-' + event.id"
-                [recordLabel]="event.name + ' · ' + event.id"
+                [recordLabel]="event.name"
                 [actions]="availableActions(event)"
                 (actionSelected)="runAction($event, event)"
               />
@@ -99,8 +135,13 @@
   </div>
 }
 @if (detail(); as event) {
-  <section class="card" aria-label="Detalhes do evento">
-    <h3>{{ event.name }}</h3>
+  <section
+    class="card"
+    aria-label="Detalhes do evento"
+    tabindex="-1"
+    (keydown.escape)="closeDetail()"
+  >
+    <h3 id="event-detail-heading" tabindex="-1">{{ event.name }}</h3>
     <dl>
       <dt>Criador</dt>
       <dd>
@@ -114,26 +155,41 @@
       <dd>{{ event.type }}</dd>
       <dt>Local</dt>
       <dd>{{ event.place }}</dd>
+      <dt>Situação</dt>
+      <dd>{{ eventState(event) }}</dd>
     </dl>
-    <button type="button" (click)="closeDetail()">Fechar detalhes</button>
+    <div class="actions">
+      <button type="button" (click)="closeDetail()">Fechar detalhes</button>
+      @if (availableActions(event).length) {
+        <app-record-actions
+          [identity]="'event-detail-actions-' + event.id"
+          [recordLabel]="event.name"
+          [actions]="availableActions(event)"
+          (actionSelected)="runAction($event, event)"
+        />
+      }
+    </div>
   </section>
 }
 <app-record-modal
   #editor
   identity="event-modal"
   [fallbackFocus]="editorFallback"
-  [title]="selected() ? 'Editar evento' : 'Criar evento'"
+  [title]="editorTitle()"
   context="Confira os dados. O criador é definido automaticamente."
-  [variant]="selected() ? 'edit' : 'create'"
+  [variant]="editorVariant()"
   [opened]="editing()"
   [state]="modalPresentation()"
-  [tone]="saved() ? 'success' : undefined"
-  (closeRequested)="requestEditorClose()"
+  [draftChanged]="hasDraftChanges()"
+  [restoreOpenerFocus]="restoreEditorOpener()"
+  [tone]="modalState() === 'success' ? 'success' : undefined"
+  (closeRequested)="closeEditor()"
+  (closed)="editorClosed()"
 >
   <div id="event-modal-feedback" tabindex="-1">
     <app-state-banner
       [state]="modalPresentation()"
-      [tone]="saved() ? 'success' : undefined"
+      [tone]="modalState() === 'success' ? 'success' : undefined"
       [message]="modalMessage()"
     />
   </div>
@@ -182,16 +238,24 @@
       type="submit"
       form="event-form"
       class="primary"
-      [disabled]="busy() || blocked() || saved() || modalState() === 'denied'"
+      [disabled]="
+        busy() ||
+        blocked() ||
+        saved() ||
+        editorLoading() ||
+        !!projectionPending() ||
+        saveInvalidDraft() ||
+        selected()?.state === 'inactive'
+      "
     >
       Salvar evento</button
     ><button type="button" (click)="editor.requestClose()">
       {{ saved() ? 'Fechar' : 'Cancelar' }}
     </button>
   </div>
-  @if (blocked()) {
+  @if (showModalRecovery()) {
     <button id="modal-consult" type="button" (click)="recover()" [disabled]="busy()">
-      Consultar situação vigente
+      {{ recoveryLabel() }}
     </button>
   }
 </app-record-modal>
@@ -200,10 +264,11 @@
   title="Inativar evento?"
   variant="confirmation"
   [opened]="!!removing()"
+  [fallbackFocus]="editorFallback"
+  [restoreOpenerFocus]="false"
   (closeRequested)="closeConfirmation()"
 >
   <p>{{ removing()?.name }}. O registro será preservado no histórico.</p>
-  <app-state-banner [state]="modalPresentation()" [message]="blocked() ? message() : ''" />
   <div modalActions>
     <button
       id="confirm-delete"
@@ -215,10 +280,5 @@
     ><button id="cancel-inactivate" type="button" data-modal-cancel (click)="closeConfirmation()">
       Cancelar
     </button>
-    @if (blocked()) {
-      <button type="button" (click)="recover()" [disabled]="busy()">
-        Consultar situação vigente
-      </button>
-    }
   </div>
 </app-record-modal>

@@ -1,7 +1,7 @@
-import { Component, DestroyRef, OnInit, computed, inject } from '@angular/core';
+import { Component, DestroyRef, ElementRef, OnInit, afterNextRender, computed, inject, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
+import { PRIMARY_OUTLET, Router } from '@angular/router';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { AuthService } from '../../core/services/auth.service';
 import { ContextBadgeComponent } from '../../shared/ui/context-badge/context-badge.component';
@@ -41,6 +41,7 @@ export class LessonsComponent implements OnInit {
   readonly model = inject(LessonsCoordinator);
   readonly auth = inject(AuthService);
   private readonly router = inject(Router);
+  private readonly heading = viewChild<ElementRef<HTMLElement>>('editorFallback');
   readonly allowed = this.model.allowed;
   readonly manager = this.model.manager;
   readonly writer = this.model.writer;
@@ -77,6 +78,13 @@ export class LessonsComponent implements OnInit {
           : 'ready',
   );
   constructor() {
+    const previous = this.router.currentNavigation()?.previousNavigation?.finalUrl;
+    if (previous?.root.children[PRIMARY_OUTLET]?.segments[0]?.path === 'academic-records') {
+      afterNextRender(() => this.heading()?.nativeElement.focus());
+    }
+    this.searchControl.valueChanges
+      .pipe(takeUntilDestroyed(inject(DestroyRef)))
+      .subscribe(() => this.model.cancelRoutine());
     this.auth.contextChanged
       .pipe(takeUntilDestroyed(inject(DestroyRef)))
       .subscribe(() => this.searchControl.reset());
@@ -107,11 +115,15 @@ export class LessonsComponent implements OnInit {
     this.model.meetings = value;
   }
   availableActions(item: Lesson): RecordAction[] {
-    if (!this.writer()) return [];
+    if (!this.allowed() || !this.model.lessons().some(row => row.id === item.id)) return [];
     const disabled = !!this.pending() || this.loading() || this.modalLoading();
+    const routine = { id: 'routine', label: 'Ver rotina', disabled };
+    if (!this.writer()) return [routine];
     return [
-      { id: 'edit', label: 'Editar', disabled },
+      { id: 'edit', label: 'Editar', disabled: this.loading() || this.modalLoading() ||
+        !this.model.canEditWhileRecovering(item.id) },
       { id: 'relations', label: 'Alunos e encontros', disabled },
+      routine,
       ...(this.manager() && item.state === 'active'
         ? [{ id: 'deactivate', label: 'Desativar', tone: 'danger' as const, disabled }]
         : []),
@@ -122,10 +134,12 @@ export class LessonsComponent implements OnInit {
   }
   runAction(action: string, item: Lesson): void {
     if (!this.availableActions(item).some((x) => x.id === action && !x.disabled)) return;
+    if (action === 'routine') void this.model.openRoutine(item);
     if (action === 'edit' || action === 'relations' || action === 'deactivate')
       void this.begin(action, item);
   }
   title(): string {
+    if (this.mode === 'routine') return 'Ver rotina';
     return this.mode === 'create'
       ? 'Criar aula'
       : this.mode === 'edit'

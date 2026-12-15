@@ -1,3 +1,4 @@
+import { seedAcademicRole } from '../support/academic-identity';
 import { randomUUID } from 'crypto';
 import request from 'supertest';
 import { MemoryAcademicStateRepository } from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/academic-state.repository';
@@ -21,6 +22,16 @@ const noMinimum = {
   requireGrade: false,
   requireAttendance: false,
   recoveryMode: 'none',
+};
+const gradePolicy = {
+  ...noMinimum,
+  requireGrade: true,
+  minimumGradePercent: '65',
+};
+const recoveryPolicy = {
+  ...gradePolicy,
+  minimumGradePercent: '80',
+  recoveryMode: 'replace_final',
 };
 const defaultShift = { name: 'Manhã', startMinute: 420, endMinute: 720 };
 const etag = (version: number) => '"' + version + '"';
@@ -49,35 +60,9 @@ describe('R1.2 academic structure and historical offerings', () => {
   };
   const teacher = async () => {
     const email = 'teacher@structure.example.test';
-    const result = await http()
-      .post(base + '/people/registrations')
-      .auth(bearer, { type: 'bearer' })
-      .set('Idempotency-Key', randomUUID())
-      .send({
-        mode: 'complete',
-        role: 'teacher',
-        credential: { email, initialPassword: password },
-        person: {
-          name: { firstName: 'Ana', lastName: 'Martins' },
-          address: {
-            street: 'Rua Escola',
-            avenue: 'Centro',
-            city: 'São Paulo',
-            zip: '01001000',
-            number: 12,
-            state: 'SP',
-          },
-          birthday: '1990-01-30',
-        },
-        profile: {
-          graduation: 'Matemática',
-          academicTitle: 'Mestrado',
-          salary: { amount: 5000 },
-        },
-      })
-      .expect(201);
+    const id = await seedAcademicRole(app, organizationId, 'teacher', email, password);
     return {
-      id: result.body.data.profileId as string,
+      id,
       access: await login(email, 'teacher', organizationId),
     };
   };
@@ -176,6 +161,11 @@ describe('R1.2 academic structure and historical offerings', () => {
         expect(response.body.error.code).toBe('DUPLICATE_SUBJECT');
       });
     const mapped = subjects.map((id, index) => place(id, index + 1));
+    await put(endpoint, { shiftId, subjects: [place(subjects[0], 11)] }, 1)
+      .expect(422)
+      .expect(response => {
+        expect(response.body.error.code).toBe('INVALID_ORDINAL');
+      });
     const partial = await put(endpoint, { shiftId, subjects: mapped.slice(0, 9) }, 1)
       .expect(200)
       .expect('ETag', '"2"');
@@ -199,12 +189,13 @@ describe('R1.2 academic structure and historical offerings', () => {
         expect(response.body.error.code).toBe('POLICY_MISSING');
       });
     await read(endpoint).expect(200, partial.body);
-    const firstPolicy = await create(policyPath, noMinimum).expect(201);
+    await create(policyPath, noMinimum).expect(201);
+    const activationPolicy = await create(policyPath, gradePolicy).expect(201);
     const ready = await put(endpoint, payload, 2, key).expect(200).expect('ETag', '"3"');
     expect(ready.body.data).toMatchObject({
       readiness: 'ready',
       missingOrdinals: [],
-      policyId: firstPolicy.body.data.id,
+      policyId: activationPolicy.body.data.id,
       shiftLocked: false,
     });
     await put(endpoint, payload, 2, key).expect(200, ready.body);
@@ -221,12 +212,28 @@ describe('R1.2 academic structure and historical offerings', () => {
         ).toEqual([id]);
       });
 
-    await create(policyPath, { ...noMinimum, recoveryMode: 'replace_final' }).expect(201);
+    const unusedId = await curriculum('Ambiental', 5);
+    const unused = await put(structure(unusedId), payload, 1).expect(200);
+    expect(unused.body.data.policyId).toBe(activationPolicy.body.data.id);
+
     const offered = await create(offeringPath, offerInput(id)).expect(201);
-    expect(offered.body.data.policyId).toBe(firstPolicy.body.data.id);
+    expect(offered.body.data.policyId).toBe(activationPolicy.body.data.id);
+    const published = await create(policyPath, recoveryPolicy).expect(201);
+    await read(policyPath + '/current').expect(200, published.body);
+    await read(policyPath + '/' + activationPolicy.body.data.id).expect(
+      200,
+      activationPolicy.body
+    );
+    await read(offeringPath + '/' + offered.body.data.id).expect(200, offered.body);
+    const later = await create(offeringPath, offerInput(id, 2027)).expect(201);
+    expect(later.body.data.policyId).toBe(activationPolicy.body.data.id);
+    const firstAfterPublication = await create(offeringPath, offerInput(unusedId)).expect(
+      201
+    );
+    expect(firstAfterPublication.body.data.policyId).toBe(activationPolicy.body.data.id);
     const current = await read(endpoint).expect(200).expect('ETag', '"4"');
     expect(current.body.data).toMatchObject({
-      policyId: firstPolicy.body.data.id,
+      policyId: activationPolicy.body.data.id,
       shiftLocked: true,
     });
     await read(base + '/curricula/' + id)
@@ -234,6 +241,74 @@ describe('R1.2 academic structure and historical offerings', () => {
       .expect(response => {
         expect(response.body.data.academicStructureId).toBe(ready.body.data.id);
       });
+  });
+
+  // PRD | R1.3 FEAT-020 AC-001, D-071 first use of an existing unbound curriculum
+  it('requires a shift and a policy, then binds the current policy on first use', async () => {
+    const [mathematics, physics] = await Promise.all([
+      subject('Matemática', '10'),
+      subject('Física', '10'),
+    ]);
+    const subjects = [place(mathematics, 1), place(physics, 2)];
+    const id = await curriculum('Legado', 1, [mathematics, physics]);
+    const endpoint = structure(id);
+    const input = offerInput(id);
+    const partial = await put(endpoint, { subjects }, 1)
+      .expect(200)
+      .expect('ETag', '"2"');
+    expect(partial.body.data).toMatchObject({
+      readiness: 'partial',
+      missingOrdinals: [],
+    });
+    await create(offeringPath, input)
+      .expect(422)
+      .expect(response => expect(response.body.error.code).toBe('CURRICULUM_NOT_READY'));
+    await read(endpoint).expect(200, partial.body);
+
+    const shiftId = await shift();
+    const shiftUrl = shiftsPath + '/' + shiftId;
+    const repository = new MemoryAcademicStateRepository(app.database);
+    await app.database.write(async () => {
+      // A previously mapped curriculum can exist without a historical policy binding.
+      repository.saveStructure(organizationId, {
+        id,
+        curriculumId: id,
+        subjects,
+        shiftId,
+        shiftLocked: false,
+      });
+    });
+    const unbound = await read(endpoint).expect(200).expect('ETag', '"2"');
+    expect(unbound.body.data).not.toHaveProperty('policyId');
+    const unfrozen = await read(shiftUrl).expect(200).expect('ETag', '"1"');
+    await create(offeringPath, input)
+      .expect(404)
+      .expect(response => expect(response.body.error.code).toBe('POLICY_MISSING'));
+
+    await create(policyPath, noMinimum).expect(201);
+    const firstUsePolicy = await create(policyPath, gradePolicy).expect(201);
+    await create(offeringPath, { ...input, ordinal: 3 })
+      .expect(422)
+      .expect(response => expect(response.body.error.code).toBe('INVALID_ORDINAL'));
+    await read(endpoint).expect(200, unbound.body).expect('ETag', '"2"');
+    await read(shiftUrl).expect(200, unfrozen.body).expect('ETag', '"1"');
+    await read(offeringPath).expect(200, { data: [], page: { next: null } });
+
+    const offered = await create(offeringPath, input).expect(201).expect('ETag', '"1"');
+    expect(offered.body.data.policyId).toBe(firstUsePolicy.body.data.id);
+    await read(shiftUrl).expect(200).expect('ETag', '"2"');
+    await create(policyPath, recoveryPolicy).expect(201);
+    const bound = await read(endpoint).expect(200).expect('ETag', '"3"');
+    expect(bound.body.data).toMatchObject({
+      policyId: firstUsePolicy.body.data.id,
+      shiftId,
+      shiftLocked: true,
+    });
+    await read(offeringPath + '/' + offered.body.data.id).expect(200, offered.body);
+    await read(policyPath + '/' + firstUsePolicy.body.data.id).expect(
+      200,
+      firstUsePolicy.body
+    );
   });
 
   // PRD | AC-R12-004-04/05, AC-R12-005-01/04, AC-R12-008-01
@@ -257,10 +332,13 @@ describe('R1.2 academic structure and historical offerings', () => {
       1,
       shiftKey
     ).expect(200);
+    const sharedId = await curriculum('Elétrica', 1);
+    const shared = await put(structure(sharedId), mapping, 1).expect(200);
     const first = await create(offeringPath, offerInput(id)).expect(201);
     const firstUrl = offeringPath + '/' + first.body.data.id;
     expect(first.body.data.calendar).toEqual({ year: 2026, calendarPeriod: 1 });
     const open = await create(offeringPath, offerInput(id, 2026, 'B')).expect(201);
+    const usedStructure = await read(endpoint).expect(200).expect('ETag', '"3"');
     await read(shiftsPath)
       .expect(200)
       .expect(response => {
@@ -292,6 +370,12 @@ describe('R1.2 academic structure and historical offerings', () => {
       .expect(response => {
         expect(response.body.error.code).toBe('SHIFT_LOCKED');
       });
+    await read(endpoint).expect(200, usedStructure.body).expect('ETag', '"3"');
+    await read(structure(sharedId)).expect(200, shared.body).expect('ETag', '"2"');
+    await read(shiftsPath + '/' + shiftId)
+      .expect(200, frozen.body)
+      .expect('ETag', '"3"');
+    await read(firstUrl).expect(200, first.body).expect('ETag', '"1"');
 
     // FEAT-015 owns closing. Seed the final state through the real repository in the fixture.
     const repository = new MemoryAcademicStateRepository(app.database);

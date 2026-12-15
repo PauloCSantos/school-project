@@ -1,4 +1,4 @@
-import { Component, effect, inject, input, output, untracked } from '@angular/core';
+import { Component, computed, effect, inject, input, output, untracked } from '@angular/core';
 import { ReactiveFormsModule } from '@angular/forms';
 import {
   RecordAction,
@@ -41,6 +41,9 @@ const weekdays: Record<string, string> = {
 })
 export class AcademicRoutinePanelComponent {
   readonly lesson = input<Lesson | null>(null);
+  readonly entryOffering = input<Offering | null>(null);
+  readonly entryUnavailable = output<void>();
+  readonly scopeUnavailable = output<string>();
   readonly role = input<string | null>(null);
   readonly evaluations = input<readonly Evaluation[]>([]);
   readonly grades = input<readonly Grade[]>([]);
@@ -53,6 +56,7 @@ export class AcademicRoutinePanelComponent {
   readonly routineWritable = output<boolean>();
   readonly recordsVersion = input(0);
   readonly administrationPending = input(false);
+  readonly pendingEvaluationId = input<string>();
   readonly routineBusy = output<boolean>();
   readonly routineCommitted = output<void>();
   readonly evaluationAction = output<{
@@ -60,14 +64,30 @@ export class AcademicRoutinePanelComponent {
     action: 'edit' | 'confirmApplication';
   }>();
   protected readonly routine = inject(AcademicRoutineCoordinator);
+  protected readonly sharedClosure = computed(() =>
+    this.routine.writer() &&
+    this.routine.offering()?.state === 'open' &&
+    this.routine.offeringDetails().some(({ state }) => state === 'concluded'),
+  );
 
   constructor() {
+    effect(() => {
+      const lessonId = this.routine.inaccessibleLesson();
+      if (lessonId) this.scopeUnavailable.emit(lessonId);
+    });
     effect(() => this.routine.administrationPending.set(this.administrationPending()));
     effect(() => this.routineBusy.emit(this.routine.state() !== 'ready' || this.routine.recoveryOpen()));
     effect(() => {
       const lesson = this.lesson();
-      if (this.routine.canSwitchScope()) {
-        untracked(() => void this.routine.selectLesson(lesson));
+      const entryOffering = this.entryOffering();
+      if (this.routine.canSwitchScope() && (!lesson || lesson.id !== this.routine.inaccessibleLesson())) {
+        untracked(() => {
+          void this.routine.selectLesson(lesson, entryOffering).then(() => {
+            if (entryOffering && lesson && lesson.id === this.lesson()?.id &&
+                entryOffering.id === this.entryOffering()?.id &&
+                !this.routine.offering()) this.entryUnavailable.emit();
+          });
+        });
       }
     });
     effect(() => {
@@ -133,7 +153,13 @@ export class AcademicRoutinePanelComponent {
     return this.evaluations().find((evaluation) => evaluation.id === id);
   }
 
-  protected readonly plannedActions: RecordAction[] = [
+  protected evaluationActions(evaluationId: string): RecordAction[] {
+    return this.pendingEvaluationId() === evaluationId
+      ? this.plannedActions.map(action => ({ ...action, disabled: true }))
+      : this.plannedActions;
+  }
+
+  private readonly plannedActions: RecordAction[] = [
     { id: 'edit', label: 'Editar avaliação planejada' },
     { id: 'confirmApplication', label: 'Confirmar aplicação' },
   ];

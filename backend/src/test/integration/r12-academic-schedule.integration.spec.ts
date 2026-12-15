@@ -1,3 +1,4 @@
+import { seedAcademicRole } from '../support/academic-identity';
 import { randomUUID } from 'crypto';
 import request from 'supertest';
 import { MemoryAcademicStateRepository } from '@/modules/subject-curriculum-management/infrastructure/repositories/memory-repository/academic-state.repository';
@@ -89,33 +90,16 @@ describe('R1.2 meeting options and coordinated schedules through application HTT
     ).body.masterId;
   const addPerson = async (name: string, role: 'teacher' | 'student') => {
     const email = name + '@schedule.example.test';
-    const registration = await post(base + '/people/registrations', {
-      mode: 'complete',
+    const id = await seedAcademicRole(
+      app,
+      organizationId,
       role,
-      credential: { email, initialPassword: password },
-      person: {
-        name: { firstName: name, lastName: 'Martins' },
-        address: {
-          street: 'Rua Escola',
-          avenue: 'Centro',
-          city: 'São Paulo',
-          zip: '01001000',
-          number: 12,
-          state: 'SP',
-        },
-        birthday: '1990-01-30',
-      },
-      profile:
-        role === 'teacher'
-          ? {
-              graduation: 'Matemática',
-              academicTitle: 'Mestrado',
-              salary: { amount: 5000 },
-            }
-          : { paymentYear: 1200 },
-    }).expect(201);
+      email,
+      password,
+      name + ' Martins'
+    );
     return {
-      id: registration.body.data.profileId as string,
+      id,
       access: await login(email, role),
     };
   };
@@ -292,6 +276,16 @@ describe('R1.2 meeting options and coordinated schedules through application HTT
     await association(followingOffer.id, following, teacher.id, 540);
     await association(inheritedOffer.id, inherited, otherTeacher.id, 480);
     const path = schedule(target.id);
+    const beforeOccurrence = await get(path).expect(200);
+    const occurrence = await post(base + '/academic/occurrences', {
+      lessonId: target.id,
+      lessonVersion: beforeOccurrence.body.data.version,
+      occurredOn: '2026-03-02',
+      meetingId: target.meetingId,
+      state: 'realized',
+    }).expect(201);
+    const occurrencePath = base + '/academic/occurrences/' + occurrence.body.data.id;
+    const historical = await get(occurrencePath).expect(200);
     const original = await get(path).expect(200);
     const version: number = original.body.data.version;
     const offeringVersions = await versions(first.id, second.id);
@@ -315,11 +309,36 @@ describe('R1.2 meeting options and coordinated schedules through application HTT
     };
     const key = randomUUID();
     await put(path, body, version, randomUUID(), teacher.access).expect(403);
+    await put(path, body, version - 1)
+      .expect(409)
+      .expect(result => expect(result.body.error.code).toBe('VERSION_CONFLICT'));
+    await put(path, { ...body, offeringVersions: offeringVersions.slice(0, 1) }, version)
+      .expect(409)
+      .expect(result => expect(result.body.error.code).toBe('VERSION_CONFLICT'));
     await put(
       path,
-      { ...body, offeringVersions: offeringVersions.slice(0, 1) },
+      {
+        ...body,
+        offeringVersions: offeringVersions.map(row =>
+          row.resourceId === second.id ? { ...row, version: row.version - 1 } : row
+        ),
+      },
       version
     ).expect(409);
+    await put(
+      path,
+      {
+        ...body,
+        teacherId: teacher.id,
+        durationMinutes: 181,
+        meetings: [monday(480, 181)],
+      },
+      version
+    )
+      .expect(422)
+      .expect(result => expect(result.body.error.code).toBe('SHIFT_INTERVAL_MISMATCH'));
+    await get(path).expect(200, original.body).expect('ETag', etag(version));
+    expect(await versions(first.id, second.id)).toEqual(offeringVersions);
     await put(
       path,
       { ...body, meetings: [{ ...monday(540), meetingId: target.meetingId }] },
@@ -337,6 +356,7 @@ describe('R1.2 meeting options and coordinated schedules through application HTT
       .expect(200)
       .expect(result => expect(result.body.data.teacherId).toBe(otherTeacher.id));
     expect(saved.body.data.meetings[0].meetingId).not.toBe(target.meetingId);
+    await get(occurrencePath).expect(200, historical.body);
     expect(saved.headers['access-control-expose-headers']).toContain('Operation-Receipt');
     expect(await versions(first.id, second.id)).toEqual(
       offeringVersions.map(row => ({ ...row, version: row.version + 1 }))
@@ -354,6 +374,34 @@ describe('R1.2 meeting options and coordinated schedules through application HTT
       .query({ method: 'PUT', path })
       .expect(200)
       .expect(result => expect(result.body.data.result).toEqual(saved.body.data));
+  });
+
+  it('D-070 refuses an academic duration-only change that crosses midnight', async () => {
+    const evening = await offer('Noturno', 1320, 1440);
+    const target = await lesson(teacher.id, 1380);
+    const student = await addPerson('Noemi', 'student');
+    const grade = await post(base + '/schedules', {
+      studentId: student.id,
+      curriculumId: evening.curriculumId,
+      lessonIds: [target.id],
+    }).expect(201);
+    await association(evening.id, target, teacher.id, 1380);
+    const path = schedule(target.id);
+    const original = await get(path).expect(200);
+    const version: number = original.body.data.version;
+    const offeringVersions = await versions(evening.id);
+    const gradePath = base + '/schedules/' + grade.body.data.id;
+    const gradeBefore = await get(gradePath, student.access).expect(200);
+    const lessonBefore = await get(lessons + '/' + target.id).expect(200);
+    const input = { teacherId: teacher.id, durationMinutes: 61, offeringVersions };
+    await put(path, { ...input, meetings: [monday(1380, 61)] }, version).expect(400);
+    await put(path, { ...input, meetings: [monday(1380)] }, version)
+      .expect(422)
+      .expect(result => expect(result.body.error.code).toBe('INVALID_MEETING_INTERVAL'));
+    await get(path).expect(200, original.body).expect('ETag', etag(version));
+    await get(gradePath, student.access).expect(200, gradeBefore.body);
+    await get(lessons + '/' + target.id).expect(200, lessonBefore.body);
+    expect(await versions(evening.id)).toEqual(offeringVersions);
   });
 
   it('AC-R12-007-02: rejects overlap at the first dated association and preserves the unlinked lesson', async () => {
@@ -498,7 +546,9 @@ describe('R1.2 meeting options and coordinated schedules through application HTT
     await get(eligiblePath, student.access)
       .expect(200)
       .expect(result =>
-        expect(result.body.data).toContainEqual(expect.objectContaining({ id: candidate.id }))
+        expect(result.body.data).toContainEqual(
+          expect.objectContaining({ id: candidate.id })
+        )
       );
 
     await association(first.id, target, teacher.id, 480);
@@ -516,7 +566,9 @@ describe('R1.2 meeting options and coordinated schedules through application HTT
         access
       )
         .expect(422)
-        .expect(result => expect(result.body.error.code).toBe('ACADEMIC_MAPPING_REQUIRED'));
+        .expect(result =>
+          expect(result.body.error.code).toBe('ACADEMIC_MAPPING_REQUIRED')
+        );
     }
     const filters = query(teacher.id, [second.id], target.id);
     const slots = (await get(options).query(filters).expect(200)).body.data;
@@ -528,16 +580,45 @@ describe('R1.2 meeting options and coordinated schedules through application HTT
       meetings: [monday(540)],
       offeringVersions: await versions(first.id),
     };
-    const original = await get(schedule(target.id)).expect(200);
+    const path = schedule(target.id);
+    const original = await get(path).expect(200);
     await put(schedule(target.id), body, original.body.data.version)
       .expect(409)
       .expect(result => expect(result.body.error.code).toBe('SCHEDULE_CONFLICT'));
-    await get(schedule(target.id)).expect(200, original.body);
-    await get(base + '/schedules/' + grade.body.data.id)
-      .expect(200)
-      .expect(result =>
-        expect(result.body.data.lessonIds).toEqual([target.id, oldPeer.id])
-      );
+    await get(path).expect(200, original.body);
+
+    const gradeBefore = await get(gradePath).expect(200);
+    const shorten = await put(
+      path,
+      { ...body, durationMinutes: 45, meetings: [monday(480, 45)] },
+      original.body.data.version
+    ).expect(200);
+    const nextVersions = await versions(first.id);
+    const contiguous = await put(
+      path,
+      { ...body, meetings: [monday(480)], offeringVersions: nextVersions },
+      shorten.body.data.version
+    ).expect(200);
+    const contiguousVersions = await versions(first.id);
+    const lessonBefore = await get(lessons + '/' + target.id).expect(200);
+    await put(
+      path,
+      {
+        ...body,
+        durationMinutes: 61,
+        meetings: [monday(480, 61)],
+        offeringVersions: contiguousVersions,
+      },
+      contiguous.body.data.version
+    )
+      .expect(409)
+      .expect(result => expect(result.body.error.code).toBe('SCHEDULE_CONFLICT'));
+    await get(path).expect(200, contiguous.body).expect('ETag', contiguous.headers.etag);
+    await get(gradePath)
+      .expect(200, gradeBefore.body)
+      .expect('ETag', gradeBefore.headers.etag);
+    await get(lessons + '/' + target.id).expect(200, lessonBefore.body);
+    expect(await versions(first.id)).toEqual(contiguousVersions);
   });
 
   it('REGRESSION: a linked meeting write cannot reuse a pre-link replay and respects concluded offerings', async () => {

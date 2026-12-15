@@ -1,3 +1,4 @@
+import { provisionLegacyRole } from '../support/onboarding';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import type { createApplication as ApplicationFactory } from '@/main/app';
@@ -49,12 +50,18 @@ describe('R12-FR-017 — autoridade cadastral pela composição HTTP', () => {
     api()
       .get('/api/v1/' + path)
       .set('Authorization', bearer(access));
-  const register = (body: object, access = master, key = randomUUID()) =>
+  const canonicalRegistration = (body: object, access = master, key = randomUUID()) =>
     api()
       .post('/api/v1/people/registrations')
       .set('Authorization', bearer(access))
       .set('Idempotency-Key', key)
       .send(body);
+  const register = (body: object, access = master, key = randomUUID()) => {
+    const input = body as { credential: { initialPassword?: string } };
+    return input.credential.initialPassword !== undefined
+      ? provisionLegacyRole(api(), access, body, key)
+      : canonicalRegistration(body, access, key);
+  };
   const patch = (path: string, value: object, access = master) =>
     api()
       .patch('/api/v1/' + path)
@@ -158,7 +165,9 @@ describe('R12-FR-017 — autoridade cadastral pela composição HTTP', () => {
       expect(
         (await patch('people/' + personId, { birthday: '1991-02-02' }, admin)).status
       ).toBe(403);
-      expect((await patch(profilePath, { paymentYear: 1300 }, admin)).status).toBe(403);
+      const ordinary = await patch(profilePath, { paymentYear: 1300 }, admin);
+      expect(ordinary.status).toBe(200);
+      expect(ordinary.body.data.paymentYear).toBe(1300);
       expect(
         (
           await patch(
@@ -176,7 +185,7 @@ describe('R12-FR-017 — autoridade cadastral pela composição HTTP', () => {
           await api()
             .patch('/user-student/' + profileId)
             .set('Authorization', bearer(admin))
-            .send({ paymentYear: 1300 })
+            .send({ paymentYear: 1400 })
         ).status
       ).toBe(403);
       expect(
@@ -185,7 +194,7 @@ describe('R12-FR-017 — autoridade cadastral pela composição HTTP', () => {
       for (const token of [admin, master])
         expect((await remove(personId, token)).status).toBe(403);
       expect((await get('memberships')).body).toEqual(before);
-      expect((await get(profilePath)).body.data.paymentYear).toBe(1200);
+      expect((await get(profilePath)).body.data.paymentYear).toBe(1300);
     });
   });
 

@@ -13,6 +13,8 @@ export type EvaluationReference = {
   teacherId: string;
   type: string;
   maxScore: number;
+  assessedOn?: string;
+  applicationStatus?: string;
 };
 export type GradeReference = {
   id: string;
@@ -296,7 +298,10 @@ export type {
 export type { ConcludedCorrection } from '../gateway/concluded-corrections.gateway';
 export { correctionInput, reversalInput, reversedTarget } from '../services/concluded-corrections.service';
 
-export type ConcludedCorrectionsFacade = Pick<ConcludedCorrectionsService, 'prepare' | 'list' | 'record'>;
+export type ConcludedCorrectionsFacade = Pick<
+  ConcludedCorrectionsService,
+  'prepare' | 'list' | 'record' | 'authorizeReceiptTarget'
+>;
 
 export type AcademicOfferingPendingFacade = Pick<AcademicPendingService, 'scan'>;
 

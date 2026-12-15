@@ -1,5 +1,16 @@
 import { Component, input } from '@angular/core';
 
+type RecordListState = 'ready' | 'loading' | 'empty' | 'error' | 'denied' | 'expired';
+
+const stateMessage: Record<RecordListState, string> = {
+  ready: '',
+  loading: 'Carregando registros…',
+  empty: 'Nenhum registro encontrado.',
+  error: 'Não foi possível consultar os registros.',
+  denied: 'Consulta aos registros recusada.',
+  expired: 'A consulta expirou.',
+};
+
 /** Projects a feature's semantic table/cards without interpreting entities or pagination. */
 @Component({
   selector: 'app-record-list',
@@ -16,43 +27,56 @@ import { Component, input } from '@angular/core';
         >
           <ng-content />
         </div>
-      } @else {
-        <div class="list-state" role="status"><ng-content select="[listState]" /></div>
       }
-      <div class="list-pagination"><ng-content select="[listPagination]" /></div>
     </section>
+    <div
+      [class.list-state]="state() !== 'ready'"
+      [attr.data-state]="state()"
+      role="status"
+      aria-atomic="true"
+    >
+      @if (state() !== 'ready') {
+        <ng-content select="[listState]">{{ messages[state()] }}</ng-content>
+      }
+    </div>
+    <div class="list-pagination"><ng-content select="[listPagination]" /></div>
   `,
   styles: [
     `
       :host,
       section {
         display: block;
-        min-width: 0;
+        min-inline-size: 0;
+        max-inline-size: 100%;
       }
       .record-scroll {
+        max-inline-size: 100%;
         overflow-x: auto;
+        overscroll-behavior-inline: contain;
         border: 1px solid var(--color-border);
         border-radius: var(--radii-md);
         background: var(--color-surface);
-        margin: 20px 0;
+        margin: calc(var(--spacing-md) + var(--spacing-xs)) 0;
       }
       .record-scroll:focus-visible {
-        outline: 3px solid var(--color-focus);
-        outline-offset: 3px;
+        outline: var(--focus-width, 3px) solid var(--color-focus);
+        outline-offset: var(--focus-offset, 3px);
       }
       .list-state {
-        padding: 24px 0;
+        padding: var(--spacing-lg) 0;
+        overflow-wrap: anywhere;
         color: var(--color-muted);
       }
       .list-pagination {
         display: flex;
         flex-wrap: wrap;
-        gap: 12px;
+        gap: calc(var(--spacing-sm) + var(--spacing-xs));
       }
     `,
   ],
 })
 export class RecordListComponent {
   readonly label = input.required<string>();
-  readonly state = input<'ready' | 'loading' | 'empty' | 'error' | 'denied' | 'expired'>('ready');
+  readonly state = input<RecordListState>('ready');
+  protected readonly messages = stateMessage;
 }

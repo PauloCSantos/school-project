@@ -1,3 +1,4 @@
+import { provisionLegacyRole } from '../support/onboarding';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import type { createApplication as ApplicationFactory } from '@/main/app';
@@ -53,6 +54,8 @@ describe('D-076 — cadastro comum pela composição HTTP', () => {
       .set('Authorization', auth())
       .set('Idempotency-Key', key)
       .send(body);
+  const legacyRegistration = (body: object, key = randomUUID()) =>
+    provisionLegacyRole(api(), access, body, key);
   const post = (path: string, body: object) =>
     api()
       .post('/api/v1/' + path)
@@ -98,7 +101,9 @@ describe('D-076 — cadastro comum pela composição HTTP', () => {
       async role => {
         const email = role + '@example.test';
         const key = randomUUID();
-        const body = partial(email.toUpperCase(), role);
+        const seedRole = role === 'worker' ? 'student' : 'worker';
+        expect((await legacyRegistration(partial(email, seedRole))).status).toBe(201);
+        const body = partial(email.toUpperCase(), role, false);
         const pending = await register(body, key);
         expect(pending.status).toBe(201);
         const { personId, membershipId } = pending.body.data;
@@ -187,7 +192,7 @@ describe('D-076 — cadastro comum pela composição HTTP', () => {
 
   it('D-023: concluir o perfil master reutiliza a base já associada a outro papel sem alterar sua versão', async () => {
     const email = 'master@example.test';
-    const registered = await register(partial(email, 'student', false));
+    const registered = await legacyRegistration(partial(email, 'student', false));
     expect(registered.status).toBe(201);
     const { personId, membershipId } = registered.body.data;
     const people = application.database.collection(
@@ -212,7 +217,7 @@ describe('D-076 — cadastro comum pela composição HTTP', () => {
 
   describe('EDGE CASES', () => {
     it('distingue base ausente, objeto vazio e campos antigos incompletos sem reescrever dados', async () => {
-      const initial = await register(partial('legacy@example.test'));
+      const initial = await legacyRegistration(partial('legacy@example.test'));
       expect(initial.status).toBe(201);
       const { personId, membershipId } = initial.body.data;
       const collection = () =>
@@ -265,12 +270,19 @@ describe('D-076 — cadastro comum pela composição HTTP', () => {
         address: { street: person.address.street },
         birthday: null,
       });
-      const resumed = await register(partial('legacy@example.test', 'student', false));
+      const incomplete = await register(partial('legacy@example.test', 'student', false));
+      expect(incomplete.status).toBe(409);
+      expect(incomplete.body.error.code).toBe('SHARED_PERSON_DATA_MISMATCH');
+      const resumed = await register({
+        ...partial('legacy@example.test', 'student', false),
+        mode: 'complete',
+        profile: profiles.student,
+      });
       expect(resumed.status).toBe(200);
       expect(resumed.body.data).toMatchObject({
         personId,
         membershipId,
-        state: 'pending',
+        state: 'active',
       });
       const filled = await snapshot(membershipId);
       expect((await get('people/' + personId)).body.data.name.fullName).toBe(
@@ -292,7 +304,7 @@ describe('D-076 — cadastro comum pela composição HTTP', () => {
 
     it('preserva a data civil histórica que tem formato válido, mas falha na regra de domínio', async () => {
       const email = 'birthdate@example.test';
-      const committed = await register(partial(email));
+      const committed = await legacyRegistration(partial(email));
       expect(committed.status).toBe(201);
       const { personId, membershipId } = committed.body.data;
       const collection = application.database.collection(
@@ -333,7 +345,8 @@ describe('D-076 — cadastro comum pela composição HTTP', () => {
     it('recusa alterações implícitas, campos inválidos e conflito de chave sem alterar a base', async () => {
       const email = 'known@example.test';
       const key = randomUUID();
-      const body = partial(email);
+      expect((await legacyRegistration(partial(email, 'teacher'))).status).toBe(201);
+      const body = partial(email, 'student', false);
       const committed = await register(body, key);
       expect(committed.status).toBe(201);
       const path = committed.body.data.membershipId;
@@ -356,11 +369,11 @@ describe('D-076 — cadastro comum pela composição HTTP', () => {
         (await register({ ...addRole, profile: profiles.worker })).body.error.code
       ).toBe('INVALID_REQUEST');
       expect((await register(partial(email, 'worker'))).body.error.code).toBe(
-        'INITIAL_PASSWORD_FORBIDDEN'
+        'INVALID_REQUEST'
       );
       expect(
         (await register(partial('new@example.test', 'worker', false))).body.error.code
-      ).toBe('INITIAL_PASSWORD_REQUIRED');
+      ).toBe('LOCAL_MEMBERSHIP_UNAVAILABLE');
       expect((await snapshot(path)).body).toEqual(before);
       const added = await register(addRole);
       expect(added.status).toBe(201);
@@ -369,7 +382,7 @@ describe('D-076 — cadastro comum pela composição HTTP', () => {
 
     it('rejeita enum fora do tipo JSON definido mesmo quando a conversão resulta no valor esperado', async () => {
       const email = 'invalid-enum@example.test';
-      const proposed = partial(email, 'worker');
+      const proposed = partial(email, 'worker', false);
       for (const invalid of [
         { ...proposed, mode: ['complete'], profile: profiles.worker },
         {
@@ -389,7 +402,7 @@ describe('D-076 — cadastro comum pela composição HTTP', () => {
     it('exige revisão explícita de vínculo inativo e conserva perfil e histórico de participação', async () => {
       const email = 'lifecycle@example.test';
       const full = { ...partial(email), mode: 'complete', profile: profiles.student };
-      const created = await register(full);
+      const created = await legacyRegistration(full);
       expect(created.status).toBe(201);
       const { membershipId, personId, profileId } = created.body.data;
       const currentProfile = await get('profiles/student/' + profileId);
@@ -442,12 +455,12 @@ describe('D-076 — cadastro comum pela composição HTTP', () => {
   describe('REGRESSION', () => {
     it('AC-FR-005-03/04 e AC-FR-014-03: preserva a relação acadêmica quando o papel antigo é inativado e outro é adicionado', async () => {
       const email = 'historico@example.test';
-      const student = await register({
+      const student = await legacyRegistration({
         ...partial(email),
         mode: 'complete',
         profile: profiles.student,
       });
-      const teacher = await register({
+      const teacher = await legacyRegistration({
         ...partial('professor@example.test', 'teacher'),
         mode: 'complete',
         profile: profiles.teacher,
@@ -503,7 +516,7 @@ describe('D-076 — cadastro comum pela composição HTTP', () => {
 
     it('descarta preenchimento da base e alterações do vínculo preexistente após falha na publicação', async () => {
       const email = 'pending-rollback@example.test';
-      const initial = await register(partial(email));
+      const initial = await legacyRegistration(partial(email));
       expect(initial.status).toBe(201);
       const { personId, membershipId } = initial.body.data;
       application.database
@@ -545,17 +558,19 @@ describe('D-076 — cadastro comum pela composição HTTP', () => {
         throw new Error('mensagem interna que não pode escapar');
       });
       try {
-        const response = await register(body, key);
+        const response = await legacyRegistration(body, key);
         expect(response.status).toBe(500);
-        expect(response.body.error.code).toBe('INTERNAL_SERVER_ERROR');
-        expect(response.body.error.message).not.toContain('interna');
+        expect(response.body.error.code).toBe('INTERNAL_ERROR');
+        expect(response.body.error.message).not.toContain(
+          'mensagem interna que não pode escapar'
+        );
         expect(await repository.find(body.credential.email)).toBeNull();
         expect((await get('people')).body.data).toEqual([]);
         expect((await get('memberships')).body.data).toHaveLength(1);
       } finally {
         fail.mockRestore();
       }
-      expect((await register(body, key)).status).toBe(201);
+      expect((await legacyRegistration(body, key)).status).toBe(201);
     });
 
     it.each(['/register', '/authUser/add', '/user-student'])(

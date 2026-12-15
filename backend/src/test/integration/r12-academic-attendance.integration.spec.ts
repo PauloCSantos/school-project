@@ -65,6 +65,7 @@ describe('R1.2 attendance through academic HTTP composition', () => {
     const bruno = await f.enroll('Bruno');
     const unrelatedTeacher = await f.person('Carla', 'teacher');
     const aliceResult = () => result(f, alice.journey.id, alice.attempt.id);
+    const brunoResult = () => result(f, bruno.journey.id, bruno.attempt.id);
     expect(await aliceResult()).toMatchObject({
       attendanceStatus: 'pending',
       attendancePercent: null,
@@ -103,7 +104,9 @@ describe('R1.2 attendance through academic HTTP composition', () => {
         { studentId: bruno.student.id, attemptId: bruno.attempt.id, status: 'pending' },
       ])
     );
-    const second = await declare(f, '2026-06-08');
+    const secondBody = await occurrenceBody(f, '2026-06-08');
+    const second = (await f.post(occurrences).send(secondBody).expect(201)).body
+      .data as Occurrence;
     const third = await declare(f, '2026-06-15');
     const cancelled = await declare(f, '2026-06-22', 'cancelled');
     await f.get(marks).expect(200, { data: [], page: { next: null } });
@@ -142,6 +145,10 @@ describe('R1.2 attendance through academic HTTP composition', () => {
       .send(mark(f, first, bruno.student.id, true))
       .expect(201);
     await f
+      .post(marks, f.teacher.token)
+      .send(mark(f, second, bruno.student.id, false))
+      .expect(201);
+    await f
       .get(roster(first.id), f.teacher.token)
       .query({ 'page[size]': 1, 'page[after]': firstPage.body.page.next })
       .expect(409)
@@ -152,16 +159,36 @@ describe('R1.2 attendance through academic HTTP composition', () => {
       realizedCount: 3,
       presentCount: 2,
     });
-    expect(await result(f, bruno.journey.id, bruno.attempt.id)).toMatchObject({
+    const beforeCancellation = await brunoResult();
+    expect(beforeCancellation).toMatchObject({
       attendanceStatus: 'pending',
       attendancePercent: null,
       realizedCount: 3,
     });
+    const cancel = { state: 'cancelled', reason: 'Encontro cancelado' };
+    const statePath = item(third.id) + '/state';
+    await f.put(statePath, third.version).send({ state: cancel.state }).expect(400);
+    await f
+      .put(statePath, third.version)
+      .auth(unrelatedTeacher.token, { type: 'bearer' })
+      .send(cancel)
+      .expect(404);
+    await f
+      .get(item(third.id))
+      .expect(200)
+      .expect(response => expect(response.body.data).toEqual(third));
+    expect(await brunoResult()).toEqual(beforeCancellation);
+
     const changed = await f
-      .put(item(third.id) + '/state', third.version)
-      .send({ state: 'cancelled', reason: 'Encontro cancelado' })
+      .put(statePath, third.version)
+      .send(cancel)
       .expect(200)
       .expect('ETag', '"2"');
+    expect(changed.body.data).toMatchObject({
+      id: third.id,
+      occurredOn: third.occurredOn,
+      state: 'cancelled',
+    });
     await f.get(changed.headers['operation-receipt']).expect(200);
     expect(await aliceResult()).toMatchObject({
       attendanceStatus: 'calculated',
@@ -169,6 +196,57 @@ describe('R1.2 attendance through academic HTTP composition', () => {
       realizedCount: 2,
       presentCount: 2,
     });
+    expect(await brunoResult()).toMatchObject({
+      attendanceStatus: 'calculated',
+      attendancePercent: '50.00',
+      realizedCount: 2,
+      presentCount: 1,
+    });
+  });
+
+  it('preserves existing occurrences and attendance when a shared offering has closed', async () => {
+    const f = await academicRoutineFixture(createApplication, '10');
+    const offerings = '/api/v1/academic/offerings';
+    const other = (
+      await f
+        .post(offerings)
+        .send({ ...f.offerBody, cohort: 'Realização compartilhada' })
+        .expect(201)
+    ).body.data;
+    await f.associate(other.id);
+    await f
+      .evaluation('Prova', '10', '2026-06-01', '2026-06-01T10:00:00-03:00')
+      .expect(201);
+    const { student, journey, attempt } = await f.enroll('Júlia');
+    const occurrence = await declare(f, '2026-06-01');
+    await f
+      .post(marks, f.teacher.token)
+      .send(mark(f, occurrence, student.id, true))
+      .expect(201);
+    const otherPath = offerings + '/' + other.id;
+    const readiness = await f.get(otherPath + '/pending-summary').expect(200);
+    expect(readiness.body.data).toMatchObject({ pendingCount: 0, canClose: true });
+    await f
+      .post(otherPath + '/close')
+      .set('If-Match', readiness.headers.etag)
+      .expect(200);
+    const before = await result(f, journey.id, attempt.id);
+    const newOccurrence = await occurrenceBody(f, '2026-06-08');
+    await f
+      .post(occurrences, f.teacher.token)
+      .send(newOccurrence)
+      .expect(409)
+      .expect(response => expect(response.body.error.code).toBe('OFFERING_CONCLUDED'));
+    await f
+      .put(item(occurrence.id) + '/state', occurrence.version)
+      .send({ state: 'cancelled', reason: 'Ajuste de calendário' })
+      .expect(409)
+      .expect(response => expect(response.body.error.code).toBe('OFFERING_CONCLUDED'));
+    await f
+      .get(item(occurrence.id))
+      .expect(200)
+      .expect(response => expect(response.body.data).toEqual(occurrence));
+    expect(await result(f, journey.id, attempt.id)).toEqual(before);
   });
 
   it('EDGE CASES AC-R12-007-06: recomputes inclusive scope after withdrawal and retains existing future marks in history', async () => {
@@ -286,22 +364,29 @@ describe('R1.2 attendance through academic HTTP composition', () => {
     ).body.data;
     const { student, journey, attempt } = await f.enroll('Fabio');
     const gradesPath = '/api/v1/grades';
-    const grade = (await f
-      .post(gradesPath)
-      .send({
-        evaluationId: evaluation.id,
-        studentId: student.id,
-        attemptId: attempt.id,
-        score: 8,
-      })
-      .expect(201)).body.data;
-    const replacement = (await f.post('/api/v1/academic/policies').send({
-      requireGrade: true,
-      minimumGradePercent: '90',
-      requireAttendance: true,
-      minimumAttendancePercent: '90',
-      recoveryMode: 'none',
-    }).expect(201)).body.data;
+    const grade = (
+      await f
+        .post(gradesPath)
+        .send({
+          evaluationId: evaluation.id,
+          studentId: student.id,
+          attemptId: attempt.id,
+          score: 8,
+        })
+        .expect(201)
+    ).body.data;
+    const replacement = (
+      await f
+        .post('/api/v1/academic/policies')
+        .send({
+          requireGrade: true,
+          minimumGradePercent: '90',
+          requireAttendance: true,
+          minimumAttendancePercent: '90',
+          recoveryMode: 'none',
+        })
+        .expect(201)
+    ).body.data;
     expect(replacement.id).not.toBe(f.policy.id);
     const occurrence = await declare(f, '2026-06-01');
     const otherDates = [await declare(f, '2026-06-08'), await declare(f, '2026-06-15')];
@@ -348,15 +433,22 @@ describe('R1.2 attendance through academic HTTP composition', () => {
     });
 
     const gradePath = gradesPath + '/' + grade.id;
-    const lowered = (await f.patch(gradePath, grade.version).send({ attemptId: attempt.id, score: 7 }).expect(200))
-      .body.data;
+    const lowered = (
+      await f
+        .patch(gradePath, grade.version)
+        .send({ attemptId: attempt.id, score: 7 })
+        .expect(200)
+    ).body.data;
     expect(await result(f, journey.id, attempt.id)).toMatchObject({
       attendanceStatus: 'calculated',
       attendancePercent: '66.67',
       gradePercent: '70.00',
       status: 'failed',
     });
-    await f.patch(gradePath, lowered.version).send({ attemptId: attempt.id, score: 8 }).expect(200);
+    await f
+      .patch(gradePath, lowered.version)
+      .send({ attemptId: attempt.id, score: 8 })
+      .expect(200);
 
     const absent = await f.remove(entry, attendance.version + 1).expect(204);
     await f.get(absent.headers['operation-receipt']).expect(200);

@@ -18,13 +18,14 @@
             <select
               #offeringSelect
               name="routineOffering"
-              [value]="routine.offeringId()"
               [disabled]="routine.loading() || !routine.canSwitchScope()"
               (change)="routine.selectOffering(offeringSelect.value)"
             >
-              <option value="">Selecione a realização</option>
+              <option value="" [selected]="!routine.offeringId()">
+                Selecione a realização
+              </option>
               @for (offering of routine.offeringDetails(); track offering.id) {
-                <option [value]="offering.id">
+                <option [value]="offering.id" [selected]="offering.id === routine.offeringId()">
                   {{ offering.cohort }} · {{ offering.calendar.year }}/{{
                     offering.calendar.calendarPeriod
                   }}
@@ -33,6 +34,13 @@
             </select>
           </label>
         </header>
+
+        @if (sharedClosure()) {
+          <app-state-banner
+            state="ready"
+            message="Uma realização vinculada já foi concluída. Avaliações e ocorrências compartilhadas permanecem preservadas."
+          />
+        }
 
         @if (routine.message() && !routine.recoveryOpen()) {
           <app-state-banner
@@ -48,7 +56,7 @@
               routine.canResumeRecovery()
                 ? ''
                 : routine.state() === 'unknown'
-                  ? 'Consultar recibo'
+                  ? routine.currentReadPending() ? 'Atualizar dados vigentes' : 'Consultar recibo'
                   : routine.state() === 'conflict'
                     ? 'Recarregar e revisar'
                     : ''
@@ -128,7 +136,7 @@
                           <app-record-actions
                             [identity]="'routine-evaluation-actions-' + itemEvaluation.id"
                             [recordLabel]="itemEvaluation.type"
-                            [actions]="plannedActions"
+                            [actions]="evaluationActions(itemEvaluation.id)"
                             (actionSelected)="emitEvaluationAction(itemEvaluation, $event)"
                           />
                         }
@@ -455,7 +463,7 @@
                   {{
                     routine.canResumeRecovery()
                       ? routine.state() === 'unknown'
-                        ? 'Consultar recibo'
+                        ? routine.currentReadPending() ? 'Atualizar dados vigentes' : 'Consultar recibo'
                         : 'Recarregar e revisar'
                       : 'Recuperação'
                   }}
@@ -494,13 +502,14 @@
               [message]="routine.recoveryError() || routine.error() || routine.message()"
               [recoveryLabel]="
                 routine.state() === 'unknown'
-                  ? 'Consultar recibo'
+                  ? routine.currentReadPending() ? 'Atualizar dados vigentes' : 'Consultar recibo'
                   : routine.state() === 'conflict'
                     ? 'Recarregar e revisar'
                     : routine.recoveryError()
                       ? 'Atualizar histórico'
                       : ''
               "
+              [focusRecovery]="routine.state() === 'unknown'"
               (recoveryRequested)="
                 routine.recoveryError() && routine.state() === 'ready'
                   ? routine.loadRecoveryHistory()
