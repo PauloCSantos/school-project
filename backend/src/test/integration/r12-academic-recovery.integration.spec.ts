@@ -266,6 +266,97 @@ describe('R1.2 academic recovery through the HTTP composition', () => {
       .expect(r => expect(r.body.data).toEqual(f.gradeRows[0]));
   });
 
+  it('keeps an equal original final and converts an improved recovery to the final scale', async () => {
+    const f = await setup('replace_final', ['100'], [50], '100');
+    const tied = await f
+      .post(recoveries, f.teacher.token)
+      .send({ ...f.body, score: '5', maximum: '10' })
+      .expect(201);
+    expect(tied.body.data).toMatchObject({
+      beforeFinal: '50.00',
+      convertedScore: '50.00',
+      currentFinal: '50.00',
+      applied: false,
+    });
+    const improved = await f
+      .post(recoveries, f.teacher.token)
+      .send({
+        ...f.body,
+        attemptVersion: tied.body.meta.version,
+        score: '8',
+        maximum: '10',
+      })
+      .expect(201);
+    expect(improved.body.data).toMatchObject({
+      beforeFinal: '50.00',
+      convertedScore: '80.00',
+      currentFinal: '80.00',
+      applied: true,
+    });
+    await f
+      .get(f.resultPath, f.student.token)
+      .expect(200)
+      .expect(response => {
+        const [row] = response.body.data;
+        expect(row).toMatchObject({
+          regularFinal: '50.00',
+          recoveryScore: '8',
+          currentFinal: '80.00',
+        });
+        expect(row).not.toHaveProperty('mode');
+        expect(row).not.toHaveProperty('targetEvaluationId');
+      });
+    await f
+      .get(api + '/grades/' + f.gradeRows[0].id)
+      .expect(200)
+      .expect(response => expect(response.body.data).toEqual(f.gradeRows[0]));
+  });
+
+  it('publishes the exact two-thirds conversion at the destination precision', async () => {
+    const f = await setup('replace_final', ['1'], [0], '1');
+    await f
+      .post(recoveries)
+      .send({ ...f.body, score: '2', maximum: '3' })
+      .expect(201)
+      .expect(response =>
+        expect(response.body.data).toMatchObject({
+          convertedScore: '0.67',
+          currentFinal: '0.67',
+          applied: true,
+        })
+      );
+    await f
+      .get(f.resultPath, f.student.token)
+      .expect(200)
+      .expect(response =>
+        expect(response.body.data[0]).toMatchObject({
+          ceiling: '1',
+          regularFinal: '0.00',
+          recoveryScore: '2',
+          currentFinal: '0.67',
+        })
+      );
+  });
+
+  it('lets the responsible teacher read only policies tied to visible offerings', async () => {
+    const f = await academicRoutineFixture(createApplication, '10', '70', undefined, 'none');
+    const policies = '/api/v1/academic/policies';
+    const assigned = policies + '/' + f.policy.id;
+    const other = await f.person('Bruno', 'teacher');
+    const { data: unused } = (await f.post(policies).send({
+      requireGrade: true, minimumGradePercent: '80', requireAttendance: false,
+      recoveryMode: 'replace_final',
+    }).expect(201)).body;
+
+    await f.get(assigned, f.teacher.token).expect(200).expect(response => {
+      expect(response.body.data).toMatchObject({ id: f.policy.id, recoveryMode: 'none' });
+    });
+    await f.get(assigned, other.token).expect(404);
+    await f.get(policies + '/' + unused.id, f.teacher.token).expect(404);
+    await f.get(policies, f.teacher.token).expect(403);
+    await f.get(policies + '/current', f.teacher.token).expect(403);
+  });
+
   it('denies recovery when the historical policy disables it', async () => {
     const f = await setup('none', ['40'], [10]);
     await f

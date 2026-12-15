@@ -59,8 +59,11 @@ type Dependencies = {
 export class ConcludedRecordCorrectionCoordinator {
   constructor(private readonly d: Dependencies) {
     for (const operation of [correction, reversal]) {
-      d.operations.register(operation, async (context, [offeringId]) => {
-        await d.offerings.get(context, offeringId);
+      d.operations.register(operation, async (context, [offeringId, eventId]) => {
+        const offering = await d.offerings.get(context, offeringId);
+        const event = d.corrections.list(context, offering.id).find(row => row.id === eventId);
+        if (!event) return academicNotFound();
+        await d.corrections.authorizeReceiptTarget(context, event);
       });
     }
   }

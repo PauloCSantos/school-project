@@ -199,7 +199,7 @@ describe('Angular routine component and academic HTTP integration', () => {
     failAttempts = false,
   ) {
     let rosterReads = 0;
-    for (let wave = 0; wave < 5; wave++) {
+    for (let wave = 0; wave < 7; wave++) {
       await settle();
       for (const request of http.match((candidate) => candidate.method === 'GET')) {
         const path = request.request.url;
@@ -346,7 +346,10 @@ describe('Angular routine component and academic HTTP integration', () => {
   });
 
   it('F01-FR010 seleciona os mínimos vinculados a cada realização', async () => {
-    const other = { ...offering, id: id(27), version: 3, cohort: 'Turma B', policyId: id(28) };
+    const other: Offering = {
+      ...offering, id: id(27), version: 3, cohort: 'Turma B', policyId: id(28),
+      state: 'concluded', closedAt: '2026-12-02T12:00:00Z',
+    };
     f.detectChanges();
     http.expectOne(distributionUrl).flush({
       data: {
@@ -368,6 +371,10 @@ describe('Angular routine component and academic HTTP integration', () => {
     await settle();
     expect(root.textContent).toContain('65.00%');
     expect(root.textContent).not.toContain('80.00%');
+    expect(root.textContent).toContain('Uma realização vinculada já foi concluída');
+    const occurrenceStart = root.querySelector<HTMLFieldSetElement>('fieldset[aria-label="Nova ocorrência"]');
+    expect(occurrenceStart?.disabled).toBeTrue();
+    http.expectNone((request) => request.method !== 'GET');
     select('routineOffering', other.id);
     const selected = http.expectOne((request) => request.url === attemptUrl);
     expect(selected.request.params.get('offeringId')).toBe(other.id);
@@ -484,6 +491,34 @@ describe('Angular routine component and academic HTTP integration', () => {
     http.expectNone((request) => request.method === 'PUT');
   });
 
+  it('FEAT-021 AC-001 vincula a nota do lote à tentativa da realização selecionada', async () => {
+    const selectedGrade: Grade = {
+      id: id(24), version: 3, state: 'active', studentId, student,
+      evaluationId: evaluation.id, attemptId: attempt.id, score: 7, exactScore: '7',
+    };
+    const otherGrade = {
+      ...selectedGrade, id: id(25), attemptId: id(26), score: 2, exactScore: '2',
+    };
+    f.componentRef.setInput('grades', [selectedGrade, otherGrade]);
+    await openPanel();
+    select('batchEvaluation', evaluation.id);
+    await settle();
+
+    const score = root.querySelector<HTMLInputElement>('#routine-grade-batch-title + form input')!;
+    expect(score).not.toBeNull();
+    score.value = '8';
+    score.dispatchEvent(new Event('input'));
+    button('Salvar lote').click();
+    const command = http.expectOne(batchUrl);
+    expect(command.request.body.items).toEqual([jasmine.objectContaining({
+      attemptId: attempt.id,
+      expected: { kind: 'existing', gradeId: selectedGrade.id, version: selectedGrade.version },
+    })]);
+    command.flush({ error: { code: 'VERSION_CONFLICT', message: 'Versão alterada.' } },
+      { status: 409, statusText: 'Conflict' });
+    await settle();
+  });
+
   it('F01-FR009 relê a nota após conflito de lote e conserva o valor digitado', async () => {
     await openPanel();
     select('batchEvaluation', evaluation.id);
@@ -597,7 +632,10 @@ describe('Angular routine component and academic HTTP integration', () => {
       },
       { headers: { 'Operation-Receipt': '/api/v1/operation-receipts/' + receiptId } },
     );
-    await refreshMarking([], { ...offering, version: 8 });
+    await refreshMarking([], { ...offering, version: 8 }, [occurrence], [{
+      id: id(25), version: 1, state: 'active', studentId, student, evaluationId: evaluation.id,
+      attemptId: attempt.id, score: 0, exactScore: '0',
+    }]);
     expect(root.textContent).toContain('Operação confirmada.');
     const savedScore = root.querySelector<HTMLInputElement>(
       '#routine-grade-batch-title + form input',
@@ -640,6 +678,38 @@ describe('Angular routine component and academic HTTP integration', () => {
     expect(button('Consultar recibo')).toBeDefined();
     http.expectNone(batchUrl);
     http.expectNone(url('grades'));
+
+    button('Consultar recibo').click();
+    const confirmed = http.expectOne((request) => request.url === receiptsUrl);
+    const original: Grade = {
+      id: id(25), version: 1, state: 'active', studentId, student, evaluationId: evaluation.id,
+      attemptId: attempt.id, score: 0, exactScore: '0',
+    };
+    confirmed.flush({ data: {
+      receiptId: id(26), state: 'committed', operationId: 'writeAtomicGradeBatch',
+      committedAt: '2026-11-28T12:00:00Z', expiresAt: '2026-11-29T12:00:00Z',
+      resourceIds: [evaluation.id, attempt.id], result: { evaluationId: evaluation.id, grades: [original] },
+    }, meta: { version: 1 } });
+    await settle();
+    http.expectOne((request) => request.url === occurrencesUrl).flush(page([occurrence]));
+    http.expectOne(distributionUrl).flush(
+      { error: { code: 'TEMPORARY', message: 'Falha temporária.' } },
+      { status: 503, statusText: 'Service Unavailable' },
+    );
+    await settle();
+    await settle();
+    expect(root.textContent).toContain('Operação confirmada. A atualização dos dados vigentes segue pendente.');
+    expect(score.value).toBe('0');
+    expect(button('Salvar lote').matches(':disabled')).toBeTrue();
+    button('Atualizar dados vigentes').click();
+    await refreshMarking([], { ...offering, version: 8 }, [occurrence], [{
+      ...original, version: 2, score: 3, exactScore: '3',
+    }]);
+    const current = root.querySelector<HTMLInputElement>('#routine-grade-batch-title + form input')!;
+    expect(current.value).toBe('');
+    expect(current.placeholder).toBe('Nota registrada: 3');
+    http.expectNone(receiptsUrl);
+    http.expectNone(batchUrl);
   });
 
   const regularResult: AcademicResult = {
@@ -962,6 +1032,26 @@ describe('Angular routine component and academic HTTP integration', () => {
     expect(recoveryDialog().open).toBeFalse();
     http.expectNone(recoveriesUrl);
   });
+
+  for (const mode of ['none', 'replace_final'] as const) {
+    it('FEAT-021 AC-001 usa a política histórica do professor com histórico vazio: ' + mode, async () => {
+      TestBed.inject(AuthService).setSession({
+        accessToken: 'synthetic-token', expiresIn: 900,
+        context: { organizationId: id(99), role: 'teacher' },
+      });
+      f.componentRef.setInput('role', 'teacher');
+      await openPanel();
+      await showRecovery(mode);
+
+      if (mode === 'none') {
+        expect(recoveryDialog().textContent).toContain('Sem recuperação');
+        expect(button('Salvar recuperação')).toBeUndefined();
+      } else {
+        expect(button('Salvar recuperação')).toBeDefined();
+      }
+      http.expectNone(recoveriesUrl);
+    });
+  }
 
   it('F01-FR012 respeita política sem recuperação e limpa histórico ao perder autoridade', async () => {
     const other: AcademicAttempt = { ...attempt, id: id(35), journeyId: id(34) };

@@ -63,7 +63,8 @@ export class AcademicPolicyService implements AcademicPolicyFacade {
     private readonly policies: AcademicPolicyGateway,
     private readonly receipts: AcademicOperationReceipts,
     private readonly activePersonId: (context: TokenData) => Promise<string>,
-    private readonly clock: () => Date = () => new Date()
+    private readonly clock: () => Date = () => new Date(),
+    private readonly visibleTeacherPolicy: (context: TokenData, id: string) => Promise<boolean>
   ) {
     this.receipts.registerAuthorization(createOperation, async (context, [policyId]) => {
       await this.authorize(context);
@@ -94,9 +95,12 @@ export class AcademicPolicyService implements AcademicPolicyFacade {
 
   get(context: TokenData, policyId: string): Promise<AcademicPolicy> {
     return this.unitOfWork.read(async () => {
-      await this.authorize(context);
+      if (context.role === 'teacher') await this.activePersonId(context);
+      else await this.authorize(context);
       if (policyId.length !== 36 || !uuidPattern.test(policyId)) return badRequest();
-      return this.policies.find(context.masterId, policyId.toLowerCase()) ?? notFound();
+      const id = policyId.toLowerCase();
+      if (context.role === 'teacher' && !(await this.visibleTeacherPolicy(context, id))) return notFound();
+      return this.policies.find(context.masterId, id) ?? notFound();
     });
   }
 

@@ -46,6 +46,7 @@ export type ModalCloseOrigin = 'button' | 'escape' | 'native';
       <app-state-banner
         [state]="state()"
         [recoveryDisabled]="recoveryDisabled()"
+        [focusRecovery]="focusRecovery()"
         [tone]="tone()"
         [message]="message()"
         [recoveryLabel]="recoveryLabel()"
@@ -77,6 +78,7 @@ export class RecordModalComponent implements OnDestroy {
   readonly tone = input<NoticeTone>();
   readonly recoveryLabel = input('');
   readonly recoveryDisabled = input(false);
+  readonly focusRecovery = input(false);
   readonly closeRequested = output<ModalCloseOrigin>();
   readonly closed = output<void>();
   readonly recoveryRequested = output<void>();

@@ -2,7 +2,7 @@
   <header class="top">
     <div>
       <p class="eyebrow">Vida acadêmica</p>
-      <h2 #editorFallback tabindex="-1">{{ student() ? 'Minha grade' : 'Grades e horários' }}</h2>
+      <h2 #editorFallback data-schedules-title tabindex="-1">{{ student() ? 'Minha grade' : 'Grades e horários' }}</h2>
       <p class="muted">
         {{
           student()
@@ -244,7 +244,7 @@
               <ng-container *ngTemplateOutlet="journeyHours" />
             </details>
           }
-          <details>
+          <details [open]="restoredConsultation()">
             <summary>Obrigações do percurso</summary>
             <ul>
               @for (row of model.obligations(); track row.id) {
@@ -253,6 +253,12 @@
                   @if (model.fullRecognition(row.id)) {
                     <small>Reconhecimento externo integral</small>
                   }
+                  <button type="button"
+                    [attr.data-grade-obligation]="row.id"
+                    [attr.aria-label]="'Consultar obrigação: ' + row.subjectName + ' · ordinal ' + row.ordinal"
+                    [disabled]="model.academicBusy() || !!model.academicPending()"
+                    (click)="consultObligation(row.id)"
+                  >Consultar obrigação</button>
                 </li>
               }
             </ul>

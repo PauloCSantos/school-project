@@ -1,4 +1,4 @@
-import { Component, computed, input, output } from '@angular/core';
+import { Component, ElementRef, afterRenderEffect, computed, input, output, viewChild } from '@angular/core';
 
 export type PresentationState =
   | 'ready'
@@ -28,7 +28,7 @@ export type NoticeTone = 'info' | 'success' | 'warning' | 'error';
       >
         <span>{{ message() }}</span>
         @if (recoveryLabel()) {
-          <button type="button" [disabled]="recoveryUnavailable()" (click)="requestRecovery()">
+          <button #recoveryButton type="button" [disabled]="recoveryUnavailable()" (click)="requestRecovery()">
             {{ recoveryLabel() }}
           </button>
         }
@@ -105,6 +105,8 @@ export class StateBannerComponent {
   readonly tone = input<NoticeTone>();
   readonly recoveryLabel = input('');
   readonly recoveryDisabled = input(false);
+  readonly focusRecovery = input(false);
+  private readonly recoveryButton = viewChild<ElementRef<HTMLButtonElement>>('recoveryButton');
   readonly recoveryRequested = output<void>();
   protected readonly recoveryUnavailable = computed(
     () => this.recoveryDisabled() || this.state() === 'loading',
@@ -119,6 +121,15 @@ export class StateBannerComponent {
     if (this.urgent()) return 'error';
     return ['conflict', 'unknown', 'partial'].includes(state) ? 'warning' : 'info';
   });
+
+  constructor() {
+    afterRenderEffect(() => {
+      const button = this.recoveryButton()?.nativeElement;
+      if (!button || !this.focusRecovery() || this.recoveryUnavailable()) return;
+      const editor = button.closest('dialog');
+      if (editor?.open && !editor.querySelector('dialog[open]')) button.focus();
+    });
+  }
 
   protected requestRecovery(): void {
     if (this.message() && this.recoveryLabel() && !this.recoveryUnavailable()) {

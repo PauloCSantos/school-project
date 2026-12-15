@@ -133,13 +133,22 @@ export class ConcludedCorrectionsService {
     this.history.append(context.masterId, event);
   }
 
+  async authorizeReceiptTarget(context: TokenData, event: ConcludedCorrection): Promise<void> {
+    const { data } = await this.records.get(contextualKind(event.targetKind), context, event.targetId);
+    if (data.state !== 'active') return academicNotFound();
+    if (event.targetKind === 'grade') {
+      if (!data.attemptId) return academicNotFound();
+      await this.resolveAttempt(context, data.attemptId);
+    }
+  }
+
   async prepare(
     context: TokenData,
     offeringId: string,
     target: CorrectionTarget,
     justification: string
   ) {
-    const { data } = await this.records.get(contextualKind(target), context, target.id);
+    const { data } = await this.records.get(contextualKind(target.kind), context, target.id);
     const snapshots = this.snapshots.list(context.masterId, offeringId);
 
     const checkTargetVersion = () => {
@@ -221,6 +230,6 @@ export class ConcludedCorrectionsService {
   }
 }
 
-function contextualKind(target: CorrectionTarget) {
-  return target.kind === 'grade' ? 'note' : 'attendance';
+function contextualKind(kind: ConcludedCorrection['targetKind']) {
+  return kind === 'grade' ? 'note' : 'attendance';
 }

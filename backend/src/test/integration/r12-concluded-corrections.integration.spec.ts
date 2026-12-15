@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { seedAcademicRole } from '../support/academic-identity';
 import { MemoryAcademicReceiptRepository } from '@/modules/@shared/infraestructure/memory/operation-receipts.repository';
 import { academicClosureFixture, academicRoutineFixture } from './academic-routine.fixture';
 
@@ -66,8 +67,194 @@ describe('R1.2 corrections through the composed HTTP API', () => {
       recoveryScore: '80',
     })]);
     const { data: history } = (await f.get(attemptPath + '/recoveries').expect(200)).body;
-    expect(history).toEqual([expect.objectContaining({ id: recovery.body.data.id, targetEvaluationId: first.id })]);
+    expect(history).toEqual([
+      expect.objectContaining({
+        id: recovery.body.data.id,
+        targetEvaluationId: first.id,
+      }),
+    ]);
   });
+
+  it.each([
+    { side: 'before', restored: '40' },
+    { side: 'after', restored: '50' },
+  ])(
+    'restores the $side value from the first correction and retains the audit trail',
+    async ({ side, restored }) => {
+      const f = await academicRoutineFixture(createApplication, '100', '70');
+      const { student, journey, attempt } = await f.enroll('Lia');
+      const examination = (
+        await f
+          .evaluation('Prova', '100', '2026-06-01', '2026-06-01T10:00:00-03:00')
+          .expect(201)
+      ).body.data;
+      const grade = (
+        await f
+          .post('/api/v1/grades')
+          .send({
+            evaluationId: examination.id,
+            studentId: student.id,
+            attemptId: attempt.id,
+            score: 40,
+          })
+          .expect(201)
+      ).body.data;
+      const lesson = (await f.get(f.lessonPath).expect(200)).body.data;
+      const occurrence = (await f.post('/api/v1/academic/occurrences', f.teacher.token).send({
+        lessonId: lesson.id, lessonVersion: lesson.version, occurredOn: '2026-06-01',
+        meetingId: lesson.meetings[0].id, state: 'realized',
+      }).expect(201)).body.data;
+      await f.post('/api/v1/attendance-occurrences').send({
+        lessonId: lesson.id, studentId: student.id, occurredOn: '2026-06-01',
+        weekday: 'monday', startTime: '08:00', present: true, realizedOccurrenceId: occurrence.id,
+      }).expect(201);
+      const path = '/api/v1/academic/offerings/' + f.offer.id;
+      const overview = await f.get(path + '/pending-summary').expect(200);
+      const closed = await f
+        .post(path + '/close')
+        .set('If-Match', overview.headers.etag)
+        .expect(200);
+      const corrections = path + '/corrections';
+      const reversals = path + '/reversals';
+      const correct = (tag: string, version: number, score: string, token = f.master) =>
+        f
+          .post(corrections, token)
+          .set('If-Match', tag)
+          .send({ reason, target: { kind: 'grade', gradeId: grade.id, version, score } });
+      const first = await correct(closed.headers.etag, grade.version, '50').expect(201);
+      const second = await correct(
+        first.headers.etag,
+        first.body.data.newVersion,
+        '60'
+      ).expect(201);
+      expect(first.body.data).toMatchObject({ before: '40', after: '50' });
+      expect(second.body.data).toMatchObject({ before: '50', after: '60' });
+      const reasonForReversal = 'Conferência da nota publicada';
+      const reverseBody = {
+        reason: reasonForReversal,
+        historicalCorrectionId: first.body.data.id,
+        targetVersion: second.body.data.newVersion,
+        valueSide: side,
+      };
+      const reverse = (token: string, key = randomUUID()) =>
+        f
+          .post(reversals, token, key)
+          .set('If-Match', second.headers.etag)
+          .send(reverseBody);
+
+      const resultPath = '/api/v1/academic/journeys/' + journey.id + '/results';
+      const before = await f.get(resultPath).query({ attemptId: attempt.id }).expect(200);
+      const beforeOffering = await f.get(path).expect(200);
+      const beforeHistory = await f.get(corrections).expect(200);
+      await f.get(corrections, f.teacher.token).expect(403);
+      await correct(
+        second.headers.etag,
+        second.body.data.newVersion,
+        '70',
+        f.teacher.token
+      ).expect(403);
+      await reverse(f.teacher.token).expect(403);
+
+      const adminEmail = 'gestora@grading.example.test';
+      const password = 'Password123!';
+      await seedAcademicRole(f.app, f.schoolId, 'administrator', adminEmail, password);
+      const login = await f
+        .post('/api/v1/auth/sessions')
+        .set('Origin', 'http://localhost:4200')
+        .send({
+          email: adminEmail,
+          password,
+          organizationId: f.schoolId,
+          role: 'administrator',
+        })
+        .expect(201);
+      const admin = login.body.accessToken as string;
+      await f.get(corrections, admin).expect(200, beforeHistory.body);
+      await f.app.database.write(async () => {
+        const tenant = (await f.app.tenantRepository.find(f.schoolId))!;
+        tenant.tenantUserRolesMap.get(adminEmail)![0].deactivate();
+        await f.app.tenantRepository.update(f.schoolId, tenant);
+      });
+      await f.get(corrections, admin).expect(401);
+      await correct(second.headers.etag, second.body.data.newVersion, '70', admin).expect(
+        401
+      );
+      await reverse(admin).expect(401);
+
+      const otherSchool = await f.post('/registerTenant')
+        .send({
+          email: 'master@grading.example.test', password, role: 'master', cnpj: '12345678000122',
+        })
+        .expect(201);
+      const switched = await f.post('/api/v1/auth/sessions')
+        .set('Origin', 'http://localhost:4200')
+        .send({
+          email: 'master@grading.example.test', password,
+          organizationId: otherSchool.body.masterId, role: 'master',
+        })
+        .expect(201);
+      const otherContext = switched.body.accessToken as string;
+      await f.get(corrections, otherContext).expect(404);
+      await correct(second.headers.etag, second.body.data.newVersion, '70', otherContext)
+        .expect(404);
+      await reverse(otherContext).expect(404);
+
+      await f.get(path).expect(200, beforeOffering.body);
+      await f.get(corrections).expect(200, beforeHistory.body);
+      await f.get(resultPath).query({ attemptId: attempt.id }).expect(200, before.body);
+
+      const key = randomUUID();
+      const reverted = await reverse(f.master, key).expect(201);
+      expect(reverted.body.data).toMatchObject({
+        reversesId: first.body.data.id,
+        before: '60',
+        after: restored,
+        reason: reasonForReversal,
+        actorId: expect.any(String),
+      });
+      await f
+        .get('/api/v1/operation-receipts')
+        .set('Idempotency-Key', key)
+        .query({ method: 'POST', path: reversals })
+        .expect(200)
+        .expect(response =>
+          expect(response.body.data.result).toEqual(reverted.body.data)
+        );
+      await f.get('/api/v1/operation-receipts', otherContext)
+        .set('Idempotency-Key', key)
+        .query({ method: 'POST', path: reversals })
+        .expect(404);
+      const historyAfterReversal = await f.get(corrections).expect(200);
+      expect(historyAfterReversal.body.data).toEqual([
+        first.body.data, second.body.data, reverted.body.data,
+      ]);
+      for (const token of [student.token, f.teacher.token]) {
+        const read = await f.get(resultPath, token).query({ attemptId: attempt.id }).expect(200);
+        expect(read.body.data).toEqual([expect.objectContaining({
+          attemptId: attempt.id, currentFinal: restored + '.00',
+        })]);
+        for (const field of ['actorId', 'reason', 'recordedAt', 'reversesId']) {
+          expect(read.body.data[0]).not.toHaveProperty(field);
+        }
+      }
+      expect((await f.get(path).expect(200)).body.data.state).toBe('concluded');
+      for (const receipt of [first, reverted]) {
+        await f.get(receipt.headers['operation-receipt']).expect(200);
+      }
+      await f.app.database.write(async () => {
+        f.app.database.collection<Map<string, Map<string, unknown>>>('note.records', () => new Map())
+          .get(f.schoolId)!.delete(grade.id);
+      });
+      await f.get(path).expect(200);
+      for (const receipt of [first, reverted]) {
+        await f.get(receipt.headers['operation-receipt']).expect(404).expect(response => {
+          expect(response.body.error.code).toBe('RECEIPT_UNAVAILABLE');
+        });
+      }
+      await f.get('/api/v1/operation-receipts').set('Idempotency-Key', key)
+        .query({ method: 'POST', path: reversals }).expect(404);
+    }
+  );
 
   it('PRD AC-R12-015-01/04 and AC-R12-016-03: publishes versions, result, receipt, and validity atomically', async () => {
     const f = await academicClosureFixture(createApplication, '75');
@@ -225,7 +412,7 @@ describe('R1.2 corrections through the composed HTTP API', () => {
     expect((await read()).headers.etag).toBe(after.headers.etag);
     expect((await f.results(bob.journey.id)).body).toEqual(bobBefore.body);
 
-    await confirm(after.headers.etag, undefined, 'invalid').expect(201);
+    const invalidDecision = await confirm(after.headers.etag, undefined, 'invalid').expect(201);
     expect((await read()).body.data.conclusionState).toBe('invalid');
     const correctionId = changed.body.data.id;
     const reversed = await f
@@ -248,6 +435,12 @@ describe('R1.2 corrections through the composed HTTP API', () => {
       status: 'fulfilled',
       conclusionState: 'pending_verification',
     });
+    const decisions = await f.get(journey + '/conclusions').expect(200);
+    expect(decisions.body.data.slice(-2)).toEqual([
+      invalidDecision.body.data,
+      expect.objectContaining({ state: 'pending_verification',
+        previousConclusionId: invalidDecision.body.data.id }),
+    ]);
     expect((await history()).body.data).toHaveLength(5);
     for (const token of [f.teacher.token, alice.student.token]) {
       const result = await localResult(token);

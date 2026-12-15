@@ -124,7 +124,10 @@ describe('FEAT-005 lessons interface', () => {
             },
           },
         },
-        { provide: Router, useValue: { navigate: jasmine.createSpy().and.resolveTo(true) } },
+        {
+          provide: Router,
+          useValue: { navigate: jasmine.createSpy().and.resolveTo(true), currentNavigation: signal(null) },
+        },
       ],
     }).compileComponents();
     fixture = TestBed.createComponent(LessonsComponent);

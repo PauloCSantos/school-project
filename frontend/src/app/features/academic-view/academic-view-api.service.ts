@@ -1,6 +1,6 @@
 import { inject, Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { EMPTY, expand, map, reduce } from 'rxjs';
+import { EMPTY, expand, last, map, reduce } from 'rxjs';
 import { academicDecimal, academicScaleMaximum } from '../../shared/academic-decimal';
 import { isAcademicTimestamp } from '../../shared/academic-date';
 import type { AcademicResult } from '../../shared/academic-result';
@@ -308,6 +308,19 @@ export class AcademicViewApi {
     );
   }
 
+  resultForObligation(journeyId: string, obligationId: string) {
+    return this.results(journeyId).pipe(
+      expand((page) => page.page.next && !page.data.some((row) => row.obligationId === obligationId)
+        ? this.results(journeyId, page.page.next)
+        : EMPTY),
+      last(),
+      map(({ data }) => ({
+        data: data.filter((row) => row.obligationId === obligationId),
+        page: { next: null },
+      })),
+    );
+  }
+
   obligationLabels(journeyId: string) {
     const page = (cursor?: string) =>
       this.readPage(this.journeyPath(journeyId) + '/obligations', obligationLabel, (row) => row.id, cursor);
@@ -320,7 +333,10 @@ export class AcademicViewApi {
   fulfillment(journeyId: string, scope: AcademicFulfillment['scope']) {
     return this.http.get<unknown>(this.base + this.journeyPath(journeyId) + '/fulfillment', {
       observe: 'response',
-    }).pipe(map(response => fulfillment(response.body, journeyId, scope, response.headers.get('ETag'))));
+    }).pipe(map((response) => {
+      if (response.status !== 200) throw new InvalidAcademicResponse('Resposta de cumprimento inválida.');
+      return fulfillment(response.body, journeyId, scope, response.headers.get('ETag'));
+    }));
   }
 
   conclusions(journeyId: string, cursor?: string) {

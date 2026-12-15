@@ -87,7 +87,24 @@ describe('R1.2 academic fulfillment through the HTTP composition', () => {
       status: 'pending',
       conclusionState: 'not_recorded',
     });
-    await confirm(pending.headers.etag, 'valid').expect(422);
+    const pendingRecognition = (
+      await f.get(path + '/results').expect(200)
+    ).body.data.find((row: { obligationId: string }) => row.obligationId === second.id);
+    expect(pendingRecognition).toMatchObject({
+      sourceKind: 'full_recognition',
+      attendancePercent: null,
+      attendanceStatus: 'pending',
+      status: 'pending',
+    });
+    expect(pendingRecognition).not.toHaveProperty('attemptId');
+    for (const state of ['valid', 'invalid']) {
+      await confirm(pending.headers.etag, state)
+        .expect(422)
+        .expect(response =>
+          expect(response.body.error.code).toBe('FULFILLMENT_STATE_MISMATCH')
+        );
+    }
+    expect((await history()).body.data).toEqual([]);
     expect((await read()).headers.etag).toBe(pending.headers.etag);
 
     const revised = await revise(secondRecognition.headers.etag, '75').expect(201);
@@ -146,6 +163,8 @@ describe('R1.2 academic fulfillment through the HTTP composition', () => {
     await confirm(studentSnapshot.headers.etag, 'valid').expect(400);
     const staleKey = randomUUID();
     await revise(revised.headers.etag, '80').expect(201);
+    const currentProjection = await read();
+    const currentEvents = await history();
     await confirm(fulfilled.headers.etag, 'valid', staleKey)
       .expect(409)
       .expect(res => expect(res.body.error.code).toBe('VERSION_CONFLICT'));
@@ -157,15 +176,21 @@ describe('R1.2 academic fulfillment through the HTTP composition', () => {
         path: path + '/conclusions',
       })
       .expect(404);
-    expect((await history()).body.data).toEqual([]);
-    expect((await read()).body.data.conclusionState).toBe('not_recorded');
-
+    expect((await history()).body).toEqual(currentEvents.body);
     const current = await read();
+    expect(current.headers.etag).toBe(currentProjection.headers.etag);
+    expect(current.body).toEqual(currentProjection.body);
+    expect(current.body.data.conclusionState).toBe('not_recorded');
     const confirmationKey = randomUUID();
     const event = await confirm(current.headers.etag, 'valid', confirmationKey).expect(
       201
     );
     expect(event.headers.etag).toBe('"' + event.body.meta.version + '"');
+    expect(event.body.data).toMatchObject({
+      reason,
+      actorId: expect.any(String),
+      recordedAt: '2026-07-31T12:00:00.000Z',
+    });
     await confirm(current.headers.etag, 'valid', confirmationKey).expect(201, event.body);
     expect((await read()).headers.etag).toBe(event.headers.etag);
     await confirm(current.headers.etag, 'invalid', confirmationKey)
@@ -428,6 +453,120 @@ describe('R1.2 academic fulfillment through the HTTP composition', () => {
       fulfilledCount: 0,
       obligations: [{ obligationId: first.id, status: 'pending' }],
     });
+    f.advance('2026-06-02T17:00:00Z');
+    const replacement = (
+      await f
+        .post(offerings)
+        .send({ ...f.offerBody, cohort: 'Repetição com frequência' })
+        .expect(201)
+    ).body.data;
+    const anotherTeacher = await f.person('Miguel', 'teacher');
+    const lesson = (
+      await f
+        .post(api + '/lessons')
+        .send({ ...f.lessonBody, name: 'Álgebra repetida', teacherId: anotherTeacher.id })
+        .expect(201)
+    ).body.data;
+    await f
+      .put(
+        offerings + '/' + replacement.id + '/lessons/' + lesson.id,
+        replacement.version
+      )
+      .send({
+        lessonVersion: lesson.version,
+        initialSchedule: {
+          teacherId: anotherTeacher.id,
+          durationMinutes: 60,
+          meetings: [
+            {
+              weekday: 'monday',
+              startMinute: 480,
+              endMinute: 540,
+              meetingId: lesson.meetings[0].id,
+            },
+          ],
+        },
+      })
+      .expect(200);
+    const linked = (await f.get(api + '/lessons/' + lesson.id).expect(200)).body.data;
+    const currentJourney = (await f.get(path).expect(200)).body.data;
+    const repeat = (
+      await f
+        .post(api + '/academic/attempts', student.token)
+        .send({
+          journeyId: journey.id,
+          journeyVersion: currentJourney.version,
+          lessonId: lesson.id,
+          lessonVersion: linked.version,
+          offeringId: replacement.id,
+        })
+        .expect(201)
+    ).body.data;
+    expect(repeat.obligationId).toBe(first.id);
+    f.advance('2026-06-08T17:00:00Z');
+    const newExam = (
+      await f
+        .post(api + '/evaluations', anotherTeacher.token)
+        .send({
+          lessonId: lesson.id,
+          teacherId: anotherTeacher.id,
+          type: 'Prova da repetição',
+          assessedOn: '2026-06-08',
+          applicationStatus: 'applied',
+          appliedAt: '2026-06-08T10:00:00-03:00',
+          maxScore: 10,
+        })
+        .expect(201)
+    ).body.data;
+    await f
+      .post(api + '/grades')
+      .send({
+        evaluationId: newExam.id,
+        studentId: student.id,
+        attemptId: repeat.id,
+        score: 8,
+      })
+      .expect(201);
+    const scheduled = (await f.get(api + '/lessons/' + lesson.id).expect(200)).body.data;
+    const occurrence = (
+      await f
+        .post(api + '/academic/occurrences', anotherTeacher.token)
+        .send({
+          lessonId: lesson.id,
+          lessonVersion: scheduled.version,
+          occurredOn: '2026-06-08',
+          meetingId: scheduled.meetings[0].id,
+          state: 'realized',
+        })
+        .expect(201)
+    ).body.data;
+    await f
+      .post(api + '/attendance-occurrences', anotherTeacher.token)
+      .send({
+        lessonId: lesson.id,
+        studentId: student.id,
+        occurredOn: '2026-06-08',
+        weekday: 'monday',
+        startTime: '08:00',
+        present: true,
+        realizedOccurrenceId: occurrence.id,
+      })
+      .expect(201);
+    const updated = (await f.get(path + '/fulfillment').expect(200)).body.data;
+    expect(updated.periods[0]).toMatchObject({
+      status: 'fulfilled',
+      fulfilledCount: 1,
+      obligations: [{ obligationId: first.id, status: 'fulfilled' }],
+    });
+    const historical = await f
+      .get(path + '/results')
+      .query({ attemptId: attempt.id })
+      .expect(200);
+    expect(historical.body.data).toEqual([result]);
+    await f.get(path + '/fulfillment', f.teacher.token).expect(404);
+    const visible = (await f.get(path + '/fulfillment', anotherTeacher.token).expect(200))
+      .body.data;
+    expect(visible.periods).toEqual([updated.periods[0]]);
   });
 
   it('PRD AC-R12-005-03: includes only obligations explicitly applied to the existing journey', async () => {
