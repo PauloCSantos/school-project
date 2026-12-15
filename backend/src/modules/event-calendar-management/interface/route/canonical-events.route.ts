@@ -72,6 +72,14 @@ export class CanonicalEventsRoute {
       ),
       []
     );
+    this.server.post(
+      '/api/v1/events/creation-receipts',
+      handle((r, raw) =>
+        this.events.replayCreation(raw, r.body, r.headers['idempotency-key'])
+      ),
+      [],
+      { transaction: 'read' }
+    );
     this.server.get(
       '/api/v1/events/:eventId',
       handle((r, raw) => this.events.get(raw, r.params.eventId)),

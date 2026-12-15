@@ -1,0 +1,121 @@
+<main class="first-access">
+  <h1>Primeiro acesso do titular</h1>
+
+  @if (error()) {
+    <app-state-banner state="error" [message]="error()" />
+  }
+
+  <p class="wait-status" role="status">
+    @if (busy()) {
+      @switch (phase()) {
+        @case ('entry') { Abrindo a tentativa… }
+        @case ('attempt') { Consultando os dados para revisão… }
+        @case ('review') { Confirmando o primeiro acesso… }
+        @case ('recovery') { Consultando a confirmação original… }
+      }
+    }
+  </p>
+
+  @switch (phase()) {
+    @case ('entry') {
+      <section class="card" aria-labelledby="first-access-entry">
+        <h2 #stepHeading id="first-access-entry" tabindex="-1">Abrir uma tentativa</h2>
+        <p>Abra a tentativa neste dispositivo e mostre a referência à gestão durante o atendimento.</p>
+        <div class="actions">
+          <button class="primary" type="button" [disabled]="busy()" (click)="start()">Abrir tentativa</button>
+          <a routerLink="/login">Ir para Entrar</a>
+        </div>
+      </section>
+    }
+    @case ('attempt') {
+      @if (reference(); as attempt) {
+        <section class="card" aria-labelledby="first-access-reference">
+          <h2 #stepHeading id="first-access-reference" tabindex="-1">
+            {{ accountRequired() ? 'Confirme sua conta' : 'Sua referência de atendimento' }}
+          </h2>
+          <p>Mostre à gestão <strong class="reference">{{ attempt.id }}</strong>.</p>
+          <p>Válida até {{ attempt.expiresAt | date: 'shortTime' }}.</p>
+          <form (submit)="$event.preventDefault(); review()" [attr.aria-busy]="busy()">
+            <label>Senha temporária
+              <input type="password" required maxlength="256" autocomplete="off" [formControl]="temporaryPassword" />
+            </label>
+            @if (accountRequired()) {
+              <label>Senha da própria conta
+                <input type="password" required maxlength="256" autocomplete="current-password" [formControl]="accountPassword" />
+              </label>
+            }
+            <div class="actions">
+              <button type="submit" [disabled]="busy() || temporaryPassword.invalid || (accountRequired() && accountPassword.invalid)">
+                Revisar meus dados
+              </button>
+              <button type="button" (click)="endAttempt()">Encerrar tentativa</button>
+            </div>
+          </form>
+        </section>
+      }
+    }
+    @case ('review') {
+      @if (reviewed(); as review) {
+        <section class="card" aria-labelledby="first-access-review">
+          <h2 #stepHeading id="first-access-review" tabindex="-1">Confirme seu cadastro</h2>
+          <dl>
+            <div>
+              <dt>Nome</dt>
+              <dd>{{ review.submitted.person.name.firstName }} {{ review.submitted.person.name.middleName }} {{ review.submitted.person.name.lastName }}</dd>
+            </div>
+            <div><dt>E-mail</dt><dd>{{ review.submitted.email }}</dd></div>
+            <div><dt>Papel</dt><dd>{{ roleLabels[review.submitted.role] }}</dd></div>
+            <div><dt>Nascimento</dt><dd>{{ review.submitted.person.birthday | date: 'dd/MM/yyyy' }}</dd></div>
+            <div>
+              <dt>Endereço</dt>
+              <dd>{{ review.submitted.person.address.street }}, {{ review.submitted.person.address.number }}
+                · {{ review.submitted.person.address.avenue }} · {{ review.submitted.person.address.city }}
+                ({{ review.submitted.person.address.state }}) · {{ review.submitted.person.address.zip }}</dd>
+            </div>
+            @for (field of profileSummary(review.submitted.profile); track field.label) {
+              <div><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div>
+            }
+          </dl>
+          <form (submit)="$event.preventDefault(); confirm()" [attr.aria-busy]="busy()">
+            @if (review.accountAction === 'define-password') {
+              <label>Senha para sua conta
+                <input type="password" required autocomplete="new-password" aria-describedby="first-access-password-hint" [formControl]="newPassword" />
+              </label>
+              <small id="first-access-password-hint">Use de 8 a 128 caracteres.</small>
+            } @else {
+              <p>A senha da sua conta será preservada.</p>
+            }
+            <div class="actions">
+              <button type="submit" [disabled]="busy() || (review.accountAction === 'define-password' && newPassword.invalid)">
+                Confirmar primeiro acesso
+              </button>
+              <button type="button" (click)="reviewAgain()" [disabled]="busy()">Voltar à revisão</button>
+              <button type="button" (click)="endAttempt()">Encerrar tentativa</button>
+            </div>
+          </form>
+        </section>
+      }
+    }
+    @case ('recovery') {
+      <section class="card" aria-labelledby="first-access-recovery">
+        <h2 #stepHeading id="first-access-recovery" tabindex="-1">A confirmação ainda está inconclusiva</h2>
+        <div class="actions">
+          <button class="primary" type="button" (click)="recover()" [disabled]="busy()">Consultar confirmação original</button>
+          <button type="button" (click)="endAttempt()">Encerrar tentativa</button>
+        </div>
+      </section>
+    }
+    @case ('success') {
+      <section class="card" aria-labelledby="first-access-success">
+        <h2 #stepHeading id="first-access-success" tabindex="-1">Acesso ao perfil confirmado</h2>
+        <p>Seu vínculo está disponível para a próxima entrada ou troca de contexto.</p>
+        <div class="actions">
+          <a routerLink="/login">Ir para Entrar</a>
+          @if (sessionContext()) {
+            <a routerLink="/context-switch">Abrir troca de contexto</a>
+          }
+        </div>
+      </section>
+    }
+  }
+</main>

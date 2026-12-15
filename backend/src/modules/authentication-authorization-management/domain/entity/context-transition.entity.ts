@@ -28,7 +28,9 @@ export class ContextTransition {
     readonly destination: Readonly<TransitionDestination>,
     readonly proof: string,
     readonly expiresAt: number,
-    readonly authExpiresAt: number
+    readonly authExpiresAt: number,
+    readonly sourceMode: 'bearer' | 'slot',
+    readonly sourceOriginStatus: 'eligible' | 'ineligible'
   ) {}
 
   stateAt(now: number): TransitionResult['state'] | 'expired' {

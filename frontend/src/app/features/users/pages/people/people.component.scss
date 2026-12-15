@@ -68,35 +68,19 @@ small {
   font-size: 0.875rem;
 }
 .top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1.5rem;
   padding-bottom: 1.5rem;
   border-bottom: 1px solid var(--color-border);
 }
-.top > div:first-child {
-  flex: 1;
-  min-width: 0;
+.profile-data {
+  display: grid;
+  gap: var(--spacing-sm);
 }
-.context-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  padding: 0.25rem 0.65rem;
-  border: 1px solid var(--color-border);
-  border-radius: 999px;
-  color: var(--color-muted);
-  font-size: 0.75rem;
+.profile-data dt {
+  font-weight: 600;
+}
+.profile-data dd {
+  margin: 0;
   overflow-wrap: anywhere;
-}
-.context-pill:before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  background: var(--color-success);
-  border-radius: 50%;
-  flex: none;
 }
 .row {
   display: flex;
@@ -169,12 +153,14 @@ textarea {
   min-height: 100px;
 }
 .item {
-  border-top: 1px solid var(--color-border);
-  padding: 1rem 0.1rem;
+  padding: 1rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
+}
+.item + .item {
+  border-top: 1px solid var(--color-border);
 }
 .item p {
   margin: 0.2rem 0;
@@ -313,17 +299,6 @@ legend {
   .grid {
     grid-template-columns: 1fr;
   }
-  .top {
-    align-items: flex-start;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-  }
-  .top > div:first-child {
-    flex-basis: 100%;
-  }
-  .context-pill {
-    max-width: 100%;
-  }
   .card {
     padding: 1rem;
   }
@@ -362,15 +337,6 @@ legend {
 :host-context([data-theme='dark']) .wizard-progress li.active span,
 :host-context([data-theme='dark']) .wizard-progress li.done span {
   color: var(--color-background);
-}
-
-@media (max-width: 900px) {
-  .top {
-    flex-wrap: wrap;
-  }
-  .top > div:first-child {
-    flex-basis: 100%;
-  }
 }
 
 .grid .field {

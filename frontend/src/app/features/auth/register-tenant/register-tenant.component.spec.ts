@@ -1,3 +1,4 @@
+import { ThemeService } from '../../../core/services/theme.service';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -21,7 +22,17 @@ describe('Public organization registration integration', () => {
   let auth: AuthService;
   let router: Router;
 
+  let theme: ThemeService;
+  let previousTheme: string | null;
+  let previousPreference: string | null;
+  const darkSystem = matchMedia('(prefers-color-scheme: dark)').matches;
+  const explicitTheme = darkSystem ? 'light' : 'dark';
+  const explicitBackground = darkSystem ? 'rgb(245, 247, 252)' : 'rgb(17, 24, 39)';
+
   beforeEach(async () => {
+    previousTheme = document.documentElement.getAttribute('data-theme');
+    previousPreference = localStorage.getItem('schoolproject.theme');
+
     await TestBed.configureTestingModule({
       providers: [
         provideRouter(routes),
@@ -35,11 +46,19 @@ describe('Public organization registration integration', () => {
     http = TestBed.inject(HttpTestingController);
     auth = TestBed.inject(AuthService);
     router = TestBed.inject(Router);
+    theme = TestBed.inject(ThemeService);
+    theme.setPreference(explicitTheme);
     harness = await RouterTestingHarness.create();
     component = await harness.navigateByUrl('/register', RegisterTenantComponent);
   });
 
-  afterEach(() => http.verify());
+  afterEach(() => {
+    if (previousTheme === null) document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme', previousTheme);
+    if (previousPreference === null) localStorage.removeItem('schoolproject.theme');
+    else localStorage.setItem('schoolproject.theme', previousPreference);
+    http.verify();
+  });
 
   function input(id: string, value: string) {
     const field = harness.routeNativeElement!.querySelector<HTMLInputElement>('#' + id)!;
@@ -86,6 +105,7 @@ describe('Public organization registration integration', () => {
   describe('PRD', () => {
     it('AC-FR-001-01: public route and canonical request work without restoring an anonymous session', async () => {
       expect(router.url).toBe('/register');
+      expect(getComputedStyle(harness.routeNativeElement!).backgroundColor).toBe(explicitBackground);
       http.expectNone(base + '/api/v1/auth/sessions/refresh');
       fill();
       expect(component.f.cnpj.value).toBe('12.345.678/0001-90');
@@ -103,6 +123,10 @@ describe('Public organization registration integration', () => {
       await harness.fixture.whenStable();
       expect(router.url).toBe('/login');
       harness.detectChanges();
+      expect(document.documentElement.dataset['theme']).toBe(explicitTheme);
+      expect(getComputedStyle(harness.routeNativeElement!).backgroundColor).toBe(explicitBackground);
+      expect(banner().dataset['tone']).toBe('success');
+      expect(banner().textContent).toContain('Instituição cadastrada');
       expect(router.lastSuccessfulNavigation?.extras.state).toEqual(
         jasmine.objectContaining({
           email: 'master@example.com',
@@ -162,24 +186,15 @@ describe('Public organization registration integration', () => {
         expect(banner().textContent).toContain('Confira os dados.');
         expect(banner().dataset['state']).toBe(status === 409 ? 'conflict' : 'error');
         expect(banner().getAttribute('role')).toBe(status === 409 ? 'status' : 'alert');
-        // REGRESSION F1-WARNING-DARK-TOKEN: automatic and explicit theme tokens.
         if (status === 409) {
-          const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+          theme.setPreference(null);
           expect(getComputedStyle(banner()).color).toBe(
-            dark ? 'rgb(242, 197, 108)' : 'rgb(138, 91, 13)',
+            darkSystem ? 'rgb(242, 197, 108)' : 'rgb(138, 91, 13)',
           );
-          const host = harness.fixture.nativeElement as HTMLElement;
-          try {
-            for (const [theme, color] of [
-              ['light', 'rgb(138, 91, 13)'],
-              ['dark', 'rgb(242, 197, 108)'],
-            ]) {
-              host.setAttribute('data-theme', theme);
-              expect(getComputedStyle(banner()).color).toBe(color);
-            }
-          } finally {
-            host.removeAttribute('data-theme');
-          }
+          theme.setPreference('light');
+          expect(getComputedStyle(banner()).color).toBe('rgb(138, 91, 13)');
+          theme.setPreference('dark');
+          expect(getComputedStyle(banner()).color).toBe('rgb(242, 197, 108)');
         }
         expect(component.f.email.value).toBe('Master@Example.com');
         expect(component.loading()).toBeFalse();
@@ -227,11 +242,12 @@ describe('Public organization registration integration', () => {
       expect(document.activeElement?.id).toBe('confirmPassword');
     });
 
-    for (const status of [0, 500]) {
-      it(`keeps outcome unknown after ${status} and prevents resubmission while preserving login recovery`, () => {
+    for (const status of [0, 408, 500]) {
+      it(`keeps outcome unknown after ${status} and returns explicitly to public login without renewal`, async () => {
         fill();
         submit();
         const req = request();
+        expect(req.request.credentials).toBe('omit');
         if (status === 0) req.error(new ProgressEvent('error'));
         else
           req.flush(
@@ -246,6 +262,8 @@ describe('Public organization registration integration', () => {
         expect(banner().dataset['state']).toBe('unknown');
         expect(banner().textContent).toContain('entre para conferir seus vínculos');
         expect(component.loading()).toBeFalse();
+        expect(component.f.password.value).toBe('');
+        expect(component.f.confirmPassword.value).toBe('');
         expect(
           harness.routeNativeElement!.querySelector<HTMLButtonElement>('button[type="submit"]')!
             .disabled,
@@ -253,7 +271,15 @@ describe('Public organization registration integration', () => {
         submit();
         http.expectNone(base + '/registerTenant');
         expect(router.url).toBe('/register');
-        expect(harness.routeNativeElement!.querySelector('a')!.getAttribute('href')).toBe('/login');
+        const signIn = harness.routeNativeElement!.querySelector('a')!;
+        expect(signIn.getAttribute('href')).toBe('/login');
+        signIn.click();
+        await harness.fixture.whenStable();
+        expect(router.url).toBe('/login');
+        expect(router.lastSuccessfulNavigation?.extras.state).toEqual(
+          jasmine.objectContaining({ registrationUnknown: true, email: 'master@example.com' }),
+        );
+        http.expectNone(base + '/api/v1/auth/sessions/refresh');
       });
     }
 

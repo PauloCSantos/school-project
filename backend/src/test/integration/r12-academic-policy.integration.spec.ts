@@ -1,3 +1,4 @@
+import { seedAcademicRole } from '../support/academic-identity';
 import { randomUUID } from 'crypto';
 import request from 'supertest';
 
@@ -18,18 +19,6 @@ const noMinimum = {
   requireGrade: false,
   requireAttendance: false,
   recoveryMode: 'none',
-};
-const person = {
-  name: { firstName: 'Ana', lastName: 'Silva' },
-  address: {
-    street: 'Rua Escola',
-    avenue: 'Centro',
-    city: 'São Paulo',
-    zip: '01001000',
-    number: 12,
-    state: 'SP',
-  },
-  birthday: '1990-01-30',
 };
 const now = new Date('2026-11-25T12:00:00.000Z');
 
@@ -56,27 +45,12 @@ describe('R1.2 historical school academic policy', () => {
       .expect(201);
     return response.body.masterId as string;
   };
-  const registerRole = async (
+  const loginSeededRole = async (
     role: 'administrator' | 'teacher',
     organization: string
   ) => {
     const email = role + '@policy.example.test';
-    await http()
-      .post(base + '/people/registrations')
-      .auth(master, { type: 'bearer' })
-      .set('Idempotency-Key', randomUUID())
-      .send({
-        mode: 'complete',
-        role,
-        credential: { email, initialPassword: password },
-        person,
-        profile: {
-          graduation: 'Matemática',
-          salary: { amount: 5000 },
-          ...(role === 'teacher' ? { academicTitle: 'Mestrado' } : {}),
-        },
-      })
-      .expect(201);
+    await seedAcademicRole(app, organization, role, email, password);
     return login(email, role, organization);
   };
   const create = (body: object, bearer = master, key = randomUUID() as string) =>
@@ -96,8 +70,8 @@ describe('R1.2 historical school academic policy', () => {
     const email = 'master@policy.example.test';
     const organization = await school(email, '12345678000111');
     master = await login(email, 'master', organization);
-    administrator = await registerRole('administrator', organization);
-    teacher = await registerRole('teacher', organization);
+    administrator = await loginSeededRole('administrator', organization);
+    teacher = await loginSeededRole('teacher', organization);
     const foreignEmail = 'foreign@policy.example.test';
     const foreign = await school(foreignEmail, '12345678000112');
     foreignMaster = await login(foreignEmail, 'master', foreign);

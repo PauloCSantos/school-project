@@ -1,3 +1,4 @@
+import { provisionLegacyRole } from '../support/onboarding';
 import request from 'supertest';
 import { randomUUID } from 'crypto';
 import type { createApplication as ApplicationFactory } from '@/main/app';
@@ -32,23 +33,28 @@ describe('FEAT-003 lifecycle through app.ts', () => {
     request(server())
       .get('/api/v1/' + path)
       .set('Authorization', 'Bearer ' + access);
-  const reg = (email: string, role = 'student', initial = true, mode = 'complete') =>
-    request(server())
-      .post('/api/v1/people/registrations')
-      .set('Authorization', 'Bearer ' + token)
-      .set('Idempotency-Key', randomUUID())
-      .send({
-        mode,
-        role,
-        credential: { email, ...(initial ? { initialPassword: password } : {}) },
-        person,
-        ...(mode === 'complete'
-          ? {
-              profile:
-                role === 'student' ? { paymentYear: 1200 } : { salary: { amount: 3000 } },
-            }
-          : {}),
-      });
+  const reg = (email: string, role = 'student', initial = true, mode = 'complete') => {
+    const body = {
+      mode,
+      role,
+      credential: { email, ...(initial ? { initialPassword: password } : {}) },
+      person,
+      ...(mode === 'complete'
+        ? {
+            profile:
+              role === 'student' ? { paymentYear: 1200 } : { salary: { amount: 3000 } },
+          }
+        : {}),
+    };
+    const key = randomUUID();
+    return initial
+      ? provisionLegacyRole(request(server()), token, body, key)
+      : request(server())
+          .post('/api/v1/people/registrations')
+          .set('Authorization', 'Bearer ' + token)
+          .set('Idempotency-Key', key)
+          .send(body);
+  };
   const patch = (id: string, state: string, version: number) =>
     request(server())
       .patch('/api/v1/memberships/' + id)
@@ -115,7 +121,18 @@ describe('FEAT-003 lifecycle through app.ts', () => {
     });
     const bt = (await login('shared@example.test', 'master', b.body.masterId)).body
       .accessToken;
-    const r = await reg('shared@example.test', 'student', false),
+    const r = await provisionLegacyRole(
+        request(server()),
+        token,
+        {
+          mode: 'complete',
+          role: 'student',
+          credential: { email: 'shared@example.test' },
+          person,
+          profile: { paymentYear: 1200 },
+        },
+        randomUUID()
+      ),
       w = await reg('shared@example.test', 'worker', false);
     const at = (await login('shared@example.test', 'student')).body.accessToken;
     const secret = await a.authUserRepository.find('shared@example.test');
@@ -241,17 +258,18 @@ describe('FEAT-003 lifecycle through app.ts', () => {
     expect((await master()).status).toBe(201);
   });
   it('D-033: administrator may collectively deactivate their own multiple roles in one authorized operation', async () => {
-    const admin = await request(server())
-      .post('/api/v1/people/registrations')
-      .set('Authorization', 'Bearer ' + token)
-      .set('Idempotency-Key', randomUUID())
-      .send({
+    const admin = await provisionLegacyRole(
+      request(server()),
+      token,
+      {
         mode: 'complete',
         role: 'administrator',
         credential: { email: 'admin@example.test', initialPassword: password },
         person,
         profile: { graduation: 'Administração', salary: { amount: 5000 } },
-      });
+      },
+      randomUUID()
+    );
     expect(admin.status).toBe(201);
     const student = await reg('admin@example.test', 'student', false);
     const session = await login('admin@example.test', 'administrator');

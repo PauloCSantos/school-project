@@ -33,23 +33,50 @@ describe('R1.2 B01 academic grading across the HTTP composition', () => {
     const f = await academicRoutineFixture(createApplication, '100');
     const subjectPath = api + '/subjects/' + f.lessonBody.subjectId;
     const subject = (await f.get(subjectPath).expect(200)).body.data;
-    await f.patch(subjectPath, subject.version).send({ gradeCeiling: '100.00' }).expect(200);
+    await f
+      .patch(subjectPath, subject.version)
+      .send({ gradeCeiling: '100.00' })
+      .expect(200);
     const curriculumId = await f.curriculumFor('Ciclo de teto equivalente');
     const second = (
-      await f.post(offerings).send({ ...f.offerBody, curriculumId, cohort: 'B' }).expect(201)
+      await f
+        .post(offerings)
+        .send({ ...f.offerBody, curriculumId, cohort: 'B' })
+        .expect(201)
     ).body.data;
     await f.associate(second.id);
     const distribution = (await f.get(f.distribution).expect(200)).body.data;
     expect(distribution.offerings).toHaveLength(2);
 
-    const evaluation = (await f.evaluation('Teto equivalente', '20', '2026-06-01').expect(201))
-      .body.data;
+    const evaluation = (
+      await f.evaluation('Teto equivalente', '20', '2026-06-01').expect(201)
+    ).body.data;
     const path = evaluations + '/' + evaluation.id;
     const revised = (
-      await f.patch(path, evaluation.version).send({ assessedOn: '2026-06-08' }).expect(200)
+      await f
+        .patch(path, evaluation.version)
+        .send({ assessedOn: '2026-06-08' })
+        .expect(200)
     ).body.data;
-    expect(revised.assessedOn).toBe('2026-06-08');
-    await f.remove(path, revised.version).expect(204);
+    expect(revised).toMatchObject({
+      id: evaluation.id,
+      type: evaluation.type,
+      exactMaxScore: evaluation.exactMaxScore,
+      applicationStatus: 'planned',
+      assessedOn: '2026-06-08',
+    });
+    expect(revised).not.toHaveProperty('appliedAt');
+    const deletion = await f.remove(path, revised.version).expect(204);
+    const inactive = (await f.get(path).expect(200)).body.data;
+    expect(inactive).toEqual({
+      ...revised,
+      state: 'inactive',
+      version: revised.version + 1,
+    });
+    await f
+      .get(deletion.headers['operation-receipt'])
+      .expect(200)
+      .expect(response => expect(response.body.data.result).toMatchObject(inactive));
   });
 
   it('classifies and paginates the exact ended attempt, supports authorized historical grading and keeps shared grades unique', async () => {
@@ -66,15 +93,38 @@ describe('R1.2 B01 academic grading across the HTTP composition', () => {
     ).body.data;
     const later = (await f.evaluation('Depois', '25', '2026-07-31').expect(201)).body
       .data;
-    const planned = (await f.evaluation('Não aplicada', '25', '2026-07-07').expect(201))
+    const initial = (await f.evaluation('Não aplicada', '25', '2026-07-07').expect(201))
       .body.data;
+    const plannedPath = evaluations + '/' + initial.id;
+    const planned = (
+      await f
+        .patch(plannedPath, initial.version)
+        .send({ assessedOn: '2026-07-20' })
+        .expect(200)
+    ).body.data;
+    expect(planned.applicationStatus).toBe('planned');
+    expect(planned).not.toHaveProperty('appliedAt');
     const { student, attempt, journey, enrollIn } = await f.enroll('Ana');
     const path = requirementPath(attempt.id);
     await f.get(path, f.teacher.token).expect(200, { data: [], page: { next: null } });
-    await f
+    const recordedGrade = await f
       .post(grades)
       .send({ ...gradeFields(recorded.id, student.id, attempt.id), score: 0 })
       .expect(201);
+    const recordedPath = evaluations + '/' + recorded.id;
+    await f
+      .remove(recordedPath, recorded.version)
+      .expect(409)
+      .expect(response =>
+        expect(response.body.error.code).toBe('DEPENDENT_ACADEMIC_RECORDS')
+      );
+    await f
+      .get(recordedPath)
+      .expect(200)
+      .expect(response => expect(response.body.data).toEqual(recorded));
+    await f
+      .get(grades + '/' + recordedGrade.body.data.id)
+      .expect(200, recordedGrade.body);
     await f
       .post(grades)
       .send({ ...gradeFields(later.id, student.id, attempt.id), score: 10 })
@@ -162,14 +212,14 @@ describe('R1.2 B01 academic grading across the HTTP composition', () => {
       .query({ 'page[size]': '2', 'page[after]': first.page.next })
       .expect(409)
       .expect(response => expect(response.body.error.code).toBe('CURSOR_STALE'));
-    const late = evaluations + '/' + planned.id;
+    const beforeInvalidApplication = (await f.get(path).expect(200)).body;
     for (const appliedAt of [
       '2026-07-07T09:00:00-00:00',
       '2026-07-08T01:00:00Z',
       '2026-07-07T09:00:00',
     ]) {
       await f
-        .patch(late, planned.version)
+        .patch(plannedPath, planned.version)
         .send({
           applicationStatus: 'applied',
           assessedOn: '2026-07-07',
@@ -178,7 +228,7 @@ describe('R1.2 B01 academic grading across the HTTP composition', () => {
         .expect(422);
     }
     await f
-      .patch(late, planned.version)
+      .patch(plannedPath, planned.version)
       .send({
         applicationStatus: 'applied',
         assessedOn: '2026-07-31',
@@ -186,13 +236,26 @@ describe('R1.2 B01 academic grading across the HTTP composition', () => {
       })
       .expect(422);
     await f
-      .patch(late, planned.version)
+      .get(plannedPath)
+      .expect(200)
+      .expect(response => expect(response.body.data).toEqual(planned));
+    await f.get(path).expect(200, beforeInvalidApplication);
+
+    const applied = await f
+      .patch(plannedPath, planned.version)
       .send({
         applicationStatus: 'applied',
-        assessedOn: '2026-07-07',
-        appliedAt: '2026-07-07T22:30:00-03:00',
+        assessedOn: '2026-07-31',
+        appliedAt: '2026-07-31T08:59:59-03:00',
       })
       .expect(200);
+    expect(applied.body.data).toMatchObject({
+      id: planned.id,
+      type: planned.type,
+      exactMaxScore: planned.exactMaxScore,
+      applicationStatus: 'applied',
+      assessedOn: '2026-07-31',
+    });
     await f
       .get(path)
       .expect(200)
@@ -284,6 +347,16 @@ describe('R1.2 B01 academic grading across the HTTP composition', () => {
       const original = state.findOffering(f.schoolId, f.offer.id)!;
       state.saveOffering(f.schoolId, { ...original, state: 'concluded' });
     });
+    const beforeClosedRefusal = (await f.get(path).expect(200)).body;
+    await f
+      .remove(plannedPath, applied.body.data.version)
+      .expect(409)
+      .expect(response => expect(response.body.error.code).toBe('OFFERING_CONCLUDED'));
+    await f
+      .get(plannedPath)
+      .expect(200)
+      .expect(response => expect(response.body.data).toEqual(applied.body.data));
+    await f.get(path).expect(200, beforeClosedRefusal);
     await f
       .post(grades)
       .send({ ...gradeFields(planned.id, student.id, attempt.id), score: 1 })
@@ -421,6 +494,93 @@ describe('R1.2 B01 academic grading across the HTTP composition', () => {
     });
   });
 
+  it('rescales both grades proportionally and refuses a batch based on the previous maximum', async () => {
+    const f = await academicRoutineFixture(createApplication, '20');
+    const date = '2026-06-01';
+    const appliedAt = date + 'T10:00:00-03:00';
+    const evaluation = (await f.evaluation('Prova', '20', date, appliedAt).expect(201))
+      .body.data;
+    const first = await f.enroll('Clara');
+    const second = await f.enroll('Rita');
+    const students = [first, second];
+    const originalScores = [20, 15];
+    const originals = [];
+    for (const [index, { student, attempt }] of students.entries()) {
+      const grade = await f
+        .post(grades)
+        .send({
+          ...gradeFields(evaluation.id, student.id, attempt.id),
+          score: originalScores[index],
+        })
+        .expect(201);
+      originals.push(grade.body.data);
+    }
+    const before = (await f.get(f.distribution).expect(200)).body;
+    const evaluationPath = evaluations + '/' + evaluation.id;
+    await f.patch(evaluationPath, evaluation.version).send({ maxScore: 10 }).expect(200);
+    const scaled = [];
+    for (const [index, original] of originals.entries()) {
+      const body = (await f.get(grades + '/' + original.id).expect(200)).body;
+      expect(body.data).toMatchObject({
+        id: original.id,
+        evaluationId: original.evaluationId,
+        studentId: original.studentId,
+        version: original.version + 1,
+        score: [10, 7.5][index],
+      });
+      scaled.push(body);
+    }
+    const afterScale = (await f.get(f.distribution).expect(200)).body;
+    await f
+      .post(evaluationPath + '/grade-batches', f.teacher.token)
+      .set('If-Match', quote(evaluation.version))
+      .send({
+        lessonVersion: before.meta.version,
+        offeringVersions: before.data.offerings.map(
+          (row: { offeringId: string; version: number }) => ({
+            resourceId: row.offeringId,
+            version: row.version,
+          })
+        ),
+        items: originals.map((grade, index) => ({
+          studentId: grade.studentId,
+          attemptId: students[index].attempt.id,
+          score: '5',
+          expected: { kind: 'existing', gradeId: grade.id, version: grade.version },
+        })),
+      })
+      .expect(409)
+      .expect(response => expect(response.body.error.code).toBe('VERSION_CONFLICT'));
+    await f.get(f.distribution).expect(200, afterScale);
+    for (const body of scaled) {
+      await f.get(grades + '/' + body.data.id).expect(200, body);
+    }
+
+    const supplement = (
+      await f.evaluation('Complementar', '10', date, appliedAt).expect(201)
+    ).body.data;
+    const additionalScores = [4, 3];
+    const totals = ['14.00', '10.50'];
+    for (const [index, { student, attempt, journey }] of students.entries()) {
+      await f
+        .post(grades)
+        .send({
+          ...gradeFields(supplement.id, student.id, attempt.id),
+          score: additionalScores[index],
+        })
+        .expect(201);
+      await f
+        .get(queryResults(journey.id))
+        .expect(200)
+        .expect(response =>
+          expect(response.body.data[0]).toMatchObject({
+            attemptId: attempt.id,
+            regularFinal: totals[index],
+          })
+        );
+    }
+  });
+
   it('replays atomic distribution and batch snapshots and uses historical policy criteria', async () => {
     const f = await academicRoutineFixture(createApplication, '100', '70');
     const a = (
@@ -449,8 +609,12 @@ describe('R1.2 B01 academic grading across the HTTP composition', () => {
       offerings: [{ offeringId: f.offer.id, minimumGradePercent: '70' }],
     });
     expect(before.data.offerings[0]).not.toHaveProperty('minimumAttendancePercent');
-    await f.get(policies + '/' + f.policy.id, f.teacher.token).expect(403);
+    const linkedPolicy = policies + '/' + f.policy.id;
+    await f.get(linkedPolicy, f.teacher.token).expect(200).expect(response => {
+      expect(response.body.data.id).toBe(f.policy.id);
+    });
     const differentTeacher = await f.person('José', 'teacher');
+    await f.get(linkedPolicy, differentTeacher.token).expect(404);
     await f.get(f.distribution, differentTeacher.token).expect(404);
 
     const batchPath = evaluations + '/' + a.id + '/grade-batches';
@@ -631,6 +795,21 @@ describe('R1.2 B01 academic grading across the HTTP composition', () => {
       gradePercent: '29.78',
       status: 'failed',
     });
+
+    const receiptPath = published.headers['operation-receipt'];
+    const lookup = (token: string) => f.get(api + '/operation-receipts', token)
+      .set('Idempotency-Key', key).query({ method: 'POST', path: batchPath });
+    await lookup(differentTeacher.token).expect(404);
+    await f.withdraw(second.attempt.id).expect(200);
+    await f.get(attempts + '/' + attempt.id, f.teacher.token).expect(200);
+    await f.get(attempts + '/' + second.attempt.id, f.teacher.token).expect(404);
+    const gradesBeforeRefusal = await f.get(grades).query({ evaluationId: a.id }).expect(200);
+    await f.get(receiptPath, f.teacher.token).expect(404);
+    await lookup(f.teacher.token).expect(404).expect(response =>
+      expect(response.body.error.code).toBe('RECEIPT_UNAVAILABLE')
+    );
+    await batch(input, key).expect(404);
+    await f.get(grades).query({ evaluationId: a.id }).expect(200, gradesBeforeRefusal.body);
 
     await f.app.unitOfWork.write(async () => {
       const current = (await f.app.lessonRepository.find(f.schoolId, f.lesson.id))!;

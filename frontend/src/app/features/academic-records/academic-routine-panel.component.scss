@@ -1,5 +1,6 @@
 :host {
   display: block;
+  min-inline-size: 0;
 }
 
 .routine,
@@ -8,6 +9,7 @@
 .field,
 fieldset {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--spacing-md);
 }
 
@@ -30,6 +32,23 @@ fieldset {
 
 .routine-header {
   justify-content: space-between;
+}
+
+.routine-header > *,
+.criteria > * {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+h3,
+h4,
+h5,
+p,
+dt,
+dd,
+label,
+button {
+  overflow-wrap: anywhere;
 }
 
 .routine-grid {
@@ -61,12 +80,19 @@ fieldset {
 form,
 .records {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--spacing-sm);
 }
 
 .field {
   gap: var(--spacing-xs);
   min-width: 0;
+}
+
+select,
+input {
+  min-inline-size: 0;
+  inline-size: 100%;
 }
 
 select,
@@ -149,9 +175,15 @@ details[open] form {
   .routine-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .routine,
+  .card {
+    padding: var(--spacing-sm);
+  }
 }
 
 .distribution-row {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--spacing-xs);
 }

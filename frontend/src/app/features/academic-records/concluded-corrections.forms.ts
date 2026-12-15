@@ -18,6 +18,17 @@ export function correctionForm() {
   });
 }
 
+export type CorrectionDraft = ReturnType<ReturnType<typeof correctionForm>['getRawValue']>;
+
+export function correctionBaseline(record?: Grade | AttendanceOccurrence): CorrectionDraft {
+  return {
+    reason: '',
+    score: record && 'score' in record ? record.exactScore ?? String(record.score) : '',
+    presence: record && 'present' in record ? record.present ? 'present' : 'absent' : '',
+    side: '',
+  };
+}
+
 export function correctionWrite(
   form: ReturnType<typeof correctionForm>,
   record: Grade | AttendanceOccurrence,

@@ -3,6 +3,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import {
   EventsApi,
+  EventReceiptError,
   eventPage,
   eventEnvelope,
   civilDate,
@@ -65,6 +66,91 @@ describe('FEAT-009 canonical transport — AC-FR-013-01/03', () => {
     expect(del.request.method).toBe('DELETE');
     expect(del.request.headers.get('If-Match')).toBe('"1"');
     del.flush(null, { status: 204, statusText: 'No Content' });
+  });
+  it('AC-003 does not treat a well-formed body with an unexpected write status as confirmation', () => {
+    const event = sampleEvent();
+    const { name, occurredOn, weekday, startTime, type, place } = event;
+    const input = { name, occurredOn, weekday, startTime, type, place };
+    const next = jasmine.createSpy('next');
+    const error = jasmine.createSpy('error');
+    api.create(input, 'synthetic-idempotency-key').subscribe({ next, error });
+    const create = http.expectOne({ method: 'POST', url: '/api/v1/events' });
+    create.flush({ data: event, meta: { version: 1 } }, { status: 202, statusText: 'Accepted' });
+    api.patch(event, { name }).subscribe({ next, error });
+    const patch = http.expectOne({ method: 'PATCH', url: '/api/v1/events/' + event.id });
+    patch.flush({ data: event, meta: { version: 1 } }, { status: 201, statusText: 'Created' });
+    expect(next).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledTimes(2);
+  });
+  it('AC-002 queries the original receipt through its own POST with the exact key and values', () => {
+    const event = sampleEvent();
+    const { name, occurredOn, weekday, startTime, type, place } = event;
+    const input = { name, occurredOn, weekday, startTime, type, place };
+    const key = 'synthetic-idempotency-key';
+    const received = jasmine.createSpy('received');
+    api.replayCreation(input, key).subscribe(received);
+    const receipt = http.expectOne({ method: 'POST', url: '/api/v1/events/creation-receipts' });
+    expect(receipt.request.headers.get('Idempotency-Key')).toBe(key);
+    expect(receipt.request.body).toEqual(input);
+    receipt.flush({ data: event, meta: { version: 1 } });
+    expect(received).toHaveBeenCalledOnceWith(event);
+    http.expectNone({ method: 'POST', url: '/api/v1/events' });
+  });
+  it('AC-002 distinguishes receipt errors without confirming or resending the original POST', () => {
+    const event = sampleEvent();
+    const { name, occurredOn, weekday, startTime, type, place } = event;
+    const input = { name, occurredOn, weekday, startTime, type, place };
+    for (const { status, body, reason } of [
+      { status: 404, body: null, reason: 'unavailable' },
+      {
+        status: 404,
+        body: { error: { code: 'EVENT_REPLAY_UNAVAILABLE', message: 'Indisponível.' } },
+        reason: 'unavailable',
+      },
+      {
+        status: 409,
+        body: { error: { code: 'IDEMPOTENCY_CONFLICT', message: 'Divergente.' } },
+        reason: 'key-conflict',
+      },
+      { status: 409, body: null, reason: 'temporary' },
+      { status: 401, body: null, reason: 'authority' },
+      { status: 403, body: null, reason: 'authority' },
+      { status: 400, body: null, reason: 'invalid-request' },
+      { status: 500, body: null, reason: 'temporary' },
+      { status: 201, body: { data: event, meta: { version: 1 } }, reason: 'invalid-response' },
+      { status: 200, body: { data: event, meta: { version: 2 } }, reason: 'invalid-response' },
+      { status: 200, body: '{', reason: 'invalid-response' },
+    ]) {
+      const next = jasmine.createSpy('next');
+      const error = jasmine.createSpy('error');
+      api.replayCreation(input, 'synthetic-idempotency-key').subscribe({ next, error });
+      const receipt = http.expectOne({ method: 'POST', url: '/api/v1/events/creation-receipts' });
+      receipt.flush(body, { status, statusText: 'Test response' });
+      expect(error).toHaveBeenCalledOnceWith(jasmine.any(EventReceiptError));
+      expect(error.calls.mostRecent().args[0].reason).toBe(reason);
+      expect(next).not.toHaveBeenCalled();
+      http.expectNone({ method: 'POST', url: '/api/v1/events' });
+    }
+  });
+  it('accepts authorized detail only for the requested identity and HTTP 200', () => {
+    const event = sampleEvent();
+    const path = '/api/v1/events/' + event.id;
+    const next = jasmine.createSpy('next');
+    const error = jasmine.createSpy('error');
+    api.get(event.id).subscribe({ next, error });
+    http.expectOne({ method: 'GET', url: path }).flush({
+      data: { ...event, id: '00000000-0000-4000-8000-000000000002' },
+      meta: { version: 1 },
+    });
+    api.get(event.id).subscribe({ next, error });
+    http
+      .expectOne({ method: 'GET', url: path })
+      .flush({ data: event, meta: { version: 1 } }, { status: 202, statusText: 'Accepted' });
+    const inactive = { ...event, state: 'inactive', version: 2 };
+    api.get(event.id).subscribe({ next, error });
+    http.expectOne({ method: 'GET', url: path }).flush({ data: inactive, meta: { version: 2 } });
+    expect(error).toHaveBeenCalledTimes(2);
+    expect(next).toHaveBeenCalledOnceWith(inactive);
   });
   it('rejects malformed success, date/day mismatch, bad version and duplicate page rows', () => {
     const e = sampleEvent();

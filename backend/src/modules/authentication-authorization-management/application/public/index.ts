@@ -59,3 +59,40 @@ export interface IdentityMaintenanceFacade extends IdentityCredentialsFacade {
     password: string
   ): Promise<void>;
 }
+
+export interface AssistedCredentialVerification {
+  assistedIdentity(email: string): Promise<string | null>;
+  verifyAssistedIdentity(email: string, password: string): Promise<string | null>;
+}
+
+export type AssistedConfirmationResult = {
+  data: { membershipId: string; eligible: true };
+};
+
+export interface AssistedFirstAccessOperations {
+  start(
+    client: string
+  ): Promise<{ data: { attemptId: string; attemptProof: string; expiresAt: string } }>;
+  review(
+    client: string,
+    id: string,
+    proof: string,
+    value: unknown
+  ): Promise<{
+    data:
+      | { action: 'authenticate-account' }
+      | {
+          submitted: import('@/modules/user-management/application/public').AssistedProfileInput;
+          reviewProof: string;
+          accountAction: 'define-password' | 'reuse-account';
+        };
+  }>;
+  confirm(
+    client: string,
+    id: string,
+    proof: string,
+    value: unknown,
+    key: string,
+    replayOnly: boolean
+  ): Promise<AssistedConfirmationResult>;
+}

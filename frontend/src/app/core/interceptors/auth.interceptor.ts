@@ -20,7 +20,11 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const publicIdentity = req.method === 'POST' && [
     '/registerTenant', '/api/v1/auth/context-options', '/api/v1/auth/sessions',
   ].includes(relativePath);
-  if (skip && (!auth.transitioning() || publicIdentity)) return next(req);
+  if (publicIdentity && relativePath === '/api/v1/auth/sessions')
+    return auth.coordinateLogin(() => next(req));
+  const proofOperation = /^\/api\/v1\/auth\/context-transitions\/[^/]+(?:\/confirm|\/session)?$/.test(relativePath) ||
+    relativePath.startsWith('/api/v1/auth/assisted-first-access/');
+  if (proofOperation || (skip && (!auth.transitioning() || publicIdentity))) return next(req);
   if (auth.transitioning())
     return throwError(() => new HttpErrorResponse({ status: 403, statusText: 'Troca de contexto em curso' }));
   const generation = auth.generation;
