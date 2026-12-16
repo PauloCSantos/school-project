@@ -283,87 +283,22 @@
     }
     @if (mode === 'relations' && record) {
       <fieldset [disabled]="locked() || model.loadingRoster()">
-        <div class="actions">
-          <button type="button" (click)="model.loadOfferings()">
-            Consultar realizações da aula
-          </button>
-        </div>
-        @if (model.offerings().length) {
-          <label class="field"
-            >Realização
-            <select
-              #offering
-              [value]="model.selectedOffering()"
-              (change)="model.selectOffering(offering.value)"
-            >
-              <option value="">Selecione uma realização</option>
-              @for (item of model.offerings(); track item.id) {
-                <option [value]="item.id">{{ model.offeringLabel(item) }}</option>
-              }
-            </select>
-          </label>
-        }
-        <h4>Alunos participantes</h4>
-        @if (model.canShowRoster()) {
-          <ul class="relations">
-            @for (id of model.rosterIds(); track id) {
-              <li>
-                <span
-                  >{{ name(id) }}
-                  @if (manager()) {
-                    <small>{{ id }}</small>
-                  }
-                </span>
-                @if (model.canWithdraw()) {
-                  <button type="button" (click)="model.prepareWithdrawal(id)">
-                    Encerrar participação <span class="sr-only">de {{ name(id) }}</span>
-                  </button>
-                } @else if (model.legacyParticipation()) {
-                  <button (click)="student(id, false)">
-                    Remover aluno <span class="sr-only">{{ name(id) }} · {{ id }}</span>
-                  </button>
-                }
-              </li>
-            } @empty {
-              <li>Nenhum aluno associado.</li>
-            }
-          </ul>
-        } @else if (model.offerings().length && !model.selectedOffering()) {
-          <p>Selecione uma realização para consultar seus participantes.</p>
-        }
-        @if (model.withdrawal(); as target) {
-          <section class="selection" aria-label="Confirmação de encerramento">
-            <p>
-              Encerrar a participação de {{ name(target.studentId) }} nesta realização? Notas e
-              presenças registradas ficam no histórico.
-            </p>
-            <div class="actions">
-              <button type="button" (click)="model.withdrawal.set(null)">
-                Cancelar encerramento
-              </button>
-              <button type="button" class="danger" (click)="model.confirmWithdrawal()">
-                Confirmar encerramento
-              </button>
-            </div>
-          </section>
-        }
-        @if (model.legacyParticipation()) {
-          <label class="field"
-            >Adicionar aluno<select [formControl]="studentControl">
-              <option value="">Selecione um aluno</option>
-              @for (id of studentOptions(); track id) {
-                @if (!record.studentIds.includes(id)) {
-                  <option [value]="id">{{ name(id) }} · {{ id }}</option>
-                }
-              }
-            </select></label
-          ><button
-            (click)="student(studentControl.value, true)"
-            [disabled]="!studentControl.value || locked()"
-          >
-            Associar aluno
-          </button>
-        }
+        <app-lesson-participants
+          [offerings]="participantOfferings()"
+          [selectedOffering]="model.selectedOffering()"
+          [roster]="participantRoster()"
+          [showParticipantIds]="manager()"
+          [rosterAction]="participantAction()"
+          [withdrawalName]="withdrawalName()"
+          [legacyEnrollment]="legacyEnrollment(record)"
+          (offeringsRequested)="model.loadOfferings()"
+          (offeringSelected)="model.selectOffering($event)"
+          (withdrawalRequested)="model.prepareWithdrawal($event)"
+          (withdrawalCancelled)="model.withdrawal.set(null)"
+          (withdrawalConfirmed)="model.confirmWithdrawal()"
+          (studentAdded)="student($event, true)"
+          (studentRemoved)="student($event, false)"
+        />
         <h4>Encontros da aula</h4>
         <ul class="relations">
           @for (meeting of record.meetings; track meeting.id) {

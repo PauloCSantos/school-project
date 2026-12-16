@@ -183,16 +183,14 @@ legend {
 .relations li {
   overflow-wrap: anywhere;
   padding: 0.5rem 0;
-}
-.relations small {
-  display: block;
-  color: var(--color-muted);
-}
-.relations li {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 1rem;
+}
+.relations small {
+  display: block;
+  color: var(--color-muted);
 }
 .options {
   max-height: 18rem;
