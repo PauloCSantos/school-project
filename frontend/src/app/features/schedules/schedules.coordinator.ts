@@ -370,13 +370,14 @@ export class SchedulesCoordinator {
     }
   }
 
-  async selectJourney(id: string) {
+  async selectJourney(id: string, restoration?: { obligationId: string; isCurrent: () => boolean }): Promise<boolean> {
     if (
       (!this.manager() && !this.student()) ||
       this.academicPending() ||
-      (id && !this.journeys().some((row) => row.id === id))
+      (id && !this.journeys().some((row) => row.id === id)) ||
+      (restoration && !restoration.isCurrent())
     )
-      return;
+      return false;
     this.selectedJourneyRequest = id || null;
     const read = ++this.journeyReadOrder;
     const epoch = ++this.academicEpoch,
@@ -397,12 +398,19 @@ export class SchedulesCoordinator {
     this.closeJourneyCatalog();
     if (!id) {
       this.academicBusy.set(false);
-      return;
+      return false;
     }
     try {
       const selected = this.journeys().find((row) => row.id === id)!;
       const projection = await this.readJourney(selected);
-      if (this.academicCurrent(generation, epoch)) this.publishSelectedJourney(projection, read);
+      if (!this.academicCurrent(generation, epoch)) return false;
+      if (restoration && (!restoration.isCurrent() ||
+        !projection.obligations.some(({ id }) => id === restoration.obligationId))) {
+        this.selectedJourneyRequest = null;
+        return false;
+      }
+      this.publishSelectedJourney(projection, read);
+      return this.journey()?.id === id;
     } catch (error) {
       if (this.academicCurrent(generation, epoch)) {
         if (this.status(error) === 404) this.clearJourneyAccess(id);
@@ -411,6 +419,7 @@ export class SchedulesCoordinator {
     } finally {
       if (this.academicCurrent(generation, epoch)) this.academicBusy.set(false);
     }
+    return false;
   }
 
   private async readJourney(selected: AcademicJourney) {

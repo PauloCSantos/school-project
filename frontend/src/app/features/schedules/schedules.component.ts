@@ -4,6 +4,7 @@ import {
 import { CommonModule, Location } from '@angular/common';
 import { ReactiveFormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AuthService } from '../../core/services/auth.service';
 import { ContextBadgeComponent } from '../../shared/ui/context-badge/context-badge.component';
 import { RecordListComponent } from '../../shared/ui/record-list/record-list.component';
@@ -19,17 +20,23 @@ import {
 import { DisplayReference } from '../users';
 import { SchedulesCoordinator, Mode } from './schedules.coordinator';
 import { Schedule, EligibleLesson } from './schedules-api.service';
+import { ScheduleHoursComponent } from './schedule-hours.component';
 
-type ConsultationOrigin = { journeyId: string; obligationId: string };
+type ConsultationOrigin = { journeyId: string; obligationId: string; authorityId: string };
+type ConsultationAuthority = { id: string; generation: number; organizationId: string; role: string };
+// An entry must belong to this live session. A reload has no authority to restore an old selection.
+const consultationAuthorities = new WeakMap<AuthService, ConsultationAuthority>();
 const canonicalId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 function consultationOrigin(state: unknown): ConsultationOrigin | null {
   if (!state || typeof state !== 'object' || !('gradesConsultationOrigin' in state)) return null;
   const origin = state.gradesConsultationOrigin;
   if (!origin || typeof origin !== 'object' || !('journeyId' in origin) || !('obligationId' in origin) ||
+      !('authorityId' in origin) || typeof origin.authorityId !== 'string' ||
       typeof origin.journeyId !== 'string' || typeof origin.obligationId !== 'string' ||
-      !canonicalId.test(origin.journeyId) || !canonicalId.test(origin.obligationId)) return null;
-  return { journeyId: origin.journeyId, obligationId: origin.obligationId };
+      !canonicalId.test(origin.journeyId) || !canonicalId.test(origin.obligationId) ||
+      !canonicalId.test(origin.authorityId)) return null;
+  return { journeyId: origin.journeyId, obligationId: origin.obligationId, authorityId: origin.authorityId };
 }
 
 @Component({
@@ -43,6 +50,7 @@ function consultationOrigin(state: unknown): ConsultationOrigin | null {
     RecordModalComponent,
     RecordActionsComponent,
     StateBannerComponent,
+    ScheduleHoursComponent,
   ],
   providers: [SchedulesCoordinator],
   templateUrl: './schedules.component.html',
@@ -56,9 +64,16 @@ export class SchedulesComponent implements OnInit {
   private readonly destroy = inject(DestroyRef);
   private readonly injector = inject(Injector);
   readonly restoredConsultation = signal(false);
+  readonly hoursScheduleId = signal<string | null>(null);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   private focusEditField = false;
   constructor() {
+    this.auth.contextChanged.pipe(takeUntilDestroyed(this.destroy)).subscribe(() => {
+      consultationAuthorities.delete(this.auth);
+      this.clearConsultationOrigin();
+      this.restoredConsultation.set(false);
+      this.hoursScheduleId.set(null);
+    });
     // Detail arrives after the shared shell opens with disabled fields. Apply the
     // feature's initial field focus once it becomes available, once per opening.
     afterRenderEffect(() => {
@@ -115,38 +130,87 @@ export class SchedulesComponent implements OnInit {
     void this.load();
     const origin = consultationOrigin(this.location.getState());
     if (origin) void this.restoreConsultation(origin);
+    else this.clearConsultationOrigin();
   }
 
   consultObligation(obligationId: string) {
     const journeyId = this.model.journey()?.id;
     if (!journeyId || !this.allowed() || this.model.academicBusy() ||
         !this.model.obligations().some(({ id }) => id === obligationId)) return;
+    const context = this.auth.context();
+    if (!context || !this.auth.isCurrent(this.auth.sessionSelection())) return;
+    let authority = this.currentConsultationAuthority();
+    if (!authority) {
+      authority = {
+        id: crypto.randomUUID(),
+        generation: this.auth.generation,
+        organizationId: context.organizationId,
+        role: context.role,
+      };
+      consultationAuthorities.set(this.auth, authority);
+    }
     const state = this.location.getState();
-    this.location.replaceState(this.location.path(), '', {
+    this.location.replaceState(this.location.path(true), '', {
       ...(state && typeof state === 'object' ? state : {}),
-      gradesConsultationOrigin: { journeyId, obligationId },
+      gradesConsultationOrigin: { journeyId, obligationId, authorityId: authority.id },
     });
     void this.router.navigate(['/consulta-academica'], { queryParams: { journeyId, obligationId } });
   }
 
+  private currentConsultationAuthority(): ConsultationAuthority | null {
+    const authority = consultationAuthorities.get(this.auth);
+    const context = this.auth.context();
+    return authority && context && authority.generation === this.auth.generation &&
+      authority.organizationId === context.organizationId && authority.role === context.role &&
+      this.auth.isCurrent(this.auth.sessionSelection()) ? authority : null;
+  }
+
+  private clearConsultationOrigin(): void {
+    const state = this.location.getState();
+    if (state && typeof state === 'object' && 'gradesConsultationOrigin' in state) {
+      const cleaned = { ...state };
+      delete cleaned.gradesConsultationOrigin;
+      this.location.replaceState(this.location.path(true), '', cleaned);
+    }
+  }
+
   private async restoreConsultation(origin: ConsultationOrigin) {
     const generation = this.auth.generation;
-    const current = () => !this.destroy.destroyed && generation === this.auth.generation;
+    const active = () => !this.destroy.destroyed && generation === this.auth.generation;
+    const current = () => active() && this.currentConsultationAuthority()?.id === origin.authorityId;
+    if (!current()) {
+      this.clearConsultationOrigin();
+      this.focusAfterConsultation(active);
+      return;
+    }
     await this.model.loadJourneys();
     if (!current()) return;
-    await this.model.selectJourney(origin.journeyId);
+    const authorized = await this.model.selectJourney(origin.journeyId, {
+      obligationId: origin.obligationId,
+      isCurrent: current,
+    });
     if (!current()) return;
-    const authorized = this.model.journey()?.id === origin.journeyId &&
-      this.model.obligations().some(({ id }) => id === origin.obligationId);
-    this.restoredConsultation.set(authorized);
+    this.restoredConsultation.set(authorized === true);
+    if (!authorized) this.clearConsultationOrigin();
+    this.focusAfterConsultation(current, authorized ? origin : undefined);
+  }
+
+  private focusAfterConsultation(current: () => boolean, origin?: ConsultationOrigin): void {
     afterNextRender(() => {
       if (!current()) return;
       const root = this.element.nativeElement;
-      const trigger = authorized
+      const trigger = origin && this.model.journey()?.id === origin.journeyId &&
+        this.model.obligations().some(({ id }) => id === origin.obligationId)
         ? root.querySelector<HTMLElement>('[data-grade-obligation="' + origin.obligationId + '"]:not(:disabled)')
         : null;
       (trigger ?? root.querySelector<HTMLElement>('[data-schedules-title]'))?.focus();
     }, { injector: this.injector });
+  }
+  scheduleLessons(schedule: Schedule) {
+    return schedule.lessonIds.flatMap((id) => {
+      const lesson = this.lesson(id);
+      return lesson ? [lesson] : [];
+    });
   }
   changeContext() {
     this.auth.logout().subscribe();

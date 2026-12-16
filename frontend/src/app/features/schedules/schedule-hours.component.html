@@ -1,0 +1,50 @@
+@if (weekly()) {
+  @if (times().length) {
+    <div class="hours-scroll" role="region" aria-label="Grade semanal com rolagem" tabindex="0">
+      <table>
+        <caption>Grade semanal</caption>
+        <thead>
+          <tr>
+            <th scope="col">Horário</th>
+            @for (day of weekdays(); track day) {
+              <th scope="col">{{ dayLabels()[day] || day }}</th>
+            }
+          </tr>
+        </thead>
+        <tbody>
+          @for (slot of times(); track slot[0]) {
+            <tr>
+              <th scope="row">{{ slot[0] }}</th>
+              @for (day of weekdays(); track day) {
+                <td>
+                  @for (lesson of slot[1].get(day) ?? []; track lesson.id) {
+                    <span>{{ lesson.name }}</span>
+                  } @empty {
+                    —
+                  }
+                </td>
+              }
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  } @else {
+    <p class="empty">Nenhum horário disponível nesta grade.</p>
+  }
+} @else {
+  <ul class="journey-hours">
+    @for (lesson of lessons(); track lesson.id) {
+      <li>
+        <span>{{ lesson.name }}</span>
+        <span>
+          @for (meeting of lesson.meetings; track meeting.id) {
+            <span class="meeting">{{ dayLabels()[meeting.weekday] || meeting.weekday }} · {{ meeting.startTime }}</span>
+          }
+        </span>
+      </li>
+    } @empty {
+      <li>Nenhum horário neste percurso.</li>
+    }
+  </ul>
+}
