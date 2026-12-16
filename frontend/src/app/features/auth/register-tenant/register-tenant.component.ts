@@ -19,10 +19,18 @@ import {
   StateBannerComponent,
 } from '../../../shared/ui/state-banner/state-banner.component';
 
+import { PublicAuthShellComponent } from '../public-auth-shell/public-auth-shell.component';
+
 @Component({
   selector: 'app-register-tenant',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule, RouterLink, StateBannerComponent],
+  imports: [
+    CommonModule,
+    ReactiveFormsModule,
+    RouterLink,
+    StateBannerComponent,
+    PublicAuthShellComponent,
+  ],
   templateUrl: './register-tenant.component.html',
   styleUrls: ['./register-tenant.component.scss'],
 })
