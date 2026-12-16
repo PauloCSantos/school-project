@@ -192,46 +192,6 @@ textarea {
   font-size: 1.5rem;
   padding: 0.1rem 0.6rem;
 }
-.wizard-progress {
-  list-style: none;
-  margin: 0;
-  padding: 1rem 1.5rem;
-  display: flex;
-  gap: 0.6rem;
-  flex-wrap: wrap;
-  border-bottom: 1px solid var(--color-border);
-  background: color-mix(in srgb, var(--color-primary) 3%, var(--color-surface));
-}
-.wizard-progress li {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  min-width: 0;
-  font-size: 0.75rem;
-  color: var(--color-muted);
-}
-.wizard-progress span {
-  display: inline-grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border: 1px solid var(--color-border);
-  border-radius: 50%;
-  background: var(--color-surface);
-}
-.wizard-progress small {
-  display: inline;
-  font-size: 0.75rem;
-}
-.wizard-progress li.active {
-  color: var(--color-primary);
-}
-.wizard-progress li.active span,
-.wizard-progress li.done span {
-  background: var(--color-primary);
-  color: var(--color-surface);
-  border-color: var(--color-primary);
-}
 fieldset {
   margin: 0;
   padding: 0;
@@ -250,32 +210,6 @@ legend {
   margin-top: 1.5rem;
   padding-top: 1rem;
   border-top: 1px solid var(--color-border);
-}
-.wizard-review {
-  padding: 0;
-}
-.wizard-review p {
-  margin-top: 0;
-}
-.wizard-review dl {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.6rem;
-  margin: 0;
-}
-.wizard-review dl > div {
-  padding: 0.75rem;
-  border: 1px solid var(--color-border);
-  border-radius: 0.625rem;
-}
-.wizard-review dt {
-  color: var(--color-muted);
-  font-size: 0.75rem;
-}
-.wizard-review dd {
-  margin: 0.2rem 0 0;
-  font-weight: 600;
-  overflow-wrap: anywhere;
 }
 .recovery-panel {
   margin: 0 1.5rem 1.5rem;
@@ -315,27 +249,15 @@ legend {
   .recovery-panel {
     margin: 0 1rem 1rem;
   }
-  .wizard-progress {
-    gap: 0.5rem;
-    padding: 1rem;
-  }
-  .wizard-progress li small {
-    font-size: 0.65rem;
-  }
   .wizard-actions {
     flex-wrap: wrap;
   }
   .wizard-actions button {
     flex: 1;
   }
-  .wizard-review dl {
-    grid-template-columns: 1fr;
-  }
 }
 :host-context([data-theme='dark']) .primary,
-:host-context([data-theme='dark']) button[type='submit'],
-:host-context([data-theme='dark']) .wizard-progress li.active span,
-:host-context([data-theme='dark']) .wizard-progress li.done span {
+:host-context([data-theme='dark']) button[type='submit'] {
   color: var(--color-background);
 }
 
@@ -346,7 +268,7 @@ legend {
 .own-editor .wizard-heading {
   padding: 0 0 1rem;
 }
-.own-editor .wizard-progress {
+.own-editor .registration-progress {
   margin-bottom: 1rem;
 }
 .own-editor form {
