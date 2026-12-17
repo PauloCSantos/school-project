@@ -582,8 +582,8 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     });
   }
 
-  for (const contextChanges of [false, true]) {
-    it('REGRESSION R14-EGM-08 / AC-003: drops the Grades origin after history access loss, context change=' + contextChanges, async () => {
+  for (const invalidation of ['history-refused', 'before-return', 'during-list', 'during-detail'] as const) {
+    it('REGRESSION R14-EGM-08 / AC-003: drops the Grades origin after invalidation ' + invalidation, async () => {
       const router = TestBed.inject(Router);
       router.setUpLocationChangeListener();
       const harness = await RouterTestingHarness.create('/schedules');
@@ -650,7 +650,7 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
       click('Consultar histórico');
       const history = scopedRequest(selectedPath + '/conclusions');
 
-      if (contextChanges) {
+      if (invalidation === 'before-return') {
         session('administrator', id(98));
         expect(history.cancelled).toBeTrue();
         await settle();
@@ -663,11 +663,13 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
         }
         await settle();
         expect(root().textContent).not.toContain('Obrigação selecionada');
-      } else {
+      } else if (invalidation === 'history-refused') {
         error(history, 403);
         await settle();
         expect(root().textContent).toContain('Obrigação indisponível');
         expect(root().querySelector('.conclusion-history')).toBeNull();
+      } else {
+        history.flush(responsePage([]));
       }
 
       const returned = navigation();
@@ -676,30 +678,39 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
       harness.detectChanges();
       expect(router.url).toBe('/schedules');
       gradesLists();
-      const restoredList = http.match(request => request.url === journeysPath);
-      expect(restoredList.length).withContext('Grades deve descartar a origem da Consulta').toBe(0);
-      for (const request of restoredList) {
-        request.flush(responsePage([journey]));
-        http.expectOne(request => request.url === '/api/v1/academic/curriculum-options').flush(responsePage([]));
-        await settle();
-        gradesJourney();
+      if (invalidation === 'during-list' || invalidation === 'during-detail') {
+        const pendingList = http.expectOne(request => request.url === journeysPath);
+        const pendingOptions = http.expectOne(request => request.url === '/api/v1/academic/curriculum-options');
+        let interrupted = [pendingList, pendingOptions];
+        if (invalidation === 'during-detail') {
+          pendingList.flush(responsePage([journey]));
+          pendingOptions.flush(responsePage([]));
+          await settle();
+          interrupted = [
+            http.expectOne(selectedPath),
+            http.expectOne(request => request.url === selectedPath + '/obligations'),
+            http.expectOne(request => request.url === '/api/v1/academic/attempts'),
+            http.expectOne(request => request.url === selectedPath + '/adjustments'),
+          ];
+        }
+        session('administrator', id(98));
+        expect(interrupted.every(request => request.cancelled)).toBeTrue();
+      } else {
+        http.expectNone(request => request.url === journeysPath);
       }
       await settle();
       expect(root().querySelector(triggerSelector)).toBeNull();
       expect(document.activeElement).toBe(root().querySelector('[data-schedules-title]'));
 
       // A mesma obrigação pode ser consultada por uma seleção nova e autorizada.
-      const listButton = restoredList.length ? 'Atualizar percursos' : 'Consultar percursos';
-      click(listButton);
+      click('Consultar percursos');
       journeyLists();
       await settle();
       const currentSelect = root().querySelector<HTMLSelectElement>('select[aria-label="Percurso"]')!;
-      if (currentSelect.value !== journey.id) {
-        currentSelect.value = journey.id;
-        currentSelect.dispatchEvent(new Event('change', { bubbles: true }));
-        gradesJourney();
-        await settle();
-      }
+      currentSelect.value = journey.id;
+      currentSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      gradesJourney();
+      await settle();
       expect(root().querySelector(triggerSelector)).not.toBeNull();
       expect(document.activeElement).not.toBe(root().querySelector(triggerSelector));
     });

@@ -66,11 +66,15 @@ export class SchedulesComponent implements OnInit {
   readonly hoursScheduleId = signal<string | null>(null);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   private focusEditField = false;
+  private consultationReturnPending = false;
   constructor() {
     this.auth.contextChanged.pipe(takeUntilDestroyed(this.destroy)).subscribe(() => {
       this.clearConsultationOrigin();
       this.restoredConsultation.set(false);
       this.hoursScheduleId.set(null);
+      if (this.consultationReturnPending) {
+        this.focusAfterConsultation(() => !this.destroy.destroyed);
+      }
     });
     // Detail arrives after the shared shell opens with disabled fields. Apply the
     // feature's initial field focus once it becomes available, once per opening.
@@ -159,6 +163,7 @@ export class SchedulesComponent implements OnInit {
   }
 
   private async restoreConsultation(origin: ConsultationOrigin) {
+    this.consultationReturnPending = true;
     const generation = this.auth.generation;
     const active = () => !this.destroy.destroyed && generation === this.auth.generation;
     const current = () => active() && this.consultationOrigins.matches(origin.authorityId, origin);
@@ -187,6 +192,7 @@ export class SchedulesComponent implements OnInit {
   private focusAfterConsultation(current: () => boolean, origin?: ConsultationOrigin): void {
     afterNextRender(() => {
       if (!current()) return;
+      this.consultationReturnPending = false;
       const root = this.element.nativeElement;
       const trigger = origin && this.model.journey()?.id === origin.journeyId &&
         this.model.obligations().some(({ id }) => id === origin.obligationId)
