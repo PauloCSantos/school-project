@@ -586,6 +586,52 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
     http.expectNone('/api/v1/people');
     f.destroy();
   });
+  it('AC-003 announces an invalid period, focuses its end and consults after correction', async () => {
+    const { f } = await create();
+    const root = f.nativeElement as HTMLElement;
+    const from = root.querySelector<HTMLInputElement>('#event-date-from')!;
+    const to = root.querySelector<HTMLInputElement>('#event-date-to')!;
+    const consult = button(f, 'Consultar eventos');
+
+    expect(from.labels?.[0].textContent?.trim()).toBe('De');
+    expect(to.labels?.[0].textContent?.trim()).toBe('Até');
+    fill(f, 'dateFrom', '2099-12-03');
+    fill(f, 'dateTo', '2099-12-01');
+    consult.click();
+    await stable(f);
+
+    const error = root.querySelector('#event-period-error')!;
+    expect(error.getAttribute('role')).toBe('alert');
+    expect(error.textContent).toContain('o início deve ser anterior ou igual ao fim');
+    expect(document.activeElement).toBe(to);
+    for (const field of [from, to]) {
+      expect(field.getAttribute('aria-invalid')).toBe('true');
+      expect(field.getAttribute('aria-describedby')).toBe(error.id);
+    }
+    http.expectNone(req => req.url === '/api/v1/events');
+
+    fill(f, 'dateTo', '2099-12-05');
+    f.detectChanges();
+    expect(root.querySelector('#event-period-error')).toBeNull();
+    for (const field of [from, to]) {
+      expect(field.hasAttribute('aria-invalid')).toBeFalse();
+      expect(field.hasAttribute('aria-describedby')).toBeFalse();
+    }
+    consult.click();
+    f.detectChanges();
+    expect(consult.disabled).toBeTrue();
+    memberships();
+    const filtered = request();
+    expect(filtered.request.params.get('dateFrom')).toBe('2099-12-03');
+    expect(filtered.request.params.get('dateTo')).toBe('2099-12-05');
+    filtered.flush(page([]));
+    await stable(f);
+
+    expect(consult.disabled).toBeFalse();
+    expect(root.textContent).toContain('Nenhum evento');
+    f.destroy();
+  });
+
   it('AC-FR-013-03 distinguishes empty, refusal, conflict, invalid and server errors over real transport', async () => {
     const { f } = await create([]);
     expect(f.componentInstance.state()).toBe('empty');
