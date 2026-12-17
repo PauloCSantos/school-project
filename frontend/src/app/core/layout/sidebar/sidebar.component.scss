@@ -2,6 +2,7 @@
   display: block;
 }
 .side {
+  --sidebar-expanded: 240px;
   box-sizing: border-box;
   width: 76px;
   min-height: 100dvh;
@@ -13,12 +14,12 @@
 }
 .side:focus-within,
 .side.is-pinned {
-  width: clamp(240px, 16rem, 38vw);
+  width: var(--sidebar-expanded);
 }
 
 @media (hover: hover) {
   .side:hover {
-    width: clamp(240px, 16rem, 38vw);
+    width: var(--sidebar-expanded);
   }
 }
 .side-head {

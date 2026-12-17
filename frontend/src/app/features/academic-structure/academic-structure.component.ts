@@ -22,6 +22,7 @@ import {
   StructureEditor,
 } from './academic-structure.coordinator';
 import { Kind, Offering, Policy, RecordData } from './academic.models';
+import { AcademicOfferingsListComponent } from './academic-offerings-list.component';
 
 @Component({
   selector: 'app-academic-structure',
@@ -35,6 +36,7 @@ import { Kind, Offering, Policy, RecordData } from './academic.models';
     RecordModalComponent,
     RecordActionsComponent,
     StateBannerComponent,
+    AcademicOfferingsListComponent,
   ],
   providers: [AcademicStructureCoordinator],
   templateUrl: './academic-structure.component.html',
@@ -83,6 +85,25 @@ export class AcademicStructureComponent implements OnInit {
     return selected && this.visibleOfferings().some(({ id }) => id === selected.id)
       ? selected
       : null;
+  });
+  readonly offeringRows = computed(() =>
+    this.visibleOfferings().map((offering) => ({ offering, label: this.offeringLabel(offering) })),
+  );
+  readonly offeringListState = computed(() => {
+    if (this.model.catalogLoading()) return 'loading';
+    if (this.model.catalogError() && !this.model.offerings().length) return 'error';
+    return this.visibleOfferings().length ? 'ready' : 'empty';
+  });
+  readonly offeringDetails = computed(() => {
+    const offering = this.visibleOffering();
+    if (!offering) return null;
+    const policy = this.policy(offering.policyId);
+    return {
+      offering,
+      label: this.offeringLabel(offering),
+      policyStatus: this.policyStatus(offering.policyId),
+      policySummary: policy ? this.policySummary(policy) : null,
+    };
   });
   readonly availableCurricula = computed(
     () => new Map(this.model.readyCurricula().map((item) => [item.curriculumId, item])),

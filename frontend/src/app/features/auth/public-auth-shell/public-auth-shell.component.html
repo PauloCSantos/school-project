@@ -1,0 +1,42 @@
+<main class="public-auth-page">
+  <header class="auth-header">
+    <strong class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <path d="M3 10l9-7 9 7v11H3z" />
+          <path d="M9 21v-7h6v7M7 10h.01M17 10h.01M7 14h.01M17 14h.01" />
+        </svg>
+      </span>
+      SchoolProject
+    </strong>
+    <span>Gestão que conecta a escola</span>
+  </header>
+  <div
+    class="auth-layout"
+    [class.login-layout]="variant() === 'login'"
+    [class.register-layout]="variant() === 'register'"
+  >
+    @if (variant() === 'login') {
+      <ng-container [ngTemplateOutlet]="visual" />
+    }
+    <ng-content />
+    @if (variant() === 'register') {
+      <ng-container [ngTemplateOutlet]="visual" />
+    }
+  </div>
+  <footer class="auth-footer">
+    <span>Ambiente de demonstração · dados sintéticos</span>
+    <span>SchoolProject · Gestão escolar</span>
+  </footer>
+</main>
+
+<ng-template #visual>
+  <div class="auth-visual">
+    <img [src]="illustration().src" alt="" width="1254" height="1254" />
+    <div class="visual-caption">
+      <span class="visual-tag">Pessoas · Ensino · Conexões</span>
+      <h2>{{ illustration().title }}</h2>
+      <p>{{ illustration().description }}</p>
+    </div>
+  </div>
+</ng-template>

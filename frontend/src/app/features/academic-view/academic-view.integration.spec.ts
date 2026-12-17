@@ -1,3 +1,4 @@
+import { Location } from '@angular/common';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import {
@@ -5,7 +6,8 @@ import {
   provideHttpClientTesting,
   TestRequest,
 } from '@angular/common/http/testing';
-import { provideRouter, Router } from '@angular/router';
+import { NavigationEnd, provideRouter, Router } from '@angular/router';
+import { filter, firstValueFrom } from 'rxjs';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { AcademicViewComponent } from './academic-view.component';
 import { AcademicRow } from './academic-view-api.service';
@@ -577,6 +579,140 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
       expect(root.textContent).not.toContain('Química');
       expect(root.querySelector('.conclusion-history')).toBeNull();
       http.expectNone(req => req.method !== 'GET');
+    });
+  }
+
+  for (const invalidation of ['history-refused', 'before-return', 'during-list', 'during-detail'] as const) {
+    it('REGRESSION R14-EGM-08 / AC-003: drops the Grades origin after invalidation ' + invalidation, async () => {
+      const router = TestBed.inject(Router);
+      router.setUpLocationChangeListener();
+      const harness = await RouterTestingHarness.create('/schedules');
+      const location = TestBed.inject(Location);
+      const journey = {
+        ...choice(810), curriculumId: id(815), baseDate: '2026-02-10', baseOrdinal: 1,
+        status: 'ongoing', version: 5, policyId: id(816),
+      };
+      const obligations = labels.map(label => ({ ...label, subjectId: id(817), gradeCeiling: '100' }));
+      const triggerSelector = '[data-grade-obligation="' + id(821) + '"]';
+      const root = () => harness.routeNativeElement!;
+      async function settle() {
+        await harness.fixture.whenStable();
+        harness.detectChanges();
+      }
+      function gradesLists() {
+        for (const path of ['schedules', 'curricula', 'subjects', 'lessons', 'profiles/student', 'memberships']) {
+          http.expectOne(request => request.url === '/api/v1/' + path, 'Grades: ' + path).flush(responsePage([]));
+        }
+      }
+      function journeyLists() {
+        http.expectOne(request => request.url === journeysPath, 'Grades: lista de percursos').flush(responsePage([journey]));
+        http.expectOne(request => request.url === '/api/v1/academic/curriculum-options').flush(responsePage([]));
+      }
+      function gradesJourney() {
+        http.expectOne(selectedPath).flush({ data: journey, meta: { version: journey.version } });
+        http.expectOne(request => request.url === selectedPath + '/obligations').flush(responsePage(obligations));
+        for (const path of ['/api/v1/academic/attempts', selectedPath + '/adjustments']) {
+          http.expectOne(request => request.url === path, 'Grades: ' + path).flush(responsePage([]));
+        }
+      }
+      function click(label: string) {
+        const button = [...root().querySelectorAll('button')].find(item => item.textContent?.trim() === label);
+        expect(button).withContext(label).toBeDefined();
+        button?.click();
+        harness.detectChanges();
+      }
+      function consultation() {
+        scopedRequest(selectedPath + '/obligations').flush(responsePage(obligations));
+        scopedRequest(selectedPath + '/results').flush(responsePage([result(journey.id, id(821))]));
+        http.expectOne(selectedPath + '/fulfillment').flush(fulfillmentResponse(journey.id, 'journey'));
+        harness.detectChanges();
+      }
+      const navigation = () => firstValueFrom(router.events.pipe(filter(event => event instanceof NavigationEnd)));
+
+      gradesLists();
+      await settle();
+      click('Consultar percursos');
+      journeyLists();
+      await settle();
+      const select = root().querySelector<HTMLSelectElement>('select[aria-label="Percurso"]')!;
+      select.value = journey.id;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      gradesJourney();
+      await settle();
+      const trigger = root().querySelector<HTMLButtonElement>(triggerSelector)!;
+      trigger.closest('details')!.open = true;
+      const opened = navigation();
+      trigger.click();
+      await opened;
+      consultation();
+      expect(root().textContent).toContain('Obrigação selecionada · Química');
+      root().querySelector<HTMLDetailsElement>('.conclusion-history')!.open = true;
+      click('Consultar histórico');
+      const history = scopedRequest(selectedPath + '/conclusions');
+
+      if (invalidation === 'before-return') {
+        session('administrator', id(98));
+        expect(history.cancelled).toBeTrue();
+        await settle();
+        const replay = http.match(request => request.url === selectedPath + '/obligations');
+        expect(replay.length).withContext('A nova escola deve iniciar uma consulta própria').toBe(0);
+        for (const request of replay) {
+          request.flush(responsePage(obligations));
+          scopedRequest(selectedPath + '/results').flush(responsePage([result(journey.id, id(821))]));
+          http.expectOne(selectedPath + '/fulfillment').flush(fulfillmentResponse(journey.id, 'journey'));
+        }
+        await settle();
+        expect(root().textContent).not.toContain('Obrigação selecionada');
+      } else if (invalidation === 'history-refused') {
+        error(history, 403);
+        await settle();
+        expect(root().textContent).toContain('Obrigação indisponível');
+        expect(root().querySelector('.conclusion-history')).toBeNull();
+      } else {
+        history.flush(responsePage([]));
+      }
+
+      const returned = navigation();
+      location.back();
+      await returned;
+      harness.detectChanges();
+      expect(router.url).toBe('/schedules');
+      gradesLists();
+      if (invalidation === 'during-list' || invalidation === 'during-detail') {
+        const pendingList = http.expectOne(request => request.url === journeysPath);
+        const pendingOptions = http.expectOne(request => request.url === '/api/v1/academic/curriculum-options');
+        let interrupted = [pendingList, pendingOptions];
+        if (invalidation === 'during-detail') {
+          pendingList.flush(responsePage([journey]));
+          pendingOptions.flush(responsePage([]));
+          await settle();
+          interrupted = [
+            http.expectOne(selectedPath),
+            http.expectOne(request => request.url === selectedPath + '/obligations'),
+            http.expectOne(request => request.url === '/api/v1/academic/attempts'),
+            http.expectOne(request => request.url === selectedPath + '/adjustments'),
+          ];
+        }
+        session('administrator', id(98));
+        expect(interrupted.every(request => request.cancelled)).toBeTrue();
+      } else {
+        http.expectNone(request => request.url === journeysPath);
+      }
+      await settle();
+      expect(root().querySelector(triggerSelector)).toBeNull();
+      expect(document.activeElement).toBe(root().querySelector('[data-schedules-title]'));
+
+      // A mesma obrigação pode ser consultada por uma seleção nova e autorizada.
+      click('Consultar percursos');
+      journeyLists();
+      await settle();
+      const currentSelect = root().querySelector<HTMLSelectElement>('select[aria-label="Percurso"]')!;
+      currentSelect.value = journey.id;
+      currentSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      gradesJourney();
+      await settle();
+      expect(root().querySelector(triggerSelector)).not.toBeNull();
+      expect(document.activeElement).not.toBe(root().querySelector(triggerSelector));
     });
   }
 

@@ -4,7 +4,9 @@ import {
 import { CommonModule, Location } from '@angular/common';
 import { ReactiveFormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AuthService } from '../../core/services/auth.service';
+import { GradesConsultationOriginService } from '../../core/services/grades-consultation-origin.service';
 import { ContextBadgeComponent } from '../../shared/ui/context-badge/context-badge.component';
 import { RecordListComponent } from '../../shared/ui/record-list/record-list.component';
 import { RecordModalComponent } from '../../shared/ui/record-modal/record-modal.component';
@@ -19,17 +21,20 @@ import {
 import { DisplayReference } from '../users';
 import { SchedulesCoordinator, Mode } from './schedules.coordinator';
 import { Schedule, EligibleLesson } from './schedules-api.service';
+import { ScheduleHoursComponent } from './schedule-hours.component';
 
-type ConsultationOrigin = { journeyId: string; obligationId: string };
+type ConsultationOrigin = { journeyId: string; obligationId: string; authorityId: string };
 const canonicalId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 function consultationOrigin(state: unknown): ConsultationOrigin | null {
   if (!state || typeof state !== 'object' || !('gradesConsultationOrigin' in state)) return null;
   const origin = state.gradesConsultationOrigin;
   if (!origin || typeof origin !== 'object' || !('journeyId' in origin) || !('obligationId' in origin) ||
+      !('authorityId' in origin) || typeof origin.authorityId !== 'string' ||
       typeof origin.journeyId !== 'string' || typeof origin.obligationId !== 'string' ||
-      !canonicalId.test(origin.journeyId) || !canonicalId.test(origin.obligationId)) return null;
-  return { journeyId: origin.journeyId, obligationId: origin.obligationId };
+      !canonicalId.test(origin.journeyId) || !canonicalId.test(origin.obligationId) ||
+      !canonicalId.test(origin.authorityId)) return null;
+  return { journeyId: origin.journeyId, obligationId: origin.obligationId, authorityId: origin.authorityId };
 }
 
 @Component({
@@ -43,6 +48,7 @@ function consultationOrigin(state: unknown): ConsultationOrigin | null {
     RecordModalComponent,
     RecordActionsComponent,
     StateBannerComponent,
+    ScheduleHoursComponent,
   ],
   providers: [SchedulesCoordinator],
   templateUrl: './schedules.component.html',
@@ -53,12 +59,23 @@ export class SchedulesComponent implements OnInit {
   readonly auth = inject(AuthService);
   private readonly router = inject(Router);
   private readonly location = inject(Location);
+  private readonly consultationOrigins = inject(GradesConsultationOriginService);
   private readonly destroy = inject(DestroyRef);
   private readonly injector = inject(Injector);
   readonly restoredConsultation = signal(false);
+  readonly hoursScheduleId = signal<string | null>(null);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   private focusEditField = false;
+  private consultationReturnPending = false;
   constructor() {
+    this.auth.contextChanged.pipe(takeUntilDestroyed(this.destroy)).subscribe(() => {
+      this.clearConsultationOrigin();
+      this.restoredConsultation.set(false);
+      this.hoursScheduleId.set(null);
+      if (this.consultationReturnPending) {
+        this.focusAfterConsultation(() => !this.destroy.destroyed);
+      }
+    });
     // Detail arrives after the shared shell opens with disabled fields. Apply the
     // feature's initial field focus once it becomes available, once per opening.
     afterRenderEffect(() => {
@@ -115,38 +132,80 @@ export class SchedulesComponent implements OnInit {
     void this.load();
     const origin = consultationOrigin(this.location.getState());
     if (origin) void this.restoreConsultation(origin);
+    else this.clearConsultationOrigin();
   }
 
   consultObligation(obligationId: string) {
     const journeyId = this.model.journey()?.id;
     if (!journeyId || !this.allowed() || this.model.academicBusy() ||
         !this.model.obligations().some(({ id }) => id === obligationId)) return;
+    const target = { journeyId, obligationId };
+    const authorityId = this.consultationOrigins.remember(target);
+    if (!authorityId) return;
     const state = this.location.getState();
-    this.location.replaceState(this.location.path(), '', {
+    this.location.replaceState(this.location.path(true), '', {
       ...(state && typeof state === 'object' ? state : {}),
-      gradesConsultationOrigin: { journeyId, obligationId },
+      gradesConsultationOrigin: { ...target, authorityId },
     });
-    void this.router.navigate(['/consulta-academica'], { queryParams: { journeyId, obligationId } });
+    void this.router.navigate(['/consulta-academica'], {
+      queryParams: target,
+      state: { gradesConsultationId: authorityId },
+    });
+  }
+
+  private clearConsultationOrigin(): void {
+    const state = this.location.getState();
+    if (state && typeof state === 'object' && 'gradesConsultationOrigin' in state) {
+      const cleaned = { ...state };
+      delete cleaned.gradesConsultationOrigin;
+      this.location.replaceState(this.location.path(true), '', cleaned);
+    }
   }
 
   private async restoreConsultation(origin: ConsultationOrigin) {
+    this.consultationReturnPending = true;
     const generation = this.auth.generation;
-    const current = () => !this.destroy.destroyed && generation === this.auth.generation;
+    const active = () => !this.destroy.destroyed && generation === this.auth.generation;
+    const current = () => active() && this.consultationOrigins.matches(origin.authorityId, origin);
+    if (!current()) {
+      this.clearConsultationOrigin();
+      this.focusAfterConsultation(active);
+      return;
+    }
     await this.model.loadJourneys();
     if (!current()) return;
-    await this.model.selectJourney(origin.journeyId);
+    const authorized = await this.model.selectJourney(origin.journeyId, {
+      obligationId: origin.obligationId,
+      isCurrent: current,
+    });
     if (!current()) return;
-    const authorized = this.model.journey()?.id === origin.journeyId &&
-      this.model.obligations().some(({ id }) => id === origin.obligationId);
-    this.restoredConsultation.set(authorized);
+    this.restoredConsultation.set(authorized === true);
+    if (authorized) {
+      this.focusAfterConsultation(current, origin);
+    } else {
+      this.consultationOrigins.forget(origin.authorityId);
+      this.clearConsultationOrigin();
+      this.focusAfterConsultation(active);
+    }
+  }
+
+  private focusAfterConsultation(current: () => boolean, origin?: ConsultationOrigin): void {
     afterNextRender(() => {
       if (!current()) return;
+      this.consultationReturnPending = false;
       const root = this.element.nativeElement;
-      const trigger = authorized
+      const trigger = origin && this.model.journey()?.id === origin.journeyId &&
+        this.model.obligations().some(({ id }) => id === origin.obligationId)
         ? root.querySelector<HTMLElement>('[data-grade-obligation="' + origin.obligationId + '"]:not(:disabled)')
         : null;
       (trigger ?? root.querySelector<HTMLElement>('[data-schedules-title]'))?.focus();
     }, { injector: this.injector });
+  }
+  scheduleLessons(schedule: Schedule) {
+    return schedule.lessonIds.flatMap((id) => {
+      const lesson = this.lesson(id);
+      return lesson ? [lesson] : [];
+    });
   }
   changeContext() {
     this.auth.logout().subscribe();

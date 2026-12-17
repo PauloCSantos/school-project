@@ -6,34 +6,13 @@
   <h2 #editorFallback tabindex="-1">Eventos institucionais</h2>
   <p>Consulte os eventos da sua organização. O criador é registrado automaticamente.</p>
 </section>
-<form class="card filters" [formGroup]="filterForm" (ngSubmit)="consult()">
-  <label
-    >De<input
-      id="event-date-from"
-      name="dateFrom"
-      type="date"
-      formControlName="dateFrom"
-      (input)="clearPeriodError()"
-      [attr.aria-describedby]="periodError() ? 'event-period-error' : null"
-      [attr.aria-invalid]="periodError() ? 'true' : null"
-  /></label>
-  <label
-    >Até<input
-      id="event-date-to"
-      name="dateTo"
-      type="date"
-      formControlName="dateTo"
-      (input)="clearPeriodError()"
-      [attr.aria-describedby]="periodError() ? 'event-period-error' : null"
-      [attr.aria-invalid]="periodError() ? 'true' : null"
-  /></label>
-  <button id="consult-events" type="submit" [disabled]="busy() || state() === 'loading'">
-    Consultar eventos
-  </button>
-  @if (periodError()) {
-    <p id="event-period-error" class="period-error" role="alert">{{ periodError() }}</p>
-  }
-</form>
+<app-events-period-filter
+  [form]="filterForm"
+  [periodError]="periodError()"
+  [consultDisabled]="busy() || state() === 'loading'"
+  (periodEdited)="clearPeriodError()"
+  (consultRequested)="consult()"
+/>
 <app-state-banner [state]="presentation()" [message]="message()" />
 <div class="actions">
   @if (canCreate()) {
@@ -174,6 +153,7 @@
 <app-record-modal
   #editor
   identity="event-modal"
+  class="event-editor-modal"
   [fallbackFocus]="editorFallback"
   [title]="editorTitle()"
   context="Confira os dados. O criador é definido automaticamente."

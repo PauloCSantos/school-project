@@ -1,3 +1,4 @@
+import { Location } from '@angular/common';
 import {
   Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, inject, signal,
 } from '@angular/core';
@@ -9,6 +10,7 @@ import {
   ValidatorFn,
   Validators,
 } from '@angular/forms';
+import { AcademicConclusionHistoryComponent } from './academic-conclusion-history.component';
 import { ContextBadgeComponent } from '../../shared/ui/context-badge/context-badge.component';
 import {
   PresentationState,
@@ -23,6 +25,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Observable, Subscription, firstValueFrom, forkJoin, of, shareReplay, takeUntil } from 'rxjs';
 import type { AcademicResult } from '../../shared/academic-result';
 import { AuthService } from '../../core/services/auth.service';
+import { GradesConsultationOriginService } from '../../core/services/grades-consultation-origin.service';
 import { ApiError } from '../../core/interceptors/api-error.interceptor';
 import {
   AcademicPeriod,
@@ -100,7 +103,14 @@ function queryNotice(error: unknown): ReadNotice {
 @Component({
   selector: 'app-academic-view',
   standalone: true,
-  imports: [ReactiveFormsModule, ContextBadgeComponent, StateBannerComponent, RecordListComponent, RecordModalComponent],
+  imports: [
+    ReactiveFormsModule,
+    ContextBadgeComponent,
+    StateBannerComponent,
+    RecordListComponent,
+    RecordModalComponent,
+    AcademicConclusionHistoryComponent,
+  ],
   templateUrl: './academic-view.component.html',
   styleUrl: './academic-view.component.scss',
 })
@@ -109,6 +119,9 @@ export class AcademicViewComponent {
   private readonly receipts = inject(AcademicOperationReceipts);
   private readonly destroy = inject(DestroyRef);
   private readonly route = inject(ActivatedRoute);
+  private readonly location = inject(Location);
+  private readonly consultationOrigins = inject(GradesConsultationOriginService);
+  private gradesConsultationId: string | null = null;
   private readonly injector = inject(Injector);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly obligationEntry = signal<ObligationEntry | 'invalid' | null>(null);
@@ -227,7 +240,11 @@ export class AcademicViewComponent {
       this.message.set('O contexto foi encerrado. Entre novamente ou consulte no contexto atual.');
       const entry = this.obligationEntry();
       this.entryRead?.unsubscribe();
-      if (entry) {
+      if (this.gradesConsultationId) {
+        this.entryRevision++;
+        this.obligationEntry.set(null);
+        this.entryNotice.set(noNotice);
+      } else if (entry) {
         const revision = ++this.entryRevision;
         queueMicrotask(() => {
           if (!destroy.destroyed && revision === this.entryRevision) this.openObligationEntry(entry);
@@ -235,6 +252,11 @@ export class AcademicViewComponent {
       }
     });
     this.route.queryParamMap.pipe(takeUntilDestroyed(destroy)).subscribe((params) => {
+      const state = this.location.getState();
+      const originId = state && typeof state === 'object' && 'gradesConsultationId' in state
+        ? state.gradesConsultationId
+        : null;
+      this.gradesConsultationId = typeof originId === 'string' ? originId : null;
       this.openObligationEntry(readObligationEntry(params));
     });
     this.form.valueChanges.pipe(takeUntilDestroyed(destroy)).subscribe(() => this.changeDates());
@@ -257,7 +279,8 @@ export class AcademicViewComponent {
     afterNextRender(() => {
       if (current()) this.element.nativeElement.querySelector<HTMLElement>('[data-academic-view-title]')?.focus();
     }, { injector: this.injector });
-    if (entry === 'invalid' || !this.allowed()) {
+    if (entry === 'invalid' || !this.allowed() ||
+        (this.gradesConsultationId !== null && !this.consultationOrigins.matches(this.gradesConsultationId, entry))) {
       this.denyObligationEntry();
       return;
     }
@@ -289,6 +312,9 @@ export class AcademicViewComponent {
   private denyObligationEntry(error?: unknown) {
     this.resetJourneys();
     const notice = error ? queryNotice(error) : { state: 'denied' as const, message: '' };
+    if (this.gradesConsultationId && ['denied', 'expired'].includes(notice.state)) {
+      this.consultationOrigins.forget(this.gradesConsultationId);
+    }
     this.entryNotice.set(notice.state === 'denied'
       ? { state: 'denied', message: 'Obrigação indisponível no contexto atual.' }
       : notice);

@@ -1,0 +1,27 @@
+import { NgTemplateOutlet } from '@angular/common';
+import { Component, ViewEncapsulation, computed, input } from '@angular/core';
+
+const illustrations = {
+  login: {
+    src: '/assets/approved-design/login.png',
+    title: 'Toda a escola, em sintonia.',
+    description: 'Organize a rotina. Conecte pessoas. Abra espaço para ensinar.',
+  },
+  register: {
+    src: 'assets/cadastro.png',
+    title: 'Uma nova etapa começa aqui.',
+    description: 'Reúna a sua comunidade e organize o próximo capítulo da sua escola.',
+  },
+} as const;
+
+@Component({
+  selector: 'app-public-auth-shell',
+  imports: [NgTemplateOutlet],
+  templateUrl: './public-auth-shell.component.html',
+  styleUrl: './public-auth-shell.component.scss',
+  encapsulation: ViewEncapsulation.None,
+})
+export class PublicAuthShellComponent {
+  readonly variant = input.required<keyof typeof illustrations>();
+  readonly illustration = computed(() => illustrations[this.variant()]);
+}

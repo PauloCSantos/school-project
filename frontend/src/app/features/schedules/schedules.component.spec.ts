@@ -1,5 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
+import { Location } from '@angular/common';
 import { HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
@@ -637,9 +638,9 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
   };
   const ended = { ...created, state: 'ended', version: 2, endedOn: '2026-05-03' };
   const journeyPath = (journey: typeof firstJourney) => api('academic/journeys/' + journey.id);
-  function respondJourney(journey: typeof firstJourney, attempts: unknown[] = [], results: unknown[] = [], lessons = [lessonRow]) {
+  function respondJourney(journey: typeof firstJourney, attempts: unknown[] = [], results: unknown[] = [], lessons = [lessonRow], obligations = [obligation, partialObligation]) {
     http.expectOne(journeyPath(journey)).flush({ data: journey, meta: { version: journey.version } });
-    http.expectOne((r) => r.url === journeyPath(journey) + '/obligations').flush(journeyPage([obligation, partialObligation]));
+    http.expectOne((r) => r.url === journeyPath(journey) + '/obligations').flush(journeyPage(obligations));
     const request = http.expectOne((r) => r.method === 'GET' && r.url === api('academic/attempts'));
     expect(request.request.params.get('journeyId')).toBe(journey.id);
     request.flush(journeyPage(attempts));
@@ -650,6 +651,96 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
     return http.expectOne((r) => r.url === journeyPath(journey) + '/eligible-lessons' &&
       r.params.get('page[after]') === cursor);
   }
+
+  async function leaveForConsultation() {
+    session('student');
+    const f = await load();
+    const router = TestBed.inject(Router);
+    spyOn(router, 'navigate').and.resolveTo(true);
+    f.componentInstance.model.journey.set(secondJourney);
+    f.componentInstance.model.obligations.set([obligation, partialObligation]);
+    f.detectChanges();
+    const trigger = f.nativeElement.querySelector(
+      '[data-grade-obligation="' + obligation.id + '"]',
+    ) as HTMLButtonElement;
+    trigger.closest('details')!.open = true;
+    trigger.click();
+    expect(router.navigate).toHaveBeenCalledWith(['/consulta-academica'], {
+      queryParams: { journeyId: secondJourney.id, obligationId: obligation.id },
+      state: { gradesConsultationId: jasmine.any(String) },
+    });
+    f.destroy();
+  }
+
+  it('REGRESSION R14-EGM-08 / AC-003: discards the return origin after a new session in the same school and role', async () => {
+    await leaveForConsultation();
+    session('student');
+    const returning = TestBed.createComponent(SchedulesComponent);
+    returning.detectChanges();
+    lists();
+    http.expectNone((r) => r.url === api('academic/journeys'));
+    await stable(returning);
+    expect(returning.componentInstance.model.journey()).toBeNull();
+    expect(returning.componentInstance.restoredConsultation()).toBeFalse();
+    expect(TestBed.inject(Location).getState()).not.toEqual(
+      jasmine.objectContaining({ gradesConsultationOrigin: jasmine.anything() }),
+    );
+
+    const model = returning.componentInstance.model;
+    const loading = model.loadJourneys();
+    http.expectOne((r) => r.url === api('academic/journeys')).flush(journeyPage([secondJourney]));
+    await loading;
+    const selecting = model.selectJourney(secondJourney.id);
+    respondJourney(secondJourney);
+    await selecting;
+    await stable(returning);
+    expect(model.obligations().map(({ id }) => id)).toContain(obligation.id);
+    expect(returning.componentInstance.restoredConsultation()).toBeFalse();
+  });
+
+  it('AC-002: switches from the grade list to the weekly view and back without reloading', async () => {
+    const f = await load();
+    const root = f.nativeElement as HTMLElement;
+    const list = root.querySelector<HTMLInputElement>('input[type=radio]:first-of-type')!;
+    const radios = root.querySelectorAll<HTMLInputElement>('input[type=radio]');
+    const hours = radios[1];
+    expect(list.checked).toBeTrue();
+    hours.click();
+    await stable(f);
+    expect(root.querySelector('[aria-label="Aulas e encontros da grade"]')).toBeNull();
+    const week = root.querySelector('[aria-label="Grade semanal com rolagem"]');
+    expect(week?.textContent).toContain('08:00');
+    expect(week?.textContent).toContain('Segunda-feira');
+    expect(week?.querySelector('td')?.textContent?.trim()).toBe(lessonRow.name);
+    list.click();
+    await stable(f);
+    expect(root.querySelector('[aria-label="Aulas e encontros da grade"]')?.textContent)
+      .toContain(lessonRow.name);
+    expect(f.componentInstance.schedules().map(({ id }) => id)).toEqual([row.id]);
+  });
+
+  for (const hasAccess of [true, false]) {
+    it('AC-003: revalidates the exact obligation before restoring the selection and focus, access=' + hasAccess, async () => {
+      await leaveForConsultation();
+      const returning = TestBed.createComponent(SchedulesComponent);
+      returning.detectChanges();
+      lists();
+      http.expectOne((r) => r.url === api('academic/journeys'))
+        .flush(journeyPage([firstJourney, secondJourney]));
+      await stable(returning);
+      respondJourney(secondJourney, [], [], [lessonRow], hasAccess ? [obligation] : [partialObligation]);
+      await stable(returning);
+      await stable(returning);
+      expect(returning.componentInstance.restoredConsultation()).toBe(hasAccess);
+      expect(returning.componentInstance.model.journey()?.id ?? null)
+        .toBe(hasAccess ? secondJourney.id : null);
+      const selector = hasAccess
+        ? '[data-grade-obligation="' + obligation.id + '"]'
+        : '[data-schedules-title]';
+      expect(document.activeElement).toBe(returning.nativeElement.querySelector(selector));
+    });
+  }
+
   async function studentJourney() {
     session('student');
     const f = await load();

@@ -224,18 +224,10 @@
         }}{{ draft.email ? ' · ' + draft.email : '' }}
       </p>
     }
-    <ol class="wizard-progress" aria-label="Etapas do cadastro">
-      @for (title of steps(); track $index) {
-        <li
-          [attr.aria-current]="$index === step() ? 'step' : null"
-          [class.active]="$index === step()"
-          [class.done]="$index < step()"
-        >
-          <span>{{ $index + 1 }}</span
-          ><small>{{ title }}</small>
-        </li>
-      }
-    </ol>
+    <app-registration-steps
+      class="registration-progress"
+      [content]="{ kind: 'progress', titles: steps(), current: step() }"
+    />
     @if (error()) {
       <app-state-banner state="error" [message]="error()" />
     }
@@ -394,23 +386,15 @@
             <app-address-field [group]="form.controls.address" [preserved]="preservedAddress()" />
           }
           @case ('Revisão') {
-            <div class="wizard-review">
-              <p>
-                {{
-                  editing()
-                    ? 'Confira as alterações antes de salvar.'
-                    : 'Confira os dados e a origem antes de concluir.'
-                }}
-              </p>
-              <dl>
-                @for (entry of reviewEntries(); track entry.label) {
-                  <div>
-                    <dt>{{ entry.label }}</dt>
-                    <dd>{{ entry.value }}</dd>
-                  </div>
-                }
-              </dl>
-            </div>
+            <app-registration-steps
+              [content]="{
+                kind: 'review',
+                description: editing()
+                  ? 'Confira as alterações antes de salvar.'
+                  : 'Confira os dados e a origem antes de concluir.',
+                entries: reviewEntries(),
+              }"
+            />
           }
           @default {
             <div class="grid">

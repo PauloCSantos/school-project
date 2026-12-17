@@ -10,7 +10,7 @@
   overscroll-behavior: contain;
   padding: 28px;
   border: 1px solid var(--color-border);
-  border-radius: var(--radii-lg);
+  border-radius: var(--record-modal-radius, var(--radii-lg));
   background: var(--color-surface);
   color: var(--color-text);
   box-shadow: 0 24px 80px #0005;

@@ -84,53 +84,70 @@
           @if (!schedule.lessonIds.length) {
             <p class="empty">Ainda não há aulas nesta grade.</p>
           } @else {
-            <div class="scroll" role="region" aria-label="Aulas e encontros da grade" tabindex="0">
-              <table>
-                <caption class="sr-only">
-                  Aulas e encontros da grade
-                </caption>
-                <thead>
-                  <tr>
-                    <th>Aula</th>
-                    <th>Disciplina</th>
-                    <th>Professor</th>
-                    <th>Encontros</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  @for (id of schedule.lessonIds; track id) {
+            <fieldset class="view-options">
+              <legend>Vista da grade</legend>
+              <label>
+                <input type="radio" [name]="'schedule-view-' + schedule.id"
+                  [checked]="hoursScheduleId() !== schedule.id" (change)="hoursScheduleId.set(null)" />
+                Lista de aulas
+              </label>
+              <label>
+                <input type="radio" [name]="'schedule-view-' + schedule.id"
+                  [checked]="hoursScheduleId() === schedule.id" (change)="hoursScheduleId.set(schedule.id)" />
+                Horários
+              </label>
+            </fieldset>
+            @if (hoursScheduleId() === schedule.id) {
+              <app-schedule-hours [lessons]="scheduleLessons(schedule)" [dayLabels]="days" [weekly]="true" />
+            } @else {
+              <div class="scroll" role="region" aria-label="Aulas e encontros da grade" tabindex="0">
+                <table>
+                  <caption class="sr-only">
+                    Aulas e encontros da grade
+                  </caption>
+                  <thead>
                     <tr>
-                      <td>
-                        {{ lesson(id)?.name || 'Aula ' + id }}
-                        @if (lesson(id); as item) {
-                          <small
-                            >{{ item.semester }}º semestre · {{ item.durationMinutes }} min</small
-                          >
-                        }
-                      </td>
-                      <td>
-                        {{ lesson(id) ? subject(lesson(id)!.subjectId) : 'Consulta restrita' }}
-                      </td>
-                      <td>
-                        @if (lesson(id); as item) {
-                          {{ displayName(item.teacher) }}<small>{{ item.teacherId }}</small>
-                        } @else {
-                          Consulta restrita
-                        }
-                      </td>
-                      <td>
-                        @for (meeting of lesson(id)?.meetings || []; track meeting.id) {
-                          <span class="meeting"
-                            >{{ days[meeting.weekday] || meeting.weekday }} ·
-                            {{ meeting.startTime }}</span
-                          >
-                        }
-                      </td>
+                      <th>Aula</th>
+                      <th>Disciplina</th>
+                      <th>Professor</th>
+                      <th>Encontros</th>
                     </tr>
-                  }
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    @for (id of schedule.lessonIds; track id) {
+                      <tr>
+                        <td>
+                          {{ lesson(id)?.name || 'Aula ' + id }}
+                          @if (lesson(id); as item) {
+                            <small
+                              >{{ item.semester }}º semestre · {{ item.durationMinutes }} min</small
+                            >
+                          }
+                        </td>
+                        <td>
+                          {{ lesson(id) ? subject(lesson(id)!.subjectId) : 'Consulta restrita' }}
+                        </td>
+                        <td>
+                          @if (lesson(id); as item) {
+                            {{ displayName(item.teacher) }}<small>{{ item.teacherId }}</small>
+                          } @else {
+                            Consulta restrita
+                          }
+                        </td>
+                        <td>
+                          @for (meeting of lesson(id)?.meetings || []; track meeting.id) {
+                            <span class="meeting"
+                              >{{ days[meeting.weekday] || meeting.weekday }} ·
+                              {{ meeting.startTime }}</span
+                            >
+                          }
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            }
           }
         </article>
       }
@@ -524,20 +541,7 @@
   </app-record-modal>
 }
 <ng-template #journeyHours>
-  <ul class="composition journey-hours">
-    @for (item of model.activeJourneyLessons(); track item.id) {
-      <li>
-        <span>{{ item.name }}</span>
-        <span>
-          @for (meeting of item.meetings; track meeting.id) {
-            <span class="meeting">{{ days[meeting.weekday] || meeting.weekday }} · {{ meeting.startTime }}</span>
-          }
-        </span>
-      </li>
-    } @empty {
-      <li>Nenhum horário neste percurso.</li>
-    }
-  </ul>
+  <app-schedule-hours [lessons]="model.activeJourneyLessons()" [dayLabels]="days" />
 </ng-template>
 <ng-template #originFields let-source="source">
   <div [formGroup]="source" class="grid">

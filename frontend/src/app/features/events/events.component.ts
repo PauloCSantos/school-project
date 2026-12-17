@@ -40,6 +40,8 @@ import {
   weekday,
   today,
 } from './events-api.service';
+import { EventsPeriodFilterComponent } from './events-period-filter.component';
+
 type EventState = PresentationState | 'result' | 'success' | 'invalid';
 
 type Command =
@@ -85,6 +87,7 @@ const receiptMessages: Record<EventReceiptError['reason'], string> = {
     StateBannerComponent,
     ContextBadgeComponent,
     RecordListComponent,
+    EventsPeriodFilterComponent,
   ],
   templateUrl: './events.component.html',
   styleUrl: './events.component.scss',

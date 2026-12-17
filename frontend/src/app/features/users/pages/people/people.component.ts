@@ -45,6 +45,7 @@ import {
 } from '../../../../shared/ui/record-actions/record-actions.component';
 import { RecordListComponent } from '../../../../shared/ui/record-list/record-list.component';
 import { StateBannerComponent } from '../../../../shared/ui/state-banner/state-banner.component';
+import { RegistrationStepsComponent } from './registration-steps.component';
 import { Role } from '../../../../domain/users/role.type';
 import {
   PeopleApi,
@@ -133,6 +134,7 @@ const labels: Record<Role, string> = {
     RecordActionsComponent,
     RecordListComponent,
     StateBannerComponent,
+    RegistrationStepsComponent,
   ],
   providers: [PeopleEditFacade],
   templateUrl: './people.component.html',

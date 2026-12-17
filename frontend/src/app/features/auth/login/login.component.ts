@@ -22,10 +22,18 @@ import {
   StateBannerComponent,
 } from '../../../shared/ui/state-banner/state-banner.component';
 
+import { PublicAuthShellComponent } from '../public-auth-shell/public-auth-shell.component';
+
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule, RouterLink, StateBannerComponent],
+  imports: [
+    CommonModule,
+    ReactiveFormsModule,
+    RouterLink,
+    StateBannerComponent,
+    PublicAuthShellComponent,
+  ],
   templateUrl: './login.component.html',
   styleUrls: ['./login.component.scss'],
 })

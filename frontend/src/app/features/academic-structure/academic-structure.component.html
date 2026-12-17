@@ -153,102 +153,18 @@
           }
         </app-record-list>
       }
-      <section>
-        <app-record-list
-          label="Realizações independentes"
-          [state]="
-            model.catalogLoading()
-              ? 'loading'
-              : model.catalogError() && !model.offerings().length
-                ? 'error'
-                : visibleOfferings().length
-                  ? 'ready'
-                  : 'empty'
-          "
-        >
-          <div listHeader class="list-head">
-            <h3>Realizações independentes</h3>
-            @if (manager()) {
-              <button
-                type="button"
-                (click)="model.beginCatalog('offering')"
-                [disabled]="
-                  !model.readyCurricula().length || !model.currentPolicy()
-                "
-              >
-                Criar realização
-              </button>
-            }
-          </div>
-          @for (offer of visibleOfferings(); track offer.id) {
-            <article class="item">
-              <div>
-                <strong>{{ offeringLabel(offer) }}</strong>
-                <small class="record-state">{{
-                  offer.state === 'open' ? 'Aberta' : 'Concluída · histórica'
-                }}</small>
-              </div>
-              <button
-                type="button"
-                [attr.aria-pressed]="model.offering()?.id === offer.id"
-                (click)="model.selectOffering(offer)"
-              >
-                Consultar aulas
-              </button>
-            </article>
-          }
-        </app-record-list>
-        @if (model.offeringLessonsLoading()) {
-          <app-state-banner state="loading" message="Consultando aulas…" />
-        }
-        @if (visibleOffering(); as selected) {
-          <div class="offering-details">
-            <div class="list-head">
-              <h3>{{ offeringLabel(selected) }}</h3>
-              @if (manager() && selected.state === 'open') {
-                <button
-                  type="button"
-                  (click)="model.beginCatalog('associate')"
-                  [disabled]="model.offeringLessonsLoading()"
-                >
-                  Associar aula existente
-                </button>
-              }
-            </div>
-            <p>{{ selected.startsOn }} a {{ selected.endsOn }}</p>
-            <p>{{ policyStatus(selected.policyId) }} · {{ selected.policyId }}</p>
-            @if (policy(selected.policyId); as linkedPolicy) {
-              <p>{{ policySummary(linkedPolicy) }}</p>
-            }
-            @if (selected.state === 'concluded') {
-              <p class="hint">
-                Realização concluída. A composição histórica está preservada para consulta.
-              </p>
-            }
-            <h4>Composição e tetos históricos</h4>
-            <ul class="relations">
-              @for (subject of selected.subjects; track subject.subjectId) {
-                <li>{{ subject.subjectName }} · {{ subject.gradeCeiling }}</li>
-              }
-            </ul>
-            <h4>Aulas vinculadas</h4>
-            @if (model.offeringLessonsLoading()) {
-              <app-state-banner state="loading" message="Consultando aulas…" />
-            } @else {
-              <ul class="relations">
-                @for (lesson of model.offeringLessons(); track lesson.lessonId) {
-                  <li>
-                    {{ lesson.lessonName }} · {{ lesson.subjectName }} · Teto
-                    {{ lesson.gradeCeiling }} <small>{{ lesson.lessonId }}</small>
-                  </li>
-                } @empty {
-                  <li>Nenhuma aula vinculada.</li>
-                }
-              </ul>
-            }
-          </div>
-        }
-      </section>
+      <app-academic-offerings-list
+        [rows]="offeringRows()"
+        [state]="offeringListState()"
+        [selection]="offeringDetails()"
+        [lessons]="model.offeringLessons()"
+        [lessonsLoading]="model.offeringLessonsLoading()"
+        [canManage]="manager()"
+        [canCreate]="!!model.readyCurricula().length && !!model.currentPolicy()"
+        (offeringSelected)="model.selectOffering($event)"
+        (createRequested)="model.beginCatalog('offering')"
+        (associationRequested)="model.beginCatalog('associate')"
+      />
     }
   </section>
   <app-list-filter (clearRequested)="clearFilters()">
