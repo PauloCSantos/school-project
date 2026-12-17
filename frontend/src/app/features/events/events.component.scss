@@ -203,3 +203,7 @@ dt {
   align-items: center;
   gap: 12px;
 }
+
+.event-editor-modal {
+  --record-modal-radius: var(--radii-md);
+}
