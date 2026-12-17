@@ -381,103 +381,19 @@
             </section>
           }
 
-          <section class="card" aria-labelledby="routine-results-title">
-            <h4 #recoveryFallback id="routine-results-title" tabindex="-1">
+          <app-academic-routine-results
+            [attempts]="resultAttempts()"
+            [results]="routine.results()"
+            [selectedAttemptId]="routine.selectedAttemptId()"
+            [selectionDisabled]="routine.loading() || !routine.canSwitchScope()"
+            [hasOffering]="!!routine.offering()"
+            [recoveryAction]="resultRecoveryAction()"
+            (attemptSelected)="routine.selectResultAttempt($event)"
+            (recoveryRequested)="requestResultRecovery()"
+          >
+            <h4 routineResultsHeading #recoveryFallback id="routine-results-title" tabindex="-1">
               Resultados da tentativa
             </h4>
-            @if (routine.attempts().length) {
-              <label class="field">
-                Tentativa para apuração
-                <select
-                  #resultAttempt
-                  name="routineResultAttempt"
-                  [value]="routine.selectedAttemptId()"
-                  [disabled]="routine.loading() || !routine.canSwitchScope()"
-                  (change)="routine.selectResultAttempt(resultAttempt.value)"
-                >
-                  <option value="">Selecione a tentativa</option>
-                  @for (attempt of routine.attempts(); track attempt.id) {
-                    <option [value]="attempt.id">
-                      {{ studentName(attempt.studentId) }} · {{ attempt.participationFrom }} ·
-                      {{ attempt.state === 'ended' ? 'Encerrada' : 'Ativa' }}
-                    </option>
-                  }
-                </select>
-              </label>
-              @for (result of routine.results(); track result.obligationId) {
-                <dl class="criteria">
-                  <div>
-                    <dt>Nota regular</dt>
-                    <dd>
-                      {{
-                        result.regularFinal === null || result.regularFinal === undefined
-                          ? 'Pendente'
-                          : result.regularFinal + ' / ' + result.ceiling
-                      }}
-                    </dd>
-                  </div>
-                  @if (result.recoveryScore !== null && result.recoveryScore !== undefined) {
-                    <div>
-                      <dt>Nota recuperativa</dt>
-                      <dd>{{ result.recoveryScore }}</dd>
-                    </div>
-                  }
-                  <div>
-                    <dt>Final vigente</dt>
-                    <dd>
-                      {{
-                        result.currentFinal === null
-                          ? 'Pendente'
-                          : result.currentFinal + ' / ' + result.ceiling
-                      }}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Frequência</dt>
-                    <dd>{{ attendanceLabel(result) }}</dd>
-                  </div>
-                  <div>
-                    <dt>Resultado</dt>
-                    <dd>
-                      {{
-                        result.status === 'approved'
-                          ? 'Aprovado'
-                          : result.status === 'failed'
-                            ? 'Reprovado'
-                            : 'Pendente'
-                      }}
-                    </dd>
-                  </div>
-                </dl>
-              } @empty {
-                @if (routine.selectedAttemptId()) {
-                  <p>Sem resultado corrente para a tentativa selecionada.</p>
-                }
-              }
-              @if (routine.writer() && routine.selectedAttempt()) {
-                <button
-                  type="button"
-                  [disabled]="!routine.canOpenRecovery() && !routine.canResumeRecovery()"
-                  (click)="routine.canResumeRecovery() ? routine.recover() : routine.openRecovery()"
-                >
-                  {{
-                    routine.canResumeRecovery()
-                      ? routine.state() === 'unknown'
-                        ? routine.currentReadPending() ? 'Atualizar dados vigentes' : 'Consultar recibo'
-                        : 'Recarregar e revisar'
-                      : 'Recuperação'
-                  }}
-                </button>
-              }
-            } @else {
-              <p>
-                {{
-                  routine.offering()
-                    ? 'Sem tentativas neste recorte.'
-                    : 'Selecione a realização para consultar resultados.'
-                }}
-              </p>
-            }
             <app-record-modal
               identity="routine-recovery"
               variant="edit"
@@ -617,7 +533,7 @@
                 }
               </div>
             </app-record-modal>
-          </section>
+          </app-academic-routine-results>
         </div>
       </section>
     }

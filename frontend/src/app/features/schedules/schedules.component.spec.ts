@@ -667,6 +667,7 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
     trigger.click();
     expect(router.navigate).toHaveBeenCalledWith(['/consulta-academica'], {
       queryParams: { journeyId: secondJourney.id, obligationId: obligation.id },
+      state: { gradesConsultationId: jasmine.any(String) },
     });
     f.destroy();
   }

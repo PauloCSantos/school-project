@@ -206,55 +206,42 @@
           @if (apuration.scope !== 'authorized_obligations') {
             <p><strong>Cumprimento do percurso</strong> · {{ fulfillmentLabels[apuration.status] }}</p>
           }
-          @if (apuration.scope === 'journey' && manager()) {
-            <p><strong>Validade global</strong> · {{ conclusionLabels[apuration.conclusionState] }}</p>
-            <button type="button" class="primary" (click)="beginDecision()"
-              [disabled]="!decisionPending() && fulfillmentNotice().state !== 'ready'">
-              {{ decisionPending() ? 'Retomar conferência' : 'Conferir validade com motivo' }}
-            </button>
-            @if (decisionFeedback()) {
-              <app-state-banner state="ready" tone="success" [message]="decisionFeedback()" />
-            }
-          }
-          @if (displayedPeriods().length) {
-            <app-record-list label="Cumprimento por obrigação">
-              <table>
-                <caption class="sr-only">Apuração sob os critérios históricos de cada obrigação</caption>
-                <thead>
-                  <tr><th scope="col">Período</th><th scope="col">Obrigação</th><th scope="col">Cumprimento</th></tr>
-                </thead>
-                <tbody>
-                  @for (period of displayedPeriods(); track period.ordinal) {
-                    @for (obligation of period.obligations; track obligation.obligationId) {
-                      <tr>
-                        <td>{{ period.ordinal }}</td>
-                        <th scope="row">{{ subjectLabel(obligation.obligationId, true) || 'Rótulo indisponível' }}</th>
-                        <td>{{ fulfillmentLabels[obligation.status] }}</td>
-                      </tr>
+          <app-academic-conclusion-history
+            [validity]="apuration.scope === 'journey' && manager() ? conclusionLabels[apuration.conclusionState] : null"
+            [decisionPending]="!!decisionPending()"
+            [decisionDisabled]="!decisionPending() && fulfillmentNotice().state !== 'ready'"
+            [decisionFeedback]="decisionFeedback()"
+            [entries]="conclusionHistory()"
+            [labels]="conclusionLabels"
+            [notice]="conclusionNotice()"
+            [next]="conclusionNext()"
+            (decisionRequested)="beginDecision()"
+            (historyRequested)="loadConclusions($event)"
+          >
+            @if (displayedPeriods().length) {
+              <app-record-list label="Cumprimento por obrigação">
+                <table>
+                  <caption class="sr-only">Apuração sob os critérios históricos de cada obrigação</caption>
+                  <thead>
+                    <tr><th scope="col">Período</th><th scope="col">Obrigação</th><th scope="col">Cumprimento</th></tr>
+                  </thead>
+                  <tbody>
+                    @for (period of displayedPeriods(); track period.ordinal) {
+                      @for (obligation of period.obligations; track obligation.obligationId) {
+                        <tr>
+                          <td>{{ period.ordinal }}</td>
+                          <th scope="row">{{ subjectLabel(obligation.obligationId, true) || 'Rótulo indisponível' }}</th>
+                          <td>{{ fulfillmentLabels[obligation.status] }}</td>
+                        </tr>
+                      }
                     }
-                  }
-                </tbody>
-              </table>
-            </app-record-list>
-          } @else {
-            <p>Sem obrigações no recorte autorizado.</p>
-          }
-          @if (apuration.scope === 'journey' && manager()) {
-            <details class="conclusion-history">
-              <summary>Histórico da validade global</summary>
-              <button type="button" (click)="loadConclusions()" [disabled]="conclusionNotice().state === 'loading'">Consultar histórico</button>
-              <app-state-banner [state]="conclusionNotice().state" [message]="conclusionNotice().message" />
-              <ul>
-                @for (event of conclusionHistory(); track event.id) {
-                  <li><strong>{{ conclusionLabels[event.state] }}</strong> · {{ event.reason }}<br />
-                    <small>{{ event.recordedAt }} · {{ event.actorId }}</small></li>
-                }
-              </ul>
-              @if (conclusionNext(); as cursor) {
-                <button type="button" (click)="loadConclusions(cursor)">Mais decisões</button>
-              }
-            </details>
-          }
+                  </tbody>
+                </table>
+              </app-record-list>
+            } @else {
+              <p>Sem obrigações no recorte autorizado.</p>
+            }
+          </app-academic-conclusion-history>
         }
       </section>
       @if (decisionOpen() && decisionSnapshot(); as snapshot) {

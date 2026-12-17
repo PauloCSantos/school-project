@@ -6,6 +6,7 @@ import { ReactiveFormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AuthService } from '../../core/services/auth.service';
+import { GradesConsultationOriginService } from '../../core/services/grades-consultation-origin.service';
 import { ContextBadgeComponent } from '../../shared/ui/context-badge/context-badge.component';
 import { RecordListComponent } from '../../shared/ui/record-list/record-list.component';
 import { RecordModalComponent } from '../../shared/ui/record-modal/record-modal.component';
@@ -23,9 +24,6 @@ import { Schedule, EligibleLesson } from './schedules-api.service';
 import { ScheduleHoursComponent } from './schedule-hours.component';
 
 type ConsultationOrigin = { journeyId: string; obligationId: string; authorityId: string };
-type ConsultationAuthority = { id: string; generation: number; organizationId: string; role: string };
-// An entry must belong to this live session. A reload has no authority to restore an old selection.
-const consultationAuthorities = new WeakMap<AuthService, ConsultationAuthority>();
 const canonicalId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 function consultationOrigin(state: unknown): ConsultationOrigin | null {
@@ -61,6 +59,7 @@ export class SchedulesComponent implements OnInit {
   readonly auth = inject(AuthService);
   private readonly router = inject(Router);
   private readonly location = inject(Location);
+  private readonly consultationOrigins = inject(GradesConsultationOriginService);
   private readonly destroy = inject(DestroyRef);
   private readonly injector = inject(Injector);
   readonly restoredConsultation = signal(false);
@@ -69,7 +68,6 @@ export class SchedulesComponent implements OnInit {
   private focusEditField = false;
   constructor() {
     this.auth.contextChanged.pipe(takeUntilDestroyed(this.destroy)).subscribe(() => {
-      consultationAuthorities.delete(this.auth);
       this.clearConsultationOrigin();
       this.restoredConsultation.set(false);
       this.hoursScheduleId.set(null);
@@ -137,32 +135,18 @@ export class SchedulesComponent implements OnInit {
     const journeyId = this.model.journey()?.id;
     if (!journeyId || !this.allowed() || this.model.academicBusy() ||
         !this.model.obligations().some(({ id }) => id === obligationId)) return;
-    const context = this.auth.context();
-    if (!context || !this.auth.isCurrent(this.auth.sessionSelection())) return;
-    let authority = this.currentConsultationAuthority();
-    if (!authority) {
-      authority = {
-        id: crypto.randomUUID(),
-        generation: this.auth.generation,
-        organizationId: context.organizationId,
-        role: context.role,
-      };
-      consultationAuthorities.set(this.auth, authority);
-    }
+    const target = { journeyId, obligationId };
+    const authorityId = this.consultationOrigins.remember(target);
+    if (!authorityId) return;
     const state = this.location.getState();
     this.location.replaceState(this.location.path(true), '', {
       ...(state && typeof state === 'object' ? state : {}),
-      gradesConsultationOrigin: { journeyId, obligationId, authorityId: authority.id },
+      gradesConsultationOrigin: { ...target, authorityId },
     });
-    void this.router.navigate(['/consulta-academica'], { queryParams: { journeyId, obligationId } });
-  }
-
-  private currentConsultationAuthority(): ConsultationAuthority | null {
-    const authority = consultationAuthorities.get(this.auth);
-    const context = this.auth.context();
-    return authority && context && authority.generation === this.auth.generation &&
-      authority.organizationId === context.organizationId && authority.role === context.role &&
-      this.auth.isCurrent(this.auth.sessionSelection()) ? authority : null;
+    void this.router.navigate(['/consulta-academica'], {
+      queryParams: target,
+      state: { gradesConsultationId: authorityId },
+    });
   }
 
   private clearConsultationOrigin(): void {
@@ -177,7 +161,7 @@ export class SchedulesComponent implements OnInit {
   private async restoreConsultation(origin: ConsultationOrigin) {
     const generation = this.auth.generation;
     const active = () => !this.destroy.destroyed && generation === this.auth.generation;
-    const current = () => active() && this.currentConsultationAuthority()?.id === origin.authorityId;
+    const current = () => active() && this.consultationOrigins.matches(origin.authorityId, origin);
     if (!current()) {
       this.clearConsultationOrigin();
       this.focusAfterConsultation(active);
@@ -191,8 +175,13 @@ export class SchedulesComponent implements OnInit {
     });
     if (!current()) return;
     this.restoredConsultation.set(authorized === true);
-    if (!authorized) this.clearConsultationOrigin();
-    this.focusAfterConsultation(current, authorized ? origin : undefined);
+    if (authorized) {
+      this.focusAfterConsultation(current, origin);
+    } else {
+      this.consultationOrigins.forget(origin.authorityId);
+      this.clearConsultationOrigin();
+      this.focusAfterConsultation(active);
+    }
   }
 
   private focusAfterConsultation(current: () => boolean, origin?: ConsultationOrigin): void {
