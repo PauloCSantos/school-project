@@ -4,6 +4,22 @@
   padding-block: clamp(1.5rem, 5vw, 4rem);
 }
 
+.first-access-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  margin-block-end: var(--spacing-md);
+}
+
+.first-access-header h1 {
+  margin: 0;
+  min-inline-size: 0;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
 .card,
 form,
 label,

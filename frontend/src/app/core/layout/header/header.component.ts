@@ -2,13 +2,14 @@ import { Component, ElementRef, HostListener, inject, signal, viewChild } from '
 import { Router, RouterModule } from '@angular/router';
 import { CommonModule } from '@angular/common';
 import { ContextBadgeComponent } from '../../../shared/ui/context-badge/context-badge.component';
+import { ThemeToggleComponent } from '../../../shared/ui/theme-toggle/theme-toggle.component';
 import { AuthService } from '../../services/auth.service';
 import { Role } from '../../../domain/users/role.type';
 
 @Component({
   selector: 'app-header',
   standalone: true,
-  imports: [CommonModule, RouterModule, ContextBadgeComponent],
+  imports: [CommonModule, RouterModule, ContextBadgeComponent, ThemeToggleComponent],
   templateUrl: './header.component.html',
   styleUrls: ['./header.component.scss'],
 })

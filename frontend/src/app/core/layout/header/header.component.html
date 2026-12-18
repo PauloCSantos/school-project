@@ -7,6 +7,7 @@
     @if (authService.context(); as context) {
       <app-context-badge [organization]="context.organizationId" [role]="roleLabels[context.role]" />
     }
+    <app-theme-toggle descriptionId="account-theme-action" />
     <div class="user-menu">
       <button
         #accountToggle

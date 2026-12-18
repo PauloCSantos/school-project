@@ -1,5 +1,8 @@
 <main class="first-access">
-  <h1>Primeiro acesso do titular</h1>
+  <header class="first-access-header">
+    <h1>Primeiro acesso do titular</h1>
+    <app-theme-toggle descriptionId="first-access-theme-action" />
+  </header>
 
   @if (error()) {
     <app-state-banner state="error" [message]="error()" />

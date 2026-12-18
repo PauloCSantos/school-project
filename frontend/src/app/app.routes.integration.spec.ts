@@ -10,6 +10,7 @@ import { authInterceptor } from './core/interceptors/auth.interceptor';
 import { baseUrlInterceptor } from './core/interceptors/base-url.interceptor';
 import { AuthService, SessionResponse } from './core/services/auth.service';
 import { clearBrowserSessionFixture, synchronousSessionLocks } from './core/services/session-lock.testing';
+import { ThemeService } from './core/services/theme.service';
 import { API_BASE_URL } from './core/tokens/api-base-url.token';
 import { ContextSwitchComponent } from './features/auth/context-switch/context-switch.component';
 import { LoginComponent } from './features/auth/login/login.component';
@@ -34,8 +35,12 @@ describe('FEAT-010/F02 actual route composition', () => {
   let auth: AuthService;
   let router: Router;
   let http: HttpTestingController;
+  let previousTheme: string | null;
+  let previousPreference: string | null;
   beforeEach(() => {
     clearBrowserSessionFixture(base);
+    previousTheme = document.documentElement.getAttribute('data-theme');
+    previousPreference = localStorage.getItem('schoolproject.theme');
     TestBed.configureTestingModule({ providers: [
       provideRouter(routes),
       provideHttpClient(withInterceptors([baseUrlInterceptor, apiErrorInterceptor, authInterceptor])),
@@ -47,7 +52,13 @@ describe('FEAT-010/F02 actual route composition', () => {
     router = TestBed.inject(Router);
     http = TestBed.inject(HttpTestingController);
   });
-  afterEach(() => clearBrowserSessionFixture(base));
+  afterEach(() => {
+    clearBrowserSessionFixture(base);
+    if (previousTheme === null) document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme', previousTheme);
+    if (previousPreference === null) localStorage.removeItem('schoolproject.theme');
+    else localStorage.setItem('schoolproject.theme', previousPreference);
+  });
   afterEach(() => http.verify());
   function seed() {
     auth.setSession({ accessToken: 'source', expiresIn: 900, context: source });
@@ -68,6 +79,41 @@ describe('FEAT-010/F02 actual route composition', () => {
     [...root.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent?.trim() === 'Trocar contexto')!.click();
   }
+
+  const toggleTheme = (harness: RouterTestingHarness) =>
+    harness.routeNativeElement!.querySelector<HTMLButtonElement>('app-theme-toggle button')!;
+
+  it('FEAT-024: preserves public form values and the theme preference across entry routes', async () => {
+    auth.logout().subscribe();
+    const theme = TestBed.inject(ThemeService);
+    theme.setPreference(null);
+    const systemDark = matchMedia('(prefers-color-scheme: dark)').matches;
+    const preferred = systemDark ? 'light' : 'dark';
+    const harness = await RouterTestingHarness.create('/login');
+    const field = harness.routeNativeElement!.querySelector<HTMLInputElement>('#email')!;
+    field.value = 'entrada@example.test';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    const toggle = toggleTheme(harness);
+    expect(toggle.textContent?.trim()).toBe(systemDark ? 'Modo escuro' : 'Modo claro');
+    toggle.focus();
+    toggle.click();
+    harness.detectChanges();
+    expect(document.documentElement.dataset['theme']).toBe(preferred);
+    expect(document.activeElement).toBe(toggle);
+    expect(router.url).toBe('/login');
+    expect(field.value).toBe('entrada@example.test');
+
+    await harness.navigateByUrl('/register', RegisterTenantComponent);
+    expect(toggleTheme(harness).textContent?.trim()).toBe(preferred === 'dark' ? 'Modo escuro' : 'Modo claro');
+    await harness.navigateByUrl('/primeiro-acesso', AssistedFirstAccessComponent);
+    const firstAccessTheme = toggleTheme(harness);
+    const description = document.getElementById(firstAccessTheme.getAttribute('aria-describedby')!);
+    expect(description?.textContent?.trim()).toBe(
+      preferred === 'dark' ? 'Alternar para o modo claro' : 'Alternar para o modo escuro',
+    );
+    expect(localStorage.getItem('schoolproject.theme')).toBe(preferred);
+    expect(auth.context()).toBeNull();
+  });
 
   it('FEAT-019: first access has a public route and leaves an active context intact', async () => {
     const harness = await RouterTestingHarness.create();
@@ -98,6 +144,20 @@ describe('FEAT-010/F02 actual route composition', () => {
     expect(harness.routeNativeElement!.querySelector('app-sidebar')).toBeNull();
     expect(auth.context()).toBeNull();
     http.expectOne(authUrl + '/context-options').flush(options);
+    harness.detectChanges();
+    const destinationOption = harness.routeNativeElement!.querySelector<HTMLInputElement>('input[type=radio]')!;
+    destinationOption.click();
+    harness.detectChanges();
+    const currentTheme = document.documentElement.dataset['theme'];
+    const switchingToggle = toggleTheme(harness);
+    switchingToggle.focus();
+    switchingToggle.click();
+    harness.detectChanges();
+    expect(document.documentElement.dataset['theme']).not.toBe(currentTheme);
+    expect(document.activeElement).toBe(switchingToggle);
+    expect(destinationOption.checked).toBeTrue();
+    expect(router.url).toBe('/context-switch');
+    expect(auth.context()).toBeNull();
     await harness.navigateByUrl('/academic-structure', ContextSwitchComponent);
     expect(router.url).toBe('/context-switch');
     harness.detectChanges();
@@ -483,7 +543,10 @@ describe('FEAT-010/F02 actual route composition', () => {
       expect(root.textContent).not.toContain('Master');
       if (alternatives.length) {
         expect(root.querySelector('input[type=radio]')).not.toBeNull();
-        expect(root.querySelector<HTMLButtonElement>('button:not([data-phase-focus])')?.disabled).toBeTrue();
+        const confirm = Array.from(root.querySelectorAll('section > button')).find(
+          (button) => button.textContent?.trim() === 'Trocar contexto',
+        );
+        expect((confirm as HTMLButtonElement | undefined)?.disabled).toBeTrue();
       } else {
         expect(root.querySelector('input[type=radio]')).toBeNull();
         expect(root.textContent).toContain('Nenhum vínculo disponível.');

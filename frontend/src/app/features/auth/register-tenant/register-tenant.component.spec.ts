@@ -225,6 +225,26 @@ describe('Public organization registration integration', () => {
   });
 
   describe('EDGE CASES', () => {
+    it('FEAT-024: associates CNPJ help and the group-level confirmation error with their fields', () => {
+      const root = harness.routeNativeElement!;
+      const cnpjField = root.querySelector<HTMLInputElement>('#cnpj')!;
+      const confirmation = root.querySelector<HTMLInputElement>('#confirmPassword')!;
+      expect(cnpjField.labels?.[0]?.textContent?.trim()).toBe('CNPJ');
+      expect(document.getElementById(cnpjField.getAttribute('aria-describedby')!)?.textContent?.trim()).toBe('14 dígitos');
+      expect(root.querySelector('button[type=submit]')?.getAttribute('matButton')).toBe('filled');
+
+      fill();
+      component.f.confirmPassword.setValue('OutraSenha123!');
+      component.f.confirmPassword.markAsTouched();
+      harness.detectChanges();
+      expect(confirmation.getAttribute('aria-invalid')).toBe('true');
+      expect(document.getElementById(confirmation.getAttribute('aria-describedby')!)?.textContent?.trim()).toBe(
+        'As senhas não coincidem.',
+      );
+      expect(root.querySelector<HTMLButtonElement>('button[type=submit]')?.disabled).toBeTrue();
+      http.expectNone(base + '/registerTenant');
+    });
+
     it('rejects invalid email, CNPJ, short password and confirmation mismatch', () => {
       for (const [id, value] of [
         ['email', 'invalid'],

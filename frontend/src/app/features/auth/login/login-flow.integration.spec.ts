@@ -119,6 +119,36 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
     }
   };
 
+  it('FEAT-024: labels outlined credentials, exposes the error and keeps the illustration in both themes', async () => {
+    await harness.navigateByUrl('/login', LoginComponent);
+    const email = root().querySelector<HTMLInputElement>('#email')!;
+    const password = root().querySelector<HTMLInputElement>('#password')!;
+    expect(email.labels?.[0]?.textContent?.trim()).toBe('E-mail');
+    expect(password.labels?.[0]?.textContent?.trim()).toBe('Senha');
+    expect(email.closest('mat-form-field')?.getAttribute('appearance')).toBe('outline');
+    expect(root().querySelector('button[type=submit]')?.getAttribute('matButton')).toBe('filled');
+    input('#email', 'inválido');
+    email.focus();
+    email.blur();
+    harness.detectChanges();
+    expect(email.getAttribute('aria-invalid')).toBe('true');
+    const errorText = document.getElementById(email.getAttribute('aria-describedby')!);
+    expect(errorText?.textContent?.trim()).toBe('Informe um e-mail válido.');
+
+    const illustration = root().querySelector<HTMLImageElement>('.auth-visual img')!;
+    const original = illustration.getAttribute('src');
+    expect(original).toContain('/assets/approved-design/login.png');
+    const theme = TestBed.inject(ThemeService);
+    for (const choice of ['light', 'dark'] as const) {
+      theme.setPreference(choice);
+      harness.detectChanges();
+      expect(document.documentElement.dataset['theme']).toBe(choice);
+      expect(illustration.getAttribute('src')).toBe(original);
+      expect(getComputedStyle(illustration.parentElement!).backgroundColor).toBe('rgb(244, 248, 255)');
+    }
+    http.expectNone(base + '/api/v1/auth/context-options');
+  });
+
   it('REGRESSION AC-FR-002-02: confirms the selected organization and role through real selectors before opening the contextual page', async () => {
     const { component, request } = await start();
     request.flush({
@@ -234,6 +264,7 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
       .find((button) => button.textContent?.trim() === 'Iniciar nova entrada')!
       .click();
     harness.detectChanges();
+    await harness.fixture.whenStable();
     expect(document.activeElement).toBe(root().querySelector('#password'));
     expect(component.outcomeUnknown()).toBeFalse();
     expect(auth.getToken()).toBeNull();

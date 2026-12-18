@@ -1,5 +1,6 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { Component, ViewEncapsulation, computed, input } from '@angular/core';
+import { ThemeToggleComponent } from '../../../shared/ui/theme-toggle/theme-toggle.component';
 
 const illustrations = {
   login: {
@@ -16,7 +17,7 @@ const illustrations = {
 
 @Component({
   selector: 'app-public-auth-shell',
-  imports: [NgTemplateOutlet],
+  imports: [NgTemplateOutlet, ThemeToggleComponent],
   templateUrl: './public-auth-shell.component.html',
   styleUrl: './public-auth-shell.component.scss',
   encapsulation: ViewEncapsulation.None,

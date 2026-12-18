@@ -5,29 +5,3 @@
   color: var(--color-text);
   background: var(--color-background);
 }
-
-.field {
-  display: grid;
-  gap: 0.4rem;
-  margin: 0.8rem 0;
-  font-size: 0.875rem;
-  font-weight: var(--weight-medium);
-  min-width: 0;
-}
-.field input {
-  min-width: 0;
-  width: 100%;
-  min-height: 46px;
-  padding: 0.65rem 0.8rem;
-  background: var(--color-surface);
-  color: var(--color-text);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radii-sm);
-  font-weight: var(--weight-regular);
-}
-.error {
-  color: var(--color-error);
-}
-small.error:empty {
-  display: none;
-}

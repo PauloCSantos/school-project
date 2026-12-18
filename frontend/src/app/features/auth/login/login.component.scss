@@ -8,40 +8,13 @@
 * {
   box-sizing: border-box;
 }
-.intro button {
-  font: inherit;
-  touch-action: manipulation;
-  cursor: pointer;
-  min-height: 44px;
-  padding: 0.65rem 1rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radii-sm);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-weight: var(--weight-semibold);
-  transition:
-    background 0.15s,
-    border-color 0.15s;
-}
-.intro button:hover {
-  background: color-mix(in srgb, var(--color-primary) 7%, var(--color-surface));
-  border-color: var(--color-primary);
-}
-.intro button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.intro button:focus-visible {
-  outline: 3px solid var(--color-focus);
-  outline-offset: 3px;
-}
-.intro button[type='submit'] {
-  background: var(--color-primary);
-  color: var(--color-on-primary);
-  border-color: var(--color-primary);
-}
-.intro button[type='submit']:hover {
-  filter: brightness(0.94);
+.intro button[matButton] {
+  max-inline-size: 100%;
+  min-block-size: var(--target-min);
+  block-size: auto;
+  padding-block: var(--spacing-xs);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 h1,
 p {
@@ -59,23 +32,6 @@ h1 {
   font-size: 0.875rem;
   font-weight: var(--weight-medium);
   min-width: 0;
-}
-.field input {
-  min-width: 0;
-  width: 100%;
-  min-height: 46px;
-  padding: 0.65rem 0.8rem;
-  background: var(--color-surface);
-  color: var(--color-text);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radii-sm);
-  font-weight: var(--weight-regular);
-}
-.error {
-  color: var(--color-error);
-}
-small.error:empty {
-  display: none;
 }
 @media (prefers-reduced-motion: reduce) {
   * {
@@ -95,8 +51,17 @@ fieldset {
   margin: 3rem auto;
   padding: var(--spacing-xl);
 }
-.intro h1 {
-  font-size: 1.875rem;
+.context-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+.context-header h1 {
+  margin: 0;
+  min-inline-size: 0;
+  font-size: var(--font-heading);
 }
 .intro > p {
   color: var(--color-muted);

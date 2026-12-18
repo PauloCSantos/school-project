@@ -22,6 +22,17 @@ import { ThemeService } from '../../../core/services/theme.service';
   styles: `
     :host {
       display: inline-flex;
+      min-inline-size: 0;
+      max-inline-size: 100%;
+    }
+    button[matButton] {
+      max-inline-size: 100%;
+      min-block-size: var(--target-min);
+      block-size: auto;
+      padding-block: var(--spacing-xs);
+      padding-inline: min(var(--spacing-md), 8vw);
+      white-space: normal;
+      overflow-wrap: anywhere;
     }
     .symbol {
       display: inline-grid;
