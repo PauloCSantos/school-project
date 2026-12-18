@@ -37,7 +37,7 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
   let previousPreference: string | null;
   const darkSystem = matchMedia('(prefers-color-scheme: dark)').matches;
   const explicitTheme = darkSystem ? 'light' : 'dark';
-  const explicitBackground = darkSystem ? 'rgb(245, 247, 252)' : 'rgb(17, 24, 39)';
+  const explicitBackground = darkSystem ? 'rgb(247, 248, 252)' : 'rgb(17, 23, 38)';
 
   beforeEach(async () => {
     clearBrowserSessionFixture(base);

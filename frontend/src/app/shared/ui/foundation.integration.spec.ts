@@ -3,6 +3,11 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { Component, inject, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatInputModule } from '@angular/material/input';
+import { ThemeService } from '../../core/services/theme.service';
+import { ThemeToggleComponent } from './theme-toggle/theme-toggle.component';
 import { ContextBadgeComponent } from './context-badge/context-badge.component';
 import { ListFilterComponent } from './list-filter/list-filter.component';
 import { RecordActionsComponent, RecordAction } from './record-actions/record-actions.component';
@@ -22,14 +27,25 @@ import {
   selector: 'app-foundation-consumer',
   imports: [
     ReactiveFormsModule,
+    MatButtonModule,
+    MatFormFieldModule,
+    MatInputModule,
     ContextBadgeComponent,
     ListFilterComponent,
     RecordActionsComponent,
     RecordListComponent,
     RecordModalComponent,
     StateBannerComponent,
+    ThemeToggleComponent,
   ],
   template: `
+    <app-theme-toggle descriptionId="foundation-theme-description" />
+    <button matButton="filled" type="button">Salvar</button>
+    <mat-form-field appearance="outline">
+      <mat-label>Nome completo</mat-label>
+      <input matInput [formControl]="name" />
+      <mat-hint>Use o nome de cadastro.</mat-hint>
+    </mat-form-field>
     <app-context-badge organization="Escola sintética" role="master" />
     <app-list-filter
       [disabled]="filterDisabled()"
@@ -131,6 +147,7 @@ import {
   `,
 })
 class FoundationConsumer {
+  readonly name = new FormControl('', { nonNullable: true });
   readonly filter = new FormControl('', { nonNullable: true });
   readonly draft = new FormControl('Ana Martins', { nonNullable: true });
   readonly filterDisabled = signal(false);
@@ -165,6 +182,8 @@ class FoundationConsumer {
 describe('PRD — F0 real presentation components composed by a typed consumer', () => {
   let fixture: ComponentFixture<FoundationConsumer>;
   let host: FoundationConsumer;
+  let previousDocumentTheme: string | null;
+  let systemMedia: EventTarget & { matches: boolean };
   const query = <T extends HTMLElement = HTMLElement>(selector: string): T =>
     fixture.nativeElement.querySelector(selector) as T;
   const all = <T extends HTMLElement = HTMLElement>(selector: string): T[] =>
@@ -186,6 +205,14 @@ describe('PRD — F0 real presentation components composed by a typed consumer',
     return query<HTMLDialogElement>('dialog');
   }
   beforeEach(async () => {
+    previousDocumentTheme = document.documentElement.getAttribute('data-theme');
+    systemMedia = Object.assign(new EventTarget(), { matches: false });
+    const matchMedia = window.matchMedia.bind(window);
+    spyOn(window, 'matchMedia').and.callFake((query) =>
+      query === '(prefers-color-scheme: dark)'
+        ? (systemMedia as MediaQueryList)
+        : matchMedia(query),
+    );
     await TestBed.configureTestingModule({ imports: [FoundationConsumer] }).compileComponents();
     fixture = TestBed.createComponent(FoundationConsumer);
     host = fixture.componentInstance;
@@ -193,6 +220,8 @@ describe('PRD — F0 real presentation components composed by a typed consumer',
   });
   afterEach(() => {
     fixture.destroy();
+    if (previousDocumentTheme === null) document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme', previousDocumentTheme);
   });
 
   it('projects context, semantic records, pagination and typed filter controls', async () => {
@@ -273,6 +302,74 @@ describe('PRD — F0 real presentation components composed by a typed consumer',
     expect(document.activeElement).toBe(query('[data-modal-initial-focus]'));
     expect(query('[modalSteps]').textContent).toBe('Etapa 1 de 2');
   });
+  it('shares the effective theme between the control, document and native dialog', async () => {
+    const themeKey = 'schoolproject.theme';
+    const originalSetItem = Storage.prototype.setItem;
+    const previousPreference = localStorage.getItem(themeKey);
+    const theme = TestBed.inject(ThemeService);
+    const button = query<HTMLButtonElement>('app-theme-toggle button');
+    const description = query('#foundation-theme-description');
+    const changeSystem = (dark: boolean) => {
+      systemMedia.matches = dark;
+      systemMedia.dispatchEvent(new MediaQueryListEvent('change', { matches: dark }));
+    };
+
+    try {
+      theme.setPreference(null);
+      await stable();
+      expect(button.textContent).toContain('Modo claro');
+      expect(button.getAttribute('aria-describedby')).toBe(description.id);
+      expect(description.textContent).toContain('Alternar para o modo escuro');
+      expect(getComputedStyle(button).borderTopColor).toBe('rgb(104, 117, 143)');
+      const primaryAction = query('button[matButton="filled"]');
+      const materialInput = query<HTMLInputElement>('input[matInput]');
+      expect(getComputedStyle(primaryAction).backgroundColor).toBe('rgb(41, 70, 165)');
+      expect(getComputedStyle(materialInput).colorScheme).toBe('light');
+      const hint = document.getElementById(materialInput.getAttribute('aria-describedby') ?? '');
+      expect(hint?.textContent).toContain('Use o nome de cadastro.');
+      materialInput.value = 'Ana Martins';
+      materialInput.dispatchEvent(new Event('input'));
+      expect(host.name.value).toBe('Ana Martins');
+      expect(button.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+
+      changeSystem(true);
+      await stable();
+      expect(document.documentElement.dataset['theme']).toBe('dark');
+      expect(button.textContent).toContain('Modo escuro');
+      expect(description.textContent).toContain('Alternar para o modo claro');
+      getComputedStyle(button).getPropertyValue('border-top-color');
+      getComputedStyle(primaryAction).getPropertyValue('background-color');
+      const transitions = [...button.getAnimations(), ...primaryAction.getAnimations()];
+      await Promise.all(transitions.map((transition) => transition.finished));
+      expect(getComputedStyle(button).borderTopColor).toBe('rgb(148, 161, 191)');
+      expect(getComputedStyle(primaryAction).backgroundColor).toBe('rgb(182, 198, 255)');
+      expect(getComputedStyle(materialInput).colorScheme).toBe('dark');
+      expect(materialInput.value).toBe('Ana Martins');
+
+      button.focus();
+      button.click();
+      expect(document.documentElement.dataset['theme']).toBe('light');
+      changeSystem(false);
+      changeSystem(true);
+      await stable();
+      expect(theme.theme()).toBe('light');
+      expect(button.textContent).toContain('Modo claro');
+      expect(document.activeElement).toBe(button);
+      expect(localStorage.getItem(themeKey)).toBe('light');
+
+      const dialog = await openModal();
+      expect(getComputedStyle(dialog).colorScheme).toBe('light');
+      spyOn(Storage.prototype, 'setItem').and.throwError('Storage unavailable');
+      expect(() => theme.setPreference('dark')).not.toThrow();
+      expect(document.documentElement.dataset['theme']).toBe('dark');
+      expect(getComputedStyle(dialog).colorScheme).toBe('dark');
+      expect(document.activeElement).toBe(query('[data-modal-initial-focus]'));
+    } finally {
+      if (previousPreference === null) localStorage.removeItem(themeKey);
+      else Reflect.apply(originalSetItem, localStorage, [themeKey, previousPreference]);
+    }
+  });
+
   it('renders approved control boundaries and primary text in both themes', async () => {
     const previousTheme = document.documentElement.getAttribute('data-theme');
     await openModal();
@@ -280,17 +377,17 @@ describe('PRD — F0 real presentation components composed by a typed consumer',
       for (const [theme, controlBorder, divider, primary, onPrimary] of [
         [
           'light',
-          'rgb(123, 135, 158)',
-          'rgb(213, 221, 235)',
-          'rgb(40, 85, 217)',
+          'rgb(104, 117, 143)',
+          'rgb(212, 219, 233)',
+          'rgb(41, 70, 165)',
           'rgb(255, 255, 255)',
         ],
         [
           'dark',
-          'rgb(135, 149, 173)',
-          'rgb(83, 100, 127)',
-          'rgb(151, 178, 255)',
-          'rgb(17, 24, 39)',
+          'rgb(148, 161, 191)',
+          'rgb(64, 80, 108)',
+          'rgb(182, 198, 255)',
+          'rgb(21, 36, 81)',
         ],
       ]) {
         document.documentElement.setAttribute('data-theme', theme);
@@ -372,7 +469,7 @@ describe('PRD — F0 real presentation components composed by a typed consumer',
     const style = getComputedStyle(dialog);
     expect(parseFloat(style.width)).toBeCloseTo(Math.min(36 * 16, window.innerWidth - 32), 0);
     expect(style.paddingTop).toBe('24px');
-    expect(style.borderTopLeftRadius).toBe('16px');
+    expect(style.borderTopLeftRadius).toBe('14px');
     for (const variant of ['wizard', 'edit', 'create'] as const) {
       host.variant.set(variant);
       await stable();
