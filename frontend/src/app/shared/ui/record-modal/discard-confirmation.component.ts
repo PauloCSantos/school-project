@@ -38,7 +38,8 @@ import { Component, ElementRef, input, output, viewChild } from '@angular/core';
   styles: `
     button.danger {
       border-color: var(--color-error);
-      color: var(--color-error);
+      background: var(--color-error);
+      color: var(--color-on-danger);
     }
   `,
 })

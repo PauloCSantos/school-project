@@ -395,7 +395,10 @@ describe('PRD — F0 real presentation components composed by a typed consumer',
         const submit = getComputedStyle(query('app-list-filter button[type=submit]'));
         expect(getComputedStyle(filterInput).borderTopColor).toBe(controlBorder);
         expect(getComputedStyle(query('.close-button')).borderTopColor).toBe(controlBorder);
-        expect(getComputedStyle(query('.action-trigger')).borderTopColor).toBe(controlBorder);
+        const trigger = query('.action-trigger');
+        getComputedStyle(trigger).getPropertyValue('border-top-color');
+        await Promise.all(trigger.getAnimations().map((transition) => transition.finished));
+        expect(getComputedStyle(trigger).borderTopColor).toBe(controlBorder);
         expect(getComputedStyle(query('dialog input[readonly]')).borderTopColor).toBe(divider);
         expect(submit.backgroundColor).toBe(primary);
         expect(submit.borderTopColor).toBe(primary);
@@ -498,6 +501,7 @@ describe('PRD — F0 real presentation components composed by a typed consumer',
     host.actions.set([{ id: 'view', label: 'Consultar' }]);
     await stable();
     const direct = query<HTMLButtonElement>('app-record-actions button');
+    expect(direct.getAttribute('matButton')).toBe('outlined');
     expect(direct.textContent?.trim()).toBe('Consultar');
     expect(direct.getAttribute('aria-label')).toBe('Consultar: Ana Martins');
     expect(query('[aria-haspopup=menu]')).toBeNull();
@@ -508,7 +512,9 @@ describe('PRD — F0 real presentation components composed by a typed consumer',
       { id: 'delete', label: 'Remover', tone: 'danger' },
     ]);
     await stable();
-    expect(query('[aria-haspopup=menu]').getAttribute('aria-label')).toBe('Ações de Ana Martins');
+    const trigger = query('[aria-haspopup=menu]');
+    expect(trigger.getAttribute('matButton')).toBe('outlined');
+    expect(trigger.getAttribute('aria-label')).toBe('Ações de Ana Martins');
   });
   it('opens a top-layer menu, skips disabled actions and supports arrows/Home/End/Escape with focus return', async () => {
     const trigger = query<HTMLButtonElement>('.action-trigger');
