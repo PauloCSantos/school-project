@@ -30,7 +30,7 @@
     (recoveryRequested)="recover()"
   />
   @if (hasPendingWrite() && (writeState() === 'unknown' || writeState() === 'conflict')) {
-    <button type="button" (click)="checkWrite()" [disabled]="busy()">Consultar resultado</button>
+    <button matButton="outlined" type="button" (click)="checkWrite()" [disabled]="busy()">Consultar resultado</button>
   }
 
 }
@@ -72,7 +72,7 @@
       <div listHeader>
         <div class="list-head">
           <h3>Participantes e vínculos</h3>
-          <button type="button" class="primary" (click)="create()" [disabled]="busy()">
+          <button matButton="filled" type="button" (click)="create()" [disabled]="busy()">
             Adicionar
           </button>
         </div>
@@ -136,12 +136,12 @@
     <p class="hint">Master é protegido. Vínculos pendentes e inativos não entram.</p>
     @if (manager()) {
       @if (!assistedListOpen()) {
-        <button type="button" (click)="openAssistedList()">Atendimento assistido</button>
+        <button matButton="outlined" type="button" (click)="openAssistedList()">Atendimento assistido</button>
       } @else {
         <section aria-labelledby="assisted-list-heading" class="card">
           <div class="list-head">
             <h3 id="assisted-list-heading">Atendimento assistido</h3>
-            <button type="button" class="primary" (click)="createAssisted()" [disabled]="busy()">
+            <button matButton="filled" type="button" (click)="createAssisted()" [disabled]="busy()">
               Novo atendimento
             </button>
           </div>
@@ -151,7 +151,7 @@
             <div listState>
               @if (preparationError()) {
                 <app-state-banner state="error" [message]="preparationError()" />
-                <button type="button" (click)="loadPreparations()">Atualizar rascunhos</button>
+                <button matButton="outlined" type="button" (click)="loadPreparations()">Atualizar rascunhos</button>
               } @else if (!loadingPreparations() && !preparations().length) {
                 Nenhum rascunho disponível.
               }
@@ -159,11 +159,11 @@
             @for (row of preparations(); track row.id) {
               <div class="item">
                 <span>{{ row.draft.email || 'Rascunho sem e-mail' }}</span>
-                <button type="button" (click)="resumePreparation(row.id)" [disabled]="busy()">Retomar rascunho</button>
+                <button matButton="outlined" type="button" (click)="resumePreparation(row.id)" [disabled]="busy()">Retomar rascunho</button>
               </div>
             }
             @if (nextPreparation(); as cursor) {
-              <button type="button" (click)="loadPreparations(cursor)" [disabled]="loadingPreparations()">
+              <button matButton="outlined" type="button" (click)="loadPreparations(cursor)" [disabled]="loadingPreparations()">
                 Próximos rascunhos
               </button>
             }
@@ -185,13 +185,13 @@
                   <p class="muted">{{ labels[row.state.role] }} · {{ row.state.status === 'inactive' ? 'Inativo' : 'Aguardando primeiro acesso' }}</p>
                   <small>{{ row.email }}</small>
                 </div>
-                <button type="button" (click)="openAssistedProfile(row.state.id)" [disabled]="busy()">
+                <button matButton="outlined" type="button" (click)="openAssistedProfile(row.state.id)" [disabled]="busy()">
                   Abrir cadastro
                 </button>
               </div>
             }
             @if (nextAssistedProfile(); as cursor) {
-              <button type="button" (click)="loadAssistedProfiles(cursor)" [disabled]="loadingAssistedProfiles()">
+              <button matButton="outlined" type="button" (click)="loadAssistedProfiles(cursor)" [disabled]="loadingAssistedProfiles()">
                 Próximos cadastros assistidos
               </button>
             }
@@ -217,7 +217,7 @@
           }}</small>
           <h3 id="modal-title">{{ editorTitle() }}</h3>
         </div>
-        <button type="button" (click)="close()">Fechar</button>
+        <button matButton="outlined" type="button" (click)="close()">Fechar</button>
       </div>
       <p id="modal-context" class="modal-context muted">
         {{ auth.context()?.organizationId }} · {{ labels[draft.role]
@@ -237,7 +237,7 @@
         @if (invalidStored()) {
           <p role="status">Há dados de origem inválidos. Corrija-os na manutenção antes de salvar.</p>
         }
-        <button type="button" (click)="maintainBeforeRegistration()" [disabled]="busy() || pendingRecovery()">
+        <button matButton="outlined" type="button" (click)="maintainBeforeRegistration()" [disabled]="busy() || pendingRecovery()">
           Manter dados compartilhados
         </button>
       }
@@ -251,8 +251,10 @@
           <label class="field">Referência mostrada pela pessoa
             <input #deliveryReference [formControl]="handoverReference" required maxlength="128" autocomplete="off" />
           </label>
-          <button type="submit" [disabled]="busy() || !handoverReference.value.trim()">Confirmar entrega</button>
-          <button type="button" (click)="closeIssuance(true)" [disabled]="busy()">Ocultar senha temporária</button>
+          <div class="row">
+            <button matButton="filled" type="submit" [disabled]="busy() || !handoverReference.value.trim()">Confirmar entrega</button>
+            <button matButton="outlined" type="button" (click)="closeIssuance(true)" [disabled]="busy()">Ocultar senha temporária</button>
+          </div>
         </form>
       </section>
     }
@@ -260,14 +262,14 @@
       <section aria-label="Ações do cadastro assistido" class="wizard-actions">
         @if (profile.data.state.status === 'inactive') {
           <p>Cadastro inativo.</p>
-          <button type="button" (click)="chooseAssistedAction('reactivate')" [disabled]="assistedActionsBlocked()">
+          <button matButton="outlined" type="button" (click)="chooseAssistedAction('reactivate')" [disabled]="assistedActionsBlocked()">
             Reativar cadastro
           </button>
         } @else {
-          <button type="button" (click)="chooseAssistedAction('inactivate')" [disabled]="assistedActionsBlocked()">
+          <button matButton="outlined" type="button" (click)="chooseAssistedAction('inactivate')" [disabled]="assistedActionsBlocked()">
             Inativar cadastro
           </button>
-          <button #reissueButton type="button" (click)="chooseAssistedAction('reissue')" [disabled]="assistedActionsBlocked()">
+          <button matButton="outlined" #reissueButton type="button" (click)="chooseAssistedAction('reissue')" [disabled]="assistedActionsBlocked()">
             Preparar nova senha temporária
           </button>
         }
@@ -468,24 +470,24 @@
         }
       </fieldset>
       <div class="wizard-actions">
-        <button type="button" data-modal-cancel (click)="close()">Cancelar</button>
+        <button matButton="outlined" type="button" data-modal-cancel (click)="close()">Cancelar</button>
         @if (assisted() && !assistedDetails() && writeState() === 'ready') {
-          <button type="button" (click)="savePreparation()" [disabled]="busy()">Salvar rascunho</button>
+          <button matButton="outlined" type="button" (click)="savePreparation()" [disabled]="busy()">Salvar rascunho</button>
         }
         @if (step() > 0) {
-          <button type="button" (click)="previous()" [disabled]="prevalidating()">Voltar</button>
+          <button matButton="outlined" type="button" (click)="previous()" [disabled]="prevalidating()">Voltar</button>
         }
         @if (step() < steps().length - 1) {
           <button
+            matButton="filled"
             type="button"
-            class="primary"
             (click)="nextStep(editorForm)"
             [disabled]="prevalidating()"
           >
             Próxima etapa
           </button>
         } @else {
-          <button type="submit" [disabled]="locked() || (assisted() && form.invalid)">
+          <button matButton="filled" type="submit" [disabled]="locked() || (assisted() && form.invalid)">
             {{
               busy()
                 ? 'Salvando…'
@@ -506,7 +508,7 @@
       <section class="recovery-panel" [attr.data-recovery-state]="writeState()">
         <p role="status" aria-live="polite">{{ writeMessage() }}</p>
         @if (writeState() === 'unknown' || writeState() === 'conflict') {
-          <button type="button" (click)="recoverEditorWrite()" [disabled]="busy()">
+          <button matButton="outlined" type="button" (click)="recoverEditorWrite()" [disabled]="busy()">
             @if (preparationReadRequired()) {
               {{ preparation() ? 'Conferir rascunho' : 'Ver lista de rascunhos' }}
             } @else {
@@ -532,24 +534,24 @@
         </div>
         <div class="row">
           @if (canReviewRegistration()) {
-            <button type="button" (click)="reviewAfterMaintenance()" [disabled]="busy()">
+            <button matButton="outlined" type="button" (click)="reviewAfterMaintenance()" [disabled]="busy()">
               Revisar cadastro com a base atual
             </button>
           }
           @if (edit.state() === 'partial_success' || edit.state() === 'unknown_result') {
-            <button type="button" (click)="check()">Conferir cadastro</button>
+            <button matButton="outlined" type="button" (click)="check()">Conferir cadastro</button>
           }
           @if (edit.state() === 'partial_success' && edit.verified()) {
-            <button type="button" (click)="retry()">Retomar somente etapa pendente</button>
+            <button matButton="outlined" type="button" (click)="retry()">Retomar somente etapa pendente</button>
           }
           @if (edit.state() === 'conflict') {
-            <button type="button" (click)="check()">Recarregar base e revisar rascunho</button
-            ><button type="button" (click)="reviewConflict()" [disabled]="!edit.verified()">
+            <button matButton="outlined" type="button" (click)="check()">Recarregar base e revisar rascunho</button
+            ><button matButton="outlined" type="button" (click)="reviewConflict()" [disabled]="!edit.verified()">
               Revisar alterações
             </button>
           }
           @if (locked() && edit.state() !== 'saving' && edit.state() !== 'checking') {
-            <button type="button" (click)="close()">Fechar e conferir depois</button>
+            <button matButton="outlined" type="button" (click)="close()">Fechar e conferir depois</button>
           }
         </div>
       </section>
@@ -602,8 +604,8 @@
         </label>
       }
       <div class="wizard-actions">
-        <button type="button" (click)="closeAssistedAction()" [disabled]="busy()">Cancelar</button>
-        <button type="submit" class="primary" [disabled]="busy() || (action !== 'reissue' && !assistedReason.value.trim())">
+        <button matButton="outlined" type="button" (click)="closeAssistedAction()" [disabled]="busy()">Cancelar</button>
+        <button matButton="filled" type="submit" [disabled]="busy() || (action !== 'reissue' && !assistedReason.value.trim())">
           Confirmar
         </button>
       </div>
@@ -659,20 +661,20 @@
     @if (writeMessage()) {
       <app-state-banner [message]="writeMessage()" />
       @if (writeState() === 'unknown' || writeState() === 'conflict') {
-        <button type="button" (click)="checkWrite()" [disabled]="busy()">Conferir cadastro</button>
+        <button matButton="outlined" type="button" (click)="checkWrite()" [disabled]="busy()">Conferir cadastro</button>
       }
 
     }
     <div class="row">
       <button
+        matButton="filled"
         type="button"
-        class="primary"
         (click)="performAction()"
         [disabled]="busy() || (actionKind() !== 'change' && !reason.trim()) || writeState() !== 'ready'"
       >
         {{ actionKind() === 'inactive' ? 'Confirmar inativação' :
           actionKind() === 'reactivate' ? 'Confirmar vínculo pendente' : 'Adicionar novo papel' }}</button
-      ><button type="button" data-modal-cancel (click)="closeAction()">Cancelar</button>
+      ><button matButton="outlined" type="button" data-modal-cancel (click)="closeAction()">Cancelar</button>
     </div>
   </app-record-modal>
 }
@@ -681,7 +683,7 @@
   <section class="card" aria-labelledby="password-title">
     <h3 id="password-title">Minha senha</h3>
     <p class="muted">Altere somente sua senha. Após a alteração, entre novamente.</p>
-    <form #passwordForm (submit)="$event.preventDefault(); changeOwnPassword(passwordForm)">
+    <form #passwordForm class="password-form" (submit)="$event.preventDefault(); changeOwnPassword(passwordForm)">
       <div class="grid">
         <label class="field"
           >Senha atual<input
@@ -716,7 +718,7 @@
       @if (passwordError()) {
         <app-state-banner state="error" [message]="passwordError()" />
       }
-      <button type="submit" [disabled]="passwordBusy()">
+      <button matButton="filled" type="submit" [disabled]="passwordBusy()">
         {{ passwordBusy() ? 'Alterando…' : 'Alterar minha senha' }}
       </button>
     </form>

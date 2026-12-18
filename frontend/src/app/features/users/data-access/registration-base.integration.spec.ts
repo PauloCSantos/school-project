@@ -263,6 +263,151 @@ describe('FEAT-010/F02 registration-base integration', () => {
     });
   });
 
+  describe('assisted management for identities without a local membership', () => {
+    const registrations = api + '/people/assisted-registrations';
+    const id = '33333333-3333-4333-8333-333333333333';
+    const state = { id, role: 'student', status: 'awaiting-first-access' } as const;
+    const expiresAt = '2027-01-01T00:00:00Z';
+    const attemptId = '44444444-4444-4444-8444-444444444444';
+    let previousTheme: string | null;
+
+    beforeEach(() => {
+      previousTheme = document.documentElement.getAttribute('data-theme');
+    });
+    afterEach(() => {
+      if (previousTheme === null) document.documentElement.removeAttribute('data-theme');
+      else document.documentElement.setAttribute('data-theme', previousTheme);
+    });
+
+    for (const candidate of ['new@example.test', 'external-only@example.test']) {
+      for (const theme of ['light', 'dark']) {
+        it(`preserves lookup, issuance, handover and recovery for ${candidate} in ${theme}`, async () => {
+          const fixture = await load([member]);
+          const root = fixture.nativeElement as HTMLElement;
+          document.documentElement.setAttribute('data-theme', theme);
+          const c = fixture.componentInstance;
+          const submitted = { role: state.role, email: candidate, person, profile: profiles.student };
+          const profile = { data: { state, submitted }, meta: { version: 1 } };
+
+          function button(scope: ParentNode, name: string): HTMLButtonElement {
+            const result = [...scope.querySelectorAll('button')].find((element) =>
+              element.textContent?.trim() === name,
+            );
+            if (!result) throw new Error('Missing action: ' + name);
+            return result;
+          }
+          function flushAssistedList(version?: number): void {
+            http.expectOne((request) => request.method === 'GET' && request.url === registrations)
+              .flush({
+                data: version ? [{ state, version, email: candidate, name: person.name }] : [],
+                meta: { next: null },
+              });
+          }
+          function managedRequest(method: string, path = '') {
+            const request = http.expectOne({ method, url: registrations + path });
+            expect(request.request.headers.get('Authorization')).toBe('Bearer ' + bearer);
+            return request;
+          }
+
+          const search = root.querySelector<HTMLInputElement>('input[type=search]')!;
+          search.value = candidate;
+          search.dispatchEvent(new Event('input'));
+          fixture.detectChanges();
+          expect(root.textContent).toContain('Nenhum participante encontrado neste contexto.');
+
+          button(root, 'Atendimento assistido').click();
+          flushList('people/pre-registrations', []);
+          flushAssistedList();
+          await fixture.whenStable();
+          fixture.detectChanges();
+          const newAssisted = button(root, 'Novo atendimento');
+          expect(newAssisted.getAttribute('matButton')).toBe('filled');
+          newAssisted.click();
+          c.patchDraft({ ...draftBase, role: state.role, email: candidate, paymentYear: 1000 });
+          c.step.set(c.steps().length - 1);
+          fixture.detectChanges();
+          expect(root.querySelector('[aria-current=step]')?.textContent).toContain('Revisão');
+          expect(root.querySelector('dialog[open] .wizard-review')?.textContent).toContain(candidate);
+          expect(root.querySelector('input[type=password]')).toBeNull();
+          button(root, 'Concluir cadastro').click();
+          const issue = managedRequest('POST');
+          expect(issue.request.body).toEqual(submitted);
+          expect(issue.request.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/);
+          issue.flush({ data: { state, temporaryPassword: 'synthetic-temporary', expiresAt },
+            meta: profile.meta }, { status: 201, statusText: 'Created' });
+          await tick();
+          flushList('people/pre-registrations', []);
+          flushAssistedList(1);
+          await tick();
+          await fixture.whenStable();
+          fixture.detectChanges();
+          expect(root.querySelector('dialog[open] code')?.textContent).toBe('synthetic-temporary');
+
+          const handover = button(root, 'Confirmar entrega');
+          expect(handover.disabled).toBeTrue();
+          const reference = root.querySelector<HTMLInputElement>('section[aria-label="Entrega presencial"] input')!;
+          expect(document.activeElement).toBe(reference);
+          reference.value = attemptId;
+          reference.dispatchEvent(new Event('input'));
+          fixture.detectChanges();
+          expect(c.busy()).toBeFalse();
+          expect(c.handoverReference.value).toBe(attemptId);
+          expect(handover.disabled).toBeFalse();
+          handover.click();
+          const delivery = managedRequest('POST', '/' + id + '/handover');
+          expect(delivery.request.headers.get('If-Match')).toBe('"1"');
+          expect(delivery.request.body).toEqual({ confirmed: true, attemptId });
+          delivery.flush(null, { status: 204, statusText: 'No Content' });
+          await fixture.whenStable();
+          fixture.detectChanges();
+          expect(root.textContent).toContain('Entrega presencial confirmada.');
+          expect(root.querySelector('dialog[open] code')).toBeNull();
+          expect(document.activeElement).toBe(button(root, 'Preparar nova senha temporária'));
+          c.closeConfirmed();
+          fixture.detectChanges();
+
+          button(root, 'Abrir cadastro').click();
+          managedRequest('GET', '/' + id).flush(profile);
+          await fixture.whenStable();
+          fixture.detectChanges();
+          const reissue = button(root, 'Preparar nova senha temporária');
+          expect(reissue.getAttribute('matButton')).toBe('outlined');
+          reissue.click();
+          fixture.detectChanges();
+          const confirm = root.querySelector('dialog[data-variant=confirmation][open]')!;
+          button(confirm, 'Confirmar').click();
+          const replacement = managedRequest('POST', '/' + id + '/temporary-password-reissues');
+          expect(replacement.request.headers.get('If-Match')).toBe('"1"');
+          expect(replacement.request.body).toEqual({ confirmed: true });
+          const key = replacement.request.headers.get('Idempotency-Key');
+          replacement.flush(null, { status: 503, statusText: 'Service Unavailable' });
+          await fixture.whenStable();
+          fixture.detectChanges();
+          expect(root.textContent).toContain('Reemissão inconclusiva.');
+
+          button(root, 'Conferir cadastro').click();
+          const current = { ...profile, meta: { version: 2 } };
+          managedRequest('GET', '/' + id).flush(current);
+          await tick();
+          const receipt = managedRequest('GET', '/receipt');
+          expect(receipt.request.headers.get('Idempotency-Key')).toBe(key);
+          receipt.flush({ data: { operation: 'reissue', originalStatus: 201,
+            original: { data: state, meta: current.meta } } });
+          await tick();
+          managedRequest('GET', '/' + id).flush(current);
+          await tick();
+          flushList('people/pre-registrations', []);
+          flushAssistedList(2);
+          await fixture.whenStable();
+          fixture.detectChanges();
+          expect(c.assistedDetails()).toEqual(current);
+          expect(root.textContent).toContain('O cadastro anterior foi confirmado.');
+          expect(root.querySelector('input[type=password], dialog[open] code')).toBeNull();
+        });
+      }
+    }
+  });
+
   describe('REGRESSION — explicit credential action and draft lifetime', () => {
     for (const mode of ['legacy', 'slot']) {
       it(`nonmanager sends current/new passwords without refreshing a wrong password (${mode})`, async () => {
