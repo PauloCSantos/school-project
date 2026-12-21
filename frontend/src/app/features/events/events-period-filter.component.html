@@ -19,7 +19,7 @@
       [attr.aria-describedby]="periodError() ? 'event-period-error' : null"
       [attr.aria-invalid]="periodError() ? 'true' : null"
   /></label>
-  <button id="consult-events" type="submit" [disabled]="consultDisabled()">
+  <button matButton="filled" id="consult-events" type="submit" [disabled]="consultDisabled()">
     Consultar eventos
   </button>
   @if (periodError()) {

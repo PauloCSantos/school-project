@@ -22,7 +22,7 @@ label {
 input {
   width: 100%;
   min-width: 0;
-  min-height: 46px;
+  min-block-size: var(--field-min);
   padding: 0.65rem 0.8rem;
   background: var(--color-surface);
   color: var(--color-text);
@@ -30,30 +30,12 @@ input {
   border-radius: var(--radii-sm);
   font: inherit;
 }
-button {
-  cursor: pointer;
-  min-height: 44px;
-  max-inline-size: 100%;
-  overflow-wrap: anywhere;
-  padding: 0.65rem 1rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radii-sm);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: inherit;
-  font-weight: 600;
+input[aria-invalid='true'] {
+  border-color: var(--color-error);
 }
-button:hover {
-  border-color: var(--color-primary);
-}
-button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-button:focus-visible,
 input:focus-visible {
-  outline: 3px solid var(--color-focus);
-  outline-offset: 3px;
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: var(--focus-offset);
 }
 .filters {
   display: flex;
@@ -72,5 +54,10 @@ input:focus-visible {
   overflow-wrap: anywhere;
 }
 .filters button {
-  flex-shrink: 0;
+  max-inline-size: 100%;
+  min-block-size: var(--target-min);
+  block-size: auto;
+  padding-block: var(--spacing-xs);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
