@@ -31,6 +31,8 @@ header {
 }
 
 app-context-badge {
+  --context-badge-background: var(--color-selected);
+  --context-badge-font-size: var(--font-body);
   max-width: min(60vw, 26rem);
 }
 
