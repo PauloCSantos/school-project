@@ -19,7 +19,10 @@ async (page) => {
   await dialog.getByRole('button', {name:'Salvar',exact:true}).click();
   const response = await created;
   assert(response.status()===201, 'presence individual UI creates explicit absence');
-  const attendance = (await response.json()).data;
+  const filters = new URLSearchParams({lessonId:f.lesson.id,studentId:f.people.student.profileId});
+  const matching = (await api(`attendance-occurrences?${filters}`)).data;
+  assert(matching.length===1, 'real read returns one record for the selected lesson and student');
+  const [attendance] = matching;
   assert(attendance.present === false && attendance.studentId === f.people.student.profileId, 'created absence belongs to one selected student');
   assert(!('presentStudentIds' in attendance), 'individual resource does not expose collective roster');
   const otherBefore = (await api('attendance-occurrences/'+f.otherAttendance.id)).data;
@@ -41,7 +44,7 @@ async (page) => {
   await dialog.getByRole('button', {name:'Salvar correção',exact:true}).click();
   const edit = await corrected;
   assert(edit.status()===200, 'presence-only correction succeeds through real HTTP');
-  const updated = (await edit.json()).data;
+  const updated = (await api('attendance-occurrences/'+attendance.id)).data;
   assert(updated.id===attendance.id && updated.studentId===attendance.studentId && updated.present===true && updated.version===attendance.version+1, 'correction preserves identity and increments only individual version');
   const otherAfter = (await api('attendance-occurrences/'+f.otherAttendance.id)).data;
   assert(JSON.stringify(otherAfter)===JSON.stringify(otherBefore), 'correction does not mutate colleague state or version');

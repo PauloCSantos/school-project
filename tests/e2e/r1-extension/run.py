@@ -121,7 +121,10 @@ def main():
         invoke('open', args.spa + '/login', '--config=' + str(ROOT / '.playwright/cli.config.json'))
         for filename in ['01-journeys.js', '02-attendance.js', '03-scope.js', '04-visual.js', '05-swagger.js']:
             code = (HERE / filename).read_text().replace('__FIXTURE__', json.dumps(fixture, ensure_ascii=False))
-            output = invoke('run-code', code)
+            try:
+                output = invoke('run-code', code)
+            except RuntimeError as error:
+                raise RuntimeError(f'{filename}: {error}') from error
             (args.output / (filename + '.log')).write_text(output)
             marker = '### Result\n'
             line = output.split(marker, 1)[1].split('\n### ', 1)[0].strip() if marker in output else None
