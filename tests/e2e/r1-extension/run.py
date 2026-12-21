@@ -69,8 +69,20 @@ def main():
     people = {}
     for label, role in [('teacher', 'teacher'), ('student', 'student'), ('colleague', 'student'), ('worker', 'worker')]:
         email = f'r1-{tag}-{label}@example.test'
-        profile = {'graduation': 'Licenciatura', 'academicTitle': 'Professor', 'salary': {'amount': 3000}} if role == 'teacher' else {'paymentYear': 1200} if role == 'student' else {'salary': {'amount': 1800}}
-        registration = create('people/registrations', {'mode': 'complete', 'role': role, 'credential': {'email': email, 'initialPassword': password}, 'person': {'name': {'firstName': {'teacher':'Professor', 'student':'Aluno', 'colleague':'Colega', 'worker':'Colaborador'}[label], 'lastName': 'Sintetico'}, 'birthday': '1990-01-01', 'address': {'street': 'Rua Sintetica', 'avenue': 'Centro', 'city': 'Campinas', 'zip': '13000000', 'number': 10, 'state': 'SP'}}, 'profile': profile}, a['token'])
+        profiles = {
+            'teacher': {'graduation': 'Licenciatura', 'academicDegrees': 'Professor', 'salary': {'salary': 3000}},
+            'student': {'paymentYear': 1200},
+            'worker': {'salary': {'salary': 1800}},
+        }
+        registration = call('POST', '/user-' + role, {
+            'creationMode': 'complete',
+            'email': email,
+            'initialPassword': password,
+            'name': {'firstName': {'teacher': 'Professor', 'student': 'Aluno', 'colleague': 'Colega', 'worker': 'Colaborador'}[label], 'lastName': 'Sintetico'},
+            'birthday': '1990-01-01',
+            'address': {'street': 'Rua Sintetica', 'avenue': 'Centro', 'city': 'Campinas', 'zip': '13000000', 'number': 10, 'state': 'SP'},
+            **profiles[role],
+        }, a['token'], 201, {'Idempotency-Key': str(uuid.uuid4())})
         people[label] = {**registration, 'email': email}
     teacher, student, colleague = [people[k]['profileId'] for k in ['teacher', 'student', 'colleague']]
     subject = create('subjects', {'name': 'Disciplina ' + tag, 'description': 'Fixture sintetica E2E'}, a['token'])
