@@ -16,9 +16,9 @@
       />
     </div>
     <div class="row">
-      <button type="button" class="refresh" (click)="load()" [disabled]="loading()">
+      <button matButton="outlined" type="button" class="refresh" (click)="load()" [disabled]="loading()">
         Atualizar</button
-      ><button type="button" (click)="changeContext()">Trocar contexto</button>
+      ><button matButton="outlined" type="button" (click)="changeContext()">Trocar contexto</button>
     </div>
   </header>
   @if (!allowed()) {
@@ -42,7 +42,7 @@
       <div listHeader class="list-head">
         <h3>{{ student() ? 'Minhas grades' : 'Grades do contexto' }}</h3>
         @if (manager()) {
-          <button
+          <button matButton="filled"
             type="button"
             class="primary"
             (click)="begin('create')"
@@ -157,7 +157,7 @@
         <div class="list-head">
           <h3 id="journey-list-title">{{ student() ? 'Meu percurso' : 'Percursos acadêmicos' }}</h3>
           <div class="row">
-            <button
+            <button matButton="outlined"
               type="button"
               (click)="model.loadJourneys()"
               [disabled]="model.academicBusy() || !!model.academicPending()"
@@ -165,7 +165,7 @@
               {{ model.academicLoaded() ? 'Atualizar percursos' : 'Consultar percursos' }}
             </button>
             @if (manager() && model.academicLoaded()) {
-              <button
+              <button matButton="filled"
                 type="button"
                 class="primary"
                 (click)="model.openJourneyEditor('ingresso')"
@@ -305,7 +305,7 @@
                     {{ model.recognitionPage() ? 'Atualizar reconhecimentos' : 'Consultar reconhecimentos' }}
                   </button>
                   @if (journey.status === 'ongoing' && model.obligations().length) {
-                    <button type="button" class="primary" (click)="model.openJourneyEditor('reconhecimento')"
+                    <button matButton="filled" type="button" class="primary" (click)="model.openJourneyEditor('reconhecimento')"
                       [disabled]="model.academicBusy() || !!model.academicPending()">
                       Registrar reconhecimento integral
                     </button>
@@ -428,7 +428,7 @@
           </ul>
           @if (journey.status === 'ongoing') {
             @if (student()) {
-              <button type="button" class="primary" (click)="model.openJourneyCatalog()">
+              <button matButton="filled" type="button" class="primary" (click)="model.openJourneyCatalog()">
                 Ver aulas elegíveis
               </button>
             } @else {
@@ -442,7 +442,7 @@
 </section>
 <ng-template #enrollmentRecovery>
   @if (model.enrollment(); as pending) {
-    <button type="button" (click)="model.checkEnrollment()" [disabled]="model.enrollmentBusy()">
+    <button matButton="outlined" type="button" (click)="model.checkEnrollment()" [disabled]="model.enrollmentBusy()">
       {{ pending.outcome === 'unknown' ? 'Consultar recibo' : 'Atualizar matrícula' }}
     </button>
   }
@@ -460,7 +460,7 @@
         <option value="2">Segundo período</option>
       </select>
     </label>
-    <button type="submit" [disabled]="model.academicBusy() || model.enrollmentBusy() || !!model.academicPending()">
+    <button matButton="filled" type="submit" [disabled]="model.academicBusy() || model.enrollmentBusy() || !!model.academicPending()">
       Consultar aulas elegíveis
     </button>
   </form>
@@ -480,7 +480,7 @@
               Destino {{ curriculum(journey.curriculumId)?.name || journey.curriculumId }} · Teto {{ row.gradeCeiling }}</small
             ></span
           >
-          <button
+          <button matButton="filled"
             type="button"
             (click)="model.enrollInJourney(row)"
             [attr.aria-label]="
@@ -800,9 +800,9 @@
       </fieldset>
       @if (!model.academicSucceeded()) {
         <div class="actions">
-          <button type="button" (click)="academicEditor.requestClose()">Cancelar</button>
+          <button matButton="outlined" type="button" (click)="academicEditor.requestClose()">Cancelar</button>
           @if (model.academicPending()) {
-            <button
+            <button matButton="outlined"
               type="button"
               (click)="model.checkAcademicReceipt()"
               [disabled]="model.academicBusy()"
@@ -810,7 +810,7 @@
               Consultar recibo
             </button>
           } @else if (model.academicReview()) {
-            <button
+            <button matButton="outlined"
               type="button"
               (click)="model.refreshAcademicEditor()"
               [disabled]="model.academicBusy()"
@@ -818,7 +818,7 @@
               Consultar dados vigentes
             </button>
           } @else if (mode !== 'nota-entrada' || model.currentOffering()?.state === 'open') {
-            <button class="primary" type="submit" [disabled]="model.academicBusy()">Salvar</button>
+            <button matButton="filled" class="primary" type="submit" [disabled]="model.academicBusy()">Salvar</button>
           }
         </div>
       }
@@ -892,7 +892,7 @@
                       }
                     </td>
                     <td>
-                      <button
+                      <button matButton="filled"
                         type="button"
                         class="primary"
                         [attr.aria-label]="'Matricular-me: ' + item.name + ' · ' + item.id"
@@ -915,7 +915,7 @@
           ><button type="button" (click)="page(1)" [disabled]="!model.canPageLegacy() || !next()">Próxima</button>
         </div>
         @if (!modalLoading() && !pending()) {
-          <button type="button" (click)="catalog(pageIndex())" [disabled]="locked()">
+          <button matButton="outlined" type="button" (click)="catalog(pageIndex())" [disabled]="locked()">
             Atualizar aulas disponíveis
           </button>
         }
@@ -1009,7 +1009,7 @@
             </p>
           }
           <div class="actions">
-            <button type="submit" class="primary">
+            <button matButton="filled" type="submit" class="primary">
               {{ mode === 'create' ? 'Criar' : 'Salvar alterações' }}
             </button>
           </div>
@@ -1048,7 +1048,7 @@
       </div>
     } @else if (mode === 'deactivate') {
       <p>Confirme a inativação desta grade. Esta ação é reservada à gestão.</p>
-      <button type="button" data-cancel-action data-modal-cancel (click)="editor.requestClose()">
+      <button matButton="outlined" type="button" data-cancel-action data-modal-cancel (click)="editor.requestClose()">
         Cancelar
       </button>
       <button type="button" class="danger" (click)="deactivate()" [disabled]="locked()">
@@ -1057,12 +1057,12 @@
     }
     @if (pending() && (state() === 'unknown' || state() === 'conflict' || state() === 'verified')) {
       <div class="actions">
-        <button type="button" (click)="check()">Consultar situação vigente</button>
+        <button matButton="outlined" type="button" (click)="check()">Consultar situação vigente</button>
         @if (model.canStopTracking()) {
           <button type="button" (click)="model.stopTracking()">Encerrar acompanhamento</button>
         }
         @if (state() === 'verified') {
-          <button type="button" (click)="review()">
+          <button matButton="outlined" type="button" (click)="review()">
             {{ mode === 'edit' ? 'Revisar rascunho' : 'Confirmar novamente' }}
           </button>
         }
@@ -1076,7 +1076,7 @@
             : 'Sucesso e falha permanecem nesta janela até o fechamento.'
         }}
       </p>
-      <button type="button" (click)="editor.requestClose()">Fechar</button>
+      <button matButton="outlined" type="button" (click)="editor.requestClose()">Fechar</button>
     </footer>
   </app-record-modal>
 }

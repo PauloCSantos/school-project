@@ -1,3 +1,4 @@
+import { MatButtonModule } from '@angular/material/button';
 import {
   Component, DestroyRef, ElementRef, Injector, OnInit, afterNextRender, afterRenderEffect, computed, inject, signal,
 } from '@angular/core';
@@ -41,6 +42,7 @@ function consultationOrigin(state: unknown): ConsultationOrigin | null {
   selector: 'app-schedules',
   standalone: true,
   imports: [
+    MatButtonModule,
     CommonModule,
     ReactiveFormsModule,
     ContextBadgeComponent,

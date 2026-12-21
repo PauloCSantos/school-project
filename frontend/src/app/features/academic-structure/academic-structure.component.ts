@@ -1,3 +1,4 @@
+import { MatButtonModule } from '@angular/material/button';
 import { Component, DestroyRef, OnInit, computed, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
@@ -28,6 +29,7 @@ import { AcademicOfferingsListComponent } from './academic-offerings-list.compon
   selector: 'app-academic-structure',
   standalone: true,
   imports: [
+    MatButtonModule,
     CommonModule,
     ReactiveFormsModule,
     ContextBadgeComponent,
