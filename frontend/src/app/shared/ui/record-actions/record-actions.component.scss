@@ -70,7 +70,7 @@
 .action-trigger[matButton] {
   inline-size: var(--target-min);
   padding-inline: var(--spacing-xs);
-  font-size: 1.5rem;
+  font-size: var(--font-body);
   line-height: 1;
 }
 .action-menu {
