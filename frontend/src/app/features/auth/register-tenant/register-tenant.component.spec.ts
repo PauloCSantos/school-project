@@ -27,7 +27,7 @@ describe('Public organization registration integration', () => {
   let previousPreference: string | null;
   const darkSystem = matchMedia('(prefers-color-scheme: dark)').matches;
   const explicitTheme = darkSystem ? 'light' : 'dark';
-  const explicitBackground = darkSystem ? 'rgb(245, 247, 252)' : 'rgb(17, 24, 39)';
+  const explicitBackground = darkSystem ? 'rgb(247, 248, 252)' : 'rgb(17, 23, 38)';
 
   beforeEach(async () => {
     previousTheme = document.documentElement.getAttribute('data-theme');
@@ -189,12 +189,12 @@ describe('Public organization registration integration', () => {
         if (status === 409) {
           theme.setPreference(null);
           expect(getComputedStyle(banner()).color).toBe(
-            darkSystem ? 'rgb(242, 197, 108)' : 'rgb(138, 91, 13)',
+            darkSystem ? 'rgb(249, 203, 127)' : 'rgb(121, 79, 5)',
           );
           theme.setPreference('light');
-          expect(getComputedStyle(banner()).color).toBe('rgb(138, 91, 13)');
+          expect(getComputedStyle(banner()).color).toBe('rgb(121, 79, 5)');
           theme.setPreference('dark');
-          expect(getComputedStyle(banner()).color).toBe('rgb(242, 197, 108)');
+          expect(getComputedStyle(banner()).color).toBe('rgb(249, 203, 127)');
         }
         expect(component.f.email.value).toBe('Master@Example.com');
         expect(component.loading()).toBeFalse();
@@ -225,6 +225,26 @@ describe('Public organization registration integration', () => {
   });
 
   describe('EDGE CASES', () => {
+    it('FEAT-024: associates CNPJ help and the group-level confirmation error with their fields', () => {
+      const root = harness.routeNativeElement!;
+      const cnpjField = root.querySelector<HTMLInputElement>('#cnpj')!;
+      const confirmation = root.querySelector<HTMLInputElement>('#confirmPassword')!;
+      expect(cnpjField.labels?.[0]?.textContent?.trim()).toBe('CNPJ');
+      expect(document.getElementById(cnpjField.getAttribute('aria-describedby')!)?.textContent?.trim()).toBe('14 dígitos');
+      expect(root.querySelector('button[type=submit]')?.getAttribute('matButton')).toBe('filled');
+
+      fill();
+      component.f.confirmPassword.setValue('OutraSenha123!');
+      component.f.confirmPassword.markAsTouched();
+      harness.detectChanges();
+      expect(confirmation.getAttribute('aria-invalid')).toBe('true');
+      expect(document.getElementById(confirmation.getAttribute('aria-describedby')!)?.textContent?.trim()).toBe(
+        'As senhas não coincidem.',
+      );
+      expect(root.querySelector<HTMLButtonElement>('button[type=submit]')?.disabled).toBeTrue();
+      http.expectNone(base + '/registerTenant');
+    });
+
     it('rejects invalid email, CNPJ, short password and confirmation mismatch', () => {
       for (const [id, value] of [
         ['email', 'invalid'],

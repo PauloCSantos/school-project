@@ -1,0 +1,74 @@
+<div class="actions">
+  <button type="button" (click)="offeringsRequested.emit()">Consultar realizações da aula</button>
+</div>
+@if (offerings().length) {
+  <label class="field">
+    Realização
+    <select #offering [value]="selectedOffering()" (change)="offeringSelected.emit(offering.value)">
+      <option value="">Selecione uma realização</option>
+      @for (item of offerings(); track item.id) {
+        <option [value]="item.id">{{ item.label }}</option>
+      }
+    </select>
+  </label>
+}
+<h4>Alunos participantes</h4>
+@if (roster(); as participants) {
+  <ul class="relations">
+    @for (participant of participants; track participant.id) {
+      <li>
+        <span>
+          {{ participant.name }}
+          @if (showParticipantIds()) {
+            <small>{{ participant.id }}</small>
+          }
+        </span>
+        @if (rosterAction() === 'withdraw') {
+          <button type="button" (click)="withdrawalRequested.emit(participant.id)">
+            Encerrar participação <span class="sr-only">de {{ participant.name }}</span>
+          </button>
+        } @else if (rosterAction() === 'remove') {
+          <button type="button" (click)="studentRemoved.emit(participant.id)">
+            Remover aluno <span class="sr-only">{{ participant.name }} · {{ participant.id }}</span>
+          </button>
+        }
+      </li>
+    } @empty {
+      <li>Nenhum aluno associado.</li>
+    }
+  </ul>
+} @else if (offerings().length && !selectedOffering()) {
+  <p>Selecione uma realização para consultar seus participantes.</p>
+}
+@if (withdrawalName(); as participant) {
+  <section class="selection" aria-label="Confirmação de encerramento">
+    <p>
+      Encerrar a participação de {{ participant }} nesta realização? Notas e presenças registradas
+      ficam no histórico.
+    </p>
+    <div class="actions">
+      <button type="button" (click)="withdrawalCancelled.emit()">Cancelar encerramento</button>
+      <button type="button" class="danger" (click)="withdrawalConfirmed.emit()">
+        Confirmar encerramento
+      </button>
+    </div>
+  </section>
+}
+@if (legacyEnrollment(); as enrollment) {
+  <label class="field">
+    Adicionar aluno
+    <select [formControl]="enrollment.control">
+      <option value="">Selecione um aluno</option>
+      @for (participant of enrollment.options; track participant.id) {
+        <option [value]="participant.id">{{ participant.name }} · {{ participant.id }}</option>
+      }
+    </select>
+  </label>
+  <button
+    type="button"
+    (click)="studentAdded.emit(enrollment.control.value)"
+    [disabled]="!enrollment.control.value"
+  >
+    Associar aluno
+  </button>
+}

@@ -14,6 +14,7 @@ import { Lesson, LessonsApi, Envelope } from './lessons-api.service';
 import { AcademicApi, Subject } from '../academic-structure';
 import { PeopleApi, Profile, Membership } from '../users';
 import { AuthService } from '../../core/services/auth.service';
+import { ThemeService } from '../../core/services/theme.service';
 const lesson: Lesson = {
   id: 'l',
   name: 'Aula',
@@ -411,7 +412,8 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
   const attemptsUrl = origin + '/api/v1/academic/attempts';
   async function selectRealization(f: ComponentFixture<LessonsComponent>, paginated = false) {
     const model = f.componentInstance.model;
-    const work = model.loadOfferings();
+    const panel = f.nativeElement.querySelector('app-lesson-participants') as HTMLElement;
+    button(panel, 'Consultar realizações da aula').click();
     const page = (data: unknown[]) => ({ data, page: { next: null } });
     http
       .expectOne((r) => r.url === origin + '/api/v1/academic/offerings')
@@ -448,8 +450,10 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
         subjectName: subjectRow.name,
         gradeCeiling: '10',
       }]));
-    await work;
-    const selection = model.selectOffering(realization);
+    await stable(f);
+    const select = panel.querySelector('select')!;
+    select.value = realization;
+    select.dispatchEvent(new Event('change'));
     const query = http.expectOne((r) => r.url === attemptsUrl);
     expect(query.request.params.get('lessonId')).toBe(row.id);
     expect(query.request.params.get('offeringId')).toBe(realization);
@@ -462,8 +466,8 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
       expect(next.request.params.get('offeringId')).toBe(realization);
       next.flush(page([attempt]));
     } else query.flush(page([attempt]));
-    await selection;
     await stable(f);
+    expect(select.value).toBe(realization);
   }
 
   function startRoutine(f: ComponentFixture<LessonsComponent>) {
@@ -504,7 +508,12 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
       await loadRoutineOfferings(f, routineOffers);
       await stable(f);
       const label = offer.state === 'concluded' ? 'Concluída' : 'Aberta';
-      button(f.nativeElement, 'Currículo A · ' + offer.cohort + ' · ' + offer.ordinal + 'º período · 2026/1 · ' + label).click();
+      const openRoutine = button(
+        f.nativeElement,
+        'Currículo A · ' + offer.cohort + ' · ' + offer.ordinal + 'º período · 2026/1 · ' + label,
+      );
+      expect(openRoutine.getAttribute('matButton')).toBe('outlined');
+      openRoutine.click();
       await stable(f);
       const router = TestBed.inject(Router);
       expect(router.url).toBe('/academic-records?lessonId=' + row.id + '&offeringId=' + offer.id);
@@ -522,7 +531,9 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     http.expectOne(origin + '/api/v1/lessons/' + row.id + '/academic-distribution')
       .flush({ data: { lessonId: row.id, offerings: [] }, meta: { version: row.version } });
     await stable(f);
-    button(f.nativeElement, 'Abrir rotina da aula').click();
+    const openRoutine = button(f.nativeElement, 'Abrir rotina da aula');
+    expect(openRoutine.getAttribute('matButton')).toBe('filled');
+    openRoutine.click();
     await stable(f);
     expect(TestBed.inject(Router).url).toBe('/academic-records?lessonId=' + row.id);
   });
@@ -720,18 +731,30 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     await selectRealization(f);
     const model = f.componentInstance.model;
     expect(f.nativeElement.querySelector('#lesson-editor').textContent).not.toContain('Associar aluno');
+    const panel = f.nativeElement.querySelector('app-lesson-participants') as HTMLElement;
+    const requestWithdrawal = () =>
+      button(panel, 'Encerrar participação de ' + studentA.displayName).click();
     await f.componentInstance.student(studentA.id, false);
     http.expectNone((r) => r.method === 'DELETE');
-    const prepare = model.prepareWithdrawal(studentA.id);
+    requestWithdrawal();
     const selection = http.expectOne((r) => r.url === attemptsUrl);
     expect(selection.request.params.get('lessonId')).toBe(row.id);
     expect(selection.request.params.get('offeringId')).toBe(realization);
     expect(selection.request.params.get('studentId')).toBe(studentA.id);
     expect(selection.request.params.get('state')).toBe('active');
     selection.flush({ data: [attempt], page: { next: null } });
-    await prepare;
+    await stable(f);
+    expect(panel.querySelector('[aria-label="Confirmação de encerramento"]')?.textContent)
+      .toContain(studentA.displayName);
+    button(panel, 'Cancelar encerramento').click();
+    await stable(f);
+    expect(panel.querySelector('[aria-label="Confirmação de encerramento"]')).toBeNull();
+    http.expectNone((r) => r.method === 'DELETE');
+    requestWithdrawal();
+    http.expectOne((r) => r.url === attemptsUrl).flush({ data: [attempt], page: { next: null } });
+    await stable(f);
     const target = attemptsUrl + '/' + attempt.id + '/participation';
-    const writing = model.confirmWithdrawal();
+    button(panel, 'Confirmar encerramento').click();
     const deletion = http.expectOne(target);
     const key = deletion.request.headers.get('Idempotency-Key');
     expect(key).toBeTruthy();
@@ -742,7 +765,7 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
       { data: ended, meta: { version: 4 } },
       { headers: { ETag: '"4"' } },
     );
-    await writing;
+    await stable(f);
     expect(model.state()).toBe('unknown');
     expect(model.rosterIds()).toEqual([studentA.id]);
 
@@ -1215,8 +1238,30 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
   });
   it('FR007/D035/FR015: modal create sends IDs and explicit pairs only, holds success open and blocks duplicates', async () => {
     const f = await load();
-    await f.componentInstance.begin('create');
+    const create = button(f.nativeElement, 'Criar aula');
+    expect(create.getAttribute('matButton')).toBe('filled');
+    const theme = TestBed.inject(ThemeService);
+    const previousTheme = localStorage.getItem('schoolproject.theme');
+    try {
+      for (const [mode, background, foreground] of [
+        ['light', 'rgb(41, 70, 165)', 'rgb(255, 255, 255)'],
+        ['dark', 'rgb(182, 198, 255)', 'rgb(21, 36, 81)'],
+      ] as const) {
+        theme.setPreference(mode);
+        const style = getComputedStyle(create);
+        style.getPropertyValue('background-color');
+        style.getPropertyValue('color');
+        await Promise.all(create.getAnimations().map((animation) => animation.finished));
+        expect(getComputedStyle(create).backgroundColor).toBe(background);
+        expect(getComputedStyle(create).color).toBe(foreground);
+      }
+    } finally {
+      theme.setPreference(previousTheme === 'dark' || previousTheme === 'light' ? previousTheme : null);
+    }
+    create.click();
     await stable(f);
+    const submit = f.nativeElement.querySelector('dialog[open] button[type=submit]') as HTMLButtonElement;
+    expect(submit.getAttribute('matButton')).toBe('filled');
     f.componentInstance.form.setValue({
       name: row.name,
       teacherId: row.teacherId,
@@ -1316,7 +1361,7 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     expect(dialog.textContent).toContain('Associar aluno');
   });
 
-  it('FR007/D035: versioned participant and meeting writes preserve exact target and query resulting names', async () => {
+  it('REGRESSION FR007/D035: versioned writes refresh the open participant panel with the exact resulting roster', async () => {
     const f = await load();
     await begin(f, 'relations');
     await consultUnlinkedLesson(f);
@@ -1350,6 +1395,11 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
       expect(req.request.headers.get('If-Match')).toBe('"' + current.version + '"');
       req.flush(null, { status: 204, statusText: 'No Content' });
       await confirm(f, next, work);
+      const visibleStudents = Array.from(
+        f.nativeElement.querySelectorAll('app-lesson-participants .relations li small') as
+          NodeListOf<HTMLElement>,
+      ).map((student) => student.textContent?.trim());
+      expect(visibleStudents).toEqual(next.studentIds);
       f.componentInstance.close();
       await stable(f);
       await begin(f, 'relations', next);

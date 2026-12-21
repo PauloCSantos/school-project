@@ -1,3 +1,4 @@
+import { MatButtonModule } from '@angular/material/button';
 import { Component, OnInit, DestroyRef, ElementRef, Injector, afterNextRender, afterRenderEffect, computed, inject } from '@angular/core';
 import { ReactiveFormsModule } from '@angular/forms';
 import { ActivatedRoute, ParamMap, PRIMARY_OUTLET, Router } from '@angular/router';
@@ -45,6 +46,7 @@ function routineEntry(params: ParamMap): RoutineEntry {
   selector: 'app-academic-records',
   standalone: true,
   imports: [
+    MatButtonModule,
     ReactiveFormsModule,
     ContextBadgeComponent,
     RecordListComponent,

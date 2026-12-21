@@ -10,10 +10,10 @@
       />
     </div>
     <div class="row">
-      <button type="button" class="refresh" (click)="model.refreshEntry()" [disabled]="model.loading() || model.entryState() === 'loading' || !!model.pending() || !!model.detachedEdit() || model.closurePending() || model.routineBusy()">
+      <button matButton="outlined" type="button" class="refresh" (click)="model.refreshEntry()" [disabled]="model.loading() || model.entryState() === 'loading' || !!model.pending() || !!model.detachedEdit() || model.closurePending() || model.routineBusy()">
         Atualizar
       </button>
-      <button type="button" (click)="changeContext()">Trocar contexto</button>
+      <button matButton="outlined" type="button" (click)="changeContext()">Trocar contexto</button>
     </div>
   </header>
   @if (!model.allowed()) {
@@ -94,12 +94,12 @@
         <p><strong>Realização {{ offering.cohort }} · {{ offering.calendar.year }}/{{ offering.calendar.calendarPeriod }}</strong>
           · {{ offering.state === 'concluded' ? 'Concluída' : 'Aberta' }}</p>
         @if (model.writer() && offering.state === 'open') {
-          <button type="button" [disabled]="model.closurePending() || !!model.detachedEdit() || model.routineBusy()" (click)="model.beginClosure('pending')">
+          <button matButton="outlined" type="button" [disabled]="model.closurePending() || !!model.detachedEdit() || model.routineBusy()" (click)="model.beginClosure('pending')">
             {{ model.manager() ? 'Conferir e concluir realização' : 'Consultar pendências' }}
           </button>
         }
         @if (model.manager() && offering.state === 'concluded') {
-          <button type="button" [disabled]="model.closurePending() || !!model.detachedEdit() || model.routineBusy()" (click)="model.beginClosure('history')">
+          <button matButton="outlined" type="button" [disabled]="model.closurePending() || !!model.detachedEdit() || model.routineBusy()" (click)="model.beginClosure('history')">
             Histórico de ajustes
           </button>
         }
@@ -145,7 +145,7 @@
                   <td>{{ requirementLabel(row.status) }}</td>
                   <td>
                     @if (model.canLaunchHistoricalGrade(row.evaluationId)) {
-                      <button type="button" (click)="beginHistoricalGrade(row.evaluationId)">Lançar nota</button>
+                      <button matButton="outlined" type="button" (click)="beginHistoricalGrade(row.evaluationId)">Lançar nota</button>
                     }
                   </td>
                 </tr>
@@ -180,6 +180,7 @@
             </h3>
             @if (model.writer() && model.routineOffering()?.state !== 'concluded' && (kind !== 'attendance-occurrences' || !model.linkedLesson(model.lessonFilterId()))) {
               <button
+                matButton="filled"
                 type="button"
                 class="primary"
                 (click)="begin(kind, 'create')"
@@ -298,7 +299,7 @@
           }
         }
         @if (model.manager() && intent.offering.state === 'open') {
-          <button modalActions type="button" class="primary" (click)="model.submitClosure()"
+          <button matButton="filled" modalActions type="button" (click)="model.submitClosure()"
             [disabled]="model.closureState() !== 'ready' || !model.closureSummary()?.canClose">
             Fechar realização
           </button>
@@ -313,7 +314,7 @@
               <p>{{ event.reason }}</p>
               <small>{{ event.recordedAt }} · {{ event.actorId }}</small>
               @if (event.reversesId) { <p>Reverte {{ event.reversesId }}</p> }
-              <button type="button" (click)="model.beginConcludedReversal(event)">Reverter ajuste</button>
+              <button matButton="outlined" type="button" (click)="model.beginConcludedReversal(event)">Reverter ajuste</button>
             </li>
           } @empty {
             @if (model.closureState() === 'ready') { <li>Nenhum ajuste registrado.</li> }
@@ -347,7 +348,7 @@
               </label>
             </fieldset>
           </form>
-          <button modalActions type="submit" form="academic-concluded-form" class="primary"
+          <button matButton="filled" modalActions type="submit" form="academic-concluded-form"
             [disabled]="model.closureState() !== 'ready'">Registrar ajuste</button>
         }
       }
@@ -369,13 +370,13 @@
               </label>
             </fieldset>
           </form>
-          <button modalActions type="submit" form="academic-reversal-form" class="primary"
+          <button matButton="filled" modalActions type="submit" form="academic-reversal-form"
             [disabled]="model.closureState() !== 'ready'">Registrar reversão</button>
         }
       }
     }
     @if (model.closureState() !== 'success') {
-      <button modalActions type="button" data-modal-cancel (click)="closureEditor.requestClose()">Cancelar</button>
+      <button matButton="outlined" modalActions type="button" data-modal-cancel (click)="closureEditor.requestClose()">Cancelar</button>
     }
   </app-record-modal>
 }
@@ -648,7 +649,7 @@
             }
           </div>
           <div class="actions">
-            <button type="submit" class="primary"
+            <button matButton="filled" type="submit"
               [disabled]="!!model.detachedEdit() || (model.kind === 'attendance-occurrences' && model.mode === 'create' && model.linkedLesson(model.draft.lessonId))">
               {{
                 model.confirmingApplication()
@@ -678,7 +679,7 @@
         Confirme a inativação de {{ model.title() }}:
         {{ model.record ? actionLabel(model.kind, model.record) : '' }}.
       </p>
-      <button type="button" data-modal-cancel (click)="editor.requestClose()">Cancelar</button>
+      <button matButton="outlined" type="button" data-modal-cancel (click)="editor.requestClose()">Cancelar</button>
       <button type="button" class="danger" (click)="model.deactivate()" [disabled]="model.locked()">
         Confirmar inativação
       </button>
@@ -686,13 +687,13 @@
     <div modalActions>
       @if (model.pending() && ['unknown', 'conflict', 'verified'].includes(model.state())) {
         @if (model.state() !== 'unknown' || !model.pending()?.academic) {
-          <button type="button" (click)="model.check()">Consultar situação vigente</button>
+          <button matButton="outlined" type="button" (click)="model.check()">Consultar situação vigente</button>
         }
         @if (model.canStopTracking()) {
           <button type="button" (click)="model.stopTracking()">Encerrar acompanhamento</button>
         }
         @if (model.state() === 'verified') {
-          <button type="button" (click)="model.review()">
+          <button matButton="outlined" type="button" (click)="model.review()">
             {{
               model.mode === 'create' && !model.pending()?.refused
                 ? 'Retomar com a mesma chave'
@@ -702,7 +703,7 @@
         }
       }
       <p class="muted">Sucesso e falha permanecem nesta janela até o fechamento.</p>
-      <button type="button" (click)="editor.requestClose()">Fechar</button>
+      <button matButton="outlined" type="button" (click)="editor.requestClose()">Fechar</button>
     </div>
   </app-record-modal>
 }

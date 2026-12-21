@@ -7,6 +7,7 @@ import { Subject, firstValueFrom, merge, takeUntil } from 'rxjs';
 import { ApiError } from '../../../../core/interceptors/api-error.interceptor';
 import { AuthService } from '../../../../core/services/auth.service';
 import { StateBannerComponent } from '../../../../shared/ui/state-banner/state-banner.component';
+import { ThemeToggleComponent } from '../../../../shared/ui/theme-toggle/theme-toggle.component';
 import {
   AssistedFirstAccessApi,
   type FirstAccessAttempt,
@@ -22,7 +23,7 @@ const referencePattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 @Component({
   selector: 'app-assisted-first-access',
   standalone: true,
-  imports: [DatePipe, ReactiveFormsModule, RouterLink, StateBannerComponent],
+  imports: [DatePipe, ReactiveFormsModule, RouterLink, StateBannerComponent, ThemeToggleComponent],
   templateUrl: './assisted-first-access.component.html',
   styleUrl: './assisted-first-access.component.scss',
 })

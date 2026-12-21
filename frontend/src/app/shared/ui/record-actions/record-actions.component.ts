@@ -10,6 +10,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { MatButtonModule } from '@angular/material/button';
 
 export type RecordAction = {
   id: string;
@@ -24,9 +25,11 @@ export type RecordAction = {
 @Component({
   selector: 'app-record-actions',
   standalone: true,
+  imports: [MatButtonModule],
   template: `
     @if (actions().length === 1) {
       <button
+        matButton="outlined"
         type="button"
         class="record-action"
         [attr.data-tone]="actions()[0].tone ?? 'neutral'"
@@ -41,6 +44,7 @@ export type RecordAction = {
     } @else if (actions().length > 1) {
       <button
         #trigger
+        matButton="outlined"
         type="button"
         class="record-action action-trigger"
         aria-haspopup="menu"
@@ -88,7 +92,7 @@ export class RecordActionsComponent {
   readonly actions = input<readonly RecordAction[]>([]);
   readonly actionSelected = output<string>();
   readonly menuOpen = signal(false);
-  private readonly trigger = viewChild<ElementRef<HTMLButtonElement>>('trigger');
+  private readonly trigger = viewChild('trigger', { read: ElementRef<HTMLButtonElement> });
   private readonly menu = viewChild<ElementRef<HTMLDivElement>>('menu');
 
   constructor() {

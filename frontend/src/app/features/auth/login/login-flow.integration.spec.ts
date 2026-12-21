@@ -37,7 +37,7 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
   let previousPreference: string | null;
   const darkSystem = matchMedia('(prefers-color-scheme: dark)').matches;
   const explicitTheme = darkSystem ? 'light' : 'dark';
-  const explicitBackground = darkSystem ? 'rgb(245, 247, 252)' : 'rgb(17, 24, 39)';
+  const explicitBackground = darkSystem ? 'rgb(247, 248, 252)' : 'rgb(17, 23, 38)';
 
   beforeEach(async () => {
     clearBrowserSessionFixture(base);
@@ -89,17 +89,17 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
     root().querySelector<HTMLFormElement>('form')!.requestSubmit();
     harness.detectChanges();
   };
-  const start = async () => {
+  const start = async (email = 'person@example.test') => {
     const component = await harness.navigateByUrl('/login', LoginComponent);
     expect(document.documentElement.dataset['theme']).toBe(explicitTheme);
     expect(getComputedStyle(root()).backgroundColor).toBe(explicitBackground);
-    input('#email', 'person@example.test');
+    input('#email', email);
     input('#password', 'Password123!');
     submit();
     const request = http.expectOne(base + '/api/v1/auth/context-options');
     expect(request.request.method).toBe('POST');
     expect(request.request.body).toEqual({
-      email: 'person@example.test',
+      email,
       password: 'Password123!',
     });
     expect(request.request.withCredentials).toBeFalse();
@@ -108,16 +108,46 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
     expect(root().querySelector('input')!.matches(':disabled')).toBeTrue();
     return { component, request };
   };
-  const pageData = () => {
+  const pageData = (token = 'synthetic-access-token') => {
     const requests = http.match(
       (req) => req.url === base + '/api/v1/people' || req.url === base + '/api/v1/memberships',
     );
     expect(requests.length).toBe(2);
     for (const request of requests) {
-      expect(request.request.headers.get('Authorization')).toBe('Bearer synthetic-access-token');
+      expect(request.request.headers.get('Authorization')).toBe('Bearer ' + token);
       request.flush({ data: [], page: { next: null } });
     }
   };
+
+  it('FEAT-024: labels outlined credentials, exposes the error and keeps the illustration in both themes', async () => {
+    await harness.navigateByUrl('/login', LoginComponent);
+    const email = root().querySelector<HTMLInputElement>('#email')!;
+    const password = root().querySelector<HTMLInputElement>('#password')!;
+    expect(email.labels?.[0]?.textContent?.trim()).toBe('E-mail');
+    expect(password.labels?.[0]?.textContent?.trim()).toBe('Senha');
+    expect(email.closest('mat-form-field')?.getAttribute('appearance')).toBe('outline');
+    expect(root().querySelector('button[type=submit]')?.getAttribute('matButton')).toBe('filled');
+    input('#email', 'inválido');
+    email.focus();
+    email.blur();
+    harness.detectChanges();
+    expect(email.getAttribute('aria-invalid')).toBe('true');
+    const errorText = document.getElementById(email.getAttribute('aria-describedby')!);
+    expect(errorText?.textContent?.trim()).toBe('Informe um e-mail válido.');
+
+    const illustration = root().querySelector<HTMLImageElement>('.auth-visual img')!;
+    const original = illustration.getAttribute('src');
+    expect(original).toContain('/assets/approved-design/login.png');
+    const theme = TestBed.inject(ThemeService);
+    for (const choice of ['light', 'dark'] as const) {
+      theme.setPreference(choice);
+      harness.detectChanges();
+      expect(document.documentElement.dataset['theme']).toBe(choice);
+      expect(illustration.getAttribute('src')).toBe(original);
+      expect(getComputedStyle(illustration.parentElement!).backgroundColor).toBe('rgb(244, 248, 255)');
+    }
+    http.expectNone(base + '/api/v1/auth/context-options');
+  });
 
   it('REGRESSION AC-FR-002-02: confirms the selected organization and role through real selectors before opening the contextual page', async () => {
     const { component, request } = await start();
@@ -234,6 +264,7 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
       .find((button) => button.textContent?.trim() === 'Iniciar nova entrada')!
       .click();
     harness.detectChanges();
+    await harness.fixture.whenStable();
     expect(document.activeElement).toBe(root().querySelector('#password'));
     expect(component.outcomeUnknown()).toBeFalse();
     expect(auth.getToken()).toBeNull();
@@ -371,6 +402,66 @@ describe('FEAT-002/F1 — real router, forms, session and HTTP integration', () 
     expect(document.documentElement.dataset['theme']).toBe(explicitTheme);
     expect(getComputedStyle(document.body).backgroundColor).toBe(explicitBackground);
     http.expectNone(base + '/api/v1/auth/sessions/current');
+    http.expectNone(base + '/api/v1/auth/sessions/refresh');
+  });
+
+  it('FEAT-024: keeps the explicit theme on the real shell after signing in as a second person', async () => {
+    const theme = TestBed.inject(ThemeService);
+    theme.setPreference(null);
+    await harness.navigateByUrl('/login', LoginComponent);
+    const themeButton = () => root().querySelector<HTMLButtonElement>('app-theme-toggle button')!;
+    themeButton().click();
+    harness.detectChanges();
+    expect(localStorage.getItem('schoolproject.theme')).toBe(explicitTheme);
+
+    const signIn = async (
+      email: string, response: SessionResponse, refreshSlot: string, landingPage: string,
+    ) => {
+      const { request } = await start(email);
+      const { organizationId, role } = response.context;
+      request.flush({ data: [{ organizationId, roles: [role] }] });
+      const creation = http.expectOne({ method: 'POST', url: base + '/api/v1/auth/sessions' });
+      expect(creation.request.body).toEqual({
+        email, password: 'Password123!', organizationId, role, sessionMode: 'slot',
+      });
+      const entered = firstValueFrom(
+        TestBed.inject(Router).events.pipe(filter((event) => event instanceof NavigationEnd)),
+      );
+      creation.flush({
+        ...response,
+        refreshSlot,
+        authExpiresAt: new Date(Date.now() + 900_000).toISOString(),
+      }, { status: 201, statusText: 'Created' });
+      await entered;
+      harness.detectChanges();
+      pageData(response.accessToken);
+      await harness.fixture.whenStable();
+      harness.detectChanges();
+
+      expect(TestBed.inject(Router).url).toBe(landingPage);
+      expect(auth.context()).toEqual(response.context);
+      expect(themeButton().textContent?.trim()).toBe(darkSystem ? 'Modo claro' : 'Modo escuro');
+      expect(document.documentElement.dataset['theme']).toBe(explicitTheme);
+      expect(getComputedStyle(document.body).backgroundColor).toBe(explicitBackground);
+      expect(getComputedStyle(root().querySelector('app-header header')!).backgroundColor)
+        .toBe(darkSystem ? 'rgb(255, 255, 255)' : 'rgb(26, 34, 51)');
+    };
+
+    await signIn('first@example.test', session(), 'aabbccdd-1122-4333-8444-556677889900', '/users');
+    accountAction('Sair');
+    const logout = http.expectOne({ method: 'DELETE', url: base + '/api/v1/auth/sessions/current' });
+    logout.flush(null, { status: 204, statusText: 'No Content' });
+    await harness.fixture.whenStable();
+    harness.detectChanges();
+    expect(TestBed.inject(Router).url).toBe('/login');
+    expect(auth.context()).toBeNull();
+    expect(localStorage.getItem('schoolproject.theme')).toBe(explicitTheme);
+
+    await signIn('second@example.test', {
+      ...session('student', orgB),
+      accessToken: 'second-synthetic-access-token',
+    }, '17cfc17e-30ac-4abe-b665-ccb7a48c0f76', '/profile');
+    expect(localStorage.getItem('schoolproject.theme')).toBe(explicitTheme);
     http.expectNone(base + '/api/v1/auth/sessions/refresh');
   });
 

@@ -69,8 +69,20 @@ def main():
     people = {}
     for label, role in [('teacher', 'teacher'), ('student', 'student'), ('colleague', 'student'), ('worker', 'worker')]:
         email = f'r1-{tag}-{label}@example.test'
-        profile = {'graduation': 'Licenciatura', 'academicTitle': 'Professor', 'salary': {'amount': 3000}} if role == 'teacher' else {'paymentYear': 1200} if role == 'student' else {'salary': {'amount': 1800}}
-        registration = create('people/registrations', {'mode': 'complete', 'role': role, 'credential': {'email': email, 'initialPassword': password}, 'person': {'name': {'firstName': {'teacher':'Professor', 'student':'Aluno', 'colleague':'Colega', 'worker':'Colaborador'}[label], 'lastName': 'Sintetico'}, 'birthday': '1990-01-01', 'address': {'street': 'Rua Sintetica', 'avenue': 'Centro', 'city': 'Campinas', 'zip': '13000000', 'number': 10, 'state': 'SP'}}, 'profile': profile}, a['token'])
+        profiles = {
+            'teacher': {'graduation': 'Licenciatura', 'academicDegrees': 'Professor', 'salary': {'salary': 3000}},
+            'student': {'paymentYear': 1200},
+            'worker': {'salary': {'salary': 1800}},
+        }
+        registration = call('POST', '/user-' + role, {
+            'creationMode': 'complete',
+            'email': email,
+            'initialPassword': password,
+            'name': {'firstName': {'teacher': 'Professor', 'student': 'Aluno', 'colleague': 'Colega', 'worker': 'Colaborador'}[label], 'lastName': 'Sintetico'},
+            'birthday': '1990-01-01',
+            'address': {'street': 'Rua Sintetica', 'avenue': 'Centro', 'city': 'Campinas', 'zip': '13000000', 'number': 10, 'state': 'SP'},
+            **profiles[role],
+        }, a['token'], 201, {'Idempotency-Key': str(uuid.uuid4())})
         people[label] = {**registration, 'email': email}
     teacher, student, colleague = [people[k]['profileId'] for k in ['teacher', 'student', 'colleague']]
     subject = create('subjects', {'name': 'Disciplina ' + tag, 'description': 'Fixture sintetica E2E'}, a['token'])
@@ -109,7 +121,10 @@ def main():
         invoke('open', args.spa + '/login', '--config=' + str(ROOT / '.playwright/cli.config.json'))
         for filename in ['01-journeys.js', '02-attendance.js', '03-scope.js', '04-visual.js', '05-swagger.js']:
             code = (HERE / filename).read_text().replace('__FIXTURE__', json.dumps(fixture, ensure_ascii=False))
-            output = invoke('run-code', code)
+            try:
+                output = invoke('run-code', code)
+            except RuntimeError as error:
+                raise RuntimeError(f'{filename}: {error}') from error
             (args.output / (filename + '.log')).write_text(output)
             marker = '### Result\n'
             line = output.split(marker, 1)[1].split('\n### ', 1)[0].strip() if marker in output else None

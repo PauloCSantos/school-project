@@ -1,3 +1,4 @@
+import { MatButtonModule } from '@angular/material/button';
 import { Component, computed, effect, inject, input, output, untracked } from '@angular/core';
 import { ReactiveFormsModule } from '@angular/forms';
 import {
@@ -11,10 +12,10 @@ import type { Offering } from '../academic-structure';
 import type { Lesson } from '../lessons';
 import type {
   AcademicOccurrence,
-  AcademicResult,
   Evaluation,
   Grade,
 } from './academic-records.models';
+import { AcademicRoutineResultsComponent } from './academic-routine-results.component';
 import { AcademicRoutineCoordinator } from './academic-routine.coordinator';
 
 const weekdays: Record<string, string> = {
@@ -30,10 +31,12 @@ const weekdays: Record<string, string> = {
 @Component({
   selector: 'app-academic-routine-panel',
   imports: [
+    MatButtonModule,
     ReactiveFormsModule,
     StateBannerComponent,
     RecordActionsComponent,
     RecordModalComponent,
+    AcademicRoutineResultsComponent,
   ],
   providers: [AcademicRoutineCoordinator],
   templateUrl: './academic-routine-panel.component.html',
@@ -143,10 +146,35 @@ export class AcademicRoutinePanelComponent {
     );
   }
 
-  protected attendanceLabel(result: AcademicResult): string {
-    if (result.attendanceStatus === 'not_assessable') return 'Não apurável';
-    if (result.attendanceStatus === 'pending') return 'Pendente';
-    return result.attendancePercent === null ? 'Não informada' : result.attendancePercent + '%';
+  protected readonly resultAttempts = computed(() =>
+    this.routine.attempts().map(({ id, studentId, participationFrom, state }) => ({
+      id,
+      studentName: this.studentName(studentId),
+      participationFrom,
+      state,
+    })),
+  );
+
+  protected readonly resultRecoveryAction = computed(() => {
+    if (!this.routine.writer() || !this.routine.selectedAttempt()) return null;
+    if (!this.routine.canResumeRecovery()) {
+      return { label: 'Recuperação', disabled: !this.routine.canOpenRecovery() };
+    }
+    if (this.routine.state() !== 'unknown') {
+      return { label: 'Recarregar e revisar', disabled: false };
+    }
+    return {
+      label: this.routine.currentReadPending() ? 'Atualizar dados vigentes' : 'Consultar recibo',
+      disabled: false,
+    };
+  });
+
+  protected requestResultRecovery(): void {
+    if (this.routine.canResumeRecovery()) {
+      void this.routine.recover();
+    } else {
+      void this.routine.openRecovery();
+    }
   }
 
   protected evaluation(id: string) {

@@ -1,0 +1,26 @@
+@let view = content();
+@if (view.kind === 'progress') {
+  <ol class="wizard-progress" aria-label="Etapas do cadastro">
+    @for (title of view.titles; track $index) {
+      <li
+        [attr.aria-current]="$index === view.current ? 'step' : null"
+        [class.active]="$index === view.current"
+        [class.done]="$index < view.current"
+      >
+        <span>{{ $index + 1 }}</span><small>{{ title }}</small>
+      </li>
+    }
+  </ol>
+} @else {
+  <div class="wizard-review">
+    <p>{{ view.description }}</p>
+    <dl>
+      @for (entry of view.entries; track entry.label) {
+        <div>
+          <dt>{{ entry.label }}</dt>
+          <dd>{{ entry.value }}</dd>
+        </div>
+      }
+    </dl>
+  </div>
+}

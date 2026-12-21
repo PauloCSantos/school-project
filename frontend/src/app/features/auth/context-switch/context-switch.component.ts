@@ -9,14 +9,19 @@ import { AuthService } from '../../../core/services/auth.service';
 import { ContextTransitionService } from '../../../core/services/context-transition.service';
 import { ContextReturnService } from '../../../core/services/context-return.service';
 import { Role } from '../../../domain/users/role.type';
+import { ThemeToggleComponent } from '../../../shared/ui/theme-toggle/theme-toggle.component';
 
 @Component({
   selector: 'app-context-switch',
   standalone: true,
+  imports: [ThemeToggleComponent],
   template: `
     <main class="selector" aria-labelledby="context-title" tabindex="-1">
       <section>
-        <h1 id="context-title">Trocar contexto</h1>
+        <header class="context-header">
+          <h1 id="context-title">Trocar contexto</h1>
+          <app-theme-toggle descriptionId="context-switch-theme-action" />
+        </header>
         @if (routeState() === 'checking') {
           <p role="status">Verificando acesso à área.</p>
         } @else if (routeState() === 'retry') {
@@ -95,6 +100,14 @@ import { Role } from '../../../domain/users/role.type';
       border-radius: var(--radii-lg);
       background: var(--color-surface);
     }
+    .context-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--spacing-sm);
+    }
+    h1 { margin: 0; min-inline-size: 0; line-height: 1.2; }
     fieldset { min-inline-size: 0; margin: var(--spacing-md) 0; }
     legend { max-inline-size: 100%; }
     label { display: flex; align-items: center; gap: var(--spacing-sm); min-block-size: 44px; }

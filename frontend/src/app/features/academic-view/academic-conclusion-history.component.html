@@ -1,0 +1,32 @@
+@if (validity(); as validityLabel) {
+  <p><strong>Validade global</strong> · {{ validityLabel }}</p>
+  <button matButton="filled" type="button" [disabled]="decisionDisabled()" (click)="decisionRequested.emit()">
+    {{ decisionPending() ? 'Retomar conferência' : 'Conferir validade com motivo' }}
+  </button>
+  @if (decisionFeedback()) {
+    <app-state-banner state="ready" tone="success" [message]="decisionFeedback()" />
+  }
+}
+
+<ng-content />
+
+@if (validity()) {
+  <details class="conclusion-history">
+    <summary>Histórico da validade global</summary>
+    <button matButton="outlined" type="button" (click)="historyRequested.emit(undefined)" [disabled]="notice().state === 'loading'">
+      Consultar histórico
+    </button>
+    <app-state-banner [state]="notice().state" [message]="notice().message" />
+    <ul>
+      @for (event of entries(); track event.id) {
+        <li>
+          <strong>{{ labels()[event.state] }}</strong> · {{ event.reason }}<br />
+          <small>{{ event.recordedAt }} · {{ event.actorId }}</small>
+        </li>
+      }
+    </ul>
+    @if (next(); as cursor) {
+      <button matButton="outlined" type="button" (click)="historyRequested.emit(cursor)">Mais decisões</button>
+    }
+  </details>
+}

@@ -1,0 +1,87 @@
+<section class="card" aria-labelledby="routine-results-title">
+  <ng-content select="[routineResultsHeading]" />
+  @if (attempts().length) {
+    <label class="field">
+      Tentativa para apuração
+      <select
+        #resultAttempt
+        name="routineResultAttempt"
+        [value]="selectedAttemptId()"
+        [disabled]="selectionDisabled()"
+        (change)="attemptSelected.emit(resultAttempt.value)"
+      >
+        <option value="">Selecione a tentativa</option>
+        @for (attempt of attempts(); track attempt.id) {
+          <option [value]="attempt.id">
+            {{ attempt.studentName }} · {{ attempt.participationFrom }} ·
+            {{ attempt.state === 'ended' ? 'Encerrada' : 'Ativa' }}
+          </option>
+        }
+      </select>
+    </label>
+    @for (result of results(); track result.obligationId) {
+      <dl class="criteria">
+        <div>
+          <dt>Nota regular</dt>
+          <dd>
+            {{
+              result.regularFinal === null || result.regularFinal === undefined
+                ? 'Pendente'
+                : result.regularFinal + ' / ' + result.ceiling
+            }}
+          </dd>
+        </div>
+        @if (result.recoveryScore !== null && result.recoveryScore !== undefined) {
+          <div>
+            <dt>Nota recuperativa</dt>
+            <dd>{{ result.recoveryScore }}</dd>
+          </div>
+        }
+        <div>
+          <dt>Final vigente</dt>
+          <dd>
+            {{
+              result.currentFinal === null
+                ? 'Pendente'
+                : result.currentFinal + ' / ' + result.ceiling
+            }}
+          </dd>
+        </div>
+        <div>
+          <dt>Frequência</dt>
+          <dd>{{ attendanceLabel(result) }}</dd>
+        </div>
+        <div>
+          <dt>Resultado</dt>
+          <dd>
+            {{
+              result.status === 'approved'
+                ? 'Aprovado'
+                : result.status === 'failed'
+                  ? 'Reprovado'
+                  : 'Pendente'
+            }}
+          </dd>
+        </div>
+      </dl>
+    } @empty {
+      @if (selectedAttemptId()) {
+        <p>Sem resultado corrente para a tentativa selecionada.</p>
+      }
+    }
+    @if (recoveryAction(); as action) {
+      <button matButton="outlined" type="button" [disabled]="action.disabled" (click)="recoveryRequested.emit()">
+        {{ action.label }}
+      </button>
+    }
+  } @else {
+    <p>
+      {{
+        hasOffering()
+          ? 'Sem tentativas neste recorte.'
+          : 'Selecione a realização para consultar resultados.'
+      }}
+    </p>
+  }
+  <ng-content select="app-record-modal" />
+</section>

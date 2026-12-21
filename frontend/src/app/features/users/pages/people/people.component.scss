@@ -5,45 +5,27 @@
 * {
   box-sizing: border-box;
 }
-button,
 input,
 select,
 textarea {
   font: inherit;
 }
-button {
-  cursor: pointer;
-  min-height: 44px;
-  padding: 0.65rem 1rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radii-sm);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-weight: 600;
-}
-button:hover {
-  background: color-mix(in srgb, var(--color-primary) 7%, var(--color-surface));
-  border-color: var(--color-primary);
-}
-button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 3px solid var(--color-focus);
-  outline-offset: 3px;
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: var(--focus-offset);
 }
-.primary,
-button[type='submit'] {
-  background: var(--color-primary);
-  color: var(--color-surface);
-  border-color: var(--color-primary);
+button[matButton] {
+  max-inline-size: 100%;
+  min-block-size: var(--target-min);
+  block-size: auto;
+  padding-block: var(--spacing-xs);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 h2 {
-  font-size: 1.875rem;
+  font-size: var(--font-heading);
   line-height: 1.2;
   letter-spacing: -0.04em;
   margin: 0.5rem 0;
@@ -82,6 +64,10 @@ small {
   margin: 0;
   overflow-wrap: anywhere;
 }
+.list-head,
+.wizard-actions {
+  flex-wrap: wrap;
+}
 .row {
   display: flex;
   flex-wrap: wrap;
@@ -97,9 +83,8 @@ small {
   padding: 1.5rem;
   margin: 1.5rem 0;
   border: 1px solid var(--color-border);
-  border-radius: 1rem;
+  border-radius: var(--radii-md);
   background: var(--color-surface);
-  box-shadow: 0 3px 14px #17243e04;
 }
 .card h3 {
   margin: 0 0 1rem;
@@ -134,13 +119,13 @@ small {
 .field textarea {
   min-width: 0;
   width: 100%;
-  min-height: 46px;
+  min-height: var(--field-min);
   padding: 0.65rem 0.8rem;
   background: var(--color-surface);
   color: var(--color-text);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-control-border);
   border-radius: var(--radii-sm);
-  font-weight: 400;
+  font-weight: var(--weight-regular);
 }
 .field small {
   color: var(--color-muted);
@@ -187,51 +172,6 @@ textarea {
 .wizard-heading small {
   color: var(--color-secondary);
 }
-.wizard-heading > button {
-  border: 0;
-  font-size: 1.5rem;
-  padding: 0.1rem 0.6rem;
-}
-.wizard-progress {
-  list-style: none;
-  margin: 0;
-  padding: 1rem 1.5rem;
-  display: flex;
-  gap: 0.6rem;
-  flex-wrap: wrap;
-  border-bottom: 1px solid var(--color-border);
-  background: color-mix(in srgb, var(--color-primary) 3%, var(--color-surface));
-}
-.wizard-progress li {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  min-width: 0;
-  font-size: 0.75rem;
-  color: var(--color-muted);
-}
-.wizard-progress span {
-  display: inline-grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border: 1px solid var(--color-border);
-  border-radius: 50%;
-  background: var(--color-surface);
-}
-.wizard-progress small {
-  display: inline;
-  font-size: 0.75rem;
-}
-.wizard-progress li.active {
-  color: var(--color-primary);
-}
-.wizard-progress li.active span,
-.wizard-progress li.done span {
-  background: var(--color-primary);
-  color: var(--color-surface);
-  border-color: var(--color-primary);
-}
 fieldset {
   margin: 0;
   padding: 0;
@@ -251,38 +191,12 @@ legend {
   padding-top: 1rem;
   border-top: 1px solid var(--color-border);
 }
-.wizard-review {
-  padding: 0;
-}
-.wizard-review p {
-  margin-top: 0;
-}
-.wizard-review dl {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.6rem;
-  margin: 0;
-}
-.wizard-review dl > div {
-  padding: 0.75rem;
-  border: 1px solid var(--color-border);
-  border-radius: 0.625rem;
-}
-.wizard-review dt {
-  color: var(--color-muted);
-  font-size: 0.75rem;
-}
-.wizard-review dd {
-  margin: 0.2rem 0 0;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
 .recovery-panel {
   margin: 0 1.5rem 1.5rem;
   padding: 1rem;
   border: 1px solid var(--color-border);
   border-left: 4px solid var(--color-secondary);
-  border-radius: 0.625rem;
+  border-radius: var(--radii-sm);
   background: var(--color-surface);
   overflow-wrap: anywhere;
 }
@@ -315,28 +229,9 @@ legend {
   .recovery-panel {
     margin: 0 1rem 1rem;
   }
-  .wizard-progress {
-    gap: 0.5rem;
-    padding: 1rem;
-  }
-  .wizard-progress li small {
-    font-size: 0.65rem;
-  }
-  .wizard-actions {
-    flex-wrap: wrap;
-  }
   .wizard-actions button {
-    flex: 1;
+    flex: 1 1 auto;
   }
-  .wizard-review dl {
-    grid-template-columns: 1fr;
-  }
-}
-:host-context([data-theme='dark']) .primary,
-:host-context([data-theme='dark']) button[type='submit'],
-:host-context([data-theme='dark']) .wizard-progress li.active span,
-:host-context([data-theme='dark']) .wizard-progress li.done span {
-  color: var(--color-background);
 }
 
 .grid .field {
@@ -346,7 +241,7 @@ legend {
 .own-editor .wizard-heading {
   padding: 0 0 1rem;
 }
-.own-editor .wizard-progress {
+.own-editor .registration-progress {
   margin-bottom: 1rem;
 }
 .own-editor form {
@@ -355,9 +250,17 @@ legend {
 .own-editor .recovery-panel {
   margin: 1rem 0 0;
 }
-input[readonly] {
+.field input[readonly],
+.field :is(input, select, textarea):disabled {
   background: var(--color-background);
+  color: var(--color-muted);
+  border-color: var(--color-border);
+}
+.field input[readonly] {
   border-style: dashed;
+}
+.password-form > button {
+  margin-top: var(--spacing-md);
 }
 
 .modal-context {

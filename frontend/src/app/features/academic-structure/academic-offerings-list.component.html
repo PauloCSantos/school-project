@@ -1,0 +1,73 @@
+<app-record-list label="Realizações independentes" [state]="state()">
+  <div listHeader class="list-head">
+    <h3>Realizações independentes</h3>
+    @if (canManage()) {
+      <button type="button" (click)="createRequested.emit()" [disabled]="!canCreate()">
+        Criar realização
+      </button>
+    }
+  </div>
+  @for (row of rows(); track row.offering.id) {
+    <article class="item">
+      <div>
+        <strong>{{ row.label }}</strong>
+        <small class="record-state">{{
+          row.offering.state === 'open' ? 'Aberta' : 'Concluída · histórica'
+        }}</small>
+      </div>
+      <button
+        type="button"
+        [attr.aria-pressed]="selection()?.offering?.id === row.offering.id"
+        (click)="offeringSelected.emit(row.offering)"
+      >
+        Consultar aulas
+      </button>
+    </article>
+  }
+</app-record-list>
+
+@if (selection(); as selected) {
+  <div class="offering-details">
+    <div class="list-head">
+      <h3>{{ selected.label }}</h3>
+      @if (canManage() && selected.offering.state === 'open') {
+        <button type="button" (click)="associationRequested.emit()" [disabled]="lessonsLoading()">
+          Associar aula existente
+        </button>
+      }
+    </div>
+    <p>{{ selected.offering.startsOn }} a {{ selected.offering.endsOn }}</p>
+    <p>{{ selected.policyStatus }} · {{ selected.offering.policyId }}</p>
+    @if (selected.policySummary) {
+      <p>{{ selected.policySummary }}</p>
+    }
+    @if (selected.offering.state === 'concluded') {
+      <p class="hint">
+        Realização concluída. A composição histórica está preservada para consulta.
+      </p>
+    }
+    <h4>Composição e tetos históricos</h4>
+    <ul class="relations">
+      @for (subject of selected.offering.subjects; track subject.subjectId) {
+        <li>{{ subject.subjectName }} · {{ subject.gradeCeiling }}</li>
+      }
+    </ul>
+    <h4>Aulas vinculadas</h4>
+    @if (lessonsLoading()) {
+      <app-state-banner state="loading" message="Consultando aulas…" />
+    } @else {
+      <ul class="relations">
+        @for (lesson of lessons(); track lesson.lessonId) {
+          <li>
+            {{ lesson.lessonName }} · {{ lesson.subjectName }} · Teto
+            {{ lesson.gradeCeiling }} <small>{{ lesson.lessonId }}</small>
+          </li>
+        } @empty {
+          <li>Nenhuma aula vinculada.</li>
+        }
+      </ul>
+    }
+  </div>
+} @else if (lessonsLoading()) {
+  <app-state-banner state="loading" message="Consultando aulas…" />
+}
