@@ -22,6 +22,7 @@ import {
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
 import { ActivatedRoute } from '@angular/router';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { firstValueFrom, forkJoin } from 'rxjs';
@@ -45,6 +46,7 @@ import {
 } from '../../../../shared/ui/record-actions/record-actions.component';
 import { RecordListComponent } from '../../../../shared/ui/record-list/record-list.component';
 import { StateBannerComponent } from '../../../../shared/ui/state-banner/state-banner.component';
+import { RegistrationStepsComponent } from './registration-steps.component';
 import { Role } from '../../../../domain/users/role.type';
 import {
   PeopleApi,
@@ -126,6 +128,7 @@ const labels: Record<Role, string> = {
   imports: [
     CommonModule,
     ReactiveFormsModule,
+    MatButtonModule,
     NameFieldComponent,
     AddressFieldComponent,
     RecordModalComponent,
@@ -133,6 +136,7 @@ const labels: Record<Role, string> = {
     RecordActionsComponent,
     RecordListComponent,
     StateBannerComponent,
+    RegistrationStepsComponent,
   ],
   providers: [PeopleEditFacade],
   templateUrl: './people.component.html',
@@ -153,7 +157,7 @@ export class PeopleComponent implements OnInit {
   readonly actionModal = viewChild<RecordModalComponent>('actionModal');
   private readonly ownDiscard = viewChild<DiscardConfirmationComponent>('ownDiscard');
   private readonly deliveryReference = viewChild<ElementRef<HTMLInputElement>>('deliveryReference');
-  private readonly reissueButton = viewChild<ElementRef<HTMLButtonElement>>('reissueButton');
+  private readonly reissueButton = viewChild('reissueButton', { read: ElementRef<HTMLButtonElement> });
   private ownCloseOpener: HTMLElement | null = null;
   readonly own = this.route.snapshot.data['own'] === true;
   readonly manager = computed(() =>

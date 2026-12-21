@@ -2,6 +2,7 @@
   display: block;
 }
 .side {
+  --sidebar-expanded: 240px;
   box-sizing: border-box;
   width: 76px;
   min-height: 100dvh;
@@ -13,12 +14,12 @@
 }
 .side:focus-within,
 .side.is-pinned {
-  width: clamp(240px, 16rem, 38vw);
+  width: var(--sidebar-expanded);
 }
 
 @media (hover: hover) {
   .side:hover {
-    width: clamp(240px, 16rem, 38vw);
+    width: var(--sidebar-expanded);
   }
 }
 .side-head {
@@ -41,20 +42,17 @@
   font: inherit;
 }
 .side-label {
-  visibility: hidden;
-  opacity: 0;
+  display: none;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 .side:focus-within .side-label,
 .side.is-pinned .side-label {
-  visibility: visible;
-  opacity: 1;
+  display: block;
 }
 @media (hover: hover) {
   .side:hover .side-label {
-    visibility: visible;
-    opacity: 1;
+    display: block;
   }
 }
 
@@ -132,7 +130,6 @@ a:focus-visible {
   }
 
   .side .side-label {
-    visibility: visible;
-    opacity: 1;
+    display: block;
   }
 }

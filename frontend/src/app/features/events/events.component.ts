@@ -11,6 +11,7 @@ import {
   effect,
 } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
 import { RecordModalComponent } from '../../shared/ui/record-modal/record-modal.component';
 import { DraftCloseState } from '../../shared/ui/record-modal/draft-close.state';
 import {
@@ -40,6 +41,8 @@ import {
   weekday,
   today,
 } from './events-api.service';
+import { EventsPeriodFilterComponent } from './events-period-filter.component';
+
 type EventState = PresentationState | 'result' | 'success' | 'invalid';
 
 type Command =
@@ -80,11 +83,13 @@ const receiptMessages: Record<EventReceiptError['reason'], string> = {
   standalone: true,
   imports: [
     ReactiveFormsModule,
+    MatButtonModule,
     RecordModalComponent,
     RecordActionsComponent,
     StateBannerComponent,
     ContextBadgeComponent,
     RecordListComponent,
+    EventsPeriodFilterComponent,
   ],
   templateUrl: './events.component.html',
   styleUrl: './events.component.scss',

@@ -223,6 +223,7 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
     const { f } = await create();
     const c = f.componentInstance;
     const opener = button(f, 'Criar evento');
+    expect(opener.getAttribute('matButton')).toBe('filled');
     opener.focus();
     opener.click();
     await stable(f);
@@ -238,7 +239,11 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
     }))
       fill(f, name, value);
     await stable(f);
-    save(f);
+    const submit = button(f, 'Salvar evento');
+    expect(submit.getAttribute('matButton')).toBe('filled');
+    expect(submit.form?.id).toBe('event-form');
+    submit.click();
+    f.detectChanges();
     const r = request('POST');
     const original = r.request.body;
     expect(r.request.headers.get('Idempotency-Key')!.length).toBeGreaterThanOrEqual(16);
@@ -351,7 +356,9 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
       expect(modal.open).toBeTrue();
       expect(modal.textContent).toContain('Mostra 1');
       expect(document.activeElement).toBe(f.nativeElement.querySelector('#cancel-inactivate'));
-      f.nativeElement.querySelector('#confirm-delete').click();
+      const confirmation = f.nativeElement.querySelector('#confirm-delete') as HTMLButtonElement;
+      expect(confirmation.getAttribute('matButton')).toBe('filled');
+      confirmation.click();
       const r = request('DELETE', '/api/v1/events/' + id(1));
       await stable(f);
       expect(modal.open).toBeFalse();
@@ -586,6 +593,53 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
     http.expectNone('/api/v1/people');
     f.destroy();
   });
+  it('AC-003 announces an invalid period, focuses its end and consults after correction', async () => {
+    const { f } = await create();
+    const root = f.nativeElement as HTMLElement;
+    const from = root.querySelector<HTMLInputElement>('#event-date-from')!;
+    const to = root.querySelector<HTMLInputElement>('#event-date-to')!;
+    const consult = button(f, 'Consultar eventos');
+    expect(consult.getAttribute('matButton')).toBe('filled');
+
+    expect(from.labels?.[0].textContent?.trim()).toBe('De');
+    expect(to.labels?.[0].textContent?.trim()).toBe('Até');
+    fill(f, 'dateFrom', '2099-12-03');
+    fill(f, 'dateTo', '2099-12-01');
+    consult.click();
+    await stable(f);
+
+    const error = root.querySelector('#event-period-error')!;
+    expect(error.getAttribute('role')).toBe('alert');
+    expect(error.textContent).toContain('o início deve ser anterior ou igual ao fim');
+    expect(document.activeElement).toBe(to);
+    for (const field of [from, to]) {
+      expect(field.getAttribute('aria-invalid')).toBe('true');
+      expect(field.getAttribute('aria-describedby')).toBe(error.id);
+    }
+    http.expectNone(req => req.url === '/api/v1/events');
+
+    fill(f, 'dateTo', '2099-12-05');
+    f.detectChanges();
+    expect(root.querySelector('#event-period-error')).toBeNull();
+    for (const field of [from, to]) {
+      expect(field.hasAttribute('aria-invalid')).toBeFalse();
+      expect(field.hasAttribute('aria-describedby')).toBeFalse();
+    }
+    consult.click();
+    f.detectChanges();
+    expect(consult.disabled).toBeTrue();
+    memberships();
+    const filtered = request();
+    expect(filtered.request.params.get('dateFrom')).toBe('2099-12-03');
+    expect(filtered.request.params.get('dateTo')).toBe('2099-12-05');
+    filtered.flush(page([]));
+    await stable(f);
+
+    expect(consult.disabled).toBeFalse();
+    expect(root.textContent).toContain('Nenhum evento');
+    f.destroy();
+  });
+
   it('AC-FR-013-03 distinguishes empty, refusal, conflict, invalid and server errors over real transport', async () => {
     const { f } = await create([]);
     expect(f.componentInstance.state()).toBe('empty');

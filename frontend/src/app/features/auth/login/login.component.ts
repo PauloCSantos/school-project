@@ -1,13 +1,16 @@
 import {
-  AfterViewChecked,
   Component,
   DestroyRef,
   ElementRef,
+  afterEveryRender,
   computed,
   inject,
   signal,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { MatButtonModule } from '@angular/material/button';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatInputModule } from '@angular/material/input';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { finalize, takeUntil, tap } from 'rxjs';
@@ -22,14 +25,27 @@ import {
   StateBannerComponent,
 } from '../../../shared/ui/state-banner/state-banner.component';
 
+import { PublicAuthShellComponent } from '../public-auth-shell/public-auth-shell.component';
+import { ThemeToggleComponent } from '../../../shared/ui/theme-toggle/theme-toggle.component';
+
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule, RouterLink, StateBannerComponent],
+  imports: [
+    CommonModule,
+    ReactiveFormsModule,
+    MatButtonModule,
+    MatFormFieldModule,
+    MatInputModule,
+    RouterLink,
+    StateBannerComponent,
+    PublicAuthShellComponent,
+    ThemeToggleComponent,
+  ],
   templateUrl: './login.component.html',
   styleUrls: ['./login.component.scss'],
 })
-export class LoginComponent implements AfterViewChecked {
+export class LoginComponent {
   readonly auth = inject(AuthService);
   private readonly service = inject(LoginService);
   private readonly router = inject(Router);
@@ -91,6 +107,7 @@ export class LoginComponent implements AfterViewChecked {
         ?.roles ?? [],
   );
   constructor() {
+    afterEveryRender({ write: () => this.focusPendingControl() });
     const state = this.navigation?.extras.state ?? history.state;
     if (state?.email) this.credentials.patchValue({ email: state.email });
     this.preferredId = state?.masterId ?? null;
@@ -115,13 +132,11 @@ export class LoginComponent implements AfterViewChecked {
     this.preferredId = null;
     this.pendingFocus = '#email';
   }
-  ngAfterViewChecked(): void {
+  private focusPendingControl(): void {
     if (!this.pendingFocus || this.loading()) return;
     const target = this.element.nativeElement.querySelector<HTMLElement>(this.pendingFocus);
-    if (target) {
-      target.focus();
-      this.pendingFocus = null;
-    }
+    target?.focus();
+    if (target && target.ownerDocument.activeElement === target) this.pendingFocus = null;
   }
   discover(): void {
     if (this.loading() || this.outcomeUnknown()) return;

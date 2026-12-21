@@ -1,3 +1,4 @@
+import { MatButtonModule } from '@angular/material/button';
 import { Component, DestroyRef, ElementRef, OnInit, afterNextRender, computed, inject, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
@@ -19,11 +20,13 @@ import {
 import { LessonsCoordinator, Mode } from './lessons.coordinator';
 import { Lesson, MeetingWrite } from './lessons-api.service';
 import { DisplayReference } from '../users';
+import { LessonParticipantsComponent } from './lesson-participants.component';
 
 @Component({
   selector: 'app-lessons',
   standalone: true,
   imports: [
+    MatButtonModule,
     CommonModule,
     ReactiveFormsModule,
     ContextBadgeComponent,
@@ -32,6 +35,7 @@ import { DisplayReference } from '../users';
     RecordModalComponent,
     RecordActionsComponent,
     StateBannerComponent,
+    LessonParticipantsComponent,
   ],
   providers: [LessonsCoordinator],
   templateUrl: './lessons.component.html',
@@ -67,6 +71,15 @@ export class LessonsComponent implements OnInit {
     this.lessons().filter((x) =>
       [x.name, x.id].join(' ').toLocaleLowerCase().includes(this.search().toLocaleLowerCase()),
     ),
+  );
+  readonly participantOfferings = computed(() =>
+    this.model.offerings().map((offering) => ({
+      id: offering.id,
+      label: this.model.offeringLabel(offering),
+    })),
+  );
+  readonly participantAction = computed(() =>
+    this.model.canWithdraw() ? 'withdraw' : this.model.legacyParticipation() ? 'remove' : null,
   );
   readonly presentation = computed<PresentationState>(() =>
     this.modalLoading() || ['saving', 'checking'].includes(this.state())
@@ -168,6 +181,24 @@ export class LessonsComponent implements OnInit {
   }
   studentOptions(): string[] {
     return this.model.studentOptions();
+  }
+  participantRoster() {
+    return this.model.canShowRoster()
+      ? this.model.rosterIds().map((id) => ({ id, name: this.name(id) }))
+      : null;
+  }
+  withdrawalName(): string | null {
+    const target = this.model.withdrawal();
+    return target ? this.name(target.studentId) : null;
+  }
+  legacyEnrollment(record: Lesson) {
+    if (!this.model.legacyParticipation()) return null;
+    return {
+      control: this.studentControl,
+      options: this.studentOptions()
+        .filter((id) => !record.studentIds.includes(id))
+        .map((id) => ({ id, name: this.name(id) })),
+    };
   }
   load(): Promise<void> {
     return this.model.load();

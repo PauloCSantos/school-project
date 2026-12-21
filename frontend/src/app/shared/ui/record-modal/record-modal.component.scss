@@ -10,10 +10,10 @@
   overscroll-behavior: contain;
   padding: 28px;
   border: 1px solid var(--color-border);
-  border-radius: var(--radii-lg);
+  border-radius: var(--record-modal-radius, var(--radii-lg));
   background: var(--color-surface);
   color: var(--color-text);
-  box-shadow: 0 24px 80px #0005;
+  box-shadow: var(--elevation-overlay);
   container-type: inline-size;
 }
 .record-modal:not([open]) {
@@ -26,8 +26,7 @@
   border-radius: var(--radii-md);
 }
 .record-modal::backdrop {
-  background: #10182899;
-  backdrop-filter: blur(3px);
+  background: var(--overlay-scrim);
 }
 .modal-heading {
   display: flex;
@@ -46,18 +45,19 @@ h2 {
 .close-button {
   flex-shrink: 0;
   min-width: 78px;
-  min-height: 44px;
-  padding: 8px 14px;
+  min-height: var(--target-min);
+  padding: var(--spacing-sm) var(--spacing-md);
   border: 1px solid var(--color-control-border);
   border-radius: var(--radii-sm);
   background: var(--color-surface);
   color: var(--color-text);
   font: inherit;
+  font-weight: var(--weight-semibold);
   cursor: pointer;
 }
 .close-button:focus-visible {
-  outline: 3px solid var(--color-focus);
-  outline-offset: 3px;
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: var(--focus-offset);
 }
 .modal-context {
   color: var(--color-muted);
@@ -91,8 +91,5 @@ h2 {
   .record-modal::backdrop {
     animation: none;
     transition: none;
-  }
-  .record-modal::backdrop {
-    backdrop-filter: none;
   }
 }

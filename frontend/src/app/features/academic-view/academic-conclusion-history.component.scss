@@ -1,0 +1,25 @@
+:host {
+  display: contents;
+}
+
+.conclusion-history {
+  overflow-wrap: anywhere;
+}
+
+button[matButton] {
+  max-inline-size: 100%;
+  min-block-size: var(--target-min);
+  block-size: auto;
+  padding-block: var(--spacing-xs);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.conclusion-history summary {
+  cursor: pointer;
+}
+
+.conclusion-history summary:focus-visible {
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: var(--focus-offset);
+}
