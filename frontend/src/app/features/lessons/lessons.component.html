@@ -8,8 +8,8 @@
     <p class="muted">Organize professores, alunos e encontros de cada aula.</p>
   </div>
   <div class="row">
-    <button (click)="changeContext()">Trocar contexto / Sair</button
-    ><button class="refresh" (click)="load()" [disabled]="loading() || !allowed()">
+    <button matButton="outlined" type="button" (click)="changeContext()">Trocar contexto / Sair</button
+    ><button matButton="outlined" type="button" class="refresh" (click)="load()" [disabled]="loading() || !allowed()">
       Atualizar
     </button>
   </div>
@@ -57,7 +57,7 @@
         Aulas <small>({{ visibleLessons().length }})</small>
       </h3>
       @if (writer() && model.listState() !== 'denied') {
-        <button class="primary" (click)="begin('create')" [disabled]="loading() || !!pending()">
+        <button matButton="filled" type="button" class="primary" (click)="begin('create')" [disabled]="loading() || !!pending()">
           Criar aula
         </button>
       }
@@ -109,6 +109,7 @@
 @if (open()) {
   <app-record-modal
     #editor
+    class="lesson-editor-modal"
     identity="lesson-editor"
     [draftChanged]="model.hasDraftChanges()"
     [fallbackFocus]="editorFallback"
@@ -134,19 +135,19 @@
           <ul class="relations" aria-label="Realizações da aula">
             @for (item of model.offerings(); track item.id) {
               <li>
-                <button type="button" data-modal-initial-focus (click)="model.goToRoutine(item.id)">
+                <button matButton="outlined" type="button" data-modal-initial-focus (click)="model.goToRoutine(item.id)">
                   {{ model.offeringLabel(item) }}
                 </button>
               </li>
             }
           </ul>
         } @else if (model.routineLegacy()) {
-          <button type="button" data-modal-initial-focus (click)="model.goToRoutine()">
+          <button matButton="filled" type="button" data-modal-initial-focus (click)="model.goToRoutine()">
             Abrir rotina da aula
           </button>
         }
       } @else if (!model.loadingRoster()) {
-        <button type="button" (click)="model.loadOfferings()">Tentar consulta novamente</button>
+        <button matButton="outlined" type="button" (click)="model.loadOfferings()">Tentar consulta novamente</button>
       }
     }
     @if (mode === 'create' || mode === 'edit') {
@@ -270,8 +271,8 @@
           </div>
         </fieldset>
         <div class="actions">
-          <button type="button" (click)="editor.requestClose()">Cancelar</button
-          ><button
+          <button matButton="outlined" type="button" (click)="editor.requestClose()">Cancelar</button
+          ><button matButton="filled"
             type="submit"
             class="primary"
             [disabled]="locked() || !!pending() || (mode === 'edit' && !record)"
@@ -360,7 +361,7 @@
     @if (mode === 'deactivate') {
       <p>A desativação preserva os registros acadêmicos e as relações existentes.</p>
       <div class="actions">
-        <button data-modal-cancel (click)="editor.requestClose()">Cancelar</button
+        <button matButton="outlined" type="button" data-modal-cancel (click)="editor.requestClose()">Cancelar</button
         ><button class="danger" (click)="deactivate()" [disabled]="locked() || !record">
           Confirmar desativação
         </button>
@@ -374,7 +375,7 @@
     }
     @if (model.operationAvailableHere() && pending() && (state() === 'unknown' || state() === 'conflict' || state() === 'verified')) {
       <div class="actions">
-        <button (click)="check()">
+        <button matButton="outlined" type="button" (click)="check()">
           {{
             pending()?.academic?.confirmed || (pending()?.mode === 'edit' && pending()?.acknowledged)
               ? 'Atualizar dados vigentes'
@@ -387,7 +388,7 @@
           <button type="button" (click)="model.stopTracking()">Encerrar acompanhamento</button>
         }
         @if (state() === 'verified') {
-          <button (click)="review()">
+          <button matButton="outlined" type="button" (click)="review()">
             {{
               pending()?.mode === 'create' ? 'Retomar criação com segurança' : 'Revisar operação'
             }}

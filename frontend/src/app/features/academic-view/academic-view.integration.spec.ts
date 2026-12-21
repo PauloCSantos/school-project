@@ -829,9 +829,13 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     const f = await selected();
     const model = f.componentInstance;
     const root = f.nativeElement as HTMLElement;
-    root.querySelector<HTMLDetailsElement>('.conclusion-history')!.open = true;
+    const history = root.querySelector<HTMLDetailsElement>('.conclusion-history')!;
+    history.open = true;
+    expect(history.querySelector('button')?.getAttribute('matButton')).toBe('outlined');
     action(f, 'Consultar histórico');
     const outdatedHistory = scopedRequest(selectedPath + '/conclusions');
+    expect(root.querySelector('app-academic-conclusion-history > button')?.getAttribute('matButton'))
+      .toBe('filled');
     action(f, 'Conferir validade com motivo');
     await stable(f);
     expect(model.decisionForm.controls.state.value).toBe('');
@@ -848,7 +852,11 @@ describe('FEAT-008 integration: real component, form, API, auth and HTTP boundar
     expect(document.activeElement).toBe(root.querySelector('#academic-conclusion-state'));
     expect(root.querySelector<HTMLDialogElement>('dialog[open]')).not.toBeNull();
     model.decisionForm.setValue({ state: 'valid', reason: '  Conferência de critérios  ' });
-    submitDecision(f);
+    const save = root.querySelector<HTMLButtonElement>('button[form="academic-conclusion-form"]')!;
+    expect(save.getAttribute('matButton')).toBe('filled');
+    expect(save.form?.id).toBe('academic-conclusion-form');
+    save.click();
+    f.detectChanges();
     const invalid = http.expectOne(selectedPath + '/conclusions');
     expect(invalid.request.headers.get('If-Match')).toBe('"5"');
     const firstKey = invalid.request.headers.get('Idempotency-Key');

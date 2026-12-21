@@ -1,3 +1,4 @@
+import { MatButtonModule } from '@angular/material/button';
 import { Component, DestroyRef, ElementRef, OnInit, afterNextRender, computed, inject, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
@@ -25,6 +26,7 @@ import { LessonParticipantsComponent } from './lesson-participants.component';
   selector: 'app-lessons',
   standalone: true,
   imports: [
+    MatButtonModule,
     CommonModule,
     ReactiveFormsModule,
     ContextBadgeComponent,

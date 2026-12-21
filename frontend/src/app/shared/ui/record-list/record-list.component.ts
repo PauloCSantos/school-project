@@ -54,7 +54,7 @@ const stateMessage: Record<RecordListState, string> = {
         overflow-x: auto;
         overscroll-behavior-inline: contain;
         border: 1px solid var(--color-border);
-        border-radius: var(--radii-md);
+        border-radius: var(--radii-sm);
         background: var(--color-surface);
         margin: calc(var(--spacing-md) + var(--spacing-xs)) 0;
       }

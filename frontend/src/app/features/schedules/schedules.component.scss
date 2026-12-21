@@ -7,8 +7,8 @@
   margin: auto;
   padding: 1.5rem;
 }
-button {
-  min-height: 44px;
+button:not([matButton]) {
+  min-height: var(--target-min);
   padding: 0.65rem 1rem;
   border: 1px solid var(--color-border);
   border-radius: var(--radii-sm);
@@ -17,24 +17,24 @@ button {
   font: inherit;
   cursor: pointer;
 }
-button:disabled {
+button:not([matButton]):disabled {
   opacity: 0.55;
   cursor: default;
-}
-button.primary {
-  color: #fff;
-  background: var(--color-primary);
-  border-color: var(--color-primary);
-}
-:host-context([data-theme='dark']) button.primary {
-  color: var(--color-background);
 }
 button.danger {
   color: var(--color-error);
 }
 :focus-visible {
-  outline: 3px solid var(--color-focus);
-  outline-offset: 3px;
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: var(--focus-offset);
+}
+button[matButton] {
+  max-inline-size: 100%;
+  min-block-size: var(--target-min);
+  block-size: auto;
+  padding-block: var(--spacing-xs);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 h2 {
   font-size: 2rem;
@@ -175,7 +175,7 @@ fieldset {
   padding: 0.65rem 0.8rem;
   background: var(--color-surface);
   color: var(--color-text);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-control-border);
   border-radius: var(--radii-sm);
 }
 input[readonly] {
@@ -203,10 +203,11 @@ input[readonly] {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  min-height: 44px;
+  min-height: var(--target-min);
   padding: 0.65rem;
 }
 .options label input {
+  accent-color: var(--color-primary);
   width: 20px;
   height: 20px;
   flex: none;
@@ -305,7 +306,7 @@ input[readonly] {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  min-height: 44px;
+  min-height: var(--target-min);
 }
 .view-options input {
   accent-color: var(--color-primary);

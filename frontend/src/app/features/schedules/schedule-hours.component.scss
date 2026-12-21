@@ -8,8 +8,8 @@
   margin: 1.25rem 0;
 }
 .hours-scroll:focus-visible {
-  outline: 3px solid var(--color-focus);
-  outline-offset: 3px;
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: var(--focus-offset);
 }
 table {
   width: 100%;
@@ -30,6 +30,7 @@ td {
   vertical-align: top;
 }
 th {
+  background: var(--color-background);
   color: var(--color-muted);
 }
 td span,

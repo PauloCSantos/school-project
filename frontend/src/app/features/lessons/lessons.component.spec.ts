@@ -14,6 +14,7 @@ import { Lesson, LessonsApi, Envelope } from './lessons-api.service';
 import { AcademicApi, Subject } from '../academic-structure';
 import { PeopleApi, Profile, Membership } from '../users';
 import { AuthService } from '../../core/services/auth.service';
+import { ThemeService } from '../../core/services/theme.service';
 const lesson: Lesson = {
   id: 'l',
   name: 'Aula',
@@ -507,7 +508,12 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
       await loadRoutineOfferings(f, routineOffers);
       await stable(f);
       const label = offer.state === 'concluded' ? 'Concluída' : 'Aberta';
-      button(f.nativeElement, 'Currículo A · ' + offer.cohort + ' · ' + offer.ordinal + 'º período · 2026/1 · ' + label).click();
+      const openRoutine = button(
+        f.nativeElement,
+        'Currículo A · ' + offer.cohort + ' · ' + offer.ordinal + 'º período · 2026/1 · ' + label,
+      );
+      expect(openRoutine.getAttribute('matButton')).toBe('outlined');
+      openRoutine.click();
       await stable(f);
       const router = TestBed.inject(Router);
       expect(router.url).toBe('/academic-records?lessonId=' + row.id + '&offeringId=' + offer.id);
@@ -525,7 +531,9 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
     http.expectOne(origin + '/api/v1/lessons/' + row.id + '/academic-distribution')
       .flush({ data: { lessonId: row.id, offerings: [] }, meta: { version: row.version } });
     await stable(f);
-    button(f.nativeElement, 'Abrir rotina da aula').click();
+    const openRoutine = button(f.nativeElement, 'Abrir rotina da aula');
+    expect(openRoutine.getAttribute('matButton')).toBe('filled');
+    openRoutine.click();
     await stable(f);
     expect(TestBed.inject(Router).url).toBe('/academic-records?lessonId=' + row.id);
   });
@@ -1230,8 +1238,30 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
   });
   it('FR007/D035/FR015: modal create sends IDs and explicit pairs only, holds success open and blocks duplicates', async () => {
     const f = await load();
-    await f.componentInstance.begin('create');
+    const create = button(f.nativeElement, 'Criar aula');
+    expect(create.getAttribute('matButton')).toBe('filled');
+    const theme = TestBed.inject(ThemeService);
+    const previousTheme = localStorage.getItem('schoolproject.theme');
+    try {
+      for (const [mode, background, foreground] of [
+        ['light', 'rgb(41, 70, 165)', 'rgb(255, 255, 255)'],
+        ['dark', 'rgb(182, 198, 255)', 'rgb(21, 36, 81)'],
+      ] as const) {
+        theme.setPreference(mode);
+        const style = getComputedStyle(create);
+        style.getPropertyValue('background-color');
+        style.getPropertyValue('color');
+        await Promise.all(create.getAnimations().map((animation) => animation.finished));
+        expect(getComputedStyle(create).backgroundColor).toBe(background);
+        expect(getComputedStyle(create).color).toBe(foreground);
+      }
+    } finally {
+      theme.setPreference(previousTheme === 'dark' || previousTheme === 'light' ? previousTheme : null);
+    }
+    create.click();
     await stable(f);
+    const submit = f.nativeElement.querySelector('dialog[open] button[type=submit]') as HTMLButtonElement;
+    expect(submit.getAttribute('matButton')).toBe('filled');
     f.componentInstance.form.setValue({
       name: row.name,
       teacherId: row.teacherId,

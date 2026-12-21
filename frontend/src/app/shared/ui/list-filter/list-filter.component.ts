@@ -69,12 +69,13 @@ import { Component, ViewEncapsulation, computed, input, output } from '@angular/
         min-block-size: var(--target-min, 44px);
         min-inline-size: var(--target-min, 44px);
         max-inline-size: 100%;
-        padding: var(--spacing-sm) calc(var(--spacing-md) - 2px);
+        padding: var(--spacing-sm) var(--spacing-md);
         border: 1px solid var(--color-control-border);
         border-radius: var(--radii-sm);
         background: var(--color-surface);
         color: var(--color-text);
         font: inherit;
+        font-weight: var(--weight-semibold);
         cursor: pointer;
         overflow-wrap: anywhere;
       }

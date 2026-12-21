@@ -1,3 +1,4 @@
+import { MatButtonModule } from '@angular/material/button';
 import { Location } from '@angular/common';
 import {
   Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, inject, signal,
@@ -104,6 +105,7 @@ function queryNotice(error: unknown): ReadNotice {
   selector: 'app-academic-view',
   standalone: true,
   imports: [
+    MatButtonModule,
     ReactiveFormsModule,
     ContextBadgeComponent,
     StateBannerComponent,

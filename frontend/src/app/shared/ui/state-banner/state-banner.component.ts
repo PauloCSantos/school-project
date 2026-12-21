@@ -47,11 +47,11 @@ export type NoticeTone = 'info' | 'success' | 'warning' | 'error';
         align-items: center;
         gap: calc(var(--spacing-sm) + var(--spacing-xs));
         border: 1px solid var(--color-border);
-        border-left: 4px solid var(--color-primary);
+        border-inline-start: .25rem solid var(--color-primary);
         border-radius: var(--radii-sm);
         padding: calc(var(--spacing-sm) + var(--spacing-xs)) var(--spacing-md);
-        background: var(--color-surface);
-        font-size: 0.875rem;
+        background: var(--color-background);
+        font-size: var(--font-caption);
         margin: var(--spacing-md) 0;
         color: var(--color-muted);
         overflow-wrap: anywhere;
@@ -61,15 +61,15 @@ export type NoticeTone = 'info' | 'success' | 'warning' | 'error';
         min-width: min(100%, 16rem);
       }
       .notice[data-tone='error'] {
-        border-left-color: var(--color-error);
+        border-inline-start-color: var(--color-error);
         color: var(--color-error);
       }
       .notice[data-tone='warning'] {
-        border-left-color: var(--color-warning);
+        border-inline-start-color: var(--color-warning);
         color: var(--color-warning);
       }
       .notice[data-tone='success'] {
-        border-left-color: var(--color-success);
+        border-inline-start-color: var(--color-success);
         color: var(--color-success);
       }
       button {
@@ -77,12 +77,13 @@ export type NoticeTone = 'info' | 'success' | 'warning' | 'error';
         min-block-size: var(--target-min, 44px);
         min-inline-size: var(--target-min, 44px);
         max-inline-size: 100%;
-        padding: var(--spacing-sm) calc(var(--spacing-md) - 2px);
+        padding: var(--spacing-sm) var(--spacing-md);
         border: 1px solid var(--color-control-border);
         border-radius: var(--radii-sm);
         background: var(--color-surface);
         color: var(--color-primary);
         font: inherit;
+        font-weight: var(--weight-semibold);
         cursor: pointer;
         overflow-wrap: anywhere;
       }

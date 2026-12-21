@@ -12,6 +12,7 @@ import { clearBrowserSessionFixture, synchronousSessionLocks } from '../../core/
 import { API_BASE_URL } from '../../core/tokens/api-base-url.token';
 import { AcademicRecordsComponent } from '../../features/academic-records/academic-records.component';
 import { AcademicStructureComponent } from '../../features/academic-structure/academic-structure.component';
+import { SchoolEvent, weekday } from '../../features/events/events-api.service';
 import { EventsComponent } from '../../features/events/events.component';
 import { LessonsComponent } from '../../features/lessons/lessons.component';
 import { SchedulesComponent } from '../../features/schedules/schedules.component';
@@ -116,10 +117,11 @@ describe('FEAT-010/F03 — proteção compartilhada nos consumidores existentes'
   afterEach(() => clearBrowserSessionFixture(origin));
   afterEach(() => http.verify());
 
-  function flushReads(): void {
+  function flushReads(events: readonly SchoolEvent[] = []): void {
     for (const request of http.match((req) => req.method === 'GET')) {
       expect(request.request.headers.get('Authorization')).toBe('Bearer ' + accessToken);
-      const data = request.request.url.endsWith('/memberships') ? [membership] : [];
+      const url = request.request.url;
+      const data = url.endsWith('/memberships') ? [membership] : url.endsWith('/events') ? events : [];
       request.flush({ data, page: { next: null } });
     }
   }
@@ -129,10 +131,13 @@ describe('FEAT-010/F03 — proteção compartilhada nos consumidores existentes'
     fixture.detectChanges();
   }
 
-  async function mount<T>(component: Type<T>): Promise<ComponentFixture<T>> {
+  async function mount<T>(
+    component: Type<T>,
+    events?: readonly SchoolEvent[],
+  ): Promise<ComponentFixture<T>> {
     const fixture = TestBed.createComponent(component);
     fixture.detectChanges();
-    flushReads();
+    flushReads(events);
     await render(fixture);
     return fixture;
   }
@@ -293,6 +298,84 @@ describe('FEAT-010/F03 — proteção compartilhada nos consumidores existentes'
       update: (value) => page.model.evaluationForm.controls.type.setValue(value),
     }));
   });
+
+  for (const [scheme, surface, divider] of [
+    ['light', 'rgb(255, 255, 255)', 'rgb(212, 219, 233)'],
+    ['dark', 'rgb(26, 34, 51)', 'rgb(64, 80, 108)'],
+  ] as const) {
+    it(`FEAT-024/F02 — abre menu e editor da lista real de Eventos no tema ${scheme}`, async () => {
+      const eventDate = '2099-12-01';
+      const record: SchoolEvent = {
+        id: '95555555-5555-4555-8555-555555555555',
+        creatorId: personId,
+        creator: { id: personId, displayName: 'Gestor de teste' },
+        name: 'Mostra sintética',
+        occurredOn: eventDate,
+        weekday: weekday(eventDate),
+        startTime: '10:00',
+        type: 'Encontro',
+        place: 'Sala A',
+        state: 'active',
+        version: 1,
+      };
+      const documentRoot = document.documentElement;
+      const previousTheme = documentRoot.getAttribute('data-theme');
+      documentRoot.setAttribute('data-theme', scheme);
+      try {
+        const fixture = await mount(EventsComponent, [record]);
+        const root = fixture.nativeElement as HTMLElement;
+        const menuTrigger = root.querySelector<HTMLButtonElement>(
+          'app-record-list [aria-haspopup="menu"]',
+        )!;
+        const menu = document.getElementById(menuTrigger.getAttribute('aria-controls')!)!;
+        menuTrigger.focus();
+        menuTrigger.click();
+        await render(fixture);
+
+        expect(menuTrigger.getAttribute('matButton')).toBe('outlined');
+        expect(menu.matches(':popover-open')).toBeTrue();
+        expect(getComputedStyle(menu).backgroundColor).toBe(surface);
+        expect(getComputedStyle(menu).borderTopColor).toBe(divider);
+        const edit = button(menu, 'Editar');
+        expect(document.activeElement).toBe(edit);
+        edit.click();
+        http.expectOne(origin + '/api/v1/events/' + record.id).flush({
+          data: record,
+          meta: { version: record.version },
+        });
+        await render(fixture);
+
+        const editor = root.querySelector<HTMLDialogElement>('#event-modal')!;
+        expect(menu.matches(':popover-open')).toBeFalse();
+        expect(editor.open).toBeTrue();
+        expect(getComputedStyle(editor).colorScheme).toBe(scheme);
+        expect(getComputedStyle(editor).backgroundColor).toBe(surface);
+        expect(editor.contains(document.activeElement)).toBeTrue();
+        const name = fixture.componentInstance.form.controls.name;
+        name.setValue('Novo rascunho sintético');
+        await render(fixture);
+
+        editor.dispatchEvent(new Event('cancel', { cancelable: true }));
+        await render(fixture);
+        const confirmation = editor.querySelector<HTMLDialogElement>('dialog[open]')!;
+        expect(confirmation.open).toBeTrue();
+        expect(document.activeElement).toBe(button(confirmation, 'Continuar editando'));
+        confirmation.dispatchEvent(new Event('cancel', { cancelable: true }));
+        await render(fixture);
+        expect(confirmation.open).toBeFalse();
+        expect(name.value).toBe('Novo rascunho sintético');
+
+        auth.clearToken();
+        await render(fixture);
+        expect(editor.open).toBeFalse();
+        expect(name.value).toBe('');
+        http.expectNone((request) => request.method !== 'GET');
+      } finally {
+        if (previousTheme === null) documentRoot.removeAttribute('data-theme');
+        else documentRoot.setAttribute('data-theme', previousTheme);
+      }
+    });
+  }
 
   it('AC-R12-001-01/02/03 — Eventos usa o diálogo compartilhado e restaura o foco', async () => {
     const fixture = await mount(EventsComponent);

@@ -23,12 +23,16 @@ header {
 
 .header__right {
   display: flex;
+  flex-wrap: wrap;
+  max-inline-size: 100%;
   align-items: center;
   gap: var(--spacing-sm);
   min-width: 0;
 }
 
 app-context-badge {
+  --context-badge-background: var(--color-selected);
+  --context-badge-font-size: var(--font-body);
   max-width: min(60vw, 26rem);
 }
 

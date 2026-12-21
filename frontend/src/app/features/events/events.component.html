@@ -17,7 +17,7 @@
 <div class="actions">
   @if (canCreate()) {
     <button
-      class="primary"
+      matButton="filled"
       id="create-event"
       type="button"
       (click)="openEditor()"
@@ -27,7 +27,13 @@
     </button>
   }
   @if (recoveryLabel()) {
-    <button type="button" id="event-operation-recovery" (click)="recover()" [disabled]="busy()">
+    <button
+      matButton="outlined"
+      type="button"
+      id="event-operation-recovery"
+      (click)="recover()"
+      [disabled]="busy()"
+    >
       {{ recoveryLabel() }}
     </button>
   }
@@ -214,10 +220,10 @@
   }
   <div modalActions>
     <button
+      matButton="filled"
       id="save-event"
       type="submit"
       form="event-form"
-      class="primary"
       [disabled]="
         busy() ||
         blocked() ||
@@ -229,12 +235,12 @@
       "
     >
       Salvar evento</button
-    ><button type="button" (click)="editor.requestClose()">
+    ><button matButton="outlined" type="button" (click)="editor.requestClose()">
       {{ saved() ? 'Fechar' : 'Cancelar' }}
     </button>
   </div>
   @if (showModalRecovery()) {
-    <button id="modal-consult" type="button" (click)="recover()" [disabled]="busy()">
+    <button matButton="outlined" id="modal-consult" type="button" (click)="recover()" [disabled]="busy()">
       {{ recoveryLabel() }}
     </button>
   }
@@ -251,13 +257,20 @@
   <p>{{ removing()?.name }}. O registro será preservado no histórico.</p>
   <div modalActions>
     <button
+      matButton="filled"
       id="confirm-delete"
       type="button"
       (click)="deactivate()"
       [disabled]="busy() || blocked()"
     >
       Inativar</button
-    ><button id="cancel-inactivate" type="button" data-modal-cancel (click)="closeConfirmation()">
+    ><button
+      matButton="outlined"
+      id="cancel-inactivate"
+      type="button"
+      data-modal-cancel
+      (click)="closeConfirmation()"
+    >
       Cancelar
     </button>
   </div>

@@ -547,7 +547,10 @@ describe('Angular routine component and academic HTTP integration', () => {
     expect(score).not.toBeNull();
     score.value = '8';
     score.dispatchEvent(new Event('input'));
-    button('Salvar lote').click();
+    const save = button('Salvar lote');
+    expect(save.getAttribute('matButton')).toBe('filled');
+    expect(save.form?.contains(score)).toBeTrue();
+    save.click();
     const command = http.expectOne(batchUrl);
     expect(command.request.body.items).toEqual([jasmine.objectContaining({
       attemptId: attempt.id,
@@ -890,7 +893,10 @@ describe('Angular routine component and academic HTTP integration', () => {
     http.expectNone(recoveriesUrl);
     fillRecovery('100', '80');
     expect(recoveryDialog().textContent).toContain('80.00%');
-    button('Salvar recuperação').click();
+    const save = button('Salvar recuperação');
+    expect(save.getAttribute('matButton')).toBe('filled');
+    expect(save.form?.id).toBe('routine-recovery-form');
+    save.click();
     const sent = http.expectOne(recoveriesUrl);
     const key = sent.request.headers.get('Idempotency-Key');
     expect(key).toEqual(jasmine.any(String));

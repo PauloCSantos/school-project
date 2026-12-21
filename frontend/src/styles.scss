@@ -1,4 +1,88 @@
-/* You can add global styles to this file, and also import other style files */
+@use 'schoolproject-material-theme';
+
+:root {
+  color-scheme: light;
+  --color-primary: #2946a5;
+  --color-on-primary: #fff;
+  --color-secondary: #006858;
+  --color-background: #f7f8fc;
+  --color-surface: #fff;
+  --color-surface-container: #eef1fa;
+  --color-text: #1b2337;
+  --color-muted: #4e5972;
+  --color-border: #d4dbe9;
+  --color-control-border: #68758f;
+  --color-success: #146347;
+  --color-warning: #794f05;
+  --color-error: #a52a40;
+  --color-focus: #2946a5;
+  --color-selected: #e0e8ff;
+  --color-on-selected: #203477;
+  --color-on-danger: #fff;
+  --color-illustration-surface: #f5f7fc;
+  --font-family: "Segoe UI", system-ui, sans-serif;
+  --font-caption: .8125rem;
+  --font-body: 1rem;
+  --font-section: 1.375rem;
+  --font-heading: 1.875rem;
+  --font-hero: 2.625rem;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --spacing-xs: .25rem;
+  --spacing-sm: .5rem;
+  --spacing-control: .75rem;
+  --spacing-md: 1rem;
+  --spacing-lg: 1.5rem;
+  --spacing-xl: 2rem;
+  --spacing-xxl: 3rem;
+  --radii-sm: .5rem;
+  --radii-md: .875rem;
+  --radii-lg: 1.25rem;
+  --radii-pill: 999px;
+  --target-min: 44px;
+  --field-min: 48px;
+  --table-row-target: 48px;
+  --field-compact-width: 11rem;
+  --focus-width: 3px;
+  --focus-offset: 3px;
+  --sidebar-collapsed: 76px;
+  --sidebar-expanded: 240px;
+  --content-max: 78rem;
+  --elevation-overlay: 0 16px 40px #17244335;
+  --overlay-scrim: #0b132780;
+  --duration-feedback: 120ms;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --color-primary: #b6c6ff;
+  --color-on-primary: #152451;
+  --color-secondary: #86d6c4;
+  --color-background: #111726;
+  --color-surface: #1a2233;
+  --color-surface-container: #242f46;
+  --color-text: #f1f4ff;
+  --color-muted: #c1cbe1;
+  --color-border: #40506c;
+  --color-control-border: #94a1bf;
+  --color-success: #92e6c0;
+  --color-warning: #f9cb7f;
+  --color-error: #ffafbd;
+  --color-focus: #b6c6ff;
+  --color-selected: #304377;
+  --color-on-selected: #e5ebff;
+  --color-on-danger: #371122;
+  --elevation-overlay: 0 16px 40px #0008;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-feedback: 0ms;
+  }
+}
+
 html,
 body {
   height: 100%;
@@ -6,67 +90,7 @@ body {
 
 body {
   margin: 0;
-}
-
-:root {
-  color-scheme: light;
-  --color-primary: #2855d9;
-  --color-on-primary: #ffffff;
-  --color-secondary: #7245c4;
-  --color-background: #f5f7fc;
-  --color-surface: #ffffff;
-  --color-text: #17243e;
-  --color-muted: #5d6b82;
-  --color-border: #d5ddeb;
-  --color-control-border: #7b879e;
-  --color-success: #13734d;
-  --color-warning: #8a5b0d;
-  --color-error: #b82e44;
-  --color-focus: #2855d9;
-}
-:root[data-theme='dark'] {
-  color-scheme: dark;
-  --color-primary: #97b2ff;
-  --color-on-primary: #111827;
-  --color-secondary: #c2a3ff;
-  --color-background: #111827;
-  --color-surface: #1a2538;
-  --color-text: #edf2ff;
-  --color-muted: #adbbd2;
-  --color-border: #53647f;
-  --color-control-border: #8795ad;
-  --color-success: #70dbad;
-  --color-warning: #f2c56c;
-  --color-error: #ffa0ad;
-  --color-focus: #bcd0ff;
-}
-:root {
-  --spacing-xs: 0.25rem;
-  --spacing-sm: 0.5rem;
-  --spacing-md: 1rem;
-  --spacing-lg: 1.5rem;
-  --spacing-xl: 2rem;
-  --spacing-xxl: 3rem;
-  --radii-sm: 0.625rem;
-  --radii-md: 1rem;
-  --radii-lg: 1.5rem;
-  --radii-pill: 999px;
-  --font-family: 'Segoe UI', Inter, system-ui, -apple-system, sans-serif;
-  --font-caption: 0.8125rem;
-  --font-body: 0.9375rem;
-  --font-heading: 1.875rem;
-  --font-hero: 2.75rem;
-  --weight-regular: 400;
-  --weight-medium: 500;
-  --weight-semibold: 600;
-  --weight-bold: 700;
-}
-body {
-  font:
-    400 0.9375rem/1.55 'Segoe UI',
-    Inter,
-    system-ui,
-    sans-serif;
+  font: var(--weight-regular) var(--font-body)/1.55 var(--font-family);
   color: var(--color-text);
   background: var(--color-background);
 }

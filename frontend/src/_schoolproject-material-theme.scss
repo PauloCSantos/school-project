@@ -1,0 +1,58 @@
+@use '@angular/material' as mat;
+
+:root {
+  @include mat.theme((
+    color: mat.$azure-palette,
+    typography: (
+      plain-family: var(--font-family),
+      brand-family: var(--font-family),
+      regular-weight: 400,
+      medium-weight: 500,
+      bold-weight: 700,
+    ),
+    density: 0,
+  ));
+
+  @include mat.theme-overrides((
+    primary: var(--color-primary),
+    on-primary: var(--color-on-primary),
+    secondary: var(--color-secondary),
+    secondary-container: var(--color-selected),
+    on-secondary-container: var(--color-on-selected),
+    surface: var(--color-surface),
+    surface-container: var(--color-surface-container),
+    surface-container-high: var(--color-surface-container),
+    background: var(--color-background),
+    on-surface: var(--color-text),
+    on-surface-variant: var(--color-muted),
+    outline: var(--color-control-border),
+    outline-variant: var(--color-border),
+    error: var(--color-error),
+    on-error: var(--color-on-danger),
+  ));
+
+  @include mat.button-overrides((
+    filled-container-height: var(--target-min),
+    filled-container-shape: var(--radii-pill),
+    filled-horizontal-padding: var(--spacing-md),
+    filled-label-text-weight: var(--weight-semibold),
+    outlined-container-height: var(--target-min),
+    outlined-container-shape: var(--radii-pill),
+    outlined-horizontal-padding: var(--spacing-md),
+    outlined-label-text-color: var(--color-text),
+    outlined-label-text-weight: var(--weight-semibold),
+    text-container-height: var(--target-min),
+  ));
+
+  @include mat.form-field-overrides((
+    container-height: var(--field-min),
+    outlined-container-shape: var(--radii-sm),
+    outlined-focus-outline-color: var(--color-focus),
+    outlined-focus-outline-width: 2px,
+  ));
+}
+
+:is(button, a)[matButton]:focus-visible {
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: var(--focus-offset);
+}

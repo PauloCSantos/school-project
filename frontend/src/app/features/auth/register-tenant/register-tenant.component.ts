@@ -7,6 +7,10 @@ import {
   ValidationErrors,
 } from '@angular/forms';
 import { CommonModule } from '@angular/common';
+import { MatButtonModule } from '@angular/material/button';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatInputModule } from '@angular/material/input';
+import { ErrorStateMatcher } from '@angular/material/core';
 import { finalize } from 'rxjs';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { HttpErrorResponse } from '@angular/common/http';
@@ -27,6 +31,9 @@ import { PublicAuthShellComponent } from '../public-auth-shell/public-auth-shell
   imports: [
     CommonModule,
     ReactiveFormsModule,
+    MatButtonModule,
+    MatFormFieldModule,
+    MatInputModule,
     RouterLink,
     StateBannerComponent,
     PublicAuthShellComponent,
@@ -68,6 +75,14 @@ export class RegisterTenantComponent {
     },
     { validators: [passwordsMatchValidator] },
   );
+
+  protected readonly confirmationError: ErrorStateMatcher = {
+    isErrorState: (control) =>
+      !!control && (
+        (control.touched && control.invalid) ||
+        (this.form.touched && this.form.hasError('passwordsDontMatch'))
+      ),
+  };
 
   submit(): void {
     if (this.loading() || this.outcomeUnknown()) return;

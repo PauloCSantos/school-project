@@ -35,7 +35,7 @@
         [attr.aria-invalid]="state() === 'invalid' ? true : null"
       />
     </label>
-    <button class="primary" type="submit" [disabled]="state() === 'loading'">
+    <button matButton="filled" type="submit" [disabled]="state() === 'loading'">
       Consultar meu recorte
     </button>
   </form>
@@ -114,6 +114,7 @@
       }
     } @else {
     <button
+      matButton="outlined"
       type="button"
       (click)="loadJourneys()"
       [disabled]="journeysNotice().state === 'loading' || !!decisionPending()"
@@ -296,9 +297,9 @@
             </fieldset>
           </form>
           @if (!decisionConfirmed()) {
-            <button modalActions type="button" data-modal-cancel (click)="decisionEditor.requestClose()">Cancelar</button>
+            <button matButton="outlined" modalActions type="button" data-modal-cancel (click)="decisionEditor.requestClose()">Cancelar</button>
           }
-          <button modalActions type="submit" form="academic-conclusion-form" class="primary"
+          <button matButton="filled" modalActions type="submit" form="academic-conclusion-form"
             [disabled]="decisionConfirmed() || decisionNotice().state !== 'ready'">Registrar decisão</button>
         </app-record-modal>
       }

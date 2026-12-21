@@ -780,7 +780,9 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
     const root = f.nativeElement as HTMLElement;
     const dialog = root.querySelector<HTMLDialogElement>('dialog[open]')!;
     expect(dialog.textContent).toContain('Matriculando');
-    expect(dialog.querySelector<HTMLButtonElement>('button[aria-label^=Matricular]')?.disabled).toBeTrue();
+    const enrollButton = dialog.querySelector<HTMLButtonElement>('button[aria-label^=Matricular]')!;
+    expect(enrollButton.getAttribute('matButton')).toBe('filled');
+    expect(enrollButton.disabled).toBeTrue();
     request.flush({ data: created, meta: { version: 1 } }, {
       status: 201, statusText: 'Created',
       headers: { ETag: '"1"', 'Operation-Receipt': '/operation-receipts/' + id(40) },
@@ -1539,7 +1541,9 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
     expect(root.querySelector('dialog td:nth-child(2)')!.textContent).toContain(
       'Nome indisponível',
     );
-    const work = f.componentInstance.enroll(option);
+    const enrollButton = root.querySelector<HTMLButtonElement>('dialog button[aria-label^=Matricular-me]')!;
+    expect(enrollButton.getAttribute('matButton')).toBe('filled');
+    enrollButton.click();
     const put = http.expectOne(api('schedules/' + row.id + '/lessons/' + option.id));
     expect(put.request.method).toBe('PUT');
     expect(put.request.body).toEqual({});
@@ -1559,7 +1563,6 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
     http.expectOne((r) => r.url.endsWith('/eligible-lessons')).flush(catalog([]));
     await stable(f);
     http.expectOne((r) => r.url.endsWith('/eligible-lessons')).flush(catalog([]));
-    await work;
     await stable(f);
     expect(f.componentInstance.pageIndex()).toBe(0);
     expect(root.querySelector('dialog')?.hasAttribute('open')).toBeTrue();
