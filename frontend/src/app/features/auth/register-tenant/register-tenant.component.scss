@@ -5,3 +5,14 @@
   color: var(--color-text);
   background: var(--color-background);
 }
+
+.password-field {
+  min-inline-size: 0;
+}
+
+.password-field label {
+  display: block;
+  margin-block-end: var(--spacing-xs);
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}

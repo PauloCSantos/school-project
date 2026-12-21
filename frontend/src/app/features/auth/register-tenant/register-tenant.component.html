@@ -44,29 +44,33 @@
           @else { Informe um e-mail válido. }
         </mat-error>
       </mat-form-field>
-      <mat-form-field appearance="outline" subscriptSizing="dynamic">
-        <mat-label>Senha atual ou inicial</mat-label>
-        <input matInput id="password" type="password" formControlName="password" autocomplete="new-password" />
-        <mat-error id="password-error">
-          @if (f.password.hasError('required')) { Senha é obrigatória. }
-          @else { Mínimo de 8 caracteres. }
-        </mat-error>
-      </mat-form-field>
-      <mat-form-field appearance="outline" subscriptSizing="dynamic">
-        <mat-label>Confirmar senha</mat-label>
-        <input
-          matInput
-          id="confirmPassword"
-          type="password"
-          formControlName="confirmPassword"
-          autocomplete="new-password"
-          [errorStateMatcher]="confirmationError"
-        />
-        <mat-error id="confirm-error">
-          @if (f.confirmPassword.hasError('required')) { Confirme sua senha. }
-          @else { As senhas não coincidem. }
-        </mat-error>
-      </mat-form-field>
+      <div class="password-field">
+        <label for="password">Senha atual ou inicial</label>
+        <mat-form-field appearance="outline" subscriptSizing="dynamic">
+          <input matInput id="password" type="password" formControlName="password" autocomplete="new-password" />
+          <mat-error id="password-error">
+            @if (f.password.hasError('required')) { Senha é obrigatória. }
+            @else { Mínimo de 8 caracteres. }
+          </mat-error>
+        </mat-form-field>
+      </div>
+      <div class="password-field">
+        <label for="confirmPassword">Confirmar senha</label>
+        <mat-form-field appearance="outline" subscriptSizing="dynamic">
+          <input
+            matInput
+            id="confirmPassword"
+            type="password"
+            formControlName="confirmPassword"
+            autocomplete="new-password"
+            [errorStateMatcher]="confirmationError"
+          />
+          <mat-error id="confirm-error">
+            @if (f.confirmPassword.hasError('required')) { Confirme sua senha. }
+            @else { As senhas não coincidem. }
+          </mat-error>
+        </mat-form-field>
+      </div>
     </fieldset>
     <div class="row">
       <button matButton="filled" type="submit" [disabled]="form.invalid || loading() || outcomeUnknown()">
