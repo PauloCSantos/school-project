@@ -109,6 +109,7 @@
 @if (open()) {
   <app-record-modal
     #editor
+    class="lesson-editor-modal"
     identity="lesson-editor"
     [draftChanged]="model.hasDraftChanges()"
     [fallbackFocus]="editorFallback"

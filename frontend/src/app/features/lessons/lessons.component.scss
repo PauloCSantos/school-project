@@ -258,3 +258,7 @@ legend {
   overflow-wrap: anywhere;
   white-space: normal;
 }
+
+.lesson-editor-modal {
+  --record-modal-radius: var(--radii-md);
+}
