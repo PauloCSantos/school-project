@@ -1,3 +1,4 @@
+import { MatButtonModule } from '@angular/material/button';
 import { Component, computed, effect, inject, input, output, untracked } from '@angular/core';
 import { ReactiveFormsModule } from '@angular/forms';
 import {
@@ -30,6 +31,7 @@ const weekdays: Record<string, string> = {
 @Component({
   selector: 'app-academic-routine-panel',
   imports: [
+    MatButtonModule,
     ReactiveFormsModule,
     StateBannerComponent,
     RecordActionsComponent,

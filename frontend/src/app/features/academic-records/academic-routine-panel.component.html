@@ -180,7 +180,7 @@
                       </details>
                     }
                   }
-                  <button type="submit" [disabled]="!routine.canReplaceDistribution()">
+                  <button matButton="filled" type="submit" [disabled]="!routine.canReplaceDistribution()">
                     Salvar distribuição
                   </button>
                 </fieldset>
@@ -247,7 +247,7 @@
                       <p>Os alunos elegíveis aparecem após a seleção da avaliação.</p>
                     }
                     @if (routine.batchRows().length) {
-                      <button type="submit">Salvar lote</button>
+                      <button matButton="filled" type="submit">Salvar lote</button>
                     }
                   </fieldset>
                 </form>
@@ -286,7 +286,7 @@
                         <option value="cancelled">Cancelada</option>
                       </select>
                     </label>
-                    <button type="submit" [disabled]="routine.occurrenceForm.invalid">
+                    <button matButton="filled" type="submit" [disabled]="routine.occurrenceForm.invalid">
                       Declarar ocorrência
                     </button>
                   </fieldset>
@@ -329,6 +329,7 @@
                           [attr.aria-label]="'Presença de ' + studentName(row.studentId)"
                         >
                           <button
+                            matButton="outlined"
                             type="button"
                             [disabled]="!routine.canWrite() || row.present === true"
                             (click)="routine.mark(row, true)"
@@ -336,6 +337,7 @@
                             Marcar presente
                           </button>
                           <button
+                            matButton="outlined"
                             type="button"
                             [disabled]="!routine.canWrite() || row.present === false"
                             (click)="routine.mark(row, false)"
@@ -370,7 +372,7 @@
                         <label class="field"
                           >Motivo <input formControlName="reason" maxlength="500"
                         /></label>
-                        <button type="submit" [disabled]="routine.occurrenceStateForm.invalid">
+                        <button matButton="filled" type="submit" [disabled]="routine.occurrenceStateForm.invalid">
                           Salvar situação
                         </button>
                       </fieldset>
@@ -519,6 +521,7 @@
               <div modalActions>
                 @if (routine.recoveryInputAllowed()) {
                   <button
+                    matButton="filled"
                     type="submit"
                     form="routine-recovery-form"
                     [disabled]="

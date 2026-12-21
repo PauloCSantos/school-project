@@ -70,7 +70,7 @@
       }
     }
     @if (recoveryAction(); as action) {
-      <button type="button" [disabled]="action.disabled" (click)="recoveryRequested.emit()">
+      <button matButton="outlined" type="button" [disabled]="action.disabled" (click)="recoveryRequested.emit()">
         {{ action.label }}
       </button>
     }

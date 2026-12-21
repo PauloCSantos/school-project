@@ -1,3 +1,4 @@
+import { MatButtonModule } from '@angular/material/button';
 import { Component, input, output } from '@angular/core';
 import { StateBannerComponent } from '../../shared/ui/state-banner/state-banner.component';
 import type { PresentationState } from '../../shared/ui/state-banner/state-banner.component';
@@ -5,7 +6,7 @@ import type { ConclusionEvent, ConclusionState } from './academic-view-api.servi
 
 @Component({
   selector: 'app-academic-conclusion-history',
-  imports: [StateBannerComponent],
+  imports: [MatButtonModule, StateBannerComponent],
   templateUrl: './academic-conclusion-history.component.html',
   styleUrl: './academic-conclusion-history.component.scss',
 })

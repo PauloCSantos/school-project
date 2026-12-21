@@ -29,7 +29,7 @@ small {
 .card {
   padding: 1.5rem;
   border: 1px solid var(--color-border);
-  border-radius: 1rem;
+  border-radius: var(--radii-md);
   background: var(--color-surface);
 }
 .query {
@@ -49,7 +49,7 @@ select,
 textarea {
   width: 100%;
   min-width: 0;
-  min-height: 46px;
+  min-block-size: var(--field-min);
   padding: 0.65rem 0.8rem;
   background: var(--color-surface);
   color: var(--color-text);
@@ -57,9 +57,9 @@ textarea {
   border-radius: var(--radii-sm);
   font: inherit;
 }
-button {
+button:not([matButton]) {
   cursor: pointer;
-  min-height: 44px;
+  min-block-size: var(--target-min);
   max-inline-size: 100%;
   overflow-wrap: anywhere;
   padding: 0.65rem 1rem;
@@ -70,30 +70,35 @@ button {
   font: inherit;
   font-weight: 600;
 }
-button:hover {
+button:not([matButton]):hover {
   border-color: var(--color-primary);
 }
-button:disabled {
+button:not([matButton]):disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
-button:focus-visible,
+button:not([matButton]):focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
 [data-academic-view-title]:focus-visible {
-  outline: 3px solid var(--color-focus);
-  outline-offset: 3px;
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: var(--focus-offset);
 }
-.primary {
-  background: var(--color-primary);
-  color: var(--color-on-primary);
-  border-color: var(--color-primary);
-  grid-column: 1 / -1;
-  justify-self: start;
+button[matButton] {
+  max-inline-size: 100%;
+  min-block-size: var(--target-min);
+  block-size: auto;
+  padding-block: var(--spacing-xs);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .hint {
   font-size: 0.875rem;
+}
+.query > button[type="submit"] {
+  grid-column: 1 / -1;
+  justify-self: start;
 }
 table {
   width: 100%;
@@ -108,6 +113,7 @@ td {
   vertical-align: top;
 }
 th {
+  background: var(--color-background);
   font-size: 0.8125rem;
   color: var(--color-muted);
 }
@@ -147,7 +153,7 @@ small {
 }
 .journey-query label,
 .journey-query app-record-list,
-.journey-query label + button {
+.journey-query label + button:not([matButton]) {
   margin-top: 1rem;
 }
 

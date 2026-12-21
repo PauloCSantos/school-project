@@ -5,14 +5,14 @@
 * {
   box-sizing: border-box;
 }
-button,
+button:not([matButton]),
 input,
 select {
   font: inherit;
 }
-button {
+button:not([matButton]) {
   cursor: pointer;
-  min-height: 44px;
+  min-block-size: var(--target-min);
   max-inline-size: 100%;
   overflow-wrap: anywhere;
   padding: 0.65rem 1rem;
@@ -22,25 +22,28 @@ button {
   color: var(--color-text);
   font-weight: 600;
 }
-button:hover {
+button:not([matButton]):hover {
   background: color-mix(in srgb, var(--color-primary) 7%, var(--color-surface));
   border-color: var(--color-primary);
 }
-button:disabled {
+button:not([matButton]):disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
-button:focus-visible,
+button:not([matButton]):focus-visible,
 input:focus-visible,
 select:focus-visible,
 [data-routine-heading]:focus-visible {
-  outline: 3px solid var(--color-focus);
-  outline-offset: 3px;
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: var(--focus-offset);
 }
-.primary {
-  background: var(--color-primary);
-  color: var(--color-surface);
-  border-color: var(--color-primary);
+button[matButton] {
+  max-inline-size: 100%;
+  min-block-size: var(--target-min);
+  block-size: auto;
+  padding-block: var(--spacing-xs);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 h2 {
   font-size: 1.875rem;
@@ -96,7 +99,7 @@ small {
   padding: 1.5rem;
   margin: 1.5rem 0;
   border: 1px solid var(--color-border);
-  border-radius: 1rem;
+  border-radius: var(--radii-md);
   background: var(--color-surface);
 }
 .list-head {
@@ -120,11 +123,11 @@ small {
 .field select {
   min-width: 0;
   width: 100%;
-  min-height: 46px;
+  min-block-size: var(--field-min);
   padding: 0.65rem 0.8rem;
   background: var(--color-surface);
   color: var(--color-text);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-control-border);
   border-radius: var(--radii-sm);
   font-weight: 400;
 }
@@ -174,9 +177,6 @@ legend {
   max-width: 40rem;
   margin-top: 1.5rem;
 }
-:host-context([data-theme='dark']) .primary {
-  color: var(--color-background);
-}
 @media (max-width: 768px) {
   .list-head {
     flex-wrap: wrap;
@@ -213,9 +213,10 @@ legend {
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 44px;
+  min-block-size: var(--target-min);
 }
 .presence-option input {
+  accent-color: var(--color-primary);
   width: 20px;
   height: 20px;
 }

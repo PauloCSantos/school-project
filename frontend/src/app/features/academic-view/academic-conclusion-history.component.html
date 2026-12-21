@@ -1,6 +1,6 @@
 @if (validity(); as validityLabel) {
   <p><strong>Validade global</strong> · {{ validityLabel }}</p>
-  <button type="button" class="primary" [disabled]="decisionDisabled()" (click)="decisionRequested.emit()">
+  <button matButton="filled" type="button" [disabled]="decisionDisabled()" (click)="decisionRequested.emit()">
     {{ decisionPending() ? 'Retomar conferência' : 'Conferir validade com motivo' }}
   </button>
   @if (decisionFeedback()) {
@@ -13,7 +13,7 @@
 @if (validity()) {
   <details class="conclusion-history">
     <summary>Histórico da validade global</summary>
-    <button type="button" (click)="historyRequested.emit(undefined)" [disabled]="notice().state === 'loading'">
+    <button matButton="outlined" type="button" (click)="historyRequested.emit(undefined)" [disabled]="notice().state === 'loading'">
       Consultar histórico
     </button>
     <app-state-banner [state]="notice().state" [message]="notice().message" />
@@ -26,7 +26,7 @@
       }
     </ul>
     @if (next(); as cursor) {
-      <button type="button" (click)="historyRequested.emit(cursor)">Mais decisões</button>
+      <button matButton="outlined" type="button" (click)="historyRequested.emit(cursor)">Mais decisões</button>
     }
   </details>
 }
