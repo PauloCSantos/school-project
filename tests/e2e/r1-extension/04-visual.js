@@ -14,13 +14,14 @@ async (page) => {
     await page.waitForURL('**/users**');
   }
   const routes = [['users','Professor Sintetico'],['academic-structure',f.subject.name],['lessons',f.lesson.name],['schedules','Aluno Sintetico'],['academic-records',f.evaluation.type],['eventos',f.event.name]];
+  await page.emulateMedia({colorScheme:'light'});
+  const themeToggle = page.locator('app-theme-toggle button');
+  await page.getByRole('button',{name:'Modo claro',exact:true}).waitFor();
   for (const theme of ['light','dark']) {
-    await page.emulateMedia({colorScheme:theme});
-    const themeToggle = page.locator('app-theme-toggle button');
-    const expectedLabel = theme === 'light' ? 'Modo claro' : 'Modo escuro';
-    if ((await themeToggle.innerText()).trim() !== expectedLabel) {
+    if (theme === 'dark') {
       await themeToggle.focus();
       await page.keyboard.press('Enter');
+      await page.getByRole('button',{name:'Modo escuro',exact:true}).waitFor();
       assert(await themeToggle.evaluate(button => document.activeElement === button), `${theme}: theme toggle preserves keyboard focus`);
     }
     for (const width of [390,768,1440]) {
