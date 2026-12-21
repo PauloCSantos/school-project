@@ -9,6 +9,7 @@ import { ThemeService } from '../../../core/services/theme.service';
     <button
       matButton="outlined"
       type="button"
+      [class.dark]="dark()"
       [attr.aria-describedby]="descriptionId()"
       (click)="toggle()"
     >
@@ -31,8 +32,15 @@ import { ThemeService } from '../../../core/services/theme.service';
       block-size: auto;
       padding-block: var(--spacing-xs);
       padding-inline: min(var(--spacing-md), 8vw);
+      font-size: var(--font-body);
+      color: var(--color-text);
+      background-color: var(--color-surface);
       white-space: normal;
       overflow-wrap: anywhere;
+    }
+    button[matButton].dark {
+      color: var(--color-on-selected);
+      background-color: var(--color-selected);
     }
     .symbol {
       display: inline-grid;
