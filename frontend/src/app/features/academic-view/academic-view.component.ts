@@ -2,6 +2,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { Location } from '@angular/common';
 import {
   Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, inject, signal,
+  ChangeDetectionStrategy,
 } from '@angular/core';
 import { ActivatedRoute, ParamMap } from '@angular/router';
 import {
@@ -114,6 +115,7 @@ function queryNotice(error: unknown): ReadNotice {
     AcademicConclusionHistoryComponent,
   ],
   templateUrl: './academic-view.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './academic-view.component.scss',
 })
 export class AcademicViewComponent {

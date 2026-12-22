@@ -1,5 +1,4 @@
-import { Component, computed, inject, signal, OnInit } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, computed, inject, signal, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { UsersFacade } from '../../data-access';
 import { UsersRegisterComponent } from '../../dialogs/users-register';
 import { Role } from '../../../../domain/users/role.type';
@@ -46,8 +45,9 @@ const COLUMNS_CONFIG: Record<TableRoleKey, ColumnDef[]> = {
 @Component({
   selector: 'app-users-list',
   standalone: true,
-  imports: [CommonModule, UsersRegisterComponent],
+  imports: [UsersRegisterComponent],
   templateUrl: './users-list.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./users-list.component.scss'],
 })
 export class UsersListComponent implements OnInit {

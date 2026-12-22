@@ -6,8 +6,8 @@ import {
   computed,
   inject,
   signal,
+  ChangeDetectionStrategy,
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
@@ -24,7 +24,6 @@ import {
   PresentationState,
   StateBannerComponent,
 } from '../../../shared/ui/state-banner/state-banner.component';
-
 import { PublicAuthShellComponent } from '../public-auth-shell/public-auth-shell.component';
 import { ThemeToggleComponent } from '../../../shared/ui/theme-toggle/theme-toggle.component';
 
@@ -32,7 +31,6 @@ import { ThemeToggleComponent } from '../../../shared/ui/theme-toggle/theme-togg
   selector: 'app-login',
   standalone: true,
   imports: [
-    CommonModule,
     ReactiveFormsModule,
     MatButtonModule,
     MatFormFieldModule,
@@ -43,6 +41,7 @@ import { ThemeToggleComponent } from '../../../shared/ui/theme-toggle/theme-togg
     ThemeToggleComponent,
   ],
   templateUrl: './login.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./login.component.scss'],
 })
 export class LoginComponent {

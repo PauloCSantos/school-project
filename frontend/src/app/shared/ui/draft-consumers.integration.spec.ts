@@ -1,6 +1,6 @@
-import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { Component, Type, inject, signal } from '@angular/core';
+import { Component, Type, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
@@ -21,6 +21,7 @@ import { RecordModalComponent } from './record-modal/record-modal.component';
 
 @Component({
   imports: [RecordModalComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <main #destination tabindex="-1">
       <h1>Destino</h1>
@@ -102,6 +103,7 @@ describe('FEAT-010/F03 — proteção compartilhada nos consumidores existentes'
       providers: [
         provideRouter([{ path: 'login', component: CleanupHost }]),
         provideHttpClient(
+          withXhr(),
           withInterceptors([baseUrlInterceptor, apiErrorInterceptor, authInterceptor]),
         ),
         provideHttpClientTesting(),

@@ -1,4 +1,4 @@
-import { Component, input, output } from '@angular/core';
+import { Component, input, output, ChangeDetectionStrategy } from '@angular/core';
 import { ReactiveFormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import type { FormControl, FormGroup } from '@angular/forms';
@@ -12,6 +12,7 @@ type EventPeriodForm = FormGroup<{
   selector: 'app-events-period-filter',
   imports: [ReactiveFormsModule, MatButtonModule],
   templateUrl: './events-period-filter.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './events-period-filter.component.scss',
 })
 export class EventsPeriodFilterComponent {

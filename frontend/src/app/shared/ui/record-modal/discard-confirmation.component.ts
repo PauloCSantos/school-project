@@ -1,8 +1,8 @@
-import { Component, ElementRef, input, output, viewChild } from '@angular/core';
+import { Component, ElementRef, input, output, viewChild, ChangeDetectionStrategy } from '@angular/core';
 
 @Component({
   selector: 'app-discard-confirmation',
-  host: { '(keydown)': 'wrapTab($event, dialog()?.nativeElement)' },
+  host: { '(keydown)': 'wrapTab($event, dialog()?.nativeElement ?? undefined)' },
   template: `
     <dialog
       #dialog
@@ -35,6 +35,7 @@ import { Component, ElementRef, input, output, viewChild } from '@angular/core';
     </dialog>
   `,
   styleUrl: './record-modal.component.scss',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles: `
     button.danger {
       border-color: var(--color-error);

@@ -3,7 +3,7 @@ import { DestroyRef, ElementRef, Injector, runInInjectionContext, signal } from 
 import { ActivatedRoute, Router } from '@angular/router';
 import { of, Subject, throwError } from 'rxjs';
 import { TestBed } from '@angular/core/testing';
-import { HttpErrorResponse, HttpResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpErrorResponse, HttpResponse, provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { LoginComponent } from '../../../auth/login/login.component';
@@ -1147,7 +1147,7 @@ describe('REGRESSION — FEAT-003 FR-015 and listing actions HTTP integration', 
       imports: [PeopleComponent],
       providers: [
         provideRouter([{ path: 'login', component: LoginComponent }]),
-        provideHttpClient(withInterceptors([apiErrorInterceptor, authInterceptor])),
+        provideHttpClient(withXhr(), withInterceptors([apiErrorInterceptor, authInterceptor])),
         provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: origin },
       ],

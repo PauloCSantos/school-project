@@ -1,4 +1,4 @@
-import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, provideRouter } from '@angular/router';
@@ -71,7 +71,7 @@ describe('FEAT-010/F02 registration-base integration', () => {
       imports: [PeopleComponent],
       providers: [
         provideRouter([]),
-        provideHttpClient(withInterceptors([apiErrorInterceptor, authInterceptor])),
+        provideHttpClient(withXhr(), withInterceptors([apiErrorInterceptor, authInterceptor])),
         provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: base },
         synchronousSessionLocks,

@@ -1,4 +1,4 @@
-import { Component, computed, input } from '@angular/core';
+import { Component, computed, input, ChangeDetectionStrategy } from '@angular/core';
 import type { Lesson } from '../lessons';
 
 type ScheduledLesson = Pick<Lesson, 'id' | 'name' | 'meetings'>;
@@ -6,6 +6,7 @@ type ScheduledLesson = Pick<Lesson, 'id' | 'name' | 'meetings'>;
 @Component({
   selector: 'app-schedule-hours',
   templateUrl: './schedule-hours.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './schedule-hours.component.scss',
 })
 export class ScheduleHoursComponent {

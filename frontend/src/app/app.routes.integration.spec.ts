@@ -1,4 +1,4 @@
-import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { GuardsCheckStart, Router, provideRouter } from '@angular/router';
@@ -43,7 +43,7 @@ describe('FEAT-010/F02 actual route composition', () => {
     previousPreference = localStorage.getItem('schoolproject.theme');
     TestBed.configureTestingModule({ providers: [
       provideRouter(routes),
-      provideHttpClient(withInterceptors([baseUrlInterceptor, apiErrorInterceptor, authInterceptor])),
+      provideHttpClient(withXhr(), withInterceptors([baseUrlInterceptor, apiErrorInterceptor, authInterceptor])),
       provideHttpClientTesting(),
       { provide: API_BASE_URL, useValue: base },
       synchronousSessionLocks,

@@ -1,13 +1,13 @@
-import { Component, Input } from '@angular/core';
+import { Component, Input, ChangeDetectionStrategy } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
-import { CommonModule } from '@angular/common';
 import { NameFormControls } from '../../util/forms/user-form.types';
 
 @Component({
   selector: 'app-name-field',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule],
+  imports: [ReactiveFormsModule],
   templateUrl: './name-field.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./name-field.component.scss'],
 })
 export class NameFieldComponent {

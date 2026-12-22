@@ -1,5 +1,5 @@
 import { MatButtonModule } from '@angular/material/button';
-import { Component, input, output } from '@angular/core';
+import { Component, input, output, ChangeDetectionStrategy } from '@angular/core';
 import { StateBannerComponent } from '../../shared/ui/state-banner/state-banner.component';
 import type { PresentationState } from '../../shared/ui/state-banner/state-banner.component';
 import type { ConclusionEvent, ConclusionState } from './academic-view-api.service';
@@ -8,6 +8,7 @@ import type { ConclusionEvent, ConclusionState } from './academic-view-api.servi
   selector: 'app-academic-conclusion-history',
   imports: [MatButtonModule, StateBannerComponent],
   templateUrl: './academic-conclusion-history.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './academic-conclusion-history.component.scss',
 })
 export class AcademicConclusionHistoryComponent {

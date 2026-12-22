@@ -19,6 +19,7 @@ import type {
 import {
   Component, DestroyRef, ElementRef, Injector, OnInit, afterNextRender, computed, inject, signal,
   viewChild, runInInjectionContext,
+  ChangeDetectionStrategy,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
@@ -140,6 +141,7 @@ const labels: Record<Role, string> = {
   ],
   providers: [PeopleEditFacade],
   templateUrl: './people.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './people.component.scss',
 })
 export class PeopleComponent implements OnInit {

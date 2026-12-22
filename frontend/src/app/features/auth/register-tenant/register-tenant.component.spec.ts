@@ -1,6 +1,6 @@
 import { ThemeService } from '../../../core/services/theme.service';
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
@@ -37,6 +37,7 @@ describe('Public organization registration integration', () => {
       providers: [
         provideRouter(routes),
         provideHttpClient(
+          withXhr(),
           withInterceptors([baseUrlInterceptor, apiErrorInterceptor, authInterceptor]),
         ),
         provideHttpClientTesting(),
@@ -127,7 +128,7 @@ describe('Public organization registration integration', () => {
       expect(getComputedStyle(harness.routeNativeElement!).backgroundColor).toBe(explicitBackground);
       expect(banner().dataset['tone']).toBe('success');
       expect(banner().textContent).toContain('Instituição cadastrada');
-      expect(router.lastSuccessfulNavigation?.extras.state).toEqual(
+      expect(router.lastSuccessfulNavigation()?.extras.state).toEqual(
         jasmine.objectContaining({
           email: 'master@example.com',
           masterId: tenantId,
@@ -296,7 +297,7 @@ describe('Public organization registration integration', () => {
         signIn.click();
         await harness.fixture.whenStable();
         expect(router.url).toBe('/login');
-        expect(router.lastSuccessfulNavigation?.extras.state).toEqual(
+        expect(router.lastSuccessfulNavigation()?.extras.state).toEqual(
           jasmine.objectContaining({ registrationUnknown: true, email: 'master@example.com' }),
         );
         http.expectNone(base + '/api/v1/auth/sessions/refresh');

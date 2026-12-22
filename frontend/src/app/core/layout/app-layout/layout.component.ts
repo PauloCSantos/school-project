@@ -1,6 +1,7 @@
 import { DOCUMENT } from '@angular/common';
 import {
   Component, ElementRef, Injectable, Injector, afterNextRender, computed, inject, viewChild,
+  ChangeDetectionStrategy,
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, PRIMARY_OUTLET, Router, RouterOutlet } from '@angular/router';
@@ -53,6 +54,7 @@ class ContextNavigationFocus {
   standalone: true,
   imports: [RouterOutlet, SidebarComponent, HeaderComponent],
   templateUrl: './layout.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./layout.component.scss'],
 })
 export class AppLayoutComponent {

@@ -435,7 +435,7 @@
                 >Professor responsável<input
                   name="teacherId"
                   readonly
-                  [value]="model.displayName(model.selectedLesson()?.teacher)"
+                  [value]="model.displayName(model.selectedLesson()?.teacher ?? undefined)"
                 /><small
                   >{{ model.selectedLesson()?.teacherId }} · Derivado da aula consultada.</small
                 ></label

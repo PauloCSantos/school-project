@@ -13,7 +13,6 @@ import {
   Output,
   EventEmitter,
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { AbstractControl, FormBuilder, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { FieldConfig, RoleWizardConfig } from '../../feature/wizard/core/types';
 import { ROLE_WIZARD_REGISTRY } from '../../feature/wizard/core/tokens';
@@ -24,7 +23,7 @@ import { Role } from '../../../../domain/users/role.type';
 @Component({
   selector: 'app-user-wizard',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule, DynamicFieldComponent],
+  imports: [ReactiveFormsModule, DynamicFieldComponent],
   templateUrl: './user-wizard.component.html',
   styleUrls: ['./user-wizard.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,

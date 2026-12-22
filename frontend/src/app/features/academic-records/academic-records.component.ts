@@ -1,5 +1,16 @@
 import { MatButtonModule } from '@angular/material/button';
-import { Component, OnInit, DestroyRef, ElementRef, Injector, afterNextRender, afterRenderEffect, computed, inject } from '@angular/core';
+import {
+  Component,
+  OnInit,
+  DestroyRef,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  afterRenderEffect,
+  computed,
+  inject,
+  ChangeDetectionStrategy,
+} from '@angular/core';
 import { ReactiveFormsModule } from '@angular/forms';
 import { ActivatedRoute, ParamMap, PRIMARY_OUTLET, Router } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -58,6 +69,7 @@ function routineEntry(params: ParamMap): RoutineEntry {
   ],
   providers: [AcademicRecordsCoordinator],
   templateUrl: './academic-records.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './academic-records.component.scss',
 })
 export class AcademicRecordsComponent implements OnInit {
