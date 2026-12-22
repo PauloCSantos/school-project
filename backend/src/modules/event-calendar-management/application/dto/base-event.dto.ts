@@ -18,17 +18,16 @@ export interface IFindAllEventInput {
   offset?: number;
 }
 
-export interface IFindAllEventOutput
-  extends Array<{
-    id: string;
-    creator: string;
-    name: string;
-    date: Date;
-    hour: string;
-    day: string;
-    type: string;
-    place: string;
-  }> {}
+export type IFindAllEventOutput = Array<{
+  id: string;
+  creator: string;
+  name: string;
+  date: Date;
+  hour: string;
+  day: string;
+  type: string;
+  place: string;
+}>;
 
 export interface ICreateEventInput {
   creator: string;

@@ -74,10 +74,10 @@ export default class UpdateAttendance
       throw new AttendanceNotFoundError(id);
     }
 
-    occurredOn !== undefined && (attendance.date = occurredOn);
-    day !== undefined && (attendance.day = day);
-    hour !== undefined && (attendance.hour = hour);
-    lesson !== undefined && (attendance.lesson = lesson);
+    if (occurredOn !== undefined) attendance.date = occurredOn;
+    if (day !== undefined) attendance.day = day;
+    if (hour !== undefined) attendance.hour = hour;
+    if (lesson !== undefined) attendance.lesson = lesson;
 
     if (attendance.isPending) {
       attendance.markVerified();

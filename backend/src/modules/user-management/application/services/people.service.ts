@@ -189,7 +189,7 @@ export function validateRegistration(value: unknown): asserts value is Registrat
   );
   if (
     (p.mode !== 'partial' && p.mode !== 'complete') ||
-    !roles.filter(r => r !== 'master').includes(p.role as RoleUsers)
+    !roles.some(role => role !== RoleUsersEnum.MASTER && role === p.role)
   )
     fail(ErrorKindEnum.BAD_REQUEST, 'BAD_REQUEST', 'Modo ou papel inválido.');
   const c = object(p.credential, ['email', 'initialPassword'], ['email']);

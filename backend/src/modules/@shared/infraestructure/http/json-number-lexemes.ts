@@ -33,7 +33,7 @@ class NumberLexemeMap implements ReadonlyMap<string, string> {
     return this.get(pointer) !== undefined;
   }
 
-  *entries(): IterableIterator<[string, string]> {
+  *entries(): MapIterator<[string, string]> {
     const remaining: { path: string; value: Value }[] = [{ path: '', value: this.root }];
     while (remaining.length > 0) {
       const current = remaining.pop()!;
@@ -48,15 +48,15 @@ class NumberLexemeMap implements ReadonlyMap<string, string> {
     }
   }
 
-  [Symbol.iterator](): IterableIterator<[string, string]> {
+  [Symbol.iterator](): MapIterator<[string, string]> {
     return this.entries();
   }
 
-  *keys(): IterableIterator<string> {
+  *keys(): MapIterator<string> {
     for (const [key] of this.entries()) yield key;
   }
 
-  *values(): IterableIterator<string> {
+  *values(): MapIterator<string> {
     for (const [, value] of this.entries()) yield value;
   }
 
