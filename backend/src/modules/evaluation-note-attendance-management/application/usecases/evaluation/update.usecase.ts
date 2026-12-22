@@ -74,10 +74,10 @@ export default class UpdateEvaluation
       throw new EvaluationNotFoundError(id);
     }
 
-    lesson !== undefined && (evaluation.lesson = lesson);
-    teacher !== undefined && (evaluation.teacher = teacher);
-    type !== undefined && (evaluation.type = type);
-    value !== undefined && (evaluation.value = value);
+    if (lesson !== undefined) evaluation.lesson = lesson;
+    if (teacher !== undefined) evaluation.teacher = teacher;
+    if (type !== undefined) evaluation.type = type;
+    if (value !== undefined) evaluation.value = value;
 
     if (evaluation.isPending) {
       evaluation.markVerified();

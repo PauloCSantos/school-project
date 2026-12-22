@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TeacherProfileService } from './services/teacher-profile.service';
 
@@ -7,7 +7,7 @@ describe('REGRESSION — civil profile birthday across a negative timezone', () 
   it('STD-017/AC-STD-004: legacy HTTP preserves YYYY-MM-DD without converting it to the previous day', () => {
     const offset = new Date('1990-01-30').getTimezoneOffset();
     TestBed.configureTestingModule({
-      providers: [provideHttpClient(), provideHttpClientTesting()],
+      providers: [provideHttpClient(withXhr()), provideHttpClientTesting()],
     });
     const service = TestBed.inject(TeacherProfileService);
     const http = TestBed.inject(HttpTestingController);

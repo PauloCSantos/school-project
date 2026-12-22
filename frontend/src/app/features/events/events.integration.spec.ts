@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import {
   HttpTestingController,
   provideHttpClientTesting,
@@ -49,6 +49,7 @@ describe('FEAT-009 integration: real component, services, session and HTTP', () 
       providers: [
         provideRouter(routes),
         provideHttpClient(
+          withXhr(),
           withInterceptors([baseUrlInterceptor, apiErrorInterceptor, authInterceptor]),
         ),
         provideHttpClientTesting(),

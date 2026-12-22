@@ -1,4 +1,4 @@
-import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
@@ -32,7 +32,7 @@ describe('Assisted first access', () => {
   beforeEach(() => {
     clearBrowserSessionFixture(base);
     TestBed.configureTestingModule({ providers: [
-      provideRouter([]), provideHttpClient(withInterceptors([authInterceptor])), provideHttpClientTesting(),
+      provideRouter([]), provideHttpClient(withXhr(), withInterceptors([authInterceptor])), provideHttpClientTesting(),
       { provide: API_BASE_URL, useValue: base }, synchronousSessionLocks,
     ] });
     http = TestBed.inject(HttpTestingController);

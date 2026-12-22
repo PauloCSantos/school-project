@@ -1,4 +1,4 @@
-import { Component, input, output } from '@angular/core';
+import { Component, input, output, ChangeDetectionStrategy } from '@angular/core';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 
 type Participant = { id: string; name: string };
@@ -9,6 +9,7 @@ type LegacyEnrollment = { control: FormControl<string>; options: readonly Partic
   selector: 'app-lesson-participants',
   imports: [ReactiveFormsModule],
   templateUrl: './lesson-participants.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './lesson-participants.component.scss',
 })
 export class LessonParticipantsComponent {

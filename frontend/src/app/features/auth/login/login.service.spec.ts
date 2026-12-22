@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { provideRouter, Router } from '@angular/router';
 import { LoginComponent } from './login.component';
@@ -31,6 +31,7 @@ describe('FEAT-002 real login transport / D-031', () => {
       providers: [
         provideRouter([]),
         provideHttpClient(
+          withXhr(),
           withInterceptors([baseUrlInterceptor, apiErrorInterceptor, authInterceptor]),
         ),
         provideHttpClientTesting(),

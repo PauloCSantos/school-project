@@ -10,7 +10,6 @@ import {
   SimpleChanges,
 } from '@angular/core';
 import { RecordModalComponent } from '../../../../shared/ui/record-modal/record-modal.component';
-import { CommonModule } from '@angular/common';
 import { CreationMode } from '../../feature/wizard/core/types';
 import { UserWizardComponent } from '../wizard/user-wizard.component';
 import { Role } from '../../../../domain/users/role.type';
@@ -18,7 +17,7 @@ import { Role } from '../../../../domain/users/role.type';
 @Component({
   selector: 'app-users-register',
   standalone: true,
-  imports: [CommonModule, UserWizardComponent, RecordModalComponent],
+  imports: [UserWizardComponent, RecordModalComponent],
   templateUrl: './users-register.component.html',
   styleUrls: ['./users-register.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,

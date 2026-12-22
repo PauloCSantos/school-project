@@ -1,5 +1,15 @@
 import { DOCUMENT } from '@angular/common';
-import { Component, DestroyRef, ElementRef, computed, inject, output, signal, viewChild } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  ElementRef,
+  computed,
+  inject,
+  output,
+  signal,
+  viewChild,
+  ChangeDetectionStrategy,
+} from '@angular/core';
 import { IsActiveMatchOptions, RouterModule } from '@angular/router';
 import { AuthService } from '../../services/auth.service';
 export const navigationLabels: Readonly<Record<string, string>> = {
@@ -21,6 +31,7 @@ const pinKey = 'schoolproject.navigation-pinned';
   imports: [RouterModule],
   host: { '(keydown.escape)': 'closeCompactMenu($event)' },
   templateUrl: './sidebar.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './sidebar.component.scss',
 })
 export class SidebarComponent {

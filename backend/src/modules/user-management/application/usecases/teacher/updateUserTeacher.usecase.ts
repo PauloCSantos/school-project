@@ -56,21 +56,21 @@ export default class UpdateUserTeacher
     if (!userTeacher) throw new UserNotFoundError(RoleUsersEnum.TEACHER, id);
     const baseUser = await this.userService.findBaseUser(userTeacher.userId);
 
-    name?.firstName !== undefined && (baseUser!.name.firstName = name.firstName);
-    name?.middleName !== undefined && (baseUser!.name.middleName = name.middleName);
-    name?.lastName !== undefined && (baseUser!.name.lastName = name.lastName);
-    address?.street !== undefined && (baseUser!.address.street = address.street);
-    address?.city !== undefined && (baseUser!.address.city = address.city);
-    address?.zip !== undefined && (baseUser!.address.zip = address.zip);
-    address?.number !== undefined && (baseUser!.address.number = address.number);
-    address?.avenue !== undefined && (baseUser!.address.avenue = address.avenue);
-    address?.state !== undefined && (baseUser!.address.state = address.state);
-    email !== undefined && (baseUser!.email = email);
-    birthday !== undefined && (baseUser!.birthday = new Date(birthday));
-    graduation !== undefined && (userTeacher.graduation = graduation);
-    salary?.currency !== undefined && (userTeacher.salary.currency = salary.currency);
-    salary?.salary !== undefined && (userTeacher.salary.salary = salary.salary);
-    academicDegrees !== undefined && (userTeacher.academicDegrees = academicDegrees);
+    if (name?.firstName !== undefined) baseUser!.name.firstName = name.firstName;
+    if (name?.middleName !== undefined) baseUser!.name.middleName = name.middleName;
+    if (name?.lastName !== undefined) baseUser!.name.lastName = name.lastName;
+    if (address?.street !== undefined) baseUser!.address.street = address.street;
+    if (address?.city !== undefined) baseUser!.address.city = address.city;
+    if (address?.zip !== undefined) baseUser!.address.zip = address.zip;
+    if (address?.number !== undefined) baseUser!.address.number = address.number;
+    if (address?.avenue !== undefined) baseUser!.address.avenue = address.avenue;
+    if (address?.state !== undefined) baseUser!.address.state = address.state;
+    if (email !== undefined) baseUser!.email = email;
+    if (birthday !== undefined) baseUser!.birthday = new Date(birthday);
+    if (graduation !== undefined) userTeacher.graduation = graduation;
+    if (salary?.currency !== undefined) userTeacher.salary.currency = salary.currency;
+    if (salary?.salary !== undefined) userTeacher.salary.salary = salary.salary;
+    if (academicDegrees !== undefined) userTeacher.academicDegrees = academicDegrees;
 
     if (userTeacher.isPending) {
       userTeacher.markVerified();

@@ -1,5 +1,5 @@
 import { MatButtonModule } from '@angular/material/button';
-import { Component, input, output } from '@angular/core';
+import { Component, input, output, ChangeDetectionStrategy } from '@angular/core';
 import type { AcademicAttempt } from '../../core/services/academic-participation-api.service';
 import type { AcademicResult } from './academic-records.models';
 
@@ -11,6 +11,7 @@ type ResultAttempt = Pick<AcademicAttempt, 'id' | 'participationFrom' | 'state'>
   selector: 'app-academic-routine-results',
   imports: [MatButtonModule],
   templateUrl: './academic-routine-results.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './academic-routine-results.component.scss',
 })
 export class AcademicRoutineResultsComponent {

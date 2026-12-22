@@ -16,7 +16,7 @@ export interface IFindAllScheduleInput {
   offset?: number;
 }
 
-export interface IFindAllScheduleOutput extends Array<IFindScheduleOutput> {}
+export type IFindAllScheduleOutput = Array<IFindScheduleOutput>;
 
 // Interfaces base para Create
 export interface ICreateScheduleInput {

@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { of, Subject as Stream, throwError } from 'rxjs';
-import { HttpHeaders, HttpResponse, HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpHeaders, HttpResponse, HttpErrorResponse, provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { routes } from '../../app.routes';
@@ -109,7 +109,7 @@ describe('FEAT-005 lessons interface', () => {
     await TestBed.configureTestingModule({
       imports: [LessonsComponent],
       providers: [
-        provideHttpClient(),
+        provideHttpClient(withXhr()),
         { provide: API_BASE_URL, useValue: 'http://lesson-api.test' },
         { provide: LessonsApi, useValue: api },
         { provide: AcademicApi, useValue: academic },
@@ -315,7 +315,7 @@ describe('FEAT-005 canonical HTTP integration, names and listing actions', () =>
       imports: [LessonsComponent],
       providers: [
         provideRouter(routes),
-        provideHttpClient(withInterceptors([apiErrorInterceptor, authInterceptor])),
+        provideHttpClient(withXhr(), withInterceptors([apiErrorInterceptor, authInterceptor])),
         provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: origin },
       ],

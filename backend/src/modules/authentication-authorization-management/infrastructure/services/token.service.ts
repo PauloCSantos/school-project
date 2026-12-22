@@ -39,7 +39,7 @@ export default class TokenService implements TokenServiceInterface {
     authUser: AuthUser,
     id: string,
     role: RoleUsers,
-    timeToExpire?: number | string
+    timeToExpire?: jwt.SignOptions['expiresIn']
   ): Promise<string> {
     if (this.contextual) return this.contextual.issue(authUser, id, role);
     const payload = {
@@ -48,7 +48,7 @@ export default class TokenService implements TokenServiceInterface {
       role: role,
     };
 
-    const options = {
+    const options: jwt.SignOptions = {
       expiresIn: timeToExpire ? timeToExpire : 1800,
     };
 
@@ -70,7 +70,7 @@ export default class TokenService implements TokenServiceInterface {
         role: decoded.role,
         masterId: decoded.masterId,
       };
-    } catch (error) {
+    } catch {
       return null;
     }
   }
@@ -91,7 +91,7 @@ export default class TokenService implements TokenServiceInterface {
       role: decoded.role,
     };
 
-    const options = {
+    const options: jwt.SignOptions = {
       expiresIn: '30m',
     };
 

@@ -1,5 +1,5 @@
 import { MatButtonModule } from '@angular/material/button';
-import { Component, computed, effect, inject, input, output, untracked } from '@angular/core';
+import { Component, computed, effect, inject, input, output, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { ReactiveFormsModule } from '@angular/forms';
 import {
   RecordAction,
@@ -40,6 +40,7 @@ const weekdays: Record<string, string> = {
   ],
   providers: [AcademicRoutineCoordinator],
   templateUrl: './academic-routine-panel.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './academic-routine-panel.component.scss',
 })
 export class AcademicRoutinePanelComponent {

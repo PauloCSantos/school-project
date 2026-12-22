@@ -1,6 +1,15 @@
 import { MatButtonModule } from '@angular/material/button';
-import { Component, DestroyRef, ElementRef, OnInit, afterNextRender, computed, inject, viewChild } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  Component,
+  DestroyRef,
+  ElementRef,
+  OnInit,
+  afterNextRender,
+  computed,
+  inject,
+  viewChild,
+  ChangeDetectionStrategy,
+} from '@angular/core';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { PRIMARY_OUTLET, Router } from '@angular/router';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
@@ -27,7 +36,6 @@ import { LessonParticipantsComponent } from './lesson-participants.component';
   standalone: true,
   imports: [
     MatButtonModule,
-    CommonModule,
     ReactiveFormsModule,
     ContextBadgeComponent,
     ListFilterComponent,
@@ -39,6 +47,7 @@ import { LessonParticipantsComponent } from './lesson-participants.component';
   ],
   providers: [LessonsCoordinator],
   templateUrl: './lessons.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './lessons.component.scss',
 })
 export class LessonsComponent implements OnInit {

@@ -15,7 +15,7 @@
     "skipLibCheck": true,
     "esModuleInterop": true,
     "jsx": "preserve",
-    "lib": ["dom", "esnext"],
+    "lib": ["esnext"],
     "allowJs": true,
     "forceConsistentCasingInFileNames": true,
     "baseUrl": "./src",

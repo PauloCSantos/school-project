@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { AcademicRecordsApi } from './academic-records-api.service';
 import { compareAcademicDecimals, previewConvertedGrade } from './academic-routine.forms';
@@ -9,7 +9,7 @@ describe('FEAT-007 canonical records transport', () => {
   beforeEach(() => {
     TestBed.configureTestingModule({
       providers: [
-        provideHttpClient(),
+        provideHttpClient(withXhr()),
         provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: '' },
       ],

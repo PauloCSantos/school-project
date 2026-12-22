@@ -1,4 +1,13 @@
-import { Component, ElementRef, afterRenderEffect, computed, input, output, viewChild } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  afterRenderEffect,
+  computed,
+  input,
+  output,
+  viewChild,
+  ChangeDetectionStrategy,
+} from '@angular/core';
 
 export type PresentationState =
   | 'ready'
@@ -35,6 +44,7 @@ export type NoticeTone = 'info' | 'success' | 'warning' | 'error';
       </div>
     }
   `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles: [
     `
       :host {

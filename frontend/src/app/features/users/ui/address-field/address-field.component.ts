@@ -1,13 +1,13 @@
-import { Component, Input } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, Input, ChangeDetectionStrategy } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { AddressFormControls } from '../../util/forms/user-form.types';
 
 @Component({
   selector: 'app-address-field',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule],
+  imports: [ReactiveFormsModule],
   templateUrl: './address-field.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./address-field.component.scss'],
 })
 export class AddressFieldComponent {
