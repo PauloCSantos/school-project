@@ -1,9 +1,10 @@
+const { defineConfig, globalIgnores } = require('eslint/config');
 const eslint = require('@eslint/js');
 const tseslint = require('typescript-eslint');
 const angular = require('angular-eslint');
 
-module.exports = tseslint.config(
-  { ignores: ['dist/**', 'node_modules/**', '.angular/**'] },
+module.exports = defineConfig(
+  globalIgnores(['dist/**', 'node_modules/**', '.angular/**']),
   {
     files: ['src/**/*.ts'],
     extends: [eslint.configs.recommended, ...tseslint.configs.recommended, ...angular.configs.tsRecommended],
