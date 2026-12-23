@@ -2,7 +2,7 @@ app-public-auth-shell {
   display: block;
 }
 
-.public-auth-page {
+.auth {
   margin: auto;
   max-width: 1440px;
   box-sizing: border-box;
@@ -27,28 +27,28 @@ app-public-auth-shell {
   }
 }
 
-// These layout classes belong to the shell and its two projected forms.
-.auth-header,
-.auth-footer {
+// The .auth class scopes the shell and both projected forms.
+.auth header,
+.auth footer {
   display: flex;
   justify-content: space-between;
   gap: 1rem;
 }
-.auth-header {
+.auth header {
   flex-wrap: wrap;
   align-items: center;
   padding: 0 0.5rem 1.5rem;
 }
-.auth-header > span,
-.auth-footer,
-.auth-description,
-.auth-cta {
+.auth header > span,
+.auth footer,
+.auth .auth-description,
+.auth .auth-cta {
   color: var(--color-muted);
 }
-.auth-header > span {
+.auth header > span {
   font-size: 0.75rem;
 }
-.auth-header > .brand {
+.auth header > .brand {
   display: inline-flex;
   align-items: center;
   gap: 0.65rem;
@@ -56,7 +56,7 @@ app-public-auth-shell {
   font-weight: var(--weight-bold);
   letter-spacing: -0.03em;
 }
-.brand-mark {
+.auth .brand-mark {
   display: inline-grid;
   flex: none;
   place-items: center;
@@ -66,7 +66,7 @@ app-public-auth-shell {
   color: var(--color-surface);
   border-radius: 12px;
 }
-.brand-mark svg {
+.auth .brand-mark svg {
   width: 24px;
   height: 22px;
   fill: none;
@@ -75,12 +75,12 @@ app-public-auth-shell {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.auth-footer {
+.auth footer {
   padding: 1rem 0.5rem 0;
   font-size: 0.72rem;
 }
 
-.auth-layout {
+.auth .auth-layout {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   border: 1px solid var(--color-border);
@@ -89,66 +89,66 @@ app-public-auth-shell {
   overflow: hidden;
   min-height: 620px;
 }
-.auth-layout .card {
+.auth form {
   padding: var(--spacing-xxl);
 }
-.auth-layout .card,
-.auth-visual {
+.auth form,
+.auth .auth-visual {
   display: flex;
   flex-direction: column;
   justify-content: center;
   min-width: 0;
 }
-.auth-layout form > * {
+.auth form > * {
   width: 100%;
   max-width: 420px;
   align-self: center;
 }
-.auth-layout form > h1 {
+.auth form > h1 {
   font-size: 2rem;
   line-height: 1.2;
   letter-spacing: -0.045em;
   margin: 0.6rem 0;
 }
-.auth-eyebrow,
-.visual-tag {
+.auth .auth-eyebrow,
+.auth .visual-tag {
   font-weight: var(--weight-bold);
   text-transform: uppercase;
 }
-.auth-eyebrow {
+.auth .auth-eyebrow {
   color: var(--color-primary);
   font-size: 0.72rem;
   letter-spacing: 0.13em;
 }
-.auth-description {
+.auth .auth-description {
   margin: 0 0 1.1rem;
   font-size: 0.9rem;
 }
-.auth-layout .row {
+.auth form .row {
   margin-top: 1rem;
 }
-.auth-layout button[type='submit'] {
+.auth form button[type='submit'] {
   width: 100%;
   min-height: var(--field-min);
 }
-.auth-layout button[matButton] {
+.auth form button[matButton] {
   height: auto;
   padding-block: var(--spacing-xs);
   white-space: normal;
 }
-.auth-fields {
+.auth fieldset {
   border: 0;
   padding: 0;
   margin: 0;
   min-width: 0;
 }
-.auth-fields mat-form-field {
+.auth fieldset mat-form-field {
   display: block;
 }
-.auth-fields:disabled mat-form-field {
+.auth fieldset:disabled mat-form-field {
   opacity: 0.55;
 }
-.register-layout {
+:where(.auth) .register-layout {
   form > * {
     max-width: 500px;
   }
@@ -156,14 +156,14 @@ app-public-auth-shell {
     font-size: 1.8rem;
   }
 }
-.auth-cta {
+.auth .auth-cta {
   margin: 1.5rem 0 0;
   padding-top: 1.2rem;
   border-top: 1px solid var(--color-border);
   font-size: 0.825rem;
   text-align: center;
 }
-.auth-cta a {
+.auth .auth-cta a {
   display: inline-flex;
   align-items: center;
   font-weight: var(--weight-semibold);
@@ -172,111 +172,111 @@ app-public-auth-shell {
   min-height: 34px;
 }
 
-.auth-visual {
+.auth .auth-visual {
   background: #f4f8ff;
   color: #17243e;
 }
-.auth-visual img {
+.auth img {
   width: 100%;
   height: auto;
   max-height: 475px;
   object-fit: contain;
   mix-blend-mode: multiply;
 }
-.visual-caption {
+.auth .visual-caption {
   padding: 0.6rem 1rem 1rem;
   text-align: center;
 }
-.visual-caption h2 {
+.auth h2 {
   font-size: 1.65rem;
   line-height: 1.2;
   letter-spacing: -0.04em;
   max-width: 390px;
   margin: 0.4rem auto;
 }
-.visual-caption p {
+.auth .visual-caption p {
   max-width: 380px;
   margin: 0.6rem auto;
   color: #5d6b82;
   font-size: 0.875rem;
 }
-.visual-tag {
+.auth .visual-tag {
   font-size: 0.68rem;
   letter-spacing: 0.14em;
   color: #2855d9;
 }
 
-.public-auth-page,
-.register-layout .card,
-.auth-visual {
+.auth,
+:where(.auth) .register-layout form,
+.auth .auth-visual {
   padding: var(--spacing-xl);
 }
 
 @media (max-width: 900px) {
-  .public-auth-page,
-  .auth-layout .card {
+  .auth,
+  .auth form {
     padding: var(--spacing-lg);
   }
-  .auth-layout {
+  .auth .auth-layout {
     min-height: 580px;
   }
-  .auth-visual {
+  .auth .auth-visual {
     padding: var(--spacing-md);
   }
-  .visual-caption h2 {
+  .auth h2 {
     font-size: 1.4rem;
   }
 }
 @media (max-width: 600px) {
-  .public-auth-page {
+  .auth {
     padding: var(--spacing-md);
   }
-  .auth-header {
+  .auth header {
     padding: 0 0 1rem;
   }
-  .auth-header > span,
-  .auth-visual p {
+  .auth header > span,
+  .auth .visual-caption p {
     display: none;
   }
-  .auth-layout {
+  .auth .auth-layout {
     grid-template-columns: 1fr;
     min-height: 0;
   }
-  .auth-layout form > h1 {
+  .auth form > h1 {
     font-size: 1.6rem;
   }
-  .auth-visual {
+  .auth .auth-visual {
     height: 185px;
     flex-direction: row;
     padding: 0.5rem;
     align-items: center;
   }
-  .auth-visual img {
+  .auth img {
     width: 55%;
     height: 175px;
   }
-  .visual-caption {
+  .auth .visual-caption {
     padding: 0.5rem;
     width: 45%;
     text-align: left;
   }
-  .visual-caption h2 {
+  .auth h2 {
     font-size: 1.05rem;
     letter-spacing: -0.03em;
   }
-  .visual-tag {
+  .auth .visual-tag {
     font-size: 0.6rem;
   }
-  .register-layout .auth-visual {
+  .auth .register-layout .auth-visual {
     grid-row: 1;
   }
-  .auth-footer {
+  .auth footer {
     flex-direction: column;
     gap: 0.25rem;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .public-auth-page * {
+  .auth * {
     transition: none !important;
     scroll-behavior: auto !important;
   }
