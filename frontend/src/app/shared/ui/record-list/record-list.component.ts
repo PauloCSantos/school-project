@@ -1,4 +1,4 @@
-import { Component, input } from '@angular/core';
+import { Component, input, ChangeDetectionStrategy } from '@angular/core';
 
 type RecordListState = 'ready' | 'loading' | 'empty' | 'error' | 'denied' | 'expired';
 
@@ -41,6 +41,7 @@ const stateMessage: Record<RecordListState, string> = {
     </div>
     <div class="list-pagination"><ng-content select="[listPagination]" /></div>
   `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles: [
     `
       :host,

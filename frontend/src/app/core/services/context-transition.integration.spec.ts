@@ -1,7 +1,7 @@
-import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpClient, provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { Component, EnvironmentInjector, runInInjectionContext } from '@angular/core';
+import { Component, EnvironmentInjector, runInInjectionContext, ChangeDetectionStrategy } from '@angular/core';
 import { provideRouter, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { authInterceptor } from '../interceptors/auth.interceptor';
@@ -46,7 +46,7 @@ const committed = () => ({
   session: { accessToken: 'destination', expiresIn: 80, context: destination, authExpiresAt: expiry() },
 });
 const header = 'X-Context-Transition-Proof';
-@Component({ template: '' })
+@Component({ changeDetection: ChangeDetectionStrategy.Eager, template: '' })
 class LoginDestination {}
 
 describe('FEAT-018/F02 contextual session HTTP integration', () => {
@@ -56,7 +56,7 @@ describe('FEAT-018/F02 contextual session HTTP integration', () => {
   beforeEach(() => {
     clearBrowserSessionFixture(base);
     TestBed.configureTestingModule({ providers: [
-      provideHttpClient(withInterceptors([authInterceptor])),
+      provideHttpClient(withXhr(), withInterceptors([authInterceptor])),
       provideHttpClientTesting(),
       provideRouter([{ path: 'login', component: LoginDestination }]),
       { provide: API_BASE_URL, useValue: base },

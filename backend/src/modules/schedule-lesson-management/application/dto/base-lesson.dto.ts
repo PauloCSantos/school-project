@@ -21,7 +21,7 @@ export interface IFindAllLessonInput {
   offset?: number;
 }
 
-export interface IFindAllLessonOutput extends Array<IFindLessonOutput> {}
+export type IFindAllLessonOutput = Array<IFindLessonOutput>;
 
 // Interfaces base para Create
 export interface ICreateLessonInput {

@@ -1,4 +1,4 @@
-import { Component, input } from '@angular/core';
+import { Component, input, ChangeDetectionStrategy } from '@angular/core';
 
 @Component({
   selector: 'app-context-badge',
@@ -6,6 +6,7 @@ import { Component, input } from '@angular/core';
   template: `<span class="context-badge" aria-label="Contexto atual"
     >{{ organization() }} · {{ role() }}</span
   >`,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles: [
     `
       :host {

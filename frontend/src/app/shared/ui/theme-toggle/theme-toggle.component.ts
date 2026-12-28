@@ -1,4 +1,4 @@
-import { Component, computed, inject, input } from '@angular/core';
+import { Component, computed, inject, input, ChangeDetectionStrategy } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { ThemeService } from '../../../core/services/theme.service';
 
@@ -20,6 +20,7 @@ import { ThemeService } from '../../../core/services/theme.service';
       {{ dark() ? 'Alternar para o modo claro' : 'Alternar para o modo escuro' }}
     </span>
   `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles: `
     :host {
       display: inline-flex;

@@ -63,9 +63,9 @@ export default class UpdateNote
     const noteInstance = await this._noteRepository.find(token.masterId, id);
     if (!noteInstance) throw new NoteNotFoundError(id);
 
-    evaluation !== undefined && (noteInstance.evaluation = evaluation);
-    note !== undefined && (noteInstance.note = note);
-    student !== undefined && (noteInstance.student = student);
+    if (evaluation !== undefined) noteInstance.evaluation = evaluation;
+    if (note !== undefined) noteInstance.note = note;
+    if (student !== undefined) noteInstance.student = student;
 
     if (noteInstance.isPending) {
       noteInstance.markVerified();

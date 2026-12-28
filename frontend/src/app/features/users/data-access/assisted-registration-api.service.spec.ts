@@ -1,4 +1,4 @@
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { API_BASE_URL } from '../../../core/tokens/api-base-url.token';
@@ -31,7 +31,7 @@ describe('AssistedRegistrationApi', () => {
   beforeEach(() => {
     TestBed.configureTestingModule({
       providers: [
-        provideHttpClient(), provideHttpClientTesting(),
+        provideHttpClient(withXhr()), provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: 'https://school.example.test' },
       ],
     });

@@ -370,7 +370,7 @@
     @if (model.operationAvailableHere() && state() === 'verified' && pending()?.record) {
       <p class="muted">
         Base vigente: {{ pending()?.record?.name }} · Versão {{ pending()?.record?.version }} ·
-        Professor {{ displayName(pending()?.record?.teacher) }} · {{ pending()?.record?.teacherId }}
+        Professor {{ displayName(pending()?.record?.teacher ?? undefined) }} · {{ pending()?.record?.teacherId }}
       </p>
     }
     @if (model.operationAvailableHere() && pending() && (state() === 'unknown' || state() === 'conflict' || state() === 'verified')) {

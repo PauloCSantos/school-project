@@ -1,10 +1,10 @@
-import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpClient, provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import {
   HttpTestingController,
   TestRequest,
   provideHttpClientTesting,
 } from '@angular/common/http/testing';
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
@@ -64,6 +64,7 @@ function reject(
 @Component({
   selector: 'app-draft-close-consumer',
   imports: [RecordModalComponent, ReactiveFormsModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <h1 #fallback tabindex="-1">Pessoas</h1>
     @if (canEdit()) {
@@ -363,6 +364,7 @@ describe('FEAT-017 F04 — local draft closure on the shared Angular dialog', ()
       providers: [
         provideRouter([{ path: 'login', component: DraftCloseConsumer }]),
         provideHttpClient(
+          withXhr(),
           withInterceptors([baseUrlInterceptor, apiErrorInterceptor, authInterceptor]),
         ),
         provideHttpClientTesting(),

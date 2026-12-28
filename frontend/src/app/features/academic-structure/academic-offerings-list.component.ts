@@ -1,4 +1,4 @@
-import { Component, input, output } from '@angular/core';
+import { Component, input, output, ChangeDetectionStrategy } from '@angular/core';
 import { RecordListComponent } from '../../shared/ui/record-list/record-list.component';
 import { StateBannerComponent } from '../../shared/ui/state-banner/state-banner.component';
 import type { Offering, OfferingLesson } from './academic.models';
@@ -10,6 +10,7 @@ type OfferingDetails = OfferingRow & { policyStatus: string; policySummary: stri
   selector: 'app-academic-offerings-list',
   imports: [RecordListComponent, StateBannerComponent],
   templateUrl: './academic-offerings-list.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './academic-offerings-list.component.scss',
 })
 export class AcademicOfferingsListComponent {

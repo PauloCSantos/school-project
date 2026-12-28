@@ -6,6 +6,7 @@ import {
   HttpResponse,
   provideHttpClient,
   withInterceptors,
+  withXhr
 } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
@@ -92,7 +93,7 @@ describe('FEAT-004 academic interface', () => {
     await TestBed.configureTestingModule({
       imports: [AcademicStructureComponent],
       providers: [
-        provideHttpClient(),
+        provideHttpClient(withXhr()),
         provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: 'http://api' },
         { provide: AcademicApi, useValue: api },
@@ -310,7 +311,7 @@ describe('FEAT-004 PRD/REGRESSION canonical HTTP and listing actions integration
       imports: [AcademicStructureComponent],
       providers: [
         provideRouter(routes),
-        provideHttpClient(withInterceptors([apiErrorInterceptor, authInterceptor])),
+        provideHttpClient(withXhr(), withInterceptors([apiErrorInterceptor, authInterceptor])),
         provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: origin },
       ],

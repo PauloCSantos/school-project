@@ -53,7 +53,7 @@ export class ExpressAdapter implements HttpServer {
       origin: options.allowedOrigins ?? [],
     };
     this.app.use(cors(optionsCors));
-    this.app.options('*', cors(optionsCors));
+    this.app.options('/{*path}', cors(optionsCors));
     this.app.use((req, res, next) => {
       if (!this.isReceiptOperation(req) && !this.isAcademicStructureOperation(req))
         return next();
@@ -218,7 +218,8 @@ export class ExpressAdapter implements HttpServer {
       const httpReq: HttpRequest = {
         params: req.params,
         query: req.query,
-        body: req.body,
+        // Preserve the Express 4 empty body for requests without parsed JSON.
+        body: req.body === undefined ? {} : req.body,
         headers: req.headers,
         clientAddress: req.ip,
         get jsonNumberLexemes() {

@@ -1,6 +1,7 @@
 import { MatButtonModule } from '@angular/material/button';
 import {
   Component, DestroyRef, ElementRef, Injector, OnInit, afterNextRender, afterRenderEffect, computed, inject, signal,
+  ChangeDetectionStrategy,
 } from '@angular/core';
 import { CommonModule, Location } from '@angular/common';
 import { ReactiveFormsModule } from '@angular/forms';
@@ -54,6 +55,7 @@ function consultationOrigin(state: unknown): ConsultationOrigin | null {
   ],
   providers: [SchedulesCoordinator],
   templateUrl: './schedules.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './schedules.component.scss',
 })
 export class SchedulesComponent implements OnInit {

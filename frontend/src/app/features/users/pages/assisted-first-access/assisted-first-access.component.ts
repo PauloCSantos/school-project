@@ -1,5 +1,15 @@
 import { DatePipe } from '@angular/common';
-import { Component, DestroyRef, ElementRef, Injector, afterNextRender, inject, signal, viewChild } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  inject,
+  signal,
+  viewChild,
+  ChangeDetectionStrategy,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule, Validators } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -25,6 +35,7 @@ const referencePattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   standalone: true,
   imports: [DatePipe, ReactiveFormsModule, RouterLink, StateBannerComponent, ThemeToggleComponent],
   templateUrl: './assisted-first-access.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './assisted-first-access.component.scss',
 })
 export class AssistedFirstAccessComponent {

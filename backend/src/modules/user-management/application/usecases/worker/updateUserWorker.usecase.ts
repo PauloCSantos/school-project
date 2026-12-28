@@ -47,19 +47,19 @@ export default class UpdateUserWorker
     if (!userWorker) throw new UserNotFoundError(RoleUsersEnum.WORKER, id);
     const baseUser = await this.userService.findBaseUser(userWorker.userId);
 
-    name?.firstName !== undefined && (baseUser!.name.firstName = name.firstName);
-    name?.middleName !== undefined && (baseUser!.name.middleName = name.middleName);
-    name?.lastName !== undefined && (baseUser!.name.lastName = name.lastName);
-    address?.street !== undefined && (baseUser!.address.street = address.street);
-    address?.city !== undefined && (baseUser!.address.city = address.city);
-    address?.zip !== undefined && (baseUser!.address.zip = address.zip);
-    address?.number !== undefined && (baseUser!.address.number = address.number);
-    address?.avenue !== undefined && (baseUser!.address.avenue = address.avenue);
-    address?.state !== undefined && (baseUser!.address.state = address.state);
-    email !== undefined && (baseUser!.email = email);
-    birthday !== undefined && (baseUser!.birthday = new Date(birthday));
-    salary?.currency !== undefined && (userWorker.salary.currency = salary.currency);
-    salary?.salary !== undefined && (userWorker.salary.salary = salary.salary);
+    if (name?.firstName !== undefined) baseUser!.name.firstName = name.firstName;
+    if (name?.middleName !== undefined) baseUser!.name.middleName = name.middleName;
+    if (name?.lastName !== undefined) baseUser!.name.lastName = name.lastName;
+    if (address?.street !== undefined) baseUser!.address.street = address.street;
+    if (address?.city !== undefined) baseUser!.address.city = address.city;
+    if (address?.zip !== undefined) baseUser!.address.zip = address.zip;
+    if (address?.number !== undefined) baseUser!.address.number = address.number;
+    if (address?.avenue !== undefined) baseUser!.address.avenue = address.avenue;
+    if (address?.state !== undefined) baseUser!.address.state = address.state;
+    if (email !== undefined) baseUser!.email = email;
+    if (birthday !== undefined) baseUser!.birthday = new Date(birthday);
+    if (salary?.currency !== undefined) userWorker.salary.currency = salary.currency;
+    if (salary?.salary !== undefined) userWorker.salary.salary = salary.salary;
 
     if (userWorker.isPending) {
       userWorker.markVerified();

@@ -6,6 +6,7 @@ import {
   input,
   output,
   viewChild,
+  ChangeDetectionStrategy,
 } from '@angular/core';
 import {
   NoticeTone,
@@ -21,7 +22,7 @@ export type ModalCloseOrigin = 'button' | 'escape' | 'native';
   selector: 'app-record-modal',
   standalone: true,
   imports: [DiscardConfirmationComponent, StateBannerComponent],
-  host: { '(keydown)': 'wrapTab($event, dialog()?.nativeElement)' },
+  host: { '(keydown)': 'wrapTab($event, dialog()?.nativeElement ?? undefined)' },
   template: `
     <dialog
       #dialog
@@ -61,6 +62,7 @@ export type ModalCloseOrigin = 'button' | 'escape' | 'native';
       />
     </dialog>
   `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './record-modal.component.scss',
 })
 export class RecordModalComponent implements OnDestroy {
