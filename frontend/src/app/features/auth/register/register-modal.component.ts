@@ -1,7 +1,5 @@
-import { Component, EventEmitter, Input, Output, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, EventEmitter, Input, Output, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { ReactiveFormsModule, FormBuilder, Validators } from '@angular/forms';
-
 import { Role } from '../../../domain/users/role.type';
 import { RegisterService } from './register.service';
 
@@ -14,8 +12,9 @@ type RegisterPayload = {
 @Component({
   selector: 'app-register-modal',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule],
+  imports: [ReactiveFormsModule],
   templateUrl: './register-modal.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./register-modal.component.scss'],
 })
 export class RegisterModalComponent {

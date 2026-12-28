@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { Location } from '@angular/common';
-import { HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { routes } from '../../app.routes';
@@ -123,7 +123,7 @@ describe('FEAT-006 schedules interface', () => {
     await TestBed.configureTestingModule({
       imports: [SchedulesComponent],
       providers: [
-        provideHttpClient(),
+        provideHttpClient(withXhr()),
         { provide: API_BASE_URL, useValue: 'http://schedule-api.test' },
         { provide: SchedulesApi, useValue: api },
         { provide: LessonsApi, useValue: lessons },
@@ -543,7 +543,7 @@ describe('FEAT-006 HTTP integration, names and listing actions', () => {
       imports: [SchedulesComponent],
       providers: [
         provideRouter(routes),
-        provideHttpClient(withInterceptors([apiErrorInterceptor, authInterceptor])),
+        provideHttpClient(withXhr(), withInterceptors([apiErrorInterceptor, authInterceptor])),
         provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: origin },
       ],

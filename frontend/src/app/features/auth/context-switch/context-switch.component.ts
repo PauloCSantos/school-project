@@ -1,6 +1,7 @@
 import {
   Component, DestroyRef, ElementRef, Injector, OnInit, afterNextRender, computed, effect, inject,
   signal,
+  ChangeDetectionStrategy,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
@@ -80,6 +81,7 @@ import { ThemeToggleComponent } from '../../../shared/ui/theme-toggle/theme-togg
       </section>
     </main>
   `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles: `
     .selector {
       display: grid;

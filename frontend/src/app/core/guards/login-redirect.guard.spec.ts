@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Router, provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
@@ -20,6 +20,7 @@ describe('REGRESSION — AC-FR-001-01 / AUD-001: public router', () => {
       providers: [
         provideRouter(routes),
         provideHttpClient(
+          withXhr(),
           withInterceptors([baseUrlInterceptor, apiErrorInterceptor, authInterceptor]),
         ),
         provideHttpClientTesting(),

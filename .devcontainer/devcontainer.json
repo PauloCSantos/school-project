@@ -1,5 +1,5 @@
 {
-    "name": "Node.js 20 TypeScript Development",
+    "name": "Node.js 26 TypeScript Development",
     "build": {
         "dockerfile": "Dockerfile"
     },

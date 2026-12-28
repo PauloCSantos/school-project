@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
-import { HttpClient, provideHttpClient } from '@angular/common/http';
+import { HttpClient, provideHttpClient, withXhr } from '@angular/common/http';
 import { EnvironmentInjector, runInInjectionContext } from '@angular/core';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { AuthService, SESSION_LOCKS, SessionResponse } from './auth.service';
@@ -22,7 +22,7 @@ describe('FEAT-002 AuthService', () => {
     localStorage.setItem('auth.token', 'old-token');
     TestBed.configureTestingModule({
       providers: [
-        provideHttpClient(),
+        provideHttpClient(withXhr()),
         provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: base },
         { provide: SESSION_LOCKS, useValue: testLocks },
@@ -185,7 +185,7 @@ describe('REGRESSION — FEAT-002 context lifecycle / D-031', () => {
     clearBrowserSessionFixture(base);
     TestBed.configureTestingModule({
       providers: [
-        provideHttpClient(),
+        provideHttpClient(withXhr()),
         provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: base },
         { provide: SESSION_LOCKS, useValue: testLocks },
@@ -273,7 +273,7 @@ describe('FEAT-018 session selection', () => {
   function setup(locks: typeof testLocks | null = testLocks) {
     TestBed.configureTestingModule({
       providers: [
-        provideHttpClient(),
+        provideHttpClient(withXhr()),
         provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: base },
         { provide: SESSION_LOCKS, useValue: locks ?? undefined },

@@ -1,5 +1,5 @@
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { apiErrorInterceptor } from '../../core/interceptors/api-error.interceptor';
@@ -135,7 +135,7 @@ describe('Angular routine component and academic HTTP integration', () => {
       imports: [AcademicRoutinePanelComponent],
       providers: [
         provideRouter([]),
-        provideHttpClient(withInterceptors([apiErrorInterceptor, authInterceptor])),
+        provideHttpClient(withXhr(), withInterceptors([apiErrorInterceptor, authInterceptor])),
         provideHttpClientTesting(),
         { provide: API_BASE_URL, useValue: base },
       ],

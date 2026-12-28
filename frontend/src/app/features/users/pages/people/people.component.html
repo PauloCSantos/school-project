@@ -621,7 +621,7 @@
     [opened]="true"
     [title]="actionKind() === 'inactive' ? 'Confirmar inativação' :
       actionKind() === 'reactivate' ? 'Reativar como pendente' : 'Adicionar papel'"
-    [context]="actionLabel(member) + ' · ' + auth.context()?.organizationId"
+    [context]="actionLabel(member) + ' · ' + (auth.context()?.organizationId ?? null)"
     [fallbackFocus]="peopleHeading"
     [draftChanged]="actionDraftChanged()"
     (closeRequested)="closeActionConfirmed()"

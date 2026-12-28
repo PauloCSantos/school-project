@@ -1,4 +1,4 @@
-import { Component, DestroyRef, ElementRef, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import {
   FormBuilder,
   Validators,
@@ -6,7 +6,6 @@ import {
   AbstractControl,
   ValidationErrors,
 } from '@angular/forms';
-import { CommonModule } from '@angular/common';
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
@@ -22,14 +21,12 @@ import {
   PresentationState,
   StateBannerComponent,
 } from '../../../shared/ui/state-banner/state-banner.component';
-
 import { PublicAuthShellComponent } from '../public-auth-shell/public-auth-shell.component';
 
 @Component({
   selector: 'app-register-tenant',
   standalone: true,
   imports: [
-    CommonModule,
     ReactiveFormsModule,
     MatButtonModule,
     MatFormFieldModule,
@@ -39,6 +36,7 @@ import { PublicAuthShellComponent } from '../public-auth-shell/public-auth-shell
     PublicAuthShellComponent,
   ],
   templateUrl: './register-tenant.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./register-tenant.component.scss'],
 })
 export class RegisterTenantComponent {

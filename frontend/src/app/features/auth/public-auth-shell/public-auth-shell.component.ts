@@ -1,5 +1,5 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { Component, ViewEncapsulation, computed, input } from '@angular/core';
+import { Component, ViewEncapsulation, computed, input, ChangeDetectionStrategy } from '@angular/core';
 import { ThemeToggleComponent } from '../../../shared/ui/theme-toggle/theme-toggle.component';
 
 const illustrations = {
@@ -20,6 +20,7 @@ const illustrations = {
   imports: [NgTemplateOutlet, ThemeToggleComponent],
   templateUrl: './public-auth-shell.component.html',
   styleUrl: './public-auth-shell.component.scss',
+  changeDetection: ChangeDetectionStrategy.Eager,
   encapsulation: ViewEncapsulation.None,
 })
 export class PublicAuthShellComponent {

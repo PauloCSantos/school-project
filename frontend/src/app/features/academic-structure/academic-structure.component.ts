@@ -1,5 +1,5 @@
 import { MatButtonModule } from '@angular/material/button';
-import { Component, DestroyRef, OnInit, computed, inject } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, inject, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
@@ -42,6 +42,7 @@ import { AcademicOfferingsListComponent } from './academic-offerings-list.compon
   ],
   providers: [AcademicStructureCoordinator],
   templateUrl: './academic-structure.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './academic-structure.component.scss',
 })
 export class AcademicStructureComponent implements OnInit {

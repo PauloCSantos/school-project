@@ -1,18 +1,17 @@
+const { defineConfig, globalIgnores } = require('eslint/config');
 const eslint = require('@eslint/js');
 const tseslint = require('typescript-eslint');
-const angular = require('@angular-eslint/eslint-plugin');
-const templates = require('@angular-eslint/eslint-plugin-template');
-const templateParser = require('@angular-eslint/template-parser');
+const angular = require('angular-eslint');
 
-module.exports = tseslint.config(
-  { ignores: ['dist/**', 'node_modules/**', '.angular/**'] },
+module.exports = defineConfig(
+  globalIgnores(['dist/**', 'node_modules/**', '.angular/**']),
   {
     files: ['src/**/*.ts'],
-    extends: [eslint.configs.recommended, ...tseslint.configs.recommended],
-    plugins: { '@angular-eslint': angular },
-    processor: templates.processors['extract-inline-html'],
+    extends: [eslint.configs.recommended, ...tseslint.configs.recommended, ...angular.configs.tsRecommended],
+    processor: angular.processInlineTemplates,
     rules: {
-      ...angular.configs.recommended.rules,
+      // Keep legacy change detection visible until each component is verified with OnPush.
+      '@angular-eslint/prefer-on-push-component-change-detection': 'warn',
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
       '@angular-eslint/component-selector': [
         'error',
@@ -25,12 +24,17 @@ module.exports = tseslint.config(
     },
   },
   {
+    // A failed receipt lookup triggers a separate read. An invalid read response
+    // is independent of the original 404 and must not expose that HTTP error.
+    files: [
+      'src/app/features/academic-structure/academic-structure.coordinator.ts',
+      'src/app/features/lessons/lessons.coordinator.ts',
+      'src/app/features/schedules/schedules.coordinator.ts',
+    ],
+    rules: { 'preserve-caught-error': 'warn' },
+  },
+  {
     files: ['src/**/*.html'],
-    languageOptions: { parser: templateParser },
-    plugins: { '@angular-eslint/template': templates },
-    rules: {
-      ...templates.configs.recommended.rules,
-      ...templates.configs.accessibility.rules,
-    },
+    extends: [...angular.configs.templateRecommended, ...angular.configs.templateAccessibility],
   },
 );

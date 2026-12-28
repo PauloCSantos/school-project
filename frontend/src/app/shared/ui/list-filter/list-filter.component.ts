@@ -1,4 +1,4 @@
-import { Component, ViewEncapsulation, computed, input, output } from '@angular/core';
+import { Component, ViewEncapsulation, computed, input, output, ChangeDetectionStrategy } from '@angular/core';
 
 /** Controls and validation are projected by the feature's typed Reactive Form. */
 @Component({
@@ -22,6 +22,7 @@ import { Component, ViewEncapsulation, computed, input, output } from '@angular/
       </fieldset>
     </form>
   `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles: [
     `
       app-list-filter {

@@ -1,6 +1,6 @@
-import { HttpClient, provideHttpClient } from '@angular/common/http';
+import { HttpClient, provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -38,6 +38,7 @@ import {
     StateBannerComponent,
     ThemeToggleComponent,
   ],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <app-theme-toggle descriptionId="foundation-theme-description" />
     <button matButton="filled" type="button">Salvar</button>
@@ -705,6 +706,7 @@ const receiptScenarios = [
 @Component({
   selector: 'app-receipt-consumer',
   imports: [RecordActionsComponent, StateBannerComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <app-record-actions
       identity="synthetic-command"
@@ -775,7 +777,7 @@ describe('FEAT-017 — presentation of a consumer-authorized receipt action', ()
     it(`keeps the write blocked when the receipt lookup for ${scenario.writeUrl} is unavailable`, () => {
       TestBed.configureTestingModule({
         imports: [ReceiptConsumer],
-        providers: [provideHttpClient(), provideHttpClientTesting()],
+        providers: [provideHttpClient(withXhr()), provideHttpClientTesting()],
       });
       const fixture = TestBed.createComponent(ReceiptConsumer);
       const host = fixture.componentInstance;

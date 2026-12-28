@@ -9,6 +9,7 @@ import {
   inject,
   signal,
   effect,
+  ChangeDetectionStrategy,
 } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -92,6 +93,7 @@ const receiptMessages: Record<EventReceiptError['reason'], string> = {
     EventsPeriodFilterComponent,
   ],
   templateUrl: './events.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './events.component.scss',
 })
 export class EventsComponent implements OnInit {
