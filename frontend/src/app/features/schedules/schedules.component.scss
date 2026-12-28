@@ -1,18 +1,46 @@
 :host {
+  --line: 1px solid var(--color-border);
+  --muted: var(--color-muted);
+
   display: block;
   color: var(--color-text);
+}
+.page,
+.card {
+  padding: 1.5rem;
 }
 .page {
   max-width: 80rem;
   margin: auto;
-  padding: 1.5rem;
+}
+button:not([matButton]),
+.card,
+.context-pill,
+.period,
+.options,
+.empty {
+  border: var(--line);
+}
+button:not([matButton]),
+.card,
+.field :is(select, input) {
+  background: var(--color-surface);
+}
+button:not([matButton]),
+.field :is(select, input),
+.options,
+.empty {
+  border-radius: var(--radii-sm);
+}
+button:not([matButton]),
+.options label,
+.item,
+.relations li,
+.view-options label {
+  min-height: var(--target-min);
 }
 button:not([matButton]) {
-  min-height: var(--target-min);
   padding: 0.65rem 1rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radii-sm);
-  background: var(--color-surface);
   color: var(--color-text);
   font: inherit;
   cursor: pointer;
@@ -51,22 +79,25 @@ p {
 h2,
 h3,
 p,
-small {
+small,
+td,
+.journey-catalog-content .composition {
   overflow-wrap: anywhere;
 }
 .eyebrow {
   text-transform: uppercase;
-  color: var(--color-muted);
-  font-size: 0.75rem;
+  color: var(--muted);
   letter-spacing: 0.08em;
   margin: 0;
 }
 .muted,
-.hint {
-  color: var(--color-muted);
+.hint,
+.pagination span {
+  color: var(--muted);
 }
 .hint,
-small {
+small,
+.pagination span {
   font-size: 0.8125rem;
 }
 .top,
@@ -76,8 +107,12 @@ small {
   align-items: flex-start;
   gap: 1.5rem;
 }
+.top,
+th,
+td {
+  border-bottom: var(--line);
+}
 .top {
-  border-bottom: 1px solid var(--color-border);
   padding-bottom: 1.5rem;
   margin-bottom: 1.5rem;
 }
@@ -92,28 +127,21 @@ small {
 }
 .context-pill,
 .period {
-  border: 1px solid var(--color-border);
   border-radius: 999px;
   padding: 0.35rem 0.7rem;
   display: inline-block;
-  color: var(--color-muted);
-  font-size: 0.75rem;
+  color: var(--muted);
   max-width: 100%;
-  overflow-wrap: anywhere;
 }
 .card {
-  border: 1px solid var(--color-border);
   border-radius: 1rem;
-  padding: 1.5rem;
   margin: 1.5rem 0;
-  background: var(--color-surface);
 }
 .empty {
   padding: 1.5rem 1rem;
-  color: var(--color-muted);
+  color: var(--muted);
   background: var(--color-background);
-  border: 1px dashed var(--color-border);
-  border-radius: var(--radii-sm);
+  border-style: dashed;
   text-align: center;
 }
 .scroll {
@@ -125,27 +153,33 @@ table {
   width: 100%;
   border-collapse: collapse;
   min-width: 610px;
+}
+.field,
+table {
   font-size: 0.875rem;
+}
+.eyebrow,
+.context-pill,
+.period,
+.modal-footer p {
+  font-size: 0.75rem;
 }
 th,
 td {
   text-align: left;
   padding: 0.85rem 0.65rem;
-  border-bottom: 1px solid var(--color-border);
   vertical-align: middle;
 }
 th {
-  color: var(--color-muted);
+  color: var(--muted);
   font-weight: 500;
 }
-td small,
-.meeting {
+td :is(small, .meeting) {
   display: block;
-  color: var(--color-muted);
+  color: var(--muted);
   margin-top: 0.25rem;
 }
 td {
-  overflow-wrap: anywhere;
   max-width: 20rem;
 }
 .grid {
@@ -162,40 +196,35 @@ fieldset {
 .field {
   display: grid;
   gap: 0.5rem;
-  font-size: 0.875rem;
   margin: 0.8rem 0;
   min-width: 0;
 }
-.field select,
-.field input {
+.field :is(select, input) {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
   min-height: 46px;
   padding: 0.65rem 0.8rem;
-  background: var(--color-surface);
   color: var(--color-text);
   border: 1px solid var(--color-control-border);
-  border-radius: var(--radii-sm);
 }
-input[readonly] {
-  background: var(--color-background);
-  border-style: dashed;
-  color: var(--color-muted);
-}
-.actions {
+.actions,
+.view-options {
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
+}
+.actions,
+.modal-footer {
+  border-top: var(--line);
+}
+.actions {
   padding-top: 1rem;
   margin-top: 1.5rem;
-  border-top: 1px solid var(--color-border);
 }
 .options {
   max-height: 18rem;
   overflow: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radii-sm);
 }
 .options label,
 .item,
@@ -203,11 +232,9 @@ input[readonly] {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  min-height: var(--target-min);
   padding: 0.65rem;
 }
 .options label input {
-  accent-color: var(--color-primary);
   width: 20px;
   height: 20px;
   flex: none;
@@ -215,8 +242,7 @@ input[readonly] {
 .options small,
 .relations small {
   display: block;
-  color: var(--color-muted);
-  overflow-wrap: anywhere;
+  color: var(--muted);
 }
 .item,
 .relations li {
@@ -226,29 +252,23 @@ input[readonly] {
   padding: 0;
   list-style: none;
 }
-.pagination {
+.pagination,
+.modal-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+.pagination {
   gap: 0.75rem;
   margin: 1rem 0;
 }
-.pagination span {
-  color: var(--color-muted);
-  font-size: 0.8125rem;
-}
 .modal-footer {
-  display: flex;
-  justify-content: space-between;
   gap: 1.25rem;
-  align-items: center;
-  border-top: 1px solid var(--color-border);
   padding-top: 1.25rem;
   margin-top: 1rem;
 }
 .modal-footer p {
   margin: 0;
-  font-size: 0.75rem;
 }
 .sr-only {
   position: absolute;
@@ -265,9 +285,7 @@ input[readonly] {
   .list-head {
     flex-wrap: wrap;
   }
-  .page {
-    padding: 1rem;
-  }
+  .page,
   .card {
     padding: 1rem;
   }
@@ -294,20 +312,12 @@ input[readonly] {
   }
 }
 
-.journey-catalog-content .composition {
-  overflow-wrap: anywhere;
-}
-.view-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-}
 .view-options label {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  min-height: var(--target-min);
 }
+.options input,
 .view-options input {
   accent-color: var(--color-primary);
 }
